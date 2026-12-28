@@ -17,11 +17,11 @@ use super::validation::{
     validate_explicit_model, validate_mentions, validate_modes, validate_prompt,
     validate_provider_selection, validate_send_mentions,
 };
+use crate::chat::context::{AgentRuns, ChatStore};
 use crate::chat::device_state::{full_access_is_trusted, read_active_device_scope};
 use crate::chat::internal_mcp::EndpointIssue;
 use crate::chat::send_commands::{SendChatTurnCommand, SendChatTurnResult};
 use crate::chat::workspace::WorkingFolderAuthorizationOperation;
-use crate::vault;
 use ganbaru_chat::agent_runs::{
     AgentRunBinding, AttemptReason, RunLaunch, TurnOrigin, opened_fresh_native_session,
 };
@@ -29,12 +29,9 @@ use ganbaru_chat::repository::receipts::{
     CommandReceiptState, complete_command_receipt, read_command_receipt,
 };
 use ganbaru_chat::repository::{reads, workspaces};
-use ganbaru_chat::runtime::ChatRuntimeRegistry;
 use ganbaru_chat_contracts::models::*;
-use ganbaru_chat_providers::{ProviderDriverFactory, ProviderDriverRegistry};
 use sqlx::{Row, SqlitePool};
 use std::collections::BTreeMap;
-use tauri::Manager;
 
 /// Projections a persisted or failed user turn changes without an event.
 const SENT_TURN_KEYS: &[ChatProjectionKey] = &[
@@ -95,7 +92,7 @@ pub(super) async fn hand_off_on_fresh_session(
 }
 
 pub(crate) async fn send_turn(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     request: SendChatTurnCommand,
     origin: TurnOrigin,
@@ -116,7 +113,7 @@ pub(crate) async fn send_turn(
             ));
         }
     };
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(runs.store(), db_url).await?;
     if let Some(receipt) = read_command_receipt(&pool, &request.command.client_command_id).await? {
         return replay_send_receipt(&pool, &thread_id, &receipt).await;
     }
@@ -127,12 +124,16 @@ pub(crate) async fn send_turn(
         None => None,
     };
     let provider =
-        crate::chat::settings_commands::read_provider(&app, &request.provider_instance_id)?;
+        crate::chat::settings_commands::read_provider(runs.store(), &request.provider_instance_id)?;
     validate_provider_selection(&provider, &request, matches!(origin, TurnOrigin::Direct))?;
-    let mut configuration = crate::chat::settings::approved_runtime(&app, &provider.configuration)?;
-    let inspection_driver = ProviderDriverRegistry.create_driver(configuration.clone())?;
+    let mut configuration =
+        crate::chat::settings::approved_runtime(runs.store(), &provider.configuration)?;
+    let inspection_driver = runs
+        .store()
+        .drivers()
+        .create_driver(configuration.clone())?;
     let (target, authorized) = resolve_turn_target(
-        &app,
+        runs.store(),
         &pool,
         &request,
         &origin,
@@ -173,11 +174,9 @@ pub(crate) async fn send_turn(
             ));
         }
     }
-    crate::chat::configuration::refresh_runtime_behavior(&app).await;
-    let owner = app
-        .state::<ChatRuntimeRegistry>()
-        .owner(thread_id.clone())?;
-    let mcp_registry = app.state::<crate::chat::internal_mcp::InternalMcpRegistry>();
+    crate::chat::configuration::refresh_runtime_behavior(runs).await;
+    let owner = runs.runtimes().owner(thread_id.clone())?;
+    let mcp_registry = runs.internal_mcp();
     let mut snapshot = owner.snapshot()?;
     if origin.run().is_some() {
         if snapshot.turn_active() {
@@ -215,9 +214,9 @@ pub(crate) async fn send_turn(
         }
         let resource_endpoint = mcp_registry
             .ensure_thread_endpoint(
-                app.clone(),
+                runs,
                 pool.clone(),
-                vault::active_vault_path(&app).map_err(|_| {
+                runs.store().vault().vault_path().map_err(|_| {
                     ChatError::new(
                         ChatErrorCode::Persistence,
                         "Active Ganbaru folder is unavailable",
@@ -236,7 +235,7 @@ pub(crate) async fn send_turn(
             // Another send created the endpoint first. A fresh session starts a process, so it
             // takes a rotated token now; a reused one keeps the token its process holds.
             EndpointIssue::Running if fresh_native_session => {
-                Some(launch.rotated_config(&app, &thread_id).await?)
+                Some(launch.rotated_config(runs, &thread_id).await?)
             }
             EndpointIssue::Running => None,
         };
@@ -249,7 +248,10 @@ pub(crate) async fn send_turn(
     let continuation_group_id = if let Some(existing) = &existing {
         existing.continuation_group_id.clone()
     } else {
-        let mut driver = ProviderDriverRegistry.create_driver(configuration.clone())?;
+        let mut driver = runs
+            .store()
+            .drivers()
+            .create_driver(configuration.clone())?;
         validate_modes(&driver.capabilities(), request.modes)?;
         let continuation = driver
             .derive_continuation_group(
@@ -274,11 +276,15 @@ pub(crate) async fn send_turn(
     } else {
         AttachmentFolderScope::Folder(request.working_folder_id.as_ref())
     };
-    let attachment_references =
-        read_attachment_references(&app, &pool, attachment_scope, &request.attachment_ids).await?;
+    let attachment_references = read_attachment_references(
+        runs.store(),
+        &pool,
+        attachment_scope,
+        &request.attachment_ids,
+    )
+    .await?;
     let persistence_now = now_timestamp()?;
-    let mutation_registry =
-        app.state::<crate::chat::workspace::mutation::ChatWorkspaceMutationRegistry>();
+    let mutation_registry = runs.workspaces().mutations();
     let reservation = mutation_registry.begin_provider_turn(
         &authorized.canonical_path,
         &thread_id,
@@ -298,7 +304,8 @@ pub(crate) async fn send_turn(
     })
     .await;
     persistence?;
-    crate::chat::ingestion::notify_rows_changed(&app, &pool, &thread_id, SENT_TURN_KEYS).await;
+    crate::chat::ingestion::notify_rows_changed(runs.store(), &pool, &thread_id, SENT_TURN_KEYS)
+        .await;
 
     // Every step after persistence runs here, so any failure reaches the turn failure mark and
     // the launch settlement below and a persisted run never stays starting.
@@ -321,7 +328,7 @@ pub(crate) async fn send_turn(
             .await;
         }
         let session = ensure_session_with_executable_recovery(EnsureSessionContext {
-            app: &app,
+            runs,
             pool: &pool,
             owner: &owner,
             new_driver,
@@ -349,7 +356,7 @@ pub(crate) async fn send_turn(
         {
             Some((prompt, launch)) => {
                 crate::chat::ingestion::notify_rows_changed(
-                    &app,
+                    runs.store(),
                     &pool,
                     &thread_id,
                     HANDED_OFF_TURN_KEYS,
@@ -421,7 +428,13 @@ pub(crate) async fn send_turn(
         }
     };
     if turn_failure_marked.is_ok() && launch_error.is_some() {
-        crate::chat::ingestion::notify_rows_changed(&app, &pool, &thread_id, SENT_TURN_KEYS).await;
+        crate::chat::ingestion::notify_rows_changed(
+            runs.store(),
+            &pool,
+            &thread_id,
+            SENT_TURN_KEYS,
+        )
+        .await;
     }
     let mut launch_settlement = None;
     if let Some((binding, launch)) = origin.assignment_run() {
@@ -434,10 +447,10 @@ pub(crate) async fn send_turn(
         )
         .await?;
         launch_settlement = Some(settlement);
-        crate::chat::authority_epoch::bump_authority_epoch(&app);
+        crate::chat::authority_epoch::bump_authority_epoch(runs.store());
         if settlement == ganbaru_chat::agent_runs::LaunchSettlement::HandoffRequired {
             crate::chat::ingestion::notify_rows_changed(
-                &app,
+                runs.store(),
                 &pool,
                 &thread_id,
                 &[ChatProjectionKey::PendingRequests],
@@ -508,7 +521,7 @@ async fn require_project_accepts_ai_work(pool: &SqlitePool, project_id: &str) ->
 }
 
 async fn resolve_turn_target(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     request: &SendChatTurnCommand,
     origin: &TurnOrigin,
@@ -543,9 +556,9 @@ async fn resolve_turn_target(
                 crate::chat::channels::ChatDefaultsScope::WorkingFolder(working_folder_id.as_str()),
             )
             .await?;
-            let scope = read_active_device_scope(app).map_err(device_state_error)?;
+            let scope = read_active_device_scope(store).map_err(device_state_error)?;
             let authorized = crate::chat::workspace::commands::authorize_working_folder(
-                app,
+                store,
                 pool,
                 working_folder_id,
                 WorkingFolderAuthorizationOperation::ProviderStart,
@@ -556,14 +569,14 @@ async fn resolve_turn_target(
                 .or(request.execution_environment_id.as_deref());
             let root_path = authorized.canonical_path.clone();
             let authorized = crate::chat::execution_environment::resolve_environment_workspace(
-                app,
+                store,
                 pool,
                 authorized,
                 selected_environment,
             )
             .await?;
             let authorized = crate::chat::workspace::commands::settle_project_configuration(
-                app,
+                store,
                 &root_path,
                 authorized,
                 if origin.run().is_some() {
@@ -632,7 +645,7 @@ async fn resolve_turn_target(
                     )
                 })?;
             let authorized = crate::chat::scratch::authorize_scratch_target(
-                app,
+                store,
                 pool,
                 scratch_generation_id,
                 execution_environment_id,
@@ -671,7 +684,8 @@ async fn resolve_turn_target(
                 .ok_or_else(|| {
                     ChatError::validation("newThreadId", "A provider thread is required")
                 })?;
-            let authorized = crate::chat::scratch::authorize_conversation_runtime(app, thread_id)?;
+            let authorized =
+                crate::chat::scratch::authorize_conversation_runtime(store, thread_id)?;
             Ok((
                 TurnPersistenceTarget {
                     project_id: binding.project_id.clone(),

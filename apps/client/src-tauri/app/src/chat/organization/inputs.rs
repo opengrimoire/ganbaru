@@ -11,6 +11,7 @@ use super::{
     chat_pool, identifier_error, local_participant_id, optional_timestamp, persistence_error,
     u64_value,
 };
+use crate::chat::context::{AgentRuns, ChatStore};
 use ganbaru_chat::timeline::{
     MAX_MESSAGE_MARKDOWN_BYTES, MAX_RICH_CONTENT_BYTES, rich_content_too_large,
 };
@@ -376,65 +377,65 @@ pub(super) fn reorder_ordinals(slots: &[i64]) -> ChatResult<Vec<i64>> {
 }
 
 pub(super) async fn list_assignment_inputs_command(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     assignment_id: ChatWorkAssignmentId,
 ) -> ChatResult<Vec<ChatAssignmentInputRead>> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     list_assignment_inputs(&pool, &assignment_id).await
 }
 
 pub(super) async fn edit_assignment_input_command(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     input_id: ChatAssignmentInputId,
     edit: ChatAssignmentInputEditRequest,
 ) -> ChatResult<ChatAssignmentInputRead> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     edit_assignment_input(&pool, &input_id, &edit, &super::now_timestamp()?).await
 }
 
 pub(super) async fn cancel_assignment_input_command(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     input_id: ChatAssignmentInputId,
 ) -> ChatResult<ChatAssignmentInputRead> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     cancel_assignment_input(&pool, &input_id).await
 }
 
 pub(super) async fn set_assignment_input_held_command(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     input_id: ChatAssignmentInputId,
     held: bool,
 ) -> ChatResult<ChatAssignmentInputRead> {
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(runs.store(), db_url).await?;
     let read = set_assignment_input_held(&pool, &input_id, held).await?;
     if !held {
-        continue_released_input(&app, &pool, &input_id).await?;
+        continue_released_input(runs, &pool, &input_id).await?;
     }
     Ok(read)
 }
 
 pub(super) async fn steer_assignment_input_command(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     input_id: ChatAssignmentInputId,
 ) -> ChatResult<ChatAssignmentInputRead> {
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(runs.store(), db_url).await?;
     let read = steer_assignment_input(&pool, &input_id).await?;
-    continue_released_input(&app, &pool, &input_id).await?;
+    continue_released_input(runs, &pool, &input_id).await?;
     Ok(read)
 }
 
 pub(super) async fn reorder_assignment_inputs_command(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     assignment_id: ChatWorkAssignmentId,
     ordered_input_ids: Vec<ChatAssignmentInputId>,
 ) -> ChatResult<Vec<ChatAssignmentInputRead>> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     reorder_assignment_inputs(&pool, &assignment_id, &ordered_input_ids).await
 }
 
@@ -443,7 +444,7 @@ pub(super) async fn reorder_assignment_inputs_command(
 /// continues the work in a follow-up. Work another device executes picks the change up when it
 /// replicates there.
 async fn continue_released_input(
-    app: &tauri::AppHandle,
+    runs: &AgentRuns,
     pool: &SqlitePool,
     input_id: &ChatAssignmentInputId,
 ) -> ChatResult<()> {
@@ -456,7 +457,7 @@ async fn continue_released_input(
     #[cfg(desktop)]
     if let Some(assignment_id) = assignment_id {
         super::assignments::start_synced_assignment_work(
-            app,
+            runs,
             crate::chat::sync::SyncedAssignmentWork {
                 routed: std::collections::BTreeSet::from([assignment_id]),
                 ..Default::default()
@@ -464,7 +465,7 @@ async fn continue_released_input(
         );
     }
     #[cfg(mobile)]
-    let _ = (app, assignment_id);
+    let _ = (runs, assignment_id);
     Ok(())
 }
 

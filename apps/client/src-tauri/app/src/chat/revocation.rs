@@ -2,12 +2,12 @@
 
 use super::deleted_runs::{AppDeletedRunHost, clean_up_deleted_runs};
 use super::internal_mcp::{InternalMcpRunScope, generate_opaque_handle};
+use crate::chat::context::AgentRuns;
 use ganbaru_chat::coordination::revocation::PARENT_AUTHORITY_REVOKED_REASON;
 use ganbaru_chat::repository::state_writes::{
     StateWriteColumns, StateWriteValue, guarded_thread_state_assignment, narrowed_sources_sql,
     persist_turn_transition, sources_sql,
 };
-use ganbaru_chat::runtime::ChatRuntimeRegistry;
 use ganbaru_chat::state::ChatDispatchJobState;
 use ganbaru_chat_contracts::models::{
     ChatAgentRunId, ChatAuthorizationRevisionId, ChatError, ChatErrorCode, ChatProjectionKey,
@@ -17,7 +17,6 @@ use ganbaru_chat_contracts::models::{
 use sqlx::{Row, SqlitePool};
 use std::collections::BTreeSet;
 use std::time::Duration;
-use tauri::Manager;
 
 const REVOCATION_CLAIM_TIMEOUT_SECONDS: i64 = 5 * 60;
 const REVOCATION_DRAIN_BATCH_SIZE: i64 = 32;
@@ -141,13 +140,13 @@ pub(crate) async fn revoke_active_run_authorizations(
 
 /// Revokes the runs `selector` matches and, when any were revoked, stops them now.
 pub(crate) async fn revoke_and_stop_active_runs(
-    app: &tauri::AppHandle,
+    runs: &AgentRuns,
     pool: &SqlitePool,
     selector: ActiveRunSelector<'_>,
     reason: &str,
 ) -> ChatResult<()> {
     if revoke_active_run_authorizations(pool, selector, reason).await? {
-        drain_access_revocation_jobs(app, pool).await?;
+        drain_access_revocation_jobs(runs, pool).await?;
     }
     Ok(())
 }
@@ -155,19 +154,19 @@ pub(crate) async fn revoke_and_stop_active_runs(
 /// Stops orphaned runs and drains ready revocation jobs, scheduling a retry when anything is
 /// left or any part failed. Returns the jobs completed, or the first failure of the pass.
 pub(crate) async fn drain_access_revocation_jobs(
-    app: &tauri::AppHandle,
+    runs: &AgentRuns,
     pool: &SqlitePool,
 ) -> ChatResult<u64> {
     // Callers drain after committing a revocation, and the pass settles runs, so live checks that
     // passed before either must run again.
-    crate::chat::authority_epoch::bump_authority_epoch(app);
-    let pass = run_drain_pass(app, pool).await;
-    crate::chat::authority_epoch::bump_authority_epoch(app);
+    crate::chat::authority_epoch::bump_authority_epoch(runs.store());
+    let pass = run_drain_pass(runs, pool).await;
+    crate::chat::authority_epoch::bump_authority_epoch(runs.store());
     if pass.retry {
-        let retry_app = app.clone();
+        let retry_runs = runs.clone();
         let retry_pool = pool.clone();
-        tauri::async_runtime::spawn(async move {
-            retry_pending_jobs(retry_app, retry_pool).await;
+        runs.store().spawn(async move {
+            retry_pending_jobs(&retry_runs, retry_pool).await;
         });
     }
     pass.completed
@@ -184,14 +183,14 @@ struct DrainPass {
 }
 
 /// Runs every part of a drain, so a failure of one part never skips the others.
-async fn run_drain_pass(app: &tauri::AppHandle, pool: &SqlitePool) -> DrainPass {
-    let mut work_left = stop_orphaned_runs_logged(&AppOrphanedRunHost(app), pool).await;
+async fn run_drain_pass(runs: &AgentRuns, pool: &SqlitePool) -> DrainPass {
+    let mut work_left = stop_orphaned_runs_logged(&RegistryRunHost(runs), pool).await;
     // An orphaned run still uses its thread and its directory until it stopped.
     if !work_left {
-        work_left = clean_up_deleted_runs(&AppDeletedRunHost { app, pool }, pool).await;
+        work_left = clean_up_deleted_runs(&AppDeletedRunHost { runs, pool }, pool).await;
     }
     let recovered = recover_stale_claims(pool).await;
-    let drained = drain_ready_jobs(app, pool).await;
+    let drained = drain_ready_jobs(runs, pool).await;
     let pending = has_pending_jobs(pool).await;
     drain_pass(work_left, recovered, drained, pending)
 }
@@ -224,20 +223,17 @@ pub(crate) trait OrphanedRunHost {
     async fn shutdown_thread(&self, thread_id: &ChatThreadId) -> ChatResult<()>;
 }
 
-/// [`OrphanedRunHost`] over the running app's registries.
-struct AppOrphanedRunHost<'a>(&'a tauri::AppHandle);
+/// [`OrphanedRunHost`] over the running agents.
+struct RegistryRunHost<'a>(&'a AgentRuns);
 
-impl OrphanedRunHost for AppOrphanedRunHost<'_> {
+impl OrphanedRunHost for RegistryRunHost<'_> {
     async fn active_run_scopes(&self) -> Vec<(ChatThreadId, InternalMcpRunScope)> {
-        self.0
-            .state::<super::internal_mcp::InternalMcpRegistry>()
-            .active_run_scopes()
-            .await
+        self.0.internal_mcp().active_run_scopes().await
     }
 
     async fn revoke_run_scope(&self, thread_id: &ChatThreadId, scope: &InternalMcpRunScope) {
         self.0
-            .state::<super::internal_mcp::InternalMcpRegistry>()
+            .internal_mcp()
             .revoke_matching_run_scope(
                 thread_id,
                 &scope.run_id,
@@ -250,19 +246,17 @@ impl OrphanedRunHost for AppOrphanedRunHost<'_> {
     fn has_runtime_owner(&self, thread_id: &ChatThreadId) -> ChatResult<bool> {
         Ok(self
             .0
-            .state::<ChatRuntimeRegistry>()
+            .runtimes()
             .owners()?
             .into_iter()
             .any(|owner| owner.thread_id() == thread_id))
     }
 
     async fn shutdown_thread(&self, thread_id: &ChatThreadId) -> ChatResult<()> {
-        let runtime = self.0.state::<ChatRuntimeRegistry>();
-        let mutations = self
-            .0
-            .state::<super::workspace::mutation::ChatWorkspaceMutationRegistry>();
+        let runtime = self.0.runtimes();
+        let mutations = self.0.workspaces().mutations();
         runtime
-            .shutdown_thread_and_remove(thread_id, REVOCATION_STOP_TIMEOUT, &mutations)
+            .shutdown_thread_and_remove(thread_id, REVOCATION_STOP_TIMEOUT, mutations)
             .await
     }
 }
@@ -349,30 +343,54 @@ async fn missing_authorizations(
     Ok(missing)
 }
 
-/// Drains queued access revocation jobs in the background, at startup and whenever sync
-/// revoked authorizations or deleted conversations on this device. Each drain first stops runs
-/// whose authorization a conversation delete removed.
-pub(crate) fn start_job_drain(app: &tauri::AppHandle) {
-    if crate::vault::active_vault_path(app).is_err() {
-        return;
+/// Wakes the drain loop after authorizations were removed.
+#[derive(Default)]
+pub struct RevocationDrainWake(tokio::sync::Notify);
+
+impl RevocationDrainWake {
+    /// Asks the loop for a drain. A wake during a drain starts another one after it.
+    pub(crate) fn wake(&self) {
+        self.0.notify_one();
     }
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let db_url = format!("sqlite:{}", crate::vault::APP_SQLITE_FILE);
-        let pool = match crate::db::connect_sqlite(app.clone(), db_url).await {
-            Ok(pool) => pool,
-            Err(error) => {
-                eprintln!("Chat revocation drain could not open the database: {error}");
-                return;
-            }
-        };
-        if let Err(error) = drain_access_revocation_jobs(&app, &pool).await {
-            eprintln!("Chat revocation drain failed with code {:?}", error.code);
-        }
-    });
 }
 
-async fn drain_ready_jobs(app: &tauri::AppHandle, pool: &SqlitePool) -> ChatResult<u64> {
+/// Starts the loop that drains queued access revocation jobs, at startup and whenever sync
+/// revoked authorizations or deleted conversations on this device. Each drain first stops runs
+/// whose authorization a conversation delete removed.
+pub(crate) fn start_job_drain(runs: &AgentRuns) -> tokio::task::JoinHandle<()> {
+    let loop_runs = runs.clone();
+    runs.store().spawn(async move {
+        let runs = loop_runs;
+        let mut stop = runs.store().background().stop_signal();
+        loop {
+            drain_active_vault(&runs).await;
+            tokio::select! {
+                () = stop.stopped() => return,
+                () = runs.store().revocation_wake().0.notified() => {}
+            }
+        }
+    })
+}
+
+/// Drains the jobs of the active vault, logging failures without their details.
+async fn drain_active_vault(runs: &AgentRuns) {
+    if runs.store().vault().vault_path().is_err() {
+        return;
+    }
+    let db_url = format!("sqlite:{}", crate::vault::APP_SQLITE_FILE);
+    let pool = match runs.store().connect(db_url).await {
+        Ok(pool) => pool,
+        Err(error) => {
+            eprintln!("Chat revocation drain could not open the database: {error}");
+            return;
+        }
+    };
+    if let Err(error) = drain_access_revocation_jobs(runs, &pool).await {
+        eprintln!("Chat revocation drain failed with code {:?}", error.code);
+    }
+}
+
+async fn drain_ready_jobs(runs: &AgentRuns, pool: &SqlitePool) -> ChatResult<u64> {
     let now = now_timestamp();
     let job_ids = sqlx::query_scalar::<_, String>(
         "SELECT id FROM chat_access_revocation_jobs
@@ -406,7 +424,7 @@ async fn drain_ready_jobs(app: &tauri::AppHandle, pool: &SqlitePool) -> ChatResu
         if claimed.rows_affected() != 1 {
             continue;
         }
-        if let Err(error) = drain_claimed_job(app, pool, &job_id, &claim_token).await {
+        if let Err(error) = drain_claimed_job(runs, pool, &job_id, &claim_token).await {
             mark_claim_failed(pool, &job_id, &claim_token, &error).await?;
             continue;
         }
@@ -417,10 +435,10 @@ async fn drain_ready_jobs(app: &tauri::AppHandle, pool: &SqlitePool) -> ChatResu
 
 /// Polls until a full drain pass leaves no job, no orphaned run, and no failed part, retrying
 /// orphaned runs whose shutdown failed, failed parts, and pending jobs.
-async fn retry_pending_jobs(app: tauri::AppHandle, pool: SqlitePool) {
+async fn retry_pending_jobs(runs: &AgentRuns, pool: SqlitePool) {
     for _ in 0..REVOCATION_RETRY_MAX_POLLS {
         tokio::time::sleep(REVOCATION_RETRY_POLL).await;
-        let pass = run_drain_pass(&app, &pool).await;
+        let pass = run_drain_pass(runs, &pool).await;
         if let Err(error) = &pass.completed {
             eprintln!("Chat revocation retry failed with code {:?}", error.code);
         }
@@ -478,7 +496,7 @@ async fn recover_stale_claims(pool: &SqlitePool) -> ChatResult<()> {
 }
 
 async fn drain_claimed_job(
-    app: &tauri::AppHandle,
+    runs: &AgentRuns,
     pool: &SqlitePool,
     job_id: &str,
     claim_token: &str,
@@ -498,7 +516,7 @@ async fn drain_claimed_job(
         .try_get("authorization_revision_id")
         .map_err(persistence_error)?;
     let reason: String = row.try_get("reason").map_err(persistence_error)?;
-    let runs = read_revoked_runs(pool, authorization_revision_id.as_deref()).await?;
+    let revoked = read_revoked_runs(pool, authorization_revision_id.as_deref()).await?;
 
     let settled_assignment = persist_revocation_before_cleanup(
         pool,
@@ -506,24 +524,24 @@ async fn drain_claimed_job(
         claim_token,
         authorization_revision_id.as_deref(),
         &reason,
-        &runs,
+        &revoked,
     )
     .await?;
-    if !runs.is_empty() {
-        super::secrets::spawn_sweep(app, pool);
+    if !revoked.is_empty() {
+        super::secrets::spawn_sweep(runs.providers(), pool);
     }
     super::organization::deliver_delegation_outcomes_of_assignments(
-        app,
+        runs,
         pool,
         settled_assignment.into_iter().collect(),
     );
-    let revoked_threads = runs
+    let revoked_threads = revoked
         .iter()
         .map(|run| &run.thread_id)
         .collect::<std::collections::BTreeSet<_>>();
     for thread_id in revoked_threads {
         super::ingestion::notify_rows_changed(
-            app,
+            runs.store(),
             pool,
             thread_id,
             &[ChatProjectionKey::Thread, ChatProjectionKey::Turns],
@@ -531,10 +549,10 @@ async fn drain_claimed_job(
         .await;
     }
 
-    let mcp = app.state::<super::internal_mcp::InternalMcpRegistry>();
-    let runtime = app.state::<ChatRuntimeRegistry>();
-    let mutations = app.state::<super::workspace::mutation::ChatWorkspaceMutationRegistry>();
-    for run in &runs {
+    let mcp = runs.internal_mcp();
+    let runtime = runs.runtimes();
+    let mutations = runs.workspaces().mutations();
+    for run in &revoked {
         let exact_scope = mcp
             .revoke_matching_run_scope(
                 &run.thread_id,
@@ -563,7 +581,7 @@ async fn drain_claimed_job(
         .map_err(persistence_error)?;
         if !newer_active_run && (exact_scope || has_runtime_owner) {
             runtime
-                .shutdown_thread_and_remove(&run.thread_id, REVOCATION_STOP_TIMEOUT, &mutations)
+                .shutdown_thread_and_remove(&run.thread_id, REVOCATION_STOP_TIMEOUT, mutations)
                 .await?;
         }
     }
@@ -1248,7 +1266,7 @@ pub(crate) mod tests {
         assert!(host.shutdowns().is_empty());
 
         let wake = RecordingWake::default();
-        crate::projects::project_commands::delete_project_and_wake(&pool, "project-chat", || {
+        crate::chat::project_deletion::delete_project_and_wake(&pool, "project-chat", || {
             wake.wake_revocation_drain()
         })
         .await

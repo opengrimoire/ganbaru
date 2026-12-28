@@ -4,7 +4,8 @@
 //! prunes the command receipts of the other domains.
 
 use super::checkpoints::run_checkpoint_cleanup;
-use crate::{db, vault};
+use crate::chat::context::ProviderSettings;
+use crate::vault;
 use chrono::{SecondsFormat, Utc};
 use ganbaru_chat::repository::attachments::run_due_attachment_cleanup;
 use ganbaru_chat::repository::reads::prune_timeline_removals;
@@ -21,14 +22,14 @@ const CLEANUP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// Runs every due Chat cleanup job once and returns how many completed.
 /// Attachment files are removed only while this device may write the vault.
 pub(crate) async fn run_due_chat_cleanup(
-    app: &tauri::AppHandle,
+    providers: &ProviderSettings,
     pool: &SqlitePool,
 ) -> ChatResult<u64> {
     // Secret files go first, so a failure in another cleanup never keeps them on disk.
-    crate::chat::secrets::sweep(app, pool).await;
+    crate::chat::secrets::sweep(providers, pool).await;
     let now = now_timestamp()?;
-    let checkpoint_refs = run_checkpoint_cleanup(app, pool, &now).await?;
-    let attachment_files = match vault::active_writable_vault_path(app) {
+    let checkpoint_refs = run_checkpoint_cleanup(providers.store(), pool, &now).await?;
+    let attachment_files = match providers.store().vault().writable_vault_path() {
         Ok(vault_root) => run_due_attachment_cleanup(pool, &vault_root, &now).await?,
         Err(_) => 0,
     };
@@ -44,18 +45,23 @@ pub(crate) async fn run_due_chat_cleanup(
 
 /// Starts the hourly cleanup loop for the active vault. The first pass runs at
 /// startup; a pass without an active vault does nothing.
-pub(crate) fn start(app: &tauri::AppHandle) {
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
+pub(crate) fn start(providers: &ProviderSettings) -> tokio::task::JoinHandle<()> {
+    let loop_providers = providers.clone();
+    providers.store().spawn(async move {
+        let providers = loop_providers;
         let mut interval = tokio::time::interval(CLEANUP_INTERVAL);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut stop = providers.store().background().stop_signal();
         loop {
-            interval.tick().await;
-            if vault::active_vault_path(&app).is_err() {
+            tokio::select! {
+                () = stop.stopped() => return,
+                _ = interval.tick() => {}
+            }
+            if providers.store().vault().vault_path().is_err() {
                 continue;
             }
             let db_url = format!("sqlite:{}", vault::APP_SQLITE_FILE);
-            let pool = match db::connect_sqlite(app.clone(), db_url).await {
+            let pool = match providers.store().connect(db_url).await {
                 Ok(pool) => pool,
                 Err(error) => {
                     eprintln!("Chat cleanup could not open the database: {error}");
@@ -65,11 +71,11 @@ pub(crate) fn start(app: &tauri::AppHandle) {
             if let Err(error) = prune_receipts(&pool, std::time::SystemTime::now()).await {
                 eprintln!("Receipt cleanup failed: {error}");
             }
-            if let Err(error) = run_due_chat_cleanup(&app, &pool).await {
+            if let Err(error) = run_due_chat_cleanup(&providers, &pool).await {
                 eprintln!("Chat cleanup failed with code {:?}", error.code);
             }
         }
-    });
+    })
 }
 
 fn now_timestamp() -> ChatResult<UtcTimestamp> {

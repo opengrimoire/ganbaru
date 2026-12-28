@@ -21,6 +21,7 @@ use super::{
     now_timestamp, persistence_error, read_message, read_root_message_page, scheduling,
     space_guard,
 };
+use crate::chat::context::ChatStore;
 use chrono::{DateTime, Utc};
 use ganbaru_chat::coordination::contracts::ChatScheduledMessageRead;
 use ganbaru_chat::scheduling::RecurrenceSpec;
@@ -113,65 +114,60 @@ pub(super) struct DirectConversation {
     revision: u64,
 }
 
-#[tauri::command]
 pub async fn chat_read_direct_conversation_page(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     conversation_id: ChatConversationId,
     cursor: Option<String>,
     limit: Option<u32>,
 ) -> ChatResult<ChatDirectConversationPageRead> {
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app, db_url).await?;
+    let device_id = this_device_id(store)?;
+    let pool = chat_pool(store, db_url).await?;
     read_direct_conversation_page(&pool, &device_id, conversation_id, cursor.as_deref(), limit)
         .await
 }
 
-#[tauri::command]
 pub async fn chat_post_direct_message(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: PostDirectMessageCommand,
 ) -> ChatResult<ChatMessageRead> {
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app, db_url).await?;
+    let device_id = this_device_id(store)?;
+    let pool = chat_pool(store, db_url).await?;
     post_direct_message(&pool, &device_id, &request).await
 }
 
 /// Marks direct conversation `conversation_id` read up to its latest message for this
 /// device's person. The cursor is personal and never reaches the conversation's shared space.
-#[tauri::command]
 pub async fn chat_set_direct_conversation_read(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     conversation_id: ChatConversationId,
 ) -> ChatResult<()> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     mark_direct_conversation_read(&pool, &conversation_id).await
 }
 
 /// Schedules a direct message for delivery from this device, which records itself as the
 /// executing device.
-#[tauri::command]
 pub async fn chat_schedule_direct_message(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: ScheduleDirectMessageCommand,
 ) -> ChatResult<ChatScheduledMessageRead> {
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app, db_url).await?;
+    let device_id = this_device_id(store)?;
+    let pool = chat_pool(store, db_url).await?;
     scheduling::schedule_direct_message(&pool, &device_id, request).await
 }
 
 /// Lists the messages waiting to be sent to direct conversation `conversation_id`, soonest
 /// first. Edit, cancel, retry, and Send now use the commands every scheduled message shares.
-#[tauri::command]
 pub async fn chat_list_scheduled_direct_messages(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     conversation_id: ChatConversationId,
 ) -> ChatResult<Vec<ChatScheduledMessageRead>> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     scheduling::list_scheduled_direct_messages(&pool, &conversation_id).await
 }
 

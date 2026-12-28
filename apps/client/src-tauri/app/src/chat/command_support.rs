@@ -1,6 +1,6 @@
 //! Shared infrastructure for thin Chat command facades.
 
-use crate::db;
+use crate::chat::context::ChatStore;
 #[cfg(desktop)]
 use chrono::{SecondsFormat, Utc};
 use ganbaru_chat::local_participant::{
@@ -11,11 +11,12 @@ use ganbaru_chat_contracts::models::UtcTimestamp;
 use ganbaru_chat_contracts::models::{ChatError, ChatErrorCode, ChatResult};
 use sqlx::SqlitePool;
 
-pub(crate) async fn chat_pool(app: tauri::AppHandle, db_url: String) -> ChatResult<SqlitePool> {
-    let pool = db::connect_sqlite(app.clone(), db_url)
+pub(crate) async fn chat_pool(store: &ChatStore, db_url: String) -> ChatResult<SqlitePool> {
+    let pool = store
+        .connect(db_url)
         .await
         .map_err(|_| ChatError::new(ChatErrorCode::Persistence, "open Chat database", true))?;
-    ensure_local_chat_person(&app, &pool).await?;
+    ensure_local_chat_person(store, &pool).await?;
     Ok(pool)
 }
 
@@ -24,8 +25,8 @@ pub(crate) async fn chat_pool(app: tauri::AppHandle, db_url: String) -> ChatResu
 /// settles the common case without touching the operating system key store; the identity is
 /// created only when the vault has none. A vault that cannot create one, such as an enrolled device
 /// before its first copy, fails with `identity_missing_error`.
-pub(crate) async fn ensure_local_chat_person<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) async fn ensure_local_chat_person(
+    store: &ChatStore,
     pool: &SqlitePool,
 ) -> ChatResult<()> {
     let persistence = || ChatError::new(ChatErrorCode::Persistence, "open Chat database", true);
@@ -35,7 +36,7 @@ pub(crate) async fn ensure_local_chat_person<R: tauri::Runtime>(
         other => return other.map(|_| ()),
     }
     drop(connection);
-    match crate::people::ensure_identity(app, pool).await {
+    match store.person().ensure_identity(pool).await {
         Ok(_) => {}
         Err(crate::people::ContactsError::IdentityUnavailable(_)) => {
             return Err(identity_missing_error());

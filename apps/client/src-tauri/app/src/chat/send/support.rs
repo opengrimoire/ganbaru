@@ -1,6 +1,6 @@
 //! Shared time, operation, persistence, and error helpers for sends.
 
-use crate::db;
+use crate::chat::context::ChatStore;
 use chrono::{SecondsFormat, Utc};
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatResult, UtcTimestamp, VersionedJson,
@@ -27,8 +27,9 @@ pub(super) fn now_timestamp() -> ChatResult<UtcTimestamp> {
         .map_err(|_| ChatError::new(ChatErrorCode::Internal, "create Chat timestamp", false))
 }
 
-pub(super) async fn chat_pool(app: tauri::AppHandle, db_url: String) -> ChatResult<SqlitePool> {
-    db::connect_sqlite(app, db_url)
+pub(super) async fn chat_pool(store: &ChatStore, db_url: String) -> ChatResult<SqlitePool> {
+    store
+        .connect(db_url)
         .await
         .map_err(|_| ChatError::new(ChatErrorCode::Persistence, "open Chat database", true))
 }

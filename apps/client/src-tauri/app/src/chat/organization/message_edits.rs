@@ -15,6 +15,7 @@ use super::{
     chat_pool, identifier_error, local_participant_id, now_timestamp, persistence_error,
     read_message, space_guard, this_device_id,
 };
+use crate::chat::context::ChatStore;
 use ganbaru_chat::coordination::contracts::EditChatMessageCommand;
 use ganbaru_chat::ids::new_id;
 use ganbaru_chat_contracts::models::*;
@@ -25,26 +26,24 @@ use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 const DIRECT_CONVERSATION_KIND: &str = "direct_message";
 
 /// Replaces the content of a message the local person posted with a new revision.
-#[tauri::command]
 pub async fn chat_edit_message(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: EditChatMessageCommand,
 ) -> ChatResult<ChatMessageRead> {
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app, db_url).await?;
+    let device_id = this_device_id(store)?;
+    let pool = chat_pool(store, db_url).await?;
     edit_own_message(&pool, &device_id, &request).await
 }
 
 /// Deletes a message the local person posted, leaving a placeholder in its place.
-#[tauri::command]
 pub async fn chat_delete_message(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     item_id: ChatConversationItemId,
 ) -> ChatResult<ChatMessageRead> {
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app, db_url).await?;
+    let device_id = this_device_id(store)?;
+    let pool = chat_pool(store, db_url).await?;
     delete_own_message(&pool, &device_id, &item_id).await
 }
 

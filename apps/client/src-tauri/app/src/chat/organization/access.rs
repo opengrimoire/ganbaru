@@ -7,6 +7,7 @@ mod settings;
 #[cfg(desktop)]
 mod targets;
 
+use crate::chat::context::ChatStore;
 #[cfg(desktop)]
 pub(in crate::chat::organization) use resolve::*;
 pub use settings::*;
@@ -17,13 +18,12 @@ use super::*;
 use ganbaru_chat::coordination::agent_settings::agent_is_present;
 
 #[cfg(desktop)]
-#[tauri::command]
 pub async fn chat_read_channel_roster(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     channel_id: ChatChannelId,
 ) -> ChatResult<ChatChannelRosterRead> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     let channel = super::super::channels::read_channel(&pool, &channel_id).await?;
     let audience_revision: i64 = sqlx::query_scalar(
         "SELECT revision FROM chat_conversation_audience_state WHERE conversation_id = ?",
@@ -42,13 +42,12 @@ pub async fn chat_read_channel_roster(
 }
 
 /// Counts the work that removing the agent from the channel would revoke.
-#[tauri::command]
 pub async fn chat_preview_channel_membership_removal(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: PreviewChatChannelMembershipRemovalCommand,
 ) -> ChatResult<ChatChannelMembershipRemovalPreview> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     let channel = super::super::channels::read_channel(&pool, &request.channel_id).await?;
     {
         let mut connection = pool.acquire().await.map_err(persistence_error)?;

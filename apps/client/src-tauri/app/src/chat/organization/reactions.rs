@@ -7,6 +7,7 @@ use super::{
     chat_pool, local_participant_id, now_timestamp, persistence_error, read_message, space_guard,
     this_device_id,
 };
+use crate::chat::context::ChatStore;
 use ganbaru_chat::derived_keys::reaction_key;
 use ganbaru_chat_contracts::models::*;
 use ganbaru_sync::domains::chat::is_reaction_value;
@@ -18,15 +19,14 @@ pub const MAX_MESSAGE_REACTION_KINDS: i64 = 20;
 
 /// Adds the local person's `reaction` to message `item_id`, or removes it when they already
 /// left it, and returns the message as it now reads.
-#[tauri::command]
 pub async fn chat_toggle_message_reaction(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     item_id: ChatConversationItemId,
     reaction: String,
 ) -> ChatResult<ChatMessageRead> {
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app, db_url).await?;
+    let device_id = this_device_id(store)?;
+    let pool = chat_pool(store, db_url).await?;
     toggle_reaction(&pool, &device_id, &item_id, &reaction).await
 }
 

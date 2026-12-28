@@ -126,7 +126,7 @@ impl Drop for TestDirectory {
 
 #[test]
 fn user_intent_and_receipt_commit_before_provider_dispatch() {
-    tauri::async_runtime::block_on(async {
+    tokio::runtime::Runtime::new().expect("start a runtime").block_on(async {
         let pool = pool_with_thread().await;
         let thread_id = ChatThreadId::new("thread-1").unwrap();
         let working_folder_id = ProjectWorkingFolderId::new("workspace-1").unwrap();
@@ -330,136 +330,140 @@ fn approvals_resolve_only_on_the_device_holding_the_provider_session() {
             "{device_local} replicates"
         );
     }
-    tauri::async_runtime::block_on(async {
-        let executing = pool_with_thread().await;
-        let other = pool_with_thread().await;
-        sqlx::query(
-            "INSERT INTO chat_pending_requests
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let executing = pool_with_thread().await;
+            let other = pool_with_thread().await;
+            sqlx::query(
+                "INSERT INTO chat_pending_requests
                     (id, thread_id, provider_request_id, request_kind,
                      safe_display_data, allowed_decisions_data, opened_sequence, opened_at)
                  VALUES ('approval-1', 'thread-1', 'provider-approval-1', 'approval',
                          '{}', '[]', 1, '2026-07-21T12:00:00Z')",
-        )
-        .execute(&executing)
-        .await
-        .unwrap();
-        let thread = ChatThreadId::new("thread-1").unwrap();
-        let request = ChatRequestId::new("approval-1").unwrap();
-        let provider_request = ProviderRequestId::new("provider-approval-1").unwrap();
-
-        validate_pending_request(&executing, &thread, &request, &provider_request, "approval")
+            )
+            .execute(&executing)
             .await
             .unwrap();
-        let error =
-            validate_pending_request(&other, &thread, &request, &provider_request, "approval")
+            let thread = ChatThreadId::new("thread-1").unwrap();
+            let request = ChatRequestId::new("approval-1").unwrap();
+            let provider_request = ProviderRequestId::new("provider-approval-1").unwrap();
+
+            validate_pending_request(&executing, &thread, &request, &provider_request, "approval")
                 .await
-                .unwrap_err();
-        assert_eq!(error.code, ChatErrorCode::Conflict);
-    });
+                .unwrap();
+            let error =
+                validate_pending_request(&other, &thread, &request, &provider_request, "approval")
+                    .await
+                    .unwrap_err();
+            assert_eq!(error.code, ChatErrorCode::Conflict);
+        });
 }
 
 #[test]
 fn approval_validation_rejects_cross_thread_expired_and_fabricated_requests() {
-    tauri::async_runtime::block_on(async {
-        let pool = pool_with_thread().await;
-        sqlx::query(
-            "INSERT INTO chat_pending_requests
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = pool_with_thread().await;
+            sqlx::query(
+                "INSERT INTO chat_pending_requests
                     (id, thread_id, provider_request_id, request_kind,
                      safe_display_data, allowed_decisions_data, opened_sequence, opened_at)
                  VALUES ('approval-1', 'thread-1', 'provider-approval-1', 'approval',
                          '{}', ?, 1, '2026-07-21T12:00:00Z')",
-        )
-        .bind(
-            serde_json::json!([{
-                "id": "allow-once",
-                "label": "Allow once",
-                "decisionKind": "allow_once",
-                "description": null
-            }])
-            .to_string(),
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        let thread = ChatThreadId::new("thread-1").unwrap();
-        let request = ChatRequestId::new("approval-1").unwrap();
-        let provider_request = ProviderRequestId::new("provider-approval-1").unwrap();
-
-        validate_pending_request(&pool, &thread, &request, &provider_request, "approval")
+            )
+            .bind(
+                serde_json::json!([{
+                    "id": "allow-once",
+                    "label": "Allow once",
+                    "decisionKind": "allow_once",
+                    "description": null
+                }])
+                .to_string(),
+            )
+            .execute(&pool)
             .await
             .unwrap();
-        for (candidate_thread, candidate_request, candidate_provider) in [
-            (
-                ChatThreadId::new("thread-other").unwrap(),
-                request.clone(),
-                provider_request.clone(),
-            ),
-            (
-                thread.clone(),
-                ChatRequestId::new("fabricated-request").unwrap(),
-                provider_request.clone(),
-            ),
-            (
-                thread.clone(),
-                request.clone(),
-                ProviderRequestId::new("fabricated-provider-request").unwrap(),
-            ),
-        ] {
-            let error = validate_pending_request(
-                &pool,
-                &candidate_thread,
-                &candidate_request,
-                &candidate_provider,
-                "approval",
-            )
-            .await
-            .unwrap_err();
-            assert_eq!(error.code, ChatErrorCode::Conflict);
-        }
+            let thread = ChatThreadId::new("thread-1").unwrap();
+            let request = ChatRequestId::new("approval-1").unwrap();
+            let provider_request = ProviderRequestId::new("provider-approval-1").unwrap();
 
-        validate_approval_decision(
-            &pool,
-            &request,
-            &ApprovalDecision {
-                kind: ApprovalDecisionKind::AllowOnce,
-                provider_option_id: Some("allow-once".to_string()),
-                updated_tool_input: None,
-            },
-        )
-        .await
-        .unwrap();
-        for decision in [
-            ApprovalDecision {
-                kind: ApprovalDecisionKind::AllowSession,
-                provider_option_id: Some("allow-once".to_string()),
-                updated_tool_input: None,
-            },
-            ApprovalDecision {
-                kind: ApprovalDecisionKind::AllowOnce,
-                provider_option_id: Some("fabricated-option".to_string()),
-                updated_tool_input: None,
-            },
-        ] {
-            let error = validate_approval_decision(&pool, &request, &decision)
-                .await
-                .unwrap_err();
-            assert_eq!(error.code, ChatErrorCode::Permission);
-        }
-
-        sqlx::query(
-            "UPDATE chat_pending_requests
-                 SET resolution_state = 'stale', resolved_at = '2026-07-21T12:01:00Z'
-                 WHERE id = 'approval-1'",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        let expired =
             validate_pending_request(&pool, &thread, &request, &provider_request, "approval")
                 .await
+                .unwrap();
+            for (candidate_thread, candidate_request, candidate_provider) in [
+                (
+                    ChatThreadId::new("thread-other").unwrap(),
+                    request.clone(),
+                    provider_request.clone(),
+                ),
+                (
+                    thread.clone(),
+                    ChatRequestId::new("fabricated-request").unwrap(),
+                    provider_request.clone(),
+                ),
+                (
+                    thread.clone(),
+                    request.clone(),
+                    ProviderRequestId::new("fabricated-provider-request").unwrap(),
+                ),
+            ] {
+                let error = validate_pending_request(
+                    &pool,
+                    &candidate_thread,
+                    &candidate_request,
+                    &candidate_provider,
+                    "approval",
+                )
+                .await
                 .unwrap_err();
-        assert_eq!(expired.code, ChatErrorCode::Conflict);
-    });
+                assert_eq!(error.code, ChatErrorCode::Conflict);
+            }
+
+            validate_approval_decision(
+                &pool,
+                &request,
+                &ApprovalDecision {
+                    kind: ApprovalDecisionKind::AllowOnce,
+                    provider_option_id: Some("allow-once".to_string()),
+                    updated_tool_input: None,
+                },
+            )
+            .await
+            .unwrap();
+            for decision in [
+                ApprovalDecision {
+                    kind: ApprovalDecisionKind::AllowSession,
+                    provider_option_id: Some("allow-once".to_string()),
+                    updated_tool_input: None,
+                },
+                ApprovalDecision {
+                    kind: ApprovalDecisionKind::AllowOnce,
+                    provider_option_id: Some("fabricated-option".to_string()),
+                    updated_tool_input: None,
+                },
+            ] {
+                let error = validate_approval_decision(&pool, &request, &decision)
+                    .await
+                    .unwrap_err();
+                assert_eq!(error.code, ChatErrorCode::Permission);
+            }
+
+            sqlx::query(
+                "UPDATE chat_pending_requests
+                 SET resolution_state = 'stale', resolved_at = '2026-07-21T12:01:00Z'
+                 WHERE id = 'approval-1'",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            let expired =
+                validate_pending_request(&pool, &thread, &request, &provider_request, "approval")
+                    .await
+                    .unwrap_err();
+            assert_eq!(expired.code, ChatErrorCode::Conflict);
+        });
 }
 
 #[cfg(unix)]
@@ -709,115 +713,118 @@ fn dispatch_failure_fails_a_running_turn_but_never_overwrites_a_settled_one() {
     use crate::chat::tests::repository::canonical_request;
     use ganbaru_chat::repository::events::append_canonical_event;
     use ganbaru_chat_contracts::events::{TurnCompletedEvent, TurnStartedEvent};
-    tauri::async_runtime::block_on(async {
-        let pool = pool_with_thread().await;
-        let thread_id = ChatThreadId::new("thread-1").unwrap();
-        let now = UtcTimestamp::new("2026-05-31T12:00:00Z").unwrap();
-        let error = ChatError::new(ChatErrorCode::DriverUnavailable, "Provider failed", true);
-        for turn in ["turn-running", "turn-settled"] {
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = pool_with_thread().await;
+            let thread_id = ChatThreadId::new("thread-1").unwrap();
+            let now = UtcTimestamp::new("2026-05-31T12:00:00Z").unwrap();
+            let error = ChatError::new(ChatErrorCode::DriverUnavailable, "Provider failed", true);
+            for turn in ["turn-running", "turn-settled"] {
+                append_canonical_event(
+                    &pool,
+                    canonical_request(
+                        &format!("start-{turn}"),
+                        Some(turn),
+                        CanonicalEvent::TurnStarted(TurnStartedEvent {
+                            provider_turn_id: None,
+                            state: ChatTurnState::Active,
+                            modes: TurnModeSnapshot {
+                                safety_mode: SafetyMode::AskForApproval,
+                                interaction_mode: InteractionMode::Build,
+                            },
+                            model_id: None,
+                            model_options: Vec::new(),
+                        }),
+                    ),
+                )
+                .await
+                .unwrap();
+            }
             append_canonical_event(
                 &pool,
                 canonical_request(
-                    &format!("start-{turn}"),
-                    Some(turn),
-                    CanonicalEvent::TurnStarted(TurnStartedEvent {
-                        provider_turn_id: None,
-                        state: ChatTurnState::Active,
-                        modes: TurnModeSnapshot {
-                            safety_mode: SafetyMode::AskForApproval,
-                            interaction_mode: InteractionMode::Build,
-                        },
-                        model_id: None,
-                        model_options: Vec::new(),
+                    "complete-turn-settled",
+                    Some("turn-settled"),
+                    CanonicalEvent::TurnCompleted(TurnCompletedEvent {
+                        state: ChatTurnState::Completed,
+                        stop_reason: None,
+                        usage: None,
+                        changed_files: Vec::new(),
                     }),
                 ),
             )
             .await
             .unwrap();
-        }
-        append_canonical_event(
-            &pool,
-            canonical_request(
-                "complete-turn-settled",
-                Some("turn-settled"),
-                CanonicalEvent::TurnCompleted(TurnCompletedEvent {
-                    state: ChatTurnState::Completed,
-                    stop_reason: None,
-                    usage: None,
-                    changed_files: Vec::new(),
-                }),
-            ),
-        )
-        .await
-        .unwrap();
-        let read = |turn: &'static str| {
-            let pool = pool.clone();
-            async move {
-                let turn: String = sqlx::query_scalar("SELECT state FROM chat_turns WHERE id = ?")
-                    .bind(turn)
+            let read = |turn: &'static str| {
+                let pool = pool.clone();
+                async move {
+                    let turn: String =
+                        sqlx::query_scalar("SELECT state FROM chat_turns WHERE id = ?")
+                            .bind(turn)
+                            .fetch_one(&pool)
+                            .await
+                            .unwrap();
+                    let thread: (String, String) = sqlx::query_as(
+                        "SELECT state, latest_turn_state FROM chat_threads WHERE id = 'thread-1'",
+                    )
                     .fetch_one(&pool)
                     .await
                     .unwrap();
-                let thread: (String, String) = sqlx::query_as(
-                    "SELECT state, latest_turn_state FROM chat_threads WHERE id = 'thread-1'",
-                )
-                .fetch_one(&pool)
+                    (turn, thread)
+                }
+            };
+
+            let settled = ChatTurnId::new("turn-settled").unwrap();
+            mark_turn_dispatch_failed(&pool, &thread_id, &settled, &error, &now)
                 .await
                 .unwrap();
-                (turn, thread)
-            }
-        };
+            assert_eq!(
+                read("turn-settled").await,
+                (
+                    "completed".to_string(),
+                    ("idle".to_string(), "completed".to_string())
+                )
+            );
 
-        let settled = ChatTurnId::new("turn-settled").unwrap();
-        mark_turn_dispatch_failed(&pool, &thread_id, &settled, &error, &now)
-            .await
-            .unwrap();
-        assert_eq!(
-            read("turn-settled").await,
-            (
-                "completed".to_string(),
-                ("idle".to_string(), "completed".to_string())
-            )
-        );
+            let running = ChatTurnId::new("turn-running").unwrap();
+            mark_turn_dispatch_failed(&pool, &thread_id, &running, &error, &now)
+                .await
+                .unwrap();
+            assert_eq!(
+                read("turn-running").await,
+                (
+                    "failed".to_string(),
+                    ("error".to_string(), "failed".to_string())
+                )
+            );
 
-        let running = ChatTurnId::new("turn-running").unwrap();
-        mark_turn_dispatch_failed(&pool, &thread_id, &running, &error, &now)
-            .await
-            .unwrap();
-        assert_eq!(
-            read("turn-running").await,
-            (
-                "failed".to_string(),
-                ("error".to_string(), "failed".to_string())
-            )
-        );
-
-        sqlx::query(
-            "INSERT INTO chat_turns
+            sqlx::query(
+                "INSERT INTO chat_turns
                 (id, thread_id, ordinal, state, safety_mode, interaction_mode,
                  created_at, updated_at)
              VALUES ('turn-pending', 'thread-1', 10, 'pending', 'ask_for_approval', 'build',
                      ?, ?)",
-        )
-        .bind(now.as_str())
-        .bind(now.as_str())
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query("UPDATE chat_threads SET state = 'active' WHERE id = 'thread-1'")
+            )
+            .bind(now.as_str())
+            .bind(now.as_str())
             .execute(&pool)
             .await
             .unwrap();
-        let pending = ChatTurnId::new("turn-pending").unwrap();
-        mark_turn_dispatch_failed(&pool, &thread_id, &pending, &error, &now)
-            .await
-            .unwrap();
-        assert_eq!(
-            read("turn-pending").await,
-            (
-                "failed".to_string(),
-                ("error".to_string(), "failed".to_string())
-            )
-        );
-    });
+            sqlx::query("UPDATE chat_threads SET state = 'active' WHERE id = 'thread-1'")
+                .execute(&pool)
+                .await
+                .unwrap();
+            let pending = ChatTurnId::new("turn-pending").unwrap();
+            mark_turn_dispatch_failed(&pool, &thread_id, &pending, &error, &now)
+                .await
+                .unwrap();
+            assert_eq!(
+                read("turn-pending").await,
+                (
+                    "failed".to_string(),
+                    ("error".to_string(), "failed".to_string())
+                )
+            );
+        });
 }

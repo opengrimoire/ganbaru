@@ -9,6 +9,7 @@ mod proposals;
 mod series;
 
 #[cfg(desktop)]
+use crate::chat::context::{AgentRuns, ChatStore};
 pub(crate) use proposals::validate_proposed_schedule;
 pub(super) use proposals::{
     confirm_schedule_proposal, dismiss_schedule_proposal, read_schedule_proposal_states,
@@ -62,12 +63,12 @@ pub(super) fn refuse_scheduled_post_choices(request: &PostChatMessageCommand) ->
 /// Schedules `request` for delivery. The scheduling device sends it: it records itself as the
 /// executing device and keeps the claim and retry state in its local dispatch row.
 pub(super) async fn schedule_message(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: ScheduleChatMessageCommand,
 ) -> ChatResult<ChatScheduledMessageRead> {
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let device_id = this_device_id(store)?;
+    let pool = chat_pool(store, db_url).await?;
     store_scheduled(
         &pool,
         &device_id,
@@ -602,12 +603,12 @@ pub(super) async fn insert_scheduled_reference(
 }
 
 pub(super) async fn list_scheduled_messages(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     channel_id: ChatChannelId,
     reply_thread_id: Option<ChatReplyThreadId>,
 ) -> ChatResult<Vec<ChatScheduledMessageRead>> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     super::super::channels::read_channel(&pool, &channel_id).await?;
     let ids = sqlx::query_scalar::<_, String>(
         "SELECT scheduled.id FROM chat_scheduled_messages scheduled
@@ -689,11 +690,11 @@ fn scheduled_busy() -> ChatError {
 /// Cancels a scheduled message from any device. Only a send this device has claimed refuses the
 /// cancel; a send claimed on the executing device fails to post once the cancel reaches it.
 pub(super) async fn cancel_scheduled_message(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     scheduled_message_id: ChatScheduledMessageId,
 ) -> ChatResult<()> {
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     remove_scheduled_message(&pool, &scheduled_message_id).await
 }
 
@@ -755,11 +756,11 @@ pub(super) async fn remove_scheduled_message(
 /// count of posted occurrences; a changed rule or time makes its pending occurrence the first
 /// the rule names at or after `scheduled_for`.
 pub(super) async fn update_scheduled_message(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: UpdateScheduledChatMessageCommand,
 ) -> ChatResult<ChatScheduledMessageRead> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     let now = now_timestamp()?;
     apply_scheduled_update(&pool, request, &now).await
 }
@@ -1051,12 +1052,12 @@ pub(super) async fn require_scheduled_executor(
 
 /// Makes the failed scheduled message `scheduled_message_id` due again on its executing device.
 pub(super) async fn retry_scheduled_message(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     scheduled_message_id: ChatScheduledMessageId,
 ) -> ChatResult<ChatScheduledMessageRead> {
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let device_id = this_device_id(store)?;
+    let pool = chat_pool(store, db_url).await?;
     let now = now_timestamp()?;
     require_scheduled_executor(&pool, &scheduled_message_id, &device_id).await?;
     let mut transaction = pool.begin().await.map_err(persistence_error)?;
@@ -1097,12 +1098,12 @@ pub(super) async fn retry_scheduled_message(
 /// Sends the scheduled message `scheduled_message_id` at once from its executing device. A
 /// repeating message posts its pending occurrence now and stays scheduled for the next one.
 pub(super) async fn send_scheduled_message_now(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     scheduled_message_id: ChatScheduledMessageId,
 ) -> ChatResult<PostChatMessageResult> {
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app.clone(), db_url.clone()).await?;
+    let device_id = this_device_id(runs.store())?;
+    let pool = chat_pool(runs.store(), db_url.clone()).await?;
     let now = now_timestamp()?;
     let claim_token = new_id("scheduled-message-immediate-claim")?;
     let request_data = claim_scheduled_message_for_immediate_send(
@@ -1128,7 +1129,7 @@ pub(super) async fn send_scheduled_message_now(
     };
     let result = match parse_claimed_request(&pool, &scheduled_message_id, &request_data).await {
         Ok(request) => {
-            match post_stored_request(&app, &db_url, &pool, &device_id, &request, send).await {
+            match post_stored_request(runs, &db_url, &pool, &device_id, &request, send).await {
                 Ok(PostOutcome::Posted(result)) => Ok(result),
                 Ok(PostOutcome::Refused(refusal)) => return Err(refusal),
                 Err(error) => Err(error),
@@ -1166,7 +1167,7 @@ async fn parse_claimed_request(
 /// through the channel write path, which may start work, and a direct message through the
 /// direct write path, which reports the posted message alone.
 async fn post_stored_request(
-    app: &tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: &str,
     pool: &SqlitePool,
     device_id: &str,
@@ -1175,7 +1176,7 @@ async fn post_stored_request(
 ) -> ChatResult<PostOutcome<PostChatMessageResult>> {
     match request {
         StoredRequest::Channel(request) => {
-            post_message(app.clone(), db_url.to_owned(), request, Some(send), None).await
+            post_message(runs, db_url.to_owned(), request, Some(send), None).await
         }
         StoredRequest::Direct(request) => Ok(
             match post_scheduled_direct_message(pool, device_id, request, send).await? {
@@ -1460,10 +1461,10 @@ pub(super) async fn record_failed_attempt(
 
 /// This device's quiet state at `now` as repeating messages that defer see it. A quiet period
 /// with no known end, as a paused Focus phase, holds them for one retry interval at a time.
-async fn quiet_gate(app: &tauri::AppHandle, now: &UtcTimestamp) -> ChatResult<QuietGate> {
+async fn quiet_gate(store: &ChatStore, now: &UtcTimestamp) -> ChatResult<QuietGate> {
     let now_ms = series::timestamp_millis(now.as_str())?;
     Ok(
-        match crate::chat::quiet_periods::quiet_reading_at(app, now_ms).await {
+        match crate::chat::quiet_periods::quiet_reading_at(store, now_ms).await {
             Ok(reading) => quiet_gate_of(reading, now_ms),
             Err(error) => {
                 eprintln!(
@@ -1491,14 +1492,14 @@ fn quiet_gate_of(reading: crate::chat::quiet_periods::QuietReading, now_ms: i64)
 /// Sends the scheduled messages this device executes that are due, and reports when the next
 /// one is due here.
 pub(super) async fn dispatch_due_scheduled_messages(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
 ) -> ChatResult<ChatScheduledMessageDispatchRead> {
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app.clone(), db_url.clone()).await?;
+    let device_id = this_device_id(runs.store())?;
+    let pool = chat_pool(runs.store(), db_url.clone()).await?;
     let now = now_timestamp()?;
     prepare_scheduled_dispatch(&pool, &device_id, &now).await?;
-    let quiet = quiet_gate(&app, &now).await?;
+    let quiet = quiet_gate(runs.store(), &now).await?;
     series::release_stale_quiet_holds(&pool, &quiet, &now).await?;
     let due = sqlx::query_as::<_, (String, Option<String>)>(
         "SELECT scheduled.id, scheduled.direct_conversation_id
@@ -1598,7 +1599,7 @@ pub(super) async fn dispatch_due_scheduled_messages(
                     occurrence: occurrence.as_ref().map(PendingOccurrence::as_send),
                     unattended: Some(allows_unattended_starts),
                 };
-                match post_stored_request(&app, &db_url, &pool, &device_id, &message, send).await {
+                match post_stored_request(runs, &db_url, &pool, &device_id, &message, send).await {
                     Ok(PostOutcome::Posted(_)) => Ok(message),
                     Ok(PostOutcome::Refused(_)) => continue,
                     Err(error) => Err(error),

@@ -416,14 +416,14 @@ const GUARD_SOURCES: &[&str] = &[
 
 /// Modules whose registered commands the coverage test judges.
 const ORGANIZATIONAL_MODULES: &[&str] = &[
-    "chat::channels",
-    "chat::conflicts",
-    "chat::organization",
-    "chat::organization::access",
-    "chat::organization::direct",
-    "chat::organization::message_edits",
-    "chat::organization::reactions",
-    "chat::organization::notices",
+    "chat::commands::channels",
+    "chat::commands::conflicts",
+    "chat::commands::organization",
+    "chat::commands::organization::access",
+    "chat::commands::organization::direct",
+    "chat::commands::organization::message_edits",
+    "chat::commands::organization::reactions",
+    "chat::commands::organization::notices",
 ];
 
 /// Commands that write rows a shared space holds, each with the function that guards it: the

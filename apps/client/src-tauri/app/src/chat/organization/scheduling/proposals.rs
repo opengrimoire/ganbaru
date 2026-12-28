@@ -12,6 +12,7 @@ use super::super::{
 use super::schedule_message;
 #[cfg(desktop)]
 use super::{series, validate_scheduled_for};
+use crate::chat::context::ChatStore;
 use crate::chat::device_state::{
     read_active_device_scope, record_dismissed_schedule_proposal, update_active_device_scope,
 };
@@ -63,15 +64,15 @@ pub(crate) fn validate_proposed_schedule(
 /// Schedules the message a person confirmed from an agent's proposal. `schedule_message`
 /// validates it like any scheduled message.
 pub(in crate::chat::organization) async fn confirm_schedule_proposal(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: ConfirmScheduleProposalCommand,
 ) -> ChatResult<ChatScheduledMessageRead> {
-    let pool = chat_pool(app.clone(), db_url.clone()).await?;
+    let pool = chat_pool(store, db_url.clone()).await?;
     let mut connection = pool.acquire().await.map_err(persistence_error)?;
     let command = confirmation_command(&mut connection, request).await?;
     drop(connection);
-    schedule_message(app, db_url, command).await
+    schedule_message(store, db_url, command).await
 }
 
 /// Builds the scheduled message command that confirms the proposal `request` names: the
@@ -180,11 +181,11 @@ fn confirmed_scheduled_message_id(proposal_item_id: &str) -> ChatResult<String> 
 
 /// Records that this device dismissed the proposal `proposal_item_id`. It never syncs.
 pub(in crate::chat::organization) fn dismiss_schedule_proposal(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     proposal_item_id: &ChatConversationItemId,
 ) -> ChatResult<()> {
     let now = now_timestamp()?;
-    update_active_device_scope(app, |scope| {
+    update_active_device_scope(store, |scope| {
         record_dismissed_schedule_proposal(scope, proposal_item_id.as_str().to_string(), now);
         Ok(())
     })
@@ -193,7 +194,7 @@ pub(in crate::chat::organization) fn dismiss_schedule_proposal(
 
 /// Reads where each proposal in `proposal_item_ids` stands on this device.
 pub(in crate::chat::organization) async fn read_schedule_proposal_states(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     proposal_item_ids: Vec<ChatConversationItemId>,
 ) -> ChatResult<Vec<ChatScheduleProposalStateRead>> {
@@ -203,10 +204,10 @@ pub(in crate::chat::organization) async fn read_schedule_proposal_states(
             format!("Read at most {MAX_PROPOSAL_STATE_READS} proposals at once"),
         ));
     }
-    let dismissed = read_active_device_scope(&app)
+    let dismissed = read_active_device_scope(store)
         .map_err(device_state_error)?
         .dismissed_schedule_proposals;
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     proposal_states(&pool, proposal_item_ids, &dismissed).await
 }
 

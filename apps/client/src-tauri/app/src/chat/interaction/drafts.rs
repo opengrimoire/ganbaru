@@ -3,16 +3,17 @@
 use super::support::{
     chat_pool, corrupt_data_error, json_error, now_timestamp, persistence_error, versioned_row,
 };
+use crate::chat::context::ChatStore;
 use crate::chat::interaction_commands::ChatUserInputDraftRead;
 use ganbaru_chat_contracts::models::{ChatError, ChatResult, UtcTimestamp, VersionedJson};
 use sqlx::{Row, SqlitePool};
 
 pub(crate) async fn read_user_input_draft(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request_id: String,
 ) -> ChatResult<Option<ChatUserInputDraftRead>> {
-    read_user_input_draft_from_pool(&chat_pool(app, db_url).await?, &request_id).await
+    read_user_input_draft_from_pool(&chat_pool(store, db_url).await?, &request_id).await
 }
 
 async fn read_user_input_draft_from_pool(
@@ -42,7 +43,7 @@ async fn read_user_input_draft_from_pool(
 }
 
 pub(crate) async fn save_user_input_draft(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request_id: String,
     answers: VersionedJson,
@@ -53,7 +54,7 @@ pub(crate) async fn save_user_input_draft(
             "Chat answer draft must be an array",
         ));
     }
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     let now = now_timestamp()?;
     sqlx::query(
         "INSERT INTO chat_user_input_drafts

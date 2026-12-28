@@ -10,6 +10,7 @@ use super::{
     ListChatAssignmentTargetsCommand,
 };
 use crate::chat::channels::{chat_pool, identifier_error, persistence_error};
+use crate::chat::context::ChatStore;
 use ganbaru_chat::coordination::agent_settings::agent_is_present;
 use sqlx::{Row, SqlitePool};
 use std::collections::BTreeMap;
@@ -19,14 +20,13 @@ use std::collections::BTreeMap;
 /// default, and the agent's private scratch in the reply thread when the access allows scratch.
 /// It lists nothing when the agent's provider cannot work on this device, since work posted
 /// here then runs on an enrolled desktop that resolves its own target.
-#[tauri::command]
 pub async fn chat_list_assignment_targets(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: ListChatAssignmentTargetsCommand,
 ) -> ChatResult<Vec<ChatAssignmentTargetRead>> {
-    let providers = read_device_providers(&app);
-    let pool = chat_pool(app.clone(), db_url.clone()).await?;
+    let providers = read_device_providers(store);
+    let pool = chat_pool(store, db_url.clone()).await?;
     let channel = crate::chat::channels::read_channel(&pool, &request.channel_id).await?;
     let (access, folders) = {
         let mut connection = pool.acquire().await.map_err(persistence_error)?;
@@ -59,7 +59,7 @@ pub async fn chat_list_assignment_targets(
     let folder_capability = access.resolved.folder_capability;
     let runtime_approval = access.resolved.runtime_approval;
     let folder_reads =
-        crate::chat::workspace::commands::projects_list_working_folders_cached(app.clone(), db_url)
+        crate::chat::workspace::commands::projects_list_working_folders_cached(store, db_url)
             .await?;
     let bindings = folder_reads
         .into_iter()
@@ -167,7 +167,7 @@ pub async fn chat_list_assignment_targets(
     }
     if access.resolved.scratch_allowed
         && let Some(scratch) = read_scratch_assignment_target(
-            &app,
+            store,
             &pool,
             &request.agent_id,
             request.reply_thread_id.as_ref(),
@@ -246,7 +246,7 @@ async fn prefer_thread_folder(
 /// Reads the agent's active scratch generation in the reply thread, or `None` when none exists, so the
 /// listed targets never name a scratch that is not there.
 async fn read_scratch_assignment_target(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     agent_id: &ChatParticipantId,
     reply_thread_id: Option<&ChatReplyThreadId>,
@@ -299,7 +299,7 @@ async fn read_scratch_assignment_target(
             .map_err(identifier_error)?;
             let binding_state =
                 if crate::chat::scratch::resolve_managed_scratch_path_for_inspection(
-                    app,
+                    store,
                     pool,
                     generation_id.as_str(),
                     environment_id.as_str(),

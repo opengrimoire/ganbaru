@@ -4,6 +4,7 @@ use super::support::{
     chat_pool, corrupt_data_error, json_error, now_timestamp, persistence_error, versioned_row,
 };
 use crate::chat::attachment_commands::MAX_IMAGE_COUNT;
+use crate::chat::context::ChatStore;
 use crate::chat::interaction_commands::{ChatQueuedFollowupRead, SaveQueuedFollowupRequest};
 use ganbaru_chat::repository::attachments;
 use ganbaru_chat::repository::state_writes::{
@@ -17,7 +18,7 @@ use ganbaru_chat_contracts::models::{
 use sqlx::{Row, SqlitePool};
 
 pub(crate) async fn save_queued_followup(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: SaveQueuedFollowupRequest,
 ) -> ChatResult<ChatQueuedFollowupRead> {
@@ -53,7 +54,7 @@ pub(crate) async fn save_queued_followup(
             "Queued model selection is invalid",
         ));
     }
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     persist_queued_followup(&pool, &request).await
 }
 
@@ -185,11 +186,11 @@ async fn persist_queued_followup(
 }
 
 pub(crate) async fn cancel_queued_followup(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     thread_id: ChatThreadId,
 ) -> ChatResult<bool> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     let mut transaction = pool.begin().await.map_err(persistence_error)?;
     let active_id: Option<String> = sqlx::query_scalar(
         "SELECT id FROM chat_queued_followups WHERE thread_id = ? AND state = 'queued'",
@@ -222,12 +223,12 @@ pub(crate) async fn cancel_queued_followup(
 }
 
 pub(crate) async fn mark_queued_followup_dispatched(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     thread_id: ChatThreadId,
     queued_followup_id: String,
 ) -> ChatResult<bool> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     let mut transaction = pool.begin().await.map_err(persistence_error)?;
     let now = now_timestamp()?;
     let changed = persist_guarded_transition(

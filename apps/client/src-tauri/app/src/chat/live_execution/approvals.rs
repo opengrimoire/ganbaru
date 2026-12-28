@@ -2,6 +2,7 @@
 //! approval of the newest run of a work assignment this device executes, through the same path
 //! as the desktop approval panel.
 
+use crate::chat::context::AgentRuns;
 use crate::chat::send_commands::ResolveChatApprovalCommand;
 use ganbaru_chat_contracts::models::{
     ApprovalDecision, ApprovalDecisionKind, ChatCommandContext, ChatCommandId, ChatErrorCode,
@@ -12,39 +13,16 @@ use ganbaru_sync_replica::serve::live::{
     ChatApprovalAnswer, ChatApprovalQuery, ChatApprovalResolver,
 };
 use std::sync::Arc;
-use tauri::{AppHandle, Manager, Runtime};
 
 /// Prefix that keeps receipts of answers from enrolled devices apart from desktop commands.
 const REMOTE_APPROVAL_COMMAND_PREFIX: &str = "remote-approval:";
 
-/// The resolver the sync listeners use for approvals answered from enrolled devices. It is managed
-/// state because resolving needs the desktop runtime handle, while the listeners are generic.
-pub(crate) struct RemoteApprovals(ChatApprovalResolver);
-
-impl RemoteApprovals {
-    /// Resolves approvals through the Chat runtime of `app`.
-    pub(crate) fn new(app: AppHandle) -> Self {
-        Self(Arc::new(move |query: ChatApprovalQuery| {
-            let app = app.clone();
-            Box::pin(async move { resolve(&app, query).await })
-        }))
-    }
-}
-
-/// The resolver for the listeners of `app`, which answers unavailable until the desktop runtime
-/// has registered [`RemoteApprovals`].
-pub(super) fn approval_resolver<R: Runtime>(app: &AppHandle<R>) -> ChatApprovalResolver {
-    let app = app.clone();
+/// Resolves approvals answered from enrolled devices through the runs of this device.
+pub(super) fn approval_resolver(runs: &AgentRuns) -> ChatApprovalResolver {
+    let runs = runs.clone();
     Arc::new(move |query: ChatApprovalQuery| {
-        let resolver = app
-            .try_state::<RemoteApprovals>()
-            .map(|approvals| approvals.0.clone());
-        Box::pin(async move {
-            match resolver {
-                Some(resolver) => resolver(query).await,
-                None => Err("the Chat runtime is not ready".to_string()),
-            }
-        })
+        let runs = runs.clone();
+        Box::pin(async move { resolve(&runs, query).await })
     })
 }
 
@@ -54,9 +32,9 @@ struct OpenApproval {
     provider_request_id: String,
 }
 
-async fn resolve(app: &AppHandle, query: ChatApprovalQuery) -> Result<ChatApprovalAnswer, String> {
-    let own_device_id = crate::vault::devices::stable_device_id(app)?;
-    let pool = crate::db::connect_vault(app).await?;
+async fn resolve(runs: &AgentRuns, query: ChatApprovalQuery) -> Result<ChatApprovalAnswer, String> {
+    let own_device_id = runs.store().vault().device_id()?;
+    let pool = runs.store().vault().connect().await?;
     let executing_device_id: Option<Option<String>> =
         sqlx::query_scalar("SELECT executing_device_id FROM chat_work_assignments WHERE id = ?")
             .bind(&query.assignment_id)
@@ -71,7 +49,7 @@ async fn resolve(app: &AppHandle, query: ChatApprovalQuery) -> Result<ChatApprov
     };
     let command = resolve_command(&query, approval)?;
     let db_url = format!("sqlite:{}", crate::vault::APP_SQLITE_FILE);
-    match crate::chat::send::resolve_approval(app.clone(), db_url, command).await {
+    match crate::chat::send::resolve_approval(runs, db_url, command).await {
         Ok(_) => Ok(ChatApprovalAnswer::Resolved),
         Err(error) => refusal_answer(error.code)
             .ok_or_else(|| format!("resolve the approval: {:?}: {}", error.code, error.message)),

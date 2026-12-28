@@ -4,9 +4,10 @@
 //! and the push approvals that current settings no longer cover, and drains the revocation jobs
 //! after it commits, so running work stops at once.
 
-#[cfg(desktop)]
 use super::super::provider_agents::{DeviceProviders, read_device_providers};
 use super::super::*;
+#[cfg(desktop)]
+use crate::chat::context::{AgentRuns, ChatStore};
 #[cfg(desktop)]
 use crate::chat::revocation::drain_access_revocation_jobs;
 #[cfg(mobile)]
@@ -40,32 +41,30 @@ use sqlx::{SqliteConnection, SqlitePool};
 pub(in crate::chat::organization) struct DeviceProviders;
 
 #[cfg(mobile)]
-fn read_device_providers(_app: &tauri::AppHandle) -> DeviceProviders {
+fn read_device_providers(_store: &ChatStore) -> DeviceProviders {
     DeviceProviders
 }
 
-#[tauri::command]
 pub async fn chat_read_app_agent_settings(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
 ) -> ChatResult<ChatAppAgentSettingsRead> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     let mut connection = pool.acquire().await.map_err(persistence_error)?;
     read_app_agent_settings(&mut connection).await
 }
 
-#[tauri::command]
 pub async fn chat_update_app_agent_settings(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     request: UpdateChatAppAgentSettingsCommand,
 ) -> ChatResult<ChatAppAgentSettingsRead> {
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(runs.store(), db_url).await?;
     let now = now_timestamp()?;
     let mut transaction = pool.begin().await.map_err(persistence_error)?;
     let settings = save_app_settings(&mut transaction, &request, &now).await?;
     transaction.commit().await.map_err(persistence_error)?;
-    drain_revocations(&app, &pool).await;
+    drain_revocations(runs, &pool).await;
     Ok(settings)
 }
 
@@ -97,26 +96,24 @@ pub(in crate::chat::organization) async fn save_app_settings(
     read_app_agent_settings(connection).await
 }
 
-#[tauri::command]
 pub async fn chat_read_project_agent_settings(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     project_id: String,
 ) -> ChatResult<ChatProjectAgentSettingsRead> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     let mut connection = pool.acquire().await.map_err(persistence_error)?;
     require_project(&mut connection, &project_id).await?;
     read_project_agent_settings(&mut connection, &project_id).await
 }
 
-#[tauri::command]
 pub async fn chat_update_project_agent_settings(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     request: UpdateChatProjectAgentSettingsCommand,
 ) -> ChatResult<ChatProjectAgentSettingsRead> {
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let device_id = this_device_id(runs.store())?;
+    let pool = chat_pool(runs.store(), db_url).await?;
     let home = space_guard::require_project_capability(
         &pool,
         &device_id,
@@ -129,7 +126,7 @@ pub async fn chat_update_project_agent_settings(
     let mut transaction = pool.begin().await.map_err(persistence_error)?;
     let settings = save_project_settings(&mut transaction, &request, &now).await?;
     transaction.commit().await.map_err(persistence_error)?;
-    drain_revocations(&app, &pool).await;
+    drain_revocations(runs, &pool).await;
     Ok(settings)
 }
 
@@ -232,28 +229,26 @@ pub(in crate::chat::organization) async fn save_project_settings(
     read_project_agent_settings(connection, &request.project_id).await
 }
 
-#[tauri::command]
 pub async fn chat_read_channel_agent_settings(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     channel_id: ChatChannelId,
 ) -> ChatResult<ChatChannelAgentSettingsRead> {
-    let providers = read_device_providers(&app);
-    let pool = chat_pool(app, db_url).await?;
+    let providers = read_device_providers(store);
+    let pool = chat_pool(store, db_url).await?;
     let conversation_id = channel_conversation_id(&pool, &channel_id).await?;
     let mut connection = pool.acquire().await.map_err(persistence_error)?;
     read_channel_settings(&mut connection, conversation_id.as_str(), &providers).await
 }
 
-#[tauri::command]
 pub async fn chat_update_channel_agent_settings(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     request: UpdateChatChannelAgentSettingsCommand,
 ) -> ChatResult<ChatChannelAgentSettingsRead> {
-    let providers = read_device_providers(&app);
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let providers = read_device_providers(runs.store());
+    let device_id = this_device_id(runs.store())?;
+    let pool = chat_pool(runs.store(), db_url).await?;
     let home = space_guard::require_channel_capability(
         &pool,
         &device_id,
@@ -269,7 +264,7 @@ pub async fn chat_update_channel_agent_settings(
     let settings =
         read_channel_settings(&mut transaction, conversation_id.as_str(), &providers).await?;
     transaction.commit().await.map_err(persistence_error)?;
-    drain_revocations(&app, &pool).await;
+    drain_revocations(runs, &pool).await;
     Ok(settings)
 }
 
@@ -311,15 +306,14 @@ pub(in crate::chat::organization) async fn save_channel_settings(
 
 /// Adds an agent to a channel, where it works under the channel's access at once. Adding a
 /// present member changes nothing.
-#[tauri::command]
 pub async fn chat_add_channel_agent(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: AddChatChannelAgentCommand,
 ) -> ChatResult<ChatChannelAgentSettingsRead> {
-    let providers = read_device_providers(&app);
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app, db_url).await?;
+    let providers = read_device_providers(store);
+    let device_id = this_device_id(store)?;
+    let pool = chat_pool(store, db_url).await?;
     let home = space_guard::require_channel_capability(
         &pool,
         &device_id,
@@ -347,15 +341,14 @@ pub async fn chat_add_channel_agent(
 }
 
 /// Removes an agent from a channel, revoking its work there and its push approvals.
-#[tauri::command]
 pub async fn chat_remove_channel_agent(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     request: RemoveChatChannelAgentCommand,
 ) -> ChatResult<ChatChannelAgentSettingsRead> {
-    let providers = read_device_providers(&app);
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let providers = read_device_providers(runs.store());
+    let device_id = this_device_id(runs.store())?;
+    let pool = chat_pool(runs.store(), db_url).await?;
     space_guard::require_channel_capability(
         &pool,
         &device_id,
@@ -386,7 +379,7 @@ pub async fn chat_remove_channel_agent(
     let settings =
         read_channel_settings(&mut transaction, conversation_id.as_str(), &providers).await?;
     transaction.commit().await.map_err(persistence_error)?;
-    drain_revocations(&app, &pool).await;
+    drain_revocations(runs, &pool).await;
     Ok(settings)
 }
 
@@ -561,14 +554,14 @@ async fn require_project_agent(
 /// Revokes uncovered work after memberships outside Chat's own commands were removed, and stops
 /// the runs it revoked.
 pub(crate) async fn revoke_after_membership_removal(
-    app: &tauri::AppHandle,
+    runs: &AgentRuns,
     pool: &SqlitePool,
 ) -> ChatResult<()> {
     let now = now_timestamp()?;
     let mut transaction = pool.begin().await.map_err(persistence_error)?;
     revoke_uncovered(&mut transaction, &now).await?;
     transaction.commit().await.map_err(persistence_error)?;
-    drain_revocations(app, pool).await;
+    drain_revocations(runs, pool).await;
     Ok(())
 }
 
@@ -588,22 +581,16 @@ pub(in crate::chat::organization) async fn revoke_uncovered(
 /// Stops the runs whose authorization a committed write revoked. The revocations are durable
 /// jobs, so a failed drain is logged and retried by the next drain.
 #[cfg(desktop)]
-pub(in crate::chat::organization) async fn drain_revocations(
-    app: &tauri::AppHandle,
-    pool: &SqlitePool,
-) {
-    if let Err(error) = drain_access_revocation_jobs(app, pool).await {
+pub(in crate::chat::organization) async fn drain_revocations(runs: &AgentRuns, pool: &SqlitePool) {
+    if let Err(error) = drain_access_revocation_jobs(runs, pool).await {
         eprintln!("Chat could not stop revoked agent work: {error}");
     }
 }
 
 /// A phone runs no agent, so the device that does stops the revoked runs once the write syncs.
 #[cfg(mobile)]
-pub(in crate::chat::organization) async fn drain_revocations(
-    app: &tauri::AppHandle,
-    _pool: &SqlitePool,
-) {
-    app.wake_revocation_drain();
+pub(in crate::chat::organization) async fn drain_revocations(runs: &AgentRuns, _pool: &SqlitePool) {
+    runs.store().wake_revocation_drain();
 }
 
 async fn channel_conversation_id(

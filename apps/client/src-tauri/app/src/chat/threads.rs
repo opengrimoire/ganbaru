@@ -2,7 +2,7 @@
 
 use super::workspace::WorkingFolderAuthorizationOperation;
 use super::workspace::commands::authorize_working_folder;
-use crate::db;
+use crate::chat::context::{AgentRuns, ChatStore};
 use chrono::{SecondsFormat, Utc};
 use ganbaru_chat::repository::provider_lifecycle::{
     self, EnqueueProviderLifecycleFailure, ProviderLifecycleOperation,
@@ -12,16 +12,12 @@ use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatResult, ChatThreadId, ChatThreadShellRead, ChatTimelinePageRead,
     ProjectWorkingFolderId, ProviderThreadLifecycleRequest, UtcTimestamp,
 };
-use ganbaru_chat_providers::{
-    DriverCancellation, DriverOperationContext, ProviderDriverFactory, ProviderDriverRegistry,
-};
+use ganbaru_chat_providers::{DriverCancellation, DriverOperationContext};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant, SystemTime};
-use tauri::Manager;
-use tauri_plugin_opener::OpenerExt;
 
 const PERMANENT_DELETE_CLEANUP_GRACE: Duration = Duration::from_secs(24 * 60 * 60);
 const PROVIDER_LIFECYCLE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -39,16 +35,15 @@ pub struct ForkChatThreadCommand {
     pub last_provider_turn_id: Option<String>,
 }
 
-#[tauri::command]
 pub async fn chat_list_thread_window(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     working_folder_id: Option<ProjectWorkingFolderId>,
     archived: bool,
     limit: u32,
 ) -> ChatResult<Vec<ChatThreadShellRead>> {
     reads::read_thread_shell_window(
-        &chat_pool(app, db_url).await?,
+        &chat_pool(store, db_url).await?,
         working_folder_id.as_ref(),
         archived,
         limit,
@@ -56,18 +51,16 @@ pub async fn chat_list_thread_window(
     .await
 }
 
-#[tauri::command]
 pub async fn chat_read_thread_shell(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     thread_id: ChatThreadId,
 ) -> ChatResult<ChatThreadShellRead> {
-    reads::read_thread_shell(&chat_pool(app, db_url).await?, &thread_id).await
+    reads::read_thread_shell(&chat_pool(store, db_url).await?, &thread_id).await
 }
 
-#[tauri::command]
 pub async fn chat_read_timeline_page(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     thread_id: ChatThreadId,
     cursor: Option<String>,
@@ -78,7 +71,7 @@ pub async fn chat_read_timeline_page(
         .map(reads::parse_timeline_cursor)
         .transpose()?;
     reads::read_timeline_page(
-        &chat_pool(app, db_url).await?,
+        &chat_pool(store, db_url).await?,
         &thread_id,
         cursor.as_ref(),
         limit,
@@ -87,16 +80,15 @@ pub async fn chat_read_timeline_page(
 }
 
 /// Reads the timeline rows of a thread that changed after the change clock value `after_change`.
-#[tauri::command]
 pub async fn chat_read_timeline_since(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     thread_id: ChatThreadId,
     after_change: u64,
     limit: u32,
 ) -> ChatResult<ganbaru_chat_contracts::models::ChatTimelineDeltaRead> {
     reads::read_timeline_since(
-        &chat_pool(app, db_url).await?,
+        &chat_pool(store, db_url).await?,
         &thread_id,
         after_change,
         limit,
@@ -104,29 +96,26 @@ pub async fn chat_read_timeline_since(
     .await
 }
 
-#[tauri::command]
 pub async fn chat_read_activity_detail(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     thread_id: ChatThreadId,
     activity_id: ganbaru_chat_contracts::models::ChatActivityId,
 ) -> ChatResult<ganbaru_chat_contracts::models::ChatActivityDetailRead> {
-    reads::read_activity_detail(&chat_pool(app, db_url).await?, &thread_id, &activity_id).await
+    reads::read_activity_detail(&chat_pool(store, db_url).await?, &thread_id, &activity_id).await
 }
 
-#[tauri::command]
 pub async fn chat_read_timeline_turn(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     thread_id: ChatThreadId,
     turn_id: ganbaru_chat_contracts::models::ChatTurnId,
 ) -> ChatResult<ChatTimelinePageRead> {
-    reads::read_timeline_turn(&chat_pool(app, db_url).await?, &thread_id, &turn_id).await
+    reads::read_timeline_turn(&chat_pool(store, db_url).await?, &thread_id, &turn_id).await
 }
 
-#[tauri::command]
 pub async fn chat_fork_thread(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: ForkChatThreadCommand,
 ) -> ChatResult<ChatThreadShellRead> {
@@ -151,7 +140,7 @@ pub async fn chat_fork_thread(
             ));
         }
     }
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     let source = reads::read_thread_shell(&pool, &request.source_thread_id).await?;
     if source.archived_at.is_some()
         || source.state == ganbaru_chat_contracts::models::ChatThreadState::Closed
@@ -184,7 +173,7 @@ pub async fn chat_fork_thread(
             ) =>
         {
             let authorized = authorize_working_folder(
-                &app,
+                store,
                 &pool,
                 working_folder_id,
                 WorkingFolderAuthorizationOperation::ProviderStart,
@@ -192,19 +181,19 @@ pub async fn chat_fork_thread(
             .await?;
             let root_path = authorized.canonical_path.clone();
             let authorized = super::execution_environment::resolve_environment_workspace(
-                &app,
+                store,
                 &pool,
                 authorized,
                 execution_environment_id.as_deref(),
             )
             .await?;
             let provider =
-                super::settings_commands::read_provider(&app, &source.provider_instance_id)?;
+                super::settings_commands::read_provider(store, &source.provider_instance_id)?;
             let configuration =
-                crate::chat::settings::approved_runtime(&app, &provider.configuration)?;
-            let mut driver = ProviderDriverRegistry.create_driver(configuration)?;
+                crate::chat::settings::approved_runtime(store, &provider.configuration)?;
+            let mut driver = store.drivers().create_driver(configuration)?;
             let authorized = super::workspace::commands::settle_project_configuration(
-                &app,
+                store,
                 &root_path,
                 authorized,
                 super::workspace::commands::UndecidedProjectConfiguration::Ask,
@@ -246,7 +235,7 @@ pub async fn chat_fork_thread(
         _ => (None, None),
     };
     let direct_continuation_group = if organizational {
-        Some(derive_direct_continuation_group(&app, &source.provider_instance_id).await?)
+        Some(derive_direct_continuation_group(store, &source.provider_instance_id).await?)
     } else {
         None
     };
@@ -315,14 +304,15 @@ async fn source_has_organizational_origin(
 /// Derives the continuation group a direct thread of this provider instance uses, so a fork of an
 /// organizational thread never continues inside the organizational group.
 async fn derive_direct_continuation_group(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     provider_instance_id: &ganbaru_chat_contracts::models::ProviderInstanceId,
 ) -> ChatResult<ganbaru_chat_contracts::models::ContinuationGroupId> {
-    let provider = super::settings_commands::read_provider(app, provider_instance_id)?;
-    let mut configuration = crate::chat::settings::approved_runtime(app, &provider.configuration)?;
+    let provider = super::settings_commands::read_provider(store, provider_instance_id)?;
+    let mut configuration =
+        crate::chat::settings::approved_runtime(store, &provider.configuration)?;
     configuration.internal_mcp = None;
     let normalized_provider_home = configuration.provider_home.clone();
-    let mut driver = ProviderDriverRegistry.create_driver(configuration)?;
+    let mut driver = store.drivers().create_driver(configuration)?;
     let context = DriverOperationContext {
         operation_id: format!(
             "provider-fork-continuation:{}",
@@ -427,21 +417,8 @@ async fn persist_thread_fork(pool: &SqlitePool, record: ThreadForkRecord<'_>) ->
         .map_err(|_| ChatError::new(ChatErrorCode::Persistence, "create Chat thread fork", true))
 }
 
-#[tauri::command]
-pub fn chat_open_external_url(app: tauri::AppHandle, url: String) -> ChatResult<()> {
-    let parsed = validate_external_url(&url)?;
-    app.opener()
-        .open_url(parsed.as_str(), None::<&str>)
-        .map_err(|_| {
-            ChatError::new(
-                ChatErrorCode::Permission,
-                "Chat link could not be opened",
-                true,
-            )
-        })
-}
-
-fn validate_external_url(url: &str) -> ChatResult<reqwest::Url> {
+/// Checks that `url` is a web link without credentials that the system browser may open.
+pub(crate) fn validate_external_url(url: &str) -> ChatResult<reqwest::Url> {
     if url.len() > 2_048 || url.chars().any(char::is_control) {
         return Err(ChatError::validation("url", "Chat link is invalid"));
     }
@@ -457,15 +434,14 @@ fn validate_external_url(url: &str) -> ChatResult<reqwest::Url> {
     Ok(parsed)
 }
 
-#[tauri::command]
 pub async fn chat_rename_thread(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     thread_id: ChatThreadId,
     title: String,
     expected_revision: u64,
 ) -> ChatResult<ChatThreadShellRead> {
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     lifecycle::rename_thread(
         &pool,
         &thread_id,
@@ -476,7 +452,7 @@ pub async fn chat_rename_thread(
     .await?;
     let shell = reads::read_thread_shell(&pool, &thread_id).await?;
     synchronize_provider_lifecycle(
-        &app,
+        store,
         &pool,
         &shell,
         ProviderLifecycleOperation::Rename,
@@ -487,15 +463,14 @@ pub async fn chat_rename_thread(
     Ok(shell)
 }
 
-#[tauri::command]
 pub async fn chat_set_thread_read(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     thread_id: ChatThreadId,
     read: bool,
     expected_revision: u64,
 ) -> ChatResult<ChatThreadShellRead> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     lifecycle::set_thread_read(
         &pool,
         &thread_id,
@@ -507,35 +482,32 @@ pub async fn chat_set_thread_read(
     reads::read_thread_shell(&pool, &thread_id).await
 }
 
-#[tauri::command]
 pub async fn chat_archive_thread(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     thread_id: ChatThreadId,
     expected_revision: u64,
 ) -> ChatResult<ChatThreadShellRead> {
-    set_thread_archived(app, db_url, thread_id, expected_revision, true).await
+    set_thread_archived(runs, db_url, thread_id, expected_revision, true).await
 }
 
-#[tauri::command]
 pub async fn chat_restore_thread(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     thread_id: ChatThreadId,
     expected_revision: u64,
 ) -> ChatResult<ChatThreadShellRead> {
-    set_thread_archived(app, db_url, thread_id, expected_revision, false).await
+    set_thread_archived(runs, db_url, thread_id, expected_revision, false).await
 }
 
-#[tauri::command]
 pub async fn chat_delete_thread_permanently(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     thread_id: ChatThreadId,
     expected_revision: u64,
     confirmed_title: String,
 ) -> ChatResult<()> {
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(runs.store(), db_url).await?;
     let shell = reads::read_thread_shell(&pool, &thread_id).await?;
     if shell.title != confirmed_title {
         return Err(ChatError::validation(
@@ -543,22 +515,22 @@ pub async fn chat_delete_thread_permanently(
             "The confirmation title does not match the Chat thread",
         ));
     }
-    delete_thread(&app, &pool, &shell, expected_revision).await
+    delete_thread(runs, &pool, &shell, expected_revision).await
 }
 
 /// Stops the runtime of a thread and deletes it, then its provider session. A provider that
 /// cannot delete the session now leaves a job that retries it.
 pub(super) async fn delete_thread(
-    app: &tauri::AppHandle,
+    runs: &AgentRuns,
     pool: &SqlitePool,
     shell: &ChatThreadShellRead,
     expected_revision: u64,
 ) -> ChatResult<()> {
     let thread_id = &shell.id;
-    let runtimes = app.state::<ganbaru_chat::runtime::ChatRuntimeRegistry>();
-    let mutations = app.state::<super::workspace::mutation::ChatWorkspaceMutationRegistry>();
+    let runtimes = runs.runtimes();
+    let mutations = runs.workspaces().mutations();
     runtimes
-        .shutdown_thread_and_remove(thread_id, THREAD_STOP_TIMEOUT, &mutations)
+        .shutdown_thread_and_remove(thread_id, THREAD_STOP_TIMEOUT, mutations)
         .await?;
     let now = SystemTime::now();
     let cleanup = now
@@ -572,13 +544,10 @@ pub(super) async fn delete_thread(
         &timestamp(now)?,
     )
     .await?;
-    app.state::<super::internal_mcp::InternalMcpRegistry>()
-        .stop_thread_endpoint(thread_id)
-        .await;
-    app.state::<super::preview::ChatBrowserManager>()
-        .close_thread(app, thread_id);
+    runs.internal_mcp().stop_thread_endpoint(thread_id).await;
+    runs.workspaces().browser().close_thread(thread_id);
     synchronize_provider_lifecycle(
-        app,
+        runs.store(),
         pool,
         shell,
         ProviderLifecycleOperation::Delete,
@@ -589,13 +558,13 @@ pub(super) async fn delete_thread(
 }
 
 async fn set_thread_archived(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     thread_id: ChatThreadId,
     expected_revision: u64,
     archived: bool,
 ) -> ChatResult<ChatThreadShellRead> {
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(runs.store(), db_url).await?;
     lifecycle::set_thread_archived(
         &pool,
         &thread_id,
@@ -606,16 +575,14 @@ async fn set_thread_archived(
     .await?;
     let shell = reads::read_thread_shell(&pool, &thread_id).await?;
     if archived {
-        let runtimes = app.state::<ganbaru_chat::runtime::ChatRuntimeRegistry>();
-        let mutations = app.state::<super::workspace::mutation::ChatWorkspaceMutationRegistry>();
+        let runtimes = runs.runtimes();
+        let mutations = runs.workspaces().mutations();
         runtimes
-            .shutdown_thread_and_remove(&thread_id, THREAD_STOP_TIMEOUT, &mutations)
+            .shutdown_thread_and_remove(&thread_id, THREAD_STOP_TIMEOUT, mutations)
             .await?;
-        app.state::<super::internal_mcp::InternalMcpRegistry>()
-            .stop_thread_endpoint(&thread_id)
-            .await;
+        runs.internal_mcp().stop_thread_endpoint(&thread_id).await;
         synchronize_provider_lifecycle(
-            &app,
+            runs.store(),
             &pool,
             &shell,
             ProviderLifecycleOperation::Archive,
@@ -628,7 +595,7 @@ async fn set_thread_archived(
 }
 
 async fn synchronize_provider_lifecycle(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     shell: &ChatThreadShellRead,
     operation: ProviderLifecycleOperation,
@@ -639,9 +606,10 @@ async fn synchronize_provider_lifecycle(
         return Ok(());
     };
     let result = async {
-        let provider = super::settings_commands::read_provider(app, &shell.provider_instance_id)?;
-        let configuration = crate::chat::settings::approved_runtime(app, &provider.configuration)?;
-        let mut driver = ProviderDriverRegistry.create_driver(configuration)?;
+        let provider = super::settings_commands::read_provider(store, &shell.provider_instance_id)?;
+        let configuration =
+            crate::chat::settings::approved_runtime(store, &provider.configuration)?;
+        let mut driver = store.drivers().create_driver(configuration)?;
         let request = ProviderThreadLifecycleRequest {
             provider_thread_id: provider_thread_id.clone(),
             title: payload
@@ -685,8 +653,9 @@ async fn synchronize_provider_lifecycle(
     Ok(())
 }
 
-async fn chat_pool(app: tauri::AppHandle, db_url: String) -> ChatResult<SqlitePool> {
-    db::connect_sqlite(app, db_url)
+async fn chat_pool(store: &ChatStore, db_url: String) -> ChatResult<SqlitePool> {
+    store
+        .connect(db_url)
         .await
         .map_err(|_| ChatError::new(ChatErrorCode::Persistence, "open Chat database", true))
 }

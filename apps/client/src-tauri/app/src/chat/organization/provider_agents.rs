@@ -11,6 +11,7 @@ use super::common::new_id;
 use super::reads::LocalProviderInstances;
 use super::workflow::{insert_policy_revision, parse_model_selection};
 use super::{identifier_error, now_timestamp, persistence_error};
+use crate::chat::context::ChatStore;
 use crate::chat::device_state::read_active_device_scope;
 use crate::chat::settings::credential_shape;
 use crate::chat::settings_commands::ProviderInstanceRead;
@@ -23,8 +24,8 @@ use ganbaru_chat_contracts::model_lines::{
 };
 use ganbaru_chat_contracts::models::*;
 use ganbaru_chat_contracts::provider_names::provider_agent_suffix;
+use ganbaru_chat_providers::ProviderDriverRegistry;
 use ganbaru_chat_providers::account_use::account_use;
-use ganbaru_chat_providers::{ProviderDriverFactory, ProviderDriverRegistry};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::collections::BTreeMap;
 
@@ -53,10 +54,10 @@ pub(crate) struct DeviceProviders {
 
 impl DeviceProviders {
     /// Reads the providers of this device from its Chat settings.
-    pub(crate) fn read(app: &tauri::AppHandle) -> ChatResult<Self> {
+    pub(crate) fn read(store: &ChatStore) -> ChatResult<Self> {
         let mut by_family = BTreeMap::new();
         let mut catalogs = BTreeMap::new();
-        for (family, read) in selected_instance_reads(app)? {
+        for (family, read) in selected_instance_reads(store)? {
             let instance_id = read.configuration.instance_id.clone();
             let models = read
                 .model_catalog
@@ -64,7 +65,7 @@ impl DeviceProviders {
                 .map(|catalog| catalog.models.as_slice())
                 .unwrap_or_default();
             catalogs.insert(family.clone(), family_catalog_of(&family, models));
-            let driver = ProviderDriverRegistry.create_driver(read.configuration.clone());
+            let driver = store.drivers().create_driver(read.configuration.clone());
             let ready = ready_to_start(&read, driver.is_ok());
             let account_use = configured_account_use(&read);
             let support = match driver {
@@ -92,12 +93,13 @@ impl DeviceProviders {
     /// configured: whether it can start the family's work here, with the catalog and the plan
     /// limits it last saw, reduced to their shared canonical form.
     pub(crate) fn read_shared_statuses(
-        app: &tauri::AppHandle,
+        store: &ChatStore,
     ) -> ChatResult<BTreeMap<String, ProviderStatusContent>> {
-        Ok(selected_instance_reads(app)?
+        Ok(selected_instance_reads(store)?
             .into_iter()
             .map(|(family, read)| {
-                let driver_created = ProviderDriverRegistry
+                let driver_created = store
+                    .drivers()
                     .create_driver(read.configuration.clone())
                     .is_ok();
                 let content = ProviderStatusContent::new(
@@ -167,8 +169,8 @@ impl DeviceProviders {
 
 /// The providers of this device, or none when its Chat settings cannot be read, so no agent
 /// works here until they can.
-pub(crate) fn read_device_providers(app: &tauri::AppHandle) -> DeviceProviders {
-    DeviceProviders::read(app).unwrap_or_else(|error| {
+pub(crate) fn read_device_providers(store: &ChatStore) -> DeviceProviders {
+    DeviceProviders::read(store).unwrap_or_else(|error| {
         eprintln!("Chat could not read this device's providers: {error}");
         DeviceProviders {
             unreadable: true,
@@ -203,10 +205,11 @@ pub(super) async fn agent_refuses_other_people(
 
 /// The settings read of the instance that runs each enabled provider family on this device.
 fn selected_instance_reads(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
 ) -> ChatResult<BTreeMap<String, ProviderInstanceRead>> {
-    let config = crate::chat::configuration::read_chat_config(app)?;
-    let scope = read_active_device_scope(app).map_err(crate::chat::settings::device_state_error)?;
+    let config = crate::chat::configuration::read_chat_config(store)?;
+    let scope =
+        read_active_device_scope(store).map_err(crate::chat::settings::device_state_error)?;
     let mut candidates: BTreeMap<String, Vec<ProviderInstanceId>> = BTreeMap::new();
     for provider in config.providers.iter().filter(|provider| provider.enabled) {
         candidates
@@ -796,44 +799,49 @@ mod tests {
 
     #[test]
     fn a_named_agent_keeps_its_model_and_a_name_no_other_agent_or_line_holds() {
-        tauri::async_runtime::block_on(async {
-            let pool = super::super::tests::migrated_pool().await;
-            ensure_provider_agents(&pool, &family("claude", Vec::new()))
-                .await
-                .unwrap();
-            let claude = ProviderFamilyId::new("claude").unwrap();
-
-            let reviewer = create_custom_agent(&pool, &claude, " Reviewer ", &policy("sonnet"))
-                .await
-                .unwrap();
-            let read =
-                super::super::reads::read_agent(&pool, &reviewer, &LocalProviderInstances::new())
+        tokio::runtime::Runtime::new()
+            .expect("start a runtime")
+            .block_on(async {
+                let pool = super::super::tests::migrated_pool().await;
+                ensure_provider_agents(&pool, &family("claude", Vec::new()))
                     .await
                     .unwrap();
-            assert_eq!(read.participant.display_name, "Reviewer");
-            assert_eq!(read.agent_kind, ChatAgentKind::Custom);
-            assert_eq!(
-                read.latest_policy.and_then(|policy| policy.model_id),
-                Some(ModelId::new("sonnet").unwrap())
-            );
+                let claude = ProviderFamilyId::new("claude").unwrap();
 
-            for taken in [
-                "reviewer",
-                "CLAUDE",
-                "Opus",
-                "sol",
-                "xAI",
-                "opencode",
-                "two words",
-                "@me",
-                "",
-            ] {
-                let error = create_custom_agent(&pool, &claude, taken, &policy("sonnet"))
+                let reviewer = create_custom_agent(&pool, &claude, " Reviewer ", &policy("sonnet"))
                     .await
-                    .unwrap_err();
-                assert_eq!(error.code, ChatErrorCode::Validation, "{taken}");
-            }
-        });
+                    .unwrap();
+                let read = super::super::reads::read_agent(
+                    &pool,
+                    &reviewer,
+                    &LocalProviderInstances::new(),
+                )
+                .await
+                .unwrap();
+                assert_eq!(read.participant.display_name, "Reviewer");
+                assert_eq!(read.agent_kind, ChatAgentKind::Custom);
+                assert_eq!(
+                    read.latest_policy.and_then(|policy| policy.model_id),
+                    Some(ModelId::new("sonnet").unwrap())
+                );
+
+                for taken in [
+                    "reviewer",
+                    "CLAUDE",
+                    "Opus",
+                    "sol",
+                    "xAI",
+                    "opencode",
+                    "two words",
+                    "@me",
+                    "",
+                ] {
+                    let error = create_custom_agent(&pool, &claude, taken, &policy("sonnet"))
+                        .await
+                        .unwrap_err();
+                    assert_eq!(error.code, ChatErrorCode::Validation, "{taken}");
+                }
+            });
     }
 
     fn family(name: &str, agents: Vec<CatalogAgent>) -> BTreeMap<String, FamilyCatalog> {
@@ -848,143 +856,151 @@ mod tests {
 
     #[test]
     fn a_line_gets_its_agent_where_the_catalog_offers_it() {
-        tauri::async_runtime::block_on(async {
-            let pool = super::super::tests::migrated_pool().await;
-            ensure(&pool, "claude", &[]).await;
-            assert_eq!(
-                agent_names(&pool, "claude").await,
-                ["Fable", "Haiku", "Opus", "Sonnet"],
-                "before a catalog loads, only what every account can run"
-            );
+        tokio::runtime::Runtime::new()
+            .expect("start a runtime")
+            .block_on(async {
+                let pool = super::super::tests::migrated_pool().await;
+                ensure(&pool, "claude", &[]).await;
+                assert_eq!(
+                    agent_names(&pool, "claude").await,
+                    ["Fable", "Haiku", "Opus", "Sonnet"],
+                    "before a catalog loads, only what every account can run"
+                );
 
-            let with = [catalog_model("claude-mythos-1", "Mythos 1")];
-            ensure(&pool, "claude", &with).await;
-            assert_eq!(
-                agent_names(&pool, "claude").await,
-                [
-                    "Fable",
-                    "Haiku",
-                    "Mythos",
-                    "Mythos 1 (off)",
-                    "Opus",
-                    "Sonnet"
-                ]
-            );
+                let with = [catalog_model("claude-mythos-1", "Mythos 1")];
+                ensure(&pool, "claude", &with).await;
+                assert_eq!(
+                    agent_names(&pool, "claude").await,
+                    [
+                        "Fable",
+                        "Haiku",
+                        "Mythos",
+                        "Mythos 1 (off)",
+                        "Opus",
+                        "Sonnet"
+                    ]
+                );
 
-            ensure(&pool, "google", &[]).await;
-            assert!(agent_names(&pool, "google").await.is_empty());
-            let google = [
-                catalog_model("gemini-4-neon", "Gemini 4 Neon"),
-                catalog_model("gemini-helium", "Gemini Helium"),
-                catalog_model("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
-                catalog_model("gemini-5-krypton", "Gemini 5 Krypton"),
-                catalog_model("gemini-3.8-flash", "Gemini 3.8 Flash"),
-            ];
-            ensure(&pool, "google", &google).await;
-            assert_eq!(
-                agent_names(&pool, "google").await,
-                [
-                    "Gemini 3.8 Flash (off)",
-                    "Helium",
-                    "Hydrogen (off)",
-                    "Hydrogen 4 (off)",
-                    "Krypton",
-                    "Krypton 5 (off)",
-                    "Neon",
-                    "Neon 4 (off)",
-                ]
-            );
-        });
+                ensure(&pool, "google", &[]).await;
+                assert!(agent_names(&pool, "google").await.is_empty());
+                let google = [
+                    catalog_model("gemini-4-neon", "Gemini 4 Neon"),
+                    catalog_model("gemini-helium", "Gemini Helium"),
+                    catalog_model("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+                    catalog_model("gemini-5-krypton", "Gemini 5 Krypton"),
+                    catalog_model("gemini-3.8-flash", "Gemini 3.8 Flash"),
+                ];
+                ensure(&pool, "google", &google).await;
+                assert_eq!(
+                    agent_names(&pool, "google").await,
+                    [
+                        "Gemini 3.8 Flash (off)",
+                        "Helium",
+                        "Hydrogen (off)",
+                        "Hydrogen 4 (off)",
+                        "Krypton",
+                        "Krypton 5 (off)",
+                        "Neon",
+                        "Neon 4 (off)",
+                    ]
+                );
+            });
     }
 
     #[test]
     fn a_model_several_providers_offer_gets_one_name_in_each() {
-        tauri::async_runtime::block_on(async {
-            let pool = super::super::tests::migrated_pool().await;
-            let opus = "Claude Opus 5.5";
-            ensure(&pool, "claude", &[catalog_model("claude-opus-5-5", opus)]).await;
-            ensure(&pool, "github", &[catalog_model("claude-opus-5.5", opus)]).await;
-            let models = [
-                catalog_model("anthropic/claude-opus-5.5", opus),
-                catalog_model("opencode/claude-opus-5.5", opus),
-                catalog_model("openrouter/anthropic/claude-opus-5.5", opus),
-            ];
-            for _ in 0..2 {
-                ensure(&pool, "opencode", &models).await;
-            }
-            assert_eq!(
-                agent_names(&pool, "claude").await,
-                ["Opus", "Opus 5.5 (off)"]
-            );
-            assert_eq!(
-                agent_names(&pool, "github").await,
-                ["Opus 5.5 Copilot (off)"]
-            );
-            assert_eq!(
-                agent_names(&pool, "opencode").await,
-                [
-                    "Opus 5.5 OpenCode (off)",
-                    "Opus 5.5 anthropic OpenCode (off)",
-                    "Opus 5.5 openrouter OpenCode (off)",
-                ]
-            );
-            let own = catalog_agent_id("opencode", "opencode/claude-opus-5.5").unwrap();
-            assert_eq!(name_of(&pool, &own).await, "Opus 5.5 OpenCode");
-        });
+        tokio::runtime::Runtime::new()
+            .expect("start a runtime")
+            .block_on(async {
+                let pool = super::super::tests::migrated_pool().await;
+                let opus = "Claude Opus 5.5";
+                ensure(&pool, "claude", &[catalog_model("claude-opus-5-5", opus)]).await;
+                ensure(&pool, "github", &[catalog_model("claude-opus-5.5", opus)]).await;
+                let models = [
+                    catalog_model("anthropic/claude-opus-5.5", opus),
+                    catalog_model("opencode/claude-opus-5.5", opus),
+                    catalog_model("openrouter/anthropic/claude-opus-5.5", opus),
+                ];
+                for _ in 0..2 {
+                    ensure(&pool, "opencode", &models).await;
+                }
+                assert_eq!(
+                    agent_names(&pool, "claude").await,
+                    ["Opus", "Opus 5.5 (off)"]
+                );
+                assert_eq!(
+                    agent_names(&pool, "github").await,
+                    ["Opus 5.5 Copilot (off)"]
+                );
+                assert_eq!(
+                    agent_names(&pool, "opencode").await,
+                    [
+                        "Opus 5.5 OpenCode (off)",
+                        "Opus 5.5 anthropic OpenCode (off)",
+                        "Opus 5.5 openrouter OpenCode (off)",
+                    ]
+                );
+                let own = catalog_agent_id("opencode", "opencode/claude-opus-5.5").unwrap();
+                assert_eq!(name_of(&pool, &own).await, "Opus 5.5 OpenCode");
+            });
     }
 
     #[test]
     fn stored_model_agents_take_the_current_name_and_named_agents_keep_theirs() {
-        tauri::async_runtime::block_on(async {
-            let pool = super::super::tests::migrated_pool().await;
-            let stored = |model: &str, name: &str| CatalogAgent {
-                model_id: ModelId::new(model).unwrap(),
-                display_name: name.to_string(),
-                model_options: Vec::new(),
-                archived: true,
-            };
-            let nano = stored("gpt-5.4-nano", "nano 5.4");
-            ensure_provider_agents(&pool, &family("codex", vec![nano]))
-                .await
-                .unwrap();
-            let kimi = stored("kimi-k3", "Kimi K3");
-            ensure_provider_agents(&pool, &family("github", vec![kimi]))
-                .await
-                .unwrap();
-            let github = ProviderFamilyId::new("github").unwrap();
-            create_custom_agent(&pool, &github, "Claude-opus", &policy("claude-opus-5.5"))
-                .await
-                .unwrap();
+        tokio::runtime::Runtime::new()
+            .expect("start a runtime")
+            .block_on(async {
+                let pool = super::super::tests::migrated_pool().await;
+                let stored = |model: &str, name: &str| CatalogAgent {
+                    model_id: ModelId::new(model).unwrap(),
+                    display_name: name.to_string(),
+                    model_options: Vec::new(),
+                    archived: true,
+                };
+                let nano = stored("gpt-5.4-nano", "nano 5.4");
+                ensure_provider_agents(&pool, &family("codex", vec![nano]))
+                    .await
+                    .unwrap();
+                let kimi = stored("kimi-k3", "Kimi K3");
+                ensure_provider_agents(&pool, &family("github", vec![kimi]))
+                    .await
+                    .unwrap();
+                let github = ProviderFamilyId::new("github").unwrap();
+                create_custom_agent(&pool, &github, "Claude-opus", &policy("claude-opus-5.5"))
+                    .await
+                    .unwrap();
 
-            ensure(&pool, "codex", &[]).await;
-            ensure(&pool, "github", &[]).await;
-            assert_eq!(
-                name_of(&pool, &catalog_agent_id("codex", "gpt-5.4-nano").unwrap()).await,
-                "GPT 5.4 nano"
-            );
-            assert_eq!(
-                agent_names(&pool, "github").await,
-                ["Claude-opus", "Kimi K3 Copilot (off)"]
-            );
-        });
+                ensure(&pool, "codex", &[]).await;
+                ensure(&pool, "github", &[]).await;
+                assert_eq!(
+                    name_of(&pool, &catalog_agent_id("codex", "gpt-5.4-nano").unwrap()).await,
+                    "GPT 5.4 nano"
+                );
+                assert_eq!(
+                    agent_names(&pool, "github").await,
+                    ["Claude-opus", "Kimi K3 Copilot (off)"]
+                );
+            });
     }
 
     #[test]
     fn a_line_named_like_a_persons_agent_adds_its_provider() {
-        tauri::async_runtime::block_on(async {
-            let pool = super::super::tests::migrated_pool().await;
-            let claude = ProviderFamilyId::new("claude").unwrap();
-            create_custom_agent(&pool, &claude, "krypton", &policy("sonnet"))
-                .await
-                .unwrap();
-            ensure(
-                &pool,
-                "google",
-                &[catalog_model("gemini-krypton", "Gemini Krypton")],
-            )
-            .await;
-            assert_eq!(agent_names(&pool, "google").await, ["Krypton Google"]);
-        });
+        tokio::runtime::Runtime::new()
+            .expect("start a runtime")
+            .block_on(async {
+                let pool = super::super::tests::migrated_pool().await;
+                let claude = ProviderFamilyId::new("claude").unwrap();
+                create_custom_agent(&pool, &claude, "krypton", &policy("sonnet"))
+                    .await
+                    .unwrap();
+                ensure(
+                    &pool,
+                    "google",
+                    &[catalog_model("gemini-krypton", "Gemini Krypton")],
+                )
+                .await;
+                assert_eq!(agent_names(&pool, "google").await, ["Krypton Google"]);
+            });
     }
 
     /// Ensures the agents of `family` for a device whose catalog holds `models`.
@@ -1102,82 +1118,88 @@ mod tests {
 
     #[test]
     fn ensuring_a_family_again_converges_on_one_agent_with_its_derived_id() {
-        tauri::async_runtime::block_on(async {
-            let pool = super::super::tests::migrated_pool().await;
-            let luna = CatalogAgent {
-                model_id: ModelId::new("gpt-6-luna").unwrap(),
-                display_name: "Luna 6".to_string(),
-                model_options: chosen("medium").into_iter().collect(),
-                archived: false,
-            };
-            let hidden = CatalogAgent {
-                model_id: ModelId::new("gpt-5.6-terra").unwrap(),
-                display_name: "Terra 5.6".to_string(),
-                model_options: Vec::new(),
-                archived: true,
-            };
-            let clash = CatalogAgent {
-                model_id: ModelId::new("sol-preview").unwrap(),
-                display_name: "sol".to_string(),
-                model_options: Vec::new(),
-                archived: false,
-            };
-            let agents = vec![luna.clone(), hidden.clone(), clash];
+        tokio::runtime::Runtime::new()
+            .expect("start a runtime")
+            .block_on(async {
+                let pool = super::super::tests::migrated_pool().await;
+                let luna = CatalogAgent {
+                    model_id: ModelId::new("gpt-6-luna").unwrap(),
+                    display_name: "Luna 6".to_string(),
+                    model_options: chosen("medium").into_iter().collect(),
+                    archived: false,
+                };
+                let hidden = CatalogAgent {
+                    model_id: ModelId::new("gpt-5.6-terra").unwrap(),
+                    display_name: "Terra 5.6".to_string(),
+                    model_options: Vec::new(),
+                    archived: true,
+                };
+                let clash = CatalogAgent {
+                    model_id: ModelId::new("sol-preview").unwrap(),
+                    display_name: "sol".to_string(),
+                    model_options: Vec::new(),
+                    archived: false,
+                };
+                let agents = vec![luna.clone(), hidden.clone(), clash];
 
-            ensure_provider_agents(&pool, &family("codex", agents.clone()))
-                .await
-                .unwrap();
-            let mut renamed = agents.clone();
-            renamed[0].display_name = "Luna 6 elsewhere".to_string();
-            renamed[1].archived = false;
-            ensure_provider_agents(&pool, &family("codex", renamed))
-                .await
-                .unwrap();
+                ensure_provider_agents(&pool, &family("codex", agents.clone()))
+                    .await
+                    .unwrap();
+                let mut renamed = agents.clone();
+                renamed[0].display_name = "Luna 6 elsewhere".to_string();
+                renamed[1].archived = false;
+                ensure_provider_agents(&pool, &family("codex", renamed))
+                    .await
+                    .unwrap();
 
-            let mut rows: Vec<(String, String, bool)> = sqlx::query_as(
-                "SELECT agent.participant_id, participant.display_name,
+                let mut rows: Vec<(String, String, bool)> = sqlx::query_as(
+                    "SELECT agent.participant_id, participant.display_name,
                         participant.archived_at IS NOT NULL
                  FROM chat_agents agent
                  JOIN chat_participants participant ON participant.id = agent.participant_id
                  WHERE agent.provider_family_id = 'codex'",
-            )
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-            rows.sort();
-            let mut expected = Vec::new();
-            for (line, name) in [
-                ("astra", "Astra"),
-                ("sol", "Sol"),
-                ("terra", "Terra"),
-                ("luna", "Luna"),
-            ] {
-                expected.push((
-                    line_agent_id("codex", line).unwrap(),
-                    name.to_string(),
-                    false,
-                ));
-            }
-            for (agent, archived) in [(&luna, false), (&hidden, true)] {
-                expected.push((
-                    catalog_agent_id("codex", agent.model_id.as_str()).unwrap(),
-                    agent.display_name.clone(),
-                    archived,
-                ));
-            }
-            expected.sort();
-            assert_eq!(rows, expected);
+                )
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+                rows.sort();
+                let mut expected = Vec::new();
+                for (line, name) in [
+                    ("astra", "Astra"),
+                    ("sol", "Sol"),
+                    ("terra", "Terra"),
+                    ("luna", "Luna"),
+                ] {
+                    expected.push((
+                        line_agent_id("codex", line).unwrap(),
+                        name.to_string(),
+                        false,
+                    ));
+                }
+                for (agent, archived) in [(&luna, false), (&hidden, true)] {
+                    expected.push((
+                        catalog_agent_id("codex", agent.model_id.as_str()).unwrap(),
+                        agent.display_name.clone(),
+                        archived,
+                    ));
+                }
+                expected.sort();
+                assert_eq!(rows, expected);
 
-            let luna_id =
-                ChatParticipantId::new(catalog_agent_id("codex", "gpt-6-luna").unwrap()).unwrap();
-            let read =
-                super::super::reads::read_agent(&pool, &luna_id, &LocalProviderInstances::new())
-                    .await
-                    .unwrap();
-            assert_eq!(read.agent_kind, ChatAgentKind::Model);
-            let policy = read.latest_policy.unwrap();
-            assert_eq!(policy.model_id, Some(luna.model_id));
-            assert_eq!(policy.model_options, luna.model_options);
-        });
+                let luna_id =
+                    ChatParticipantId::new(catalog_agent_id("codex", "gpt-6-luna").unwrap())
+                        .unwrap();
+                let read = super::super::reads::read_agent(
+                    &pool,
+                    &luna_id,
+                    &LocalProviderInstances::new(),
+                )
+                .await
+                .unwrap();
+                assert_eq!(read.agent_kind, ChatAgentKind::Model);
+                let policy = read.latest_policy.unwrap();
+                assert_eq!(policy.model_id, Some(luna.model_id));
+                assert_eq!(policy.model_options, luna.model_options);
+            });
     }
 }

@@ -4,6 +4,7 @@ use ganbaru_chat::fake_driver::{
     FakeDriverControl, RecordingEventSink, fake_driver, start_request,
 };
 use ganbaru_chat::repository::events::append_canonical_event;
+use ganbaru_chat::runtime::ChatRuntimeRegistry;
 use ganbaru_chat_contracts::events::{NotificationEvent, TurnStartedEvent};
 use ganbaru_chat_contracts::models::{
     ChatCommandId, ChatTurnState, InteractionMode, SafetyMode, TurnModeSnapshot,
@@ -184,110 +185,116 @@ async fn invalidated_turn_events(pool: &SqlitePool, turn_id: &str) -> (i64, i64)
 
 #[test]
 fn codex_restore_rewinds_to_the_kept_turn_and_invalidates_only_later_turns() {
-    tauri::async_runtime::block_on(async {
-        let pool = pool_with_two_codex_turns(true).await;
-        let (target, preview) = insert_checkpoint_and_preview(&pool).await;
-        let control = Arc::new(FakeDriverControl::default());
-        control.enable_native_rollback();
-        let owner = owner_with_session(&control).await;
-        let request = restore_request();
-        let mut failure_phase = RestoreFailurePhase::SafeRetry;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = pool_with_two_codex_turns(true).await;
+            let (target, preview) = insert_checkpoint_and_preview(&pool).await;
+            let control = Arc::new(FakeDriverControl::default());
+            control.enable_native_rollback();
+            let owner = owner_with_session(&control).await;
+            let request = restore_request();
+            let mut failure_phase = RestoreFailurePhase::SafeRetry;
 
-        let alignment =
-            align_provider_history(&owner, &pool, &request, &target, &mut failure_phase)
-                .await
-                .unwrap();
+            let alignment =
+                align_provider_history(&owner, &pool, &request, &target, &mut failure_phase)
+                    .await
+                    .unwrap();
 
-        assert_eq!(alignment.action, "rolled_back");
-        assert!(alignment.had_session);
-        assert_eq!(failure_phase, RestoreFailurePhase::ProviderRollback);
-        let rollbacks = control.rollback_requests();
-        assert_eq!(rollbacks.len(), 1);
-        assert_eq!(
-            rollbacks[0].target_turn_id.as_ref().map(ChatTurnId::as_str),
-            Some("turn-1")
-        );
-        assert_eq!(rollbacks[0].checkpoint_id.as_ref(), Some(&target.id));
-        let cursor = rollbacks[0].provider_cursor.as_ref().unwrap();
-        assert_eq!(cursor.schema_version, 1);
-        assert_eq!(
-            cursor.value["turnId"], "codex-turn-a",
-            "the latest turn event carrying a Codex turn id is the rewind point"
-        );
+            assert_eq!(alignment.action, "rolled_back");
+            assert!(alignment.had_session);
+            assert_eq!(failure_phase, RestoreFailurePhase::ProviderRollback);
+            let rollbacks = control.rollback_requests();
+            assert_eq!(rollbacks.len(), 1);
+            assert_eq!(
+                rollbacks[0].target_turn_id.as_ref().map(ChatTurnId::as_str),
+                Some("turn-1")
+            );
+            assert_eq!(rollbacks[0].checkpoint_id.as_ref(), Some(&target.id));
+            let cursor = rollbacks[0].provider_cursor.as_ref().unwrap();
+            assert_eq!(cursor.schema_version, 1);
+            assert_eq!(
+                cursor.value["turnId"], "codex-turn-a",
+                "the latest turn event carrying a Codex turn id is the rewind point"
+            );
 
-        let reverted = persist_restore(
-            &pool,
-            &request,
-            &preview,
-            &target,
-            alignment.action,
-            &UtcTimestamp::new(NOW).unwrap(),
-        )
-        .await
-        .unwrap();
+            let reverted = persist_restore(
+                &pool,
+                &request,
+                &preview,
+                &target,
+                alignment.action,
+                &UtcTimestamp::new(NOW).unwrap(),
+            )
+            .await
+            .unwrap();
 
-        assert_eq!(
-            reverted.iter().map(ChatTurnId::as_str).collect::<Vec<_>>(),
-            ["turn-2"]
-        );
-        assert_eq!(invalidated_turn_events(&pool, "turn-1").await, (2, 0));
-        assert_eq!(invalidated_turn_events(&pool, "turn-2").await, (1, 1));
-        let recorded_action: Option<String> =
-            sqlx::query_scalar("SELECT provider_history_action FROM chat_restore_operations")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(recorded_action.as_deref(), Some("rolled_back"));
-    });
+            assert_eq!(
+                reverted.iter().map(ChatTurnId::as_str).collect::<Vec<_>>(),
+                ["turn-2"]
+            );
+            assert_eq!(invalidated_turn_events(&pool, "turn-1").await, (2, 0));
+            assert_eq!(invalidated_turn_events(&pool, "turn-2").await, (1, 1));
+            let recorded_action: Option<String> =
+                sqlx::query_scalar("SELECT provider_history_action FROM chat_restore_operations")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(recorded_action.as_deref(), Some("rolled_back"));
+        });
 }
 
 #[test]
 fn codex_restore_without_a_native_turn_cursor_forks_the_conversation() {
-    tauri::async_runtime::block_on(async {
-        let pool = pool_with_two_codex_turns(false).await;
-        let (target, _preview) = insert_checkpoint_and_preview(&pool).await;
-        let control = Arc::new(FakeDriverControl::default());
-        control.enable_native_rollback();
-        let owner = owner_with_session(&control).await;
-        let mut failure_phase = RestoreFailurePhase::SafeRetry;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = pool_with_two_codex_turns(false).await;
+            let (target, _preview) = insert_checkpoint_and_preview(&pool).await;
+            let control = Arc::new(FakeDriverControl::default());
+            control.enable_native_rollback();
+            let owner = owner_with_session(&control).await;
+            let mut failure_phase = RestoreFailurePhase::SafeRetry;
 
-        let alignment = align_provider_history(
-            &owner,
-            &pool,
-            &restore_request(),
-            &target,
-            &mut failure_phase,
-        )
-        .await
-        .unwrap();
+            let alignment = align_provider_history(
+                &owner,
+                &pool,
+                &restore_request(),
+                &target,
+                &mut failure_phase,
+            )
+            .await
+            .unwrap();
 
-        assert_eq!(alignment.action, "fork_required");
-        assert!(alignment.had_session);
-        assert_eq!(failure_phase, RestoreFailurePhase::WorkspaceRestore);
-        assert!(control.rollback_requests().is_empty());
-    });
+            assert_eq!(alignment.action, "fork_required");
+            assert!(alignment.had_session);
+            assert_eq!(failure_phase, RestoreFailurePhase::WorkspaceRestore);
+            assert!(control.rollback_requests().is_empty());
+        });
 }
 
 #[test]
 fn restore_without_native_rollback_support_forks_the_conversation() {
-    tauri::async_runtime::block_on(async {
-        let pool = pool_with_two_codex_turns(true).await;
-        let (target, _preview) = insert_checkpoint_and_preview(&pool).await;
-        let control = Arc::new(FakeDriverControl::default());
-        let owner = owner_with_session(&control).await;
-        let mut failure_phase = RestoreFailurePhase::SafeRetry;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = pool_with_two_codex_turns(true).await;
+            let (target, _preview) = insert_checkpoint_and_preview(&pool).await;
+            let control = Arc::new(FakeDriverControl::default());
+            let owner = owner_with_session(&control).await;
+            let mut failure_phase = RestoreFailurePhase::SafeRetry;
 
-        let alignment = align_provider_history(
-            &owner,
-            &pool,
-            &restore_request(),
-            &target,
-            &mut failure_phase,
-        )
-        .await
-        .unwrap();
+            let alignment = align_provider_history(
+                &owner,
+                &pool,
+                &restore_request(),
+                &target,
+                &mut failure_phase,
+            )
+            .await
+            .unwrap();
 
-        assert_eq!(alignment.action, "fork_required");
-        assert!(control.rollback_requests().is_empty());
-    });
+            assert_eq!(alignment.action, "fork_required");
+            assert!(control.rollback_requests().is_empty());
+        });
 }

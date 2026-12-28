@@ -6,8 +6,9 @@ use super::persistence::ThreadRuntimeData;
 use super::support::{PROVIDER_START_TIMEOUT, now_timestamp, operation_context};
 use super::validation::validate_modes;
 use crate::chat::authority_epoch::current_authority_epoch;
-use crate::chat::ingestion::{ChatEventIngestor, TauriChatChangeEmitter, run_idle_flush};
-use crate::chat::internal_mcp::{InternalMcpEndpoint, InternalMcpRegistry};
+use crate::chat::context::AgentRuns;
+use crate::chat::ingestion::{ChatEventIngestor, StoreChangeEmitter, run_idle_flush};
+use crate::chat::internal_mcp::InternalMcpEndpoint;
 use crate::chat::internal_mcp_tools::{conditional_tool_names, pre_approved_tool_names};
 use crate::chat::send_commands::SendChatTurnCommand;
 use crate::chat::workspace::AuthorizedWorkingFolder;
@@ -21,13 +22,10 @@ use ganbaru_chat_contracts::models::{
     ProviderInternalMcpConfig, ProviderOrganizationalScope, ProviderSessionSnapshot,
     ProviderSessionState, ResumeSessionRequest, StartSessionRequest, VerifiedWorkspaceContext,
 };
-use ganbaru_chat_providers::{
-    DriverFuture, ProviderDriver, ProviderDriverFactory, ProviderDriverRegistry, ProviderEventSink,
-};
+use ganbaru_chat_providers::{DriverFuture, ProviderDriver, ProviderEventSink};
 use sqlx::{Row, SqlitePool};
 use std::sync::Arc;
 use std::time::Instant;
-use tauri::Manager;
 use tokio::sync::Mutex;
 
 const MAX_PROVIDER_CHANGED_FILES: usize = 512;
@@ -70,19 +68,16 @@ impl InternalMcpLaunch {
     /// for any earlier process of the thread.
     pub(super) async fn rotated_config(
         self,
-        app: &tauri::AppHandle,
+        runs: &AgentRuns,
         thread_id: &ChatThreadId,
     ) -> ChatResult<ProviderInternalMcpConfig> {
-        let endpoint = app
-            .state::<InternalMcpRegistry>()
-            .rotate_thread_token(thread_id)
-            .await?;
+        let endpoint = runs.internal_mcp().rotate_thread_token(thread_id).await?;
         Ok(self.config(endpoint))
     }
 }
 
 pub(super) struct EnsureSessionContext<'a> {
-    pub(super) app: &'a tauri::AppHandle,
+    pub(super) runs: &'a AgentRuns,
     pub(super) pool: &'a SqlitePool,
     pub(super) owner: &'a Arc<ThreadRuntimeOwner>,
     pub(super) new_driver: Option<Box<dyn ProviderDriver>>,
@@ -107,7 +102,7 @@ pub(super) async fn ensure_session_with_executable_recovery(
     context: EnsureSessionContext<'_>,
 ) -> ChatResult<ProviderSessionSnapshot> {
     let EnsureSessionContext {
-        app,
+        runs,
         pool,
         owner,
         new_driver,
@@ -123,7 +118,7 @@ pub(super) async fn ensure_session_with_executable_recovery(
         developer_instructions_delivered,
     } = context;
     let initial = ensure_session(EnsureSessionContext {
-        app,
+        runs,
         pool,
         owner,
         new_driver,
@@ -145,7 +140,7 @@ pub(super) async fn ensure_session_with_executable_recovery(
         Err(error) => return Err(error),
     };
     let repaired_probe = crate::chat::settings_commands::chat_probe_provider(
-        app.clone(),
+        runs.store(),
         request.provider_instance_id.clone(),
     )
     .await;
@@ -155,13 +150,13 @@ pub(super) async fn ensure_session_with_executable_recovery(
         return Err(error);
     }
     let repaired_provider =
-        crate::chat::settings_commands::read_provider(app, &request.provider_instance_id)?;
+        crate::chat::settings_commands::read_provider(runs.store(), &request.provider_instance_id)?;
     let mut repaired_configuration =
-        crate::chat::settings::approved_runtime(app, &repaired_provider.configuration)?;
+        crate::chat::settings::approved_runtime(runs.store(), &repaired_provider.configuration)?;
     // The repaired launch takes a rotated token in `ensure_session`.
     repaired_configuration.internal_mcp = None;
     let retry = ensure_session(EnsureSessionContext {
-        app,
+        runs,
         pool,
         owner,
         new_driver: None,
@@ -182,7 +177,7 @@ pub(super) async fn ensure_session_with_executable_recovery(
         .is_err_and(|retry_error| retry_error.code == ChatErrorCode::ExecutableMissing)
     {
         let _ = crate::chat::settings_commands::chat_probe_provider(
-            app.clone(),
+            runs.store(),
             request.provider_instance_id.clone(),
         )
         .await;
@@ -194,7 +189,7 @@ pub(super) async fn ensure_session(
     context: EnsureSessionContext<'_>,
 ) -> ChatResult<ProviderSessionSnapshot> {
     let EnsureSessionContext {
-        app,
+        runs,
         pool,
         owner,
         new_driver,
@@ -237,9 +232,9 @@ pub(super) async fn ensure_session(
             if let Some(launch) = internal_mcp
                 && configuration.internal_mcp.is_none()
             {
-                configuration.internal_mcp = Some(launch.rotated_config(app, thread_id).await?);
+                configuration.internal_mcp = Some(launch.rotated_config(runs, thread_id).await?);
             }
-            ProviderDriverRegistry.create_driver(configuration)?
+            runs.store().drivers().create_driver(configuration)?
         }
     };
     validate_modes(&driver.capabilities(), request.modes)?;
@@ -259,9 +254,9 @@ pub(super) async fn ensure_session(
     let checkpoint_enabled = request.working_folder_id.is_some();
     crate::chat::diagnostics_commands::prune_expired_diagnostics(pool).await?;
     let sink: Arc<dyn ProviderEventSink> = Arc::new(DurableChatEventSink::new(
-        app.clone(),
+        runs,
         pool.clone(),
-        Arc::new(TauriChatChangeEmitter::new(app.clone())),
+        Arc::new(StoreChangeEmitter::new(runs.store())),
         workspace.clone(),
         authorization.cloned(),
         native_workspace_authorized,
@@ -405,7 +400,7 @@ pub(super) fn reuse_existing_session(
 }
 
 struct DurableChatEventSink {
-    app: tauri::AppHandle,
+    runs: AgentRuns,
     pool: SqlitePool,
     workspace: AuthorizedWorkingFolder,
     organizational: bool,
@@ -413,14 +408,14 @@ struct DurableChatEventSink {
     checkpoint_enabled: bool,
     ingestor: Arc<Mutex<ChatEventIngestor>>,
     /// Flushes held text deltas on a short interval; stopped when the sink is dropped.
-    idle_flush: tauri::async_runtime::JoinHandle<()>,
+    idle_flush: tokio::task::JoinHandle<()>,
     /// The last passing live authorization check, which later text deltas may reuse.
     live_check: std::sync::Mutex<LiveAuthorizationCache>,
 }
 
 impl DurableChatEventSink {
     fn new(
-        app: tauri::AppHandle,
+        runs: &AgentRuns,
         pool: SqlitePool,
         emitter: Arc<dyn crate::chat::ingestion::ChatChangeEmitter>,
         workspace: AuthorizedWorkingFolder,
@@ -428,16 +423,15 @@ impl DurableChatEventSink {
         native_workspace_authorized: bool,
         checkpoint_enabled: bool,
     ) -> Self {
-        let secrets = app
-            .state::<crate::chat::secrets::ChatSecretRegistry>()
-            .inner()
-            .clone();
+        let secrets = runs.providers().secrets().clone();
         let ingestor = Arc::new(Mutex::new(
             ChatEventIngestor::new(pool.clone(), emitter).with_secret_redactor(Arc::new(secrets)),
         ));
-        let idle_flush = tauri::async_runtime::spawn(run_idle_flush(Arc::downgrade(&ingestor)));
+        let idle_flush = runs
+            .store()
+            .spawn(run_idle_flush(Arc::downgrade(&ingestor)));
         Self {
-            app,
+            runs: runs.clone(),
             ingestor,
             idle_flush,
             live_check: std::sync::Mutex::new(LiveAuthorizationCache::default()),
@@ -453,7 +447,7 @@ impl DurableChatEventSink {
     /// check for a text delta of the same turn while no authority change happened on this
     /// device. A failed check or a settled turn forgets the pass.
     async fn check_live_authorization(&self, event: &CanonicalRuntimeEvent) -> ChatResult<()> {
-        let epoch = current_authority_epoch(&self.app);
+        let epoch = current_authority_epoch(self.runs.store());
         let started_at = Instant::now();
         let turn_id = event.turn_id.as_ref();
         if self
@@ -500,13 +494,13 @@ impl ProviderEventSink for DurableChatEventSink {
         Box::pin(async move {
             if self.organizational {
                 if let Err(error) = self.check_live_authorization(&event).await {
-                    self.app
-                        .state::<crate::chat::internal_mcp::InternalMcpRegistry>()
+                    self.runs
+                        .internal_mcp()
                         .revoke_run_scope(&event.thread_id)
                         .await;
                     if error.code == ChatErrorCode::Permission {
                         stop_run_without_live_authority(
-                            &self.app,
+                            &self.runs,
                             &self.pool,
                             &event.thread_id,
                             event.turn_id.as_ref(),
@@ -533,8 +527,8 @@ impl ProviderEventSink for DurableChatEventSink {
                     _ => None,
                 };
                 if let Some(turn_id) = closed_turn {
-                    self.app
-                        .state::<crate::chat::internal_mcp::InternalMcpRegistry>()
+                    self.runs
+                        .internal_mcp()
                         .end_direct_turn(&event.thread_id, turn_id)
                         .await;
                 }
@@ -584,7 +578,8 @@ impl ProviderEventSink for DurableChatEventSink {
             let ingestion: ChatResult<()> = async {
                 let diagnostic_expires_at =
                     crate::chat::diagnostics_commands::attach_opt_in_diagnostic(
-                        &self.app, &mut event,
+                        self.runs.store(),
+                        &mut event,
                     )?;
                 self.ingestor
                     .lock()
@@ -600,7 +595,7 @@ impl ProviderEventSink for DurableChatEventSink {
             if let Some(activity) = provider_activity.filter(|_| ingestion.is_ok()) {
                 if let Ok(observed_at) = now_timestamp() {
                     crate::chat::settings::record_provider_activity(
-                        &self.app,
+                        self.runs.store(),
                         activity,
                         observed_at,
                     );
@@ -610,7 +605,7 @@ impl ProviderEventSink for DurableChatEventSink {
                 // A request a live remembered approval matches is answered for the person once
                 // it is persisted; anything else leaves it waiting for them.
                 super::remembered_approvals::spawn_remembered_resolution(
-                    &self.app, &self.pool, thread_id, request_id,
+                    &self.runs, &self.pool, thread_id, request_id,
                 );
             }
             let settled_thread = settled_turn
@@ -621,30 +616,29 @@ impl ProviderEventSink for DurableChatEventSink {
                 settled_thread.filter(|_| self.organizational && ingestion.is_ok())
             {
                 crate::chat::organization::deliver_delegation_outcomes_of_thread(
-                    &self.app, &self.pool, thread_id,
+                    &self.runs, &self.pool, thread_id,
                 );
                 crate::chat::organization::resume_answered_work_of_thread(
-                    &self.app, &self.pool, thread_id,
+                    &self.runs, &self.pool, thread_id,
                 );
-                crate::chat::secrets::spawn_sweep(&self.app, &self.pool);
+                crate::chat::secrets::spawn_sweep(self.runs.providers(), &self.pool);
             }
             if let Some((thread_id, turn_id)) = settled_turn {
-                self.app
-                    .state::<crate::chat::workspace::mutation::ChatWorkspaceMutationRegistry>()
+                self.runs
+                    .workspaces()
+                    .mutations()
                     .finish_provider_turn(&thread_id, &turn_id);
             }
             if let Some(thread_id) = stopped_thread {
-                self.app
-                    .state::<crate::chat::workspace::mutation::ChatWorkspaceMutationRegistry>()
-                    .finish_thread(&thread_id);
+                self.runs.workspaces().mutations().finish_thread(&thread_id);
             }
             if let Some(turn_id) = completed_organizational_turn.filter(|_| ingestion.is_ok()) {
                 // The ingested completion settled the assignment, so replies queued behind the
                 // turn can continue it now.
-                crate::chat::organization::continue_queued_replies_after_turn(&self.app, &turn_id);
+                crate::chat::organization::continue_queued_replies_after_turn(&self.runs, &turn_id);
                 // Push requests the turn asked push now when a standing approval or a full
                 // access turn lets them, through the checks a person's confirmation runs.
-                crate::chat::organization::push_standing_requests_after_turn(&self.app, &turn_id);
+                crate::chat::organization::push_standing_requests_after_turn(&self.runs, &turn_id);
             }
             ingestion
         })
@@ -660,7 +654,7 @@ impl ProviderEventSink for DurableChatEventSink {
 /// The drain runs in the background because stopping the provider shuts down the router
 /// that is delivering this event. A database failure leaves the run to the next event.
 async fn stop_run_without_live_authority(
-    app: &tauri::AppHandle,
+    runs: &AgentRuns,
     pool: &SqlitePool,
     thread_id: &ChatThreadId,
     turn_id: Option<&ChatTurnId>,
@@ -674,11 +668,11 @@ async fn stop_run_without_live_authority(
     .await
     {
         Ok(true) => {
-            let app = app.clone();
+            let runs = runs.clone();
             let pool = pool.clone();
-            tauri::async_runtime::spawn(async move {
+            runs.store().clone().spawn(async move {
                 if let Err(error) =
-                    crate::chat::revocation::drain_access_revocation_jobs(&app, &pool).await
+                    crate::chat::revocation::drain_access_revocation_jobs(&runs, &pool).await
                 {
                     eprintln!(
                         "Chat revocation after a failed live check failed with code {:?}",

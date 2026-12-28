@@ -11,16 +11,15 @@ use super::settings::{
     device_state_error, maintenance_configuration, provider_instance_read, read_chat_config,
     read_provider, require_runtime_approved_on_device,
 };
-use ganbaru_chat::runtime::ChatRuntimeRegistry;
+use crate::chat::context::{AgentRuns, ChatStore};
 use ganbaru_chat_contracts::models::{
     ChatError, ChatResult, ProviderFamilyId, ProviderInstanceConfig, ProviderInstanceId,
     ProviderUpdateRead, ProviderUpdateRunRead,
 };
+use ganbaru_chat_providers::ProviderCliCommand;
 use ganbaru_chat_providers::cli_updates::{
     ReleaseLookups, UpdateCheck, prepare_update_check, run_update, update_command,
 };
-use ganbaru_chat_providers::{ProviderCliCommand, ProviderDriverFactory, ProviderDriverRegistry};
-use tauri::Manager;
 
 /// One update at a time, since two installers replacing the same program would race.
 static UPDATE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -33,12 +32,9 @@ static UPDATE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// # Errors
 ///
 /// Fails only when the Chat settings or this device's provider state cannot be read.
-#[tauri::command]
-pub async fn chat_check_provider_updates(
-    app: tauri::AppHandle,
-) -> ChatResult<Vec<ProviderUpdateRead>> {
-    let config = read_chat_config(&app)?;
-    let scope = read_active_device_scope(&app).map_err(device_state_error)?;
+pub async fn chat_check_provider_updates(store: &ChatStore) -> ChatResult<Vec<ProviderUpdateRead>> {
+    let config = read_chat_config(store)?;
+    let scope = read_active_device_scope(store).map_err(device_state_error)?;
     let mut updates = Vec::new();
     let checks = config
         .providers
@@ -47,11 +43,11 @@ pub async fn chat_check_provider_updates(
         .filter(|read| read.configuration.enabled)
         .filter_map(|read| {
             let version = read.last_probe?.version?;
-            if let Some(update) = registry_update(&app, &read.configuration, &version) {
+            if let Some(update) = registry_update(store, &read.configuration, &version) {
                 updates.push(update);
                 return None;
             }
-            match prepared_check(&app, &read.configuration, &version) {
+            match prepared_check(store, &read.configuration, &version) {
                 Ok(check) => check,
                 Err(error) => {
                     eprintln!(
@@ -90,18 +86,18 @@ pub async fn chat_check_provider_updates(
 /// Fails when the instance is unknown or unapproved on this device, `target_version` is not an
 /// update from its last probed version, its family has no update command, a package manager
 /// owns the install, or the program cannot start in time.
-#[tauri::command]
 pub async fn chat_run_provider_update(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     instance_id: ProviderInstanceId,
     target_version: String,
 ) -> ChatResult<ProviderUpdateRunRead> {
-    let (family_id, command) = resolved_update_command(&app, &instance_id, &target_version)?;
+    let (family_id, command) =
+        resolved_update_command(runs.store(), &instance_id, &target_version)?;
     let _guard = UPDATE_LOCK.lock().await;
     let result = run_update(command).await?;
     if result.successful
-        && let Err(error) = app
-            .state::<ChatRuntimeRegistry>()
+        && let Err(error) = runs
+            .runtimes()
             .restart_family_sessions_after_update(&family_id)
     {
         eprintln!(
@@ -113,30 +109,32 @@ pub async fn chat_run_provider_update(
 }
 
 fn prepared_check(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     configuration: &ProviderInstanceConfig,
     version: &str,
 ) -> ChatResult<Option<UpdateCheck>> {
-    require_runtime_approved_on_device(app, configuration)?;
-    let driver =
-        ProviderDriverRegistry.create_driver(maintenance_configuration(app, configuration)?)?;
+    require_runtime_approved_on_device(store, configuration)?;
+    let driver = store
+        .drivers()
+        .create_driver(maintenance_configuration(store, configuration)?)?;
     prepare_update_check(driver.as_ref(), version)
 }
 
 fn resolved_update_command(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     instance_id: &ProviderInstanceId,
     target_version: &str,
 ) -> ChatResult<(ProviderFamilyId, ProviderCliCommand)> {
-    let provider = read_provider(app, instance_id)?;
+    let provider = read_provider(store, instance_id)?;
     let current_version = provider
         .last_probe
         .and_then(|probe| probe.version)
         .ok_or_else(|| ChatError::unsupported("Check this provider before updating it"))?;
     let configuration = provider.configuration;
-    require_runtime_approved_on_device(app, &configuration)?;
-    let driver =
-        ProviderDriverRegistry.create_driver(maintenance_configuration(app, &configuration)?)?;
+    require_runtime_approved_on_device(store, &configuration)?;
+    let driver = store
+        .drivers()
+        .create_driver(maintenance_configuration(store, &configuration)?)?;
     let command = update_command(driver.as_ref(), &current_version, target_version)?;
     Ok((configuration.family_id, command))
 }

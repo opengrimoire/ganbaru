@@ -3,8 +3,8 @@ use super::super::workspace::{
     WorkingFolderKind, authorize_workspace, filesystem_identity, initialized_repository_identity,
     prepare_workspace_binding, probe_repository, resolve_workspace_relative_path, workspace_read,
 };
-use crate::vault::working_folders::{ProjectWorkingFolderBindingState, WorkingFolderDeviceScope};
 use ganbaru_chat_contracts::models::{ProjectWorkingFolderId, RepositoryKind, UtcTimestamp};
+use ganbaru_working_folders::{ProjectWorkingFolderBindingState, WorkingFolderDeviceScope};
 use std::fs;
 use std::path::{Path, PathBuf};
 

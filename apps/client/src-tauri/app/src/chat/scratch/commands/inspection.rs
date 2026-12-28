@@ -5,6 +5,7 @@ use super::{
     read_scratch_identity, require_local_owner, require_scratch_inspection_authority,
 };
 use crate::chat::channels::{chat_pool, persistence_error, timestamp, u64_value};
+use crate::chat::context::ChatStore;
 use crate::chat::scratch;
 use ganbaru_chat::coordination::contracts::*;
 use ganbaru_chat_contracts::models::*;
@@ -20,14 +21,13 @@ const MAX_PAGE_REVISION_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_SIZE_ENTRIES: u64 = 10_000;
 pub(super) const MAX_SIZE_BYTES: u64 = 1024 * 1024 * 1024;
 
-#[tauri::command]
 pub async fn chat_list_scratch_scopes(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     agent_id: Option<ChatParticipantId>,
     reply_thread_id: Option<ChatReplyThreadId>,
 ) -> ChatResult<Vec<ChatScratchScopeRead>> {
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     require_local_owner(&pool).await?;
     let rows = sqlx::query(
         "SELECT scope.id, scope.reply_thread_id, scope.agent_id,
@@ -60,7 +60,7 @@ pub async fn chat_list_scratch_scopes(
         let scope_id =
             parse_id::<ChatScratchScopeId>(row.try_get("id").map_err(persistence_error)?)?;
         result.push(ChatScratchScopeRead {
-            generations: read_scope_generations(&app, &pool, &scope_id).await?,
+            generations: read_scope_generations(store, &pool, &scope_id).await?,
             id: scope_id,
             reply_thread_id: parse_id(row.try_get("reply_thread_id").map_err(persistence_error)?)?,
             agent_id: parse_id(row.try_get("agent_id").map_err(persistence_error)?)?,
@@ -83,20 +83,19 @@ pub async fn chat_list_scratch_scopes(
     Ok(result)
 }
 
-#[tauri::command]
 pub async fn chat_browse_scratch_generation(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: BrowseChatScratchGenerationCommand,
 ) -> ChatResult<ChatScratchDirectoryPageRead> {
     validate_optional_relative_path(&request.relative_path)?;
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     require_local_owner(&pool).await?;
     let identity = read_scratch_identity(&pool, &request.scratch_generation_id).await?;
     require_scratch_inspection_authority(&pool, &identity, request.allow_restricted_inspection)
         .await?;
     let root = scratch::resolve_managed_scratch_path_for_inspection(
-        &app,
+        store,
         &pool,
         identity.generation_id.as_str(),
         identity.execution_environment_id.as_str(),
@@ -134,7 +133,7 @@ pub async fn chat_browse_scratch_generation(
 }
 
 async fn read_scope_generations(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     scope_id: &ChatScratchScopeId,
 ) -> ChatResult<Vec<ChatScratchGenerationRead>> {
@@ -178,7 +177,7 @@ async fn read_scope_generations(
                 | ChatScratchGenerationLifecycleState::CleanupFailed
         ) {
             match scratch::resolve_managed_scratch_path_for_inspection(
-                app,
+                store,
                 pool,
                 generation_id.as_str(),
                 execution_environment_id.as_str(),
@@ -365,7 +364,7 @@ fn cursor_start(
 }
 
 pub(super) async fn read_generation_size(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     identity: &ScratchIdentity,
 ) -> ChatResult<(ChatScratchDeviceAvailability, scratch::BoundedScratchSize)> {
@@ -387,7 +386,7 @@ pub(super) async fn read_generation_size(
         )
     };
     let Ok(path) = scratch::resolve_managed_scratch_path_for_inspection(
-        app,
+        store,
         pool,
         identity.generation_id.as_str(),
         identity.execution_environment_id.as_str(),

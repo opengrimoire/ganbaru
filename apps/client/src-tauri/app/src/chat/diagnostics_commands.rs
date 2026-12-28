@@ -6,7 +6,7 @@ use super::device_state::{
     update_active_device_scope,
 };
 use super::terminal::ChatTerminalRegistry;
-use crate::native_dialogs::on_file_dialog_thread;
+use crate::chat::context::{AgentRuns, ChatStore, PickKind, Picked, Workspaces};
 use chrono::{SecondsFormat, Utc};
 use ganbaru_chat::repository::lifecycle::STALE_RUNNING_CLEANUP_SECONDS;
 use ganbaru_chat::repository::rebuild::rebuild_thread_projections;
@@ -25,8 +25,6 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
-use tauri::Manager;
-use tauri_plugin_dialog::{DialogExt, FilePath};
 
 const STOP_CONFIRMATION: &str = "STOP ALL CHAT PROCESSES";
 const REBUILD_CONFIRMATION: &str = "REBUILD CHAT PROJECTIONS";
@@ -90,25 +88,23 @@ pub struct ChatRebuildResult {
     pub rebuilt_threads: u64,
 }
 
-#[tauri::command]
 pub async fn chat_read_diagnostics(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
-    runtimes: tauri::State<'_, ChatRuntimeRegistry>,
-    terminals: tauri::State<'_, ChatTerminalRegistry>,
 ) -> ChatResult<ChatDiagnosticsRead> {
-    let pool = connect_pool(app.clone(), db_url).await?;
+    let runtimes = runs.runtimes();
+    let terminals = runs.workspaces().terminals();
+    let pool = connect_pool(runs.store(), db_url).await?;
     delete_expired_diagnostics(&pool).await?;
-    read_diagnostics(&app, &pool, &runtimes, &terminals).await
+    read_diagnostics(runs.store(), &pool, runtimes, terminals).await
 }
 
-#[tauri::command]
 pub fn chat_update_diagnostic_preferences(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     preferences: ChatDiagnosticPreferences,
 ) -> ChatResult<ChatDiagnosticPreferences> {
     validate_preferences(&preferences)?;
-    update_active_device_scope(&app, |scope| {
+    update_active_device_scope(store, |scope| {
         scope.diagnostics = preferences.clone();
         Ok(())
     })
@@ -116,15 +112,13 @@ pub fn chat_update_diagnostic_preferences(
     Ok(preferences)
 }
 
-#[tauri::command]
-pub async fn chat_delete_diagnostics(app: tauri::AppHandle, db_url: String) -> ChatResult<u64> {
-    let pool = connect_pool(app, db_url).await?;
+pub async fn chat_delete_diagnostics(store: &ChatStore, db_url: String) -> ChatResult<u64> {
+    let pool = connect_pool(store, db_url).await?;
     clear_diagnostics(&pool).await
 }
 
-#[tauri::command]
 pub async fn chat_export_redacted_diagnostics(
-    app: tauri::AppHandle,
+    workspaces: &Workspaces,
     db_url: String,
     picker_title: String,
 ) -> ChatResult<bool> {
@@ -137,42 +131,59 @@ pub async fn chat_export_redacted_diagnostics(
             "Diagnostic export title is invalid",
         ));
     }
-    let pool = connect_pool(app.clone(), db_url).await?;
+    let pool = connect_pool(workspaces.store(), db_url).await?;
     delete_expired_diagnostics(&pool).await?;
     let export = build_redacted_export(&pool).await?;
-    let picker = app
-        .dialog()
-        .file()
-        .set_title(picker_title)
-        .set_file_name("ganbaru-chat-diagnostics.json")
-        .add_filter("JSON", &["json"]);
-    let picked = on_file_dialog_thread(move || picker.blocking_save_file())
-        .await
-        .map_err(|message| ChatError::new(ChatErrorCode::Internal, message, true))?;
-    let Some(path) = picked.map(dialog_path).transpose()? else {
+    let picked = workspaces
+        .prompts()
+        .pick(
+            picker_title,
+            PickKind::Save {
+                file_name: "ganbaru-chat-diagnostics.json",
+                filter_name: "JSON",
+                extensions: &["json"],
+            },
+        )
+        .await;
+    let path = match picked {
+        Picked::Paths(paths) => paths.into_iter().next(),
+        Picked::Canceled => None,
+        Picked::NotLocal => {
+            return Err(ChatError::validation(
+                "path",
+                "Diagnostic export requires a local file path",
+            ));
+        }
+        Picked::Unanswered => {
+            return Err(ChatError::new(
+                ChatErrorCode::Internal,
+                "The file dialog did not respond",
+                true,
+            ));
+        }
+    };
+    let Some(path) = path else {
         return Ok(false);
     };
     write_restrictive(&path, export.as_bytes())?;
     Ok(true)
 }
 
-#[tauri::command]
 pub async fn chat_stop_all_processes(
-    app: tauri::AppHandle,
-    runtimes: tauri::State<'_, ChatRuntimeRegistry>,
-    mutations: tauri::State<'_, super::workspace::mutation::ChatWorkspaceMutationRegistry>,
-    terminals: tauri::State<'_, ChatTerminalRegistry>,
-    internal_mcp: tauri::State<'_, super::internal_mcp::InternalMcpRegistry>,
+    runs: &AgentRuns,
     request: ChatMaintenanceConfirmation,
 ) -> ChatResult<ChatStopAllResult> {
+    let runtimes = runs.runtimes();
+    let mutations = runs.workspaces().mutations();
+    let terminals = runs.workspaces().terminals();
+    let internal_mcp = runs.internal_mcp();
     require_confirmation(&request.confirmation, STOP_CONFIRMATION)?;
     let provider_processes_stopped = runtimes
-        .stop_all_and_reset(MAINTENANCE_TIMEOUT, &mutations)
+        .stop_all_and_reset(MAINTENANCE_TIMEOUT, mutations)
         .await?;
     let terminals_stopped = terminals.stop_all()?;
     internal_mcp.stop_all().await;
-    app.state::<super::preview::ChatBrowserManager>()
-        .close_all(&app);
+    runs.workspaces().browser().close_all();
     Ok(ChatStopAllResult {
         provider_processes_stopped,
         terminals_stopped,
@@ -191,32 +202,29 @@ pub struct ChatStopProcessRequest {
 
 /// Lists the provider sessions, local servers, and terminals Chat started, with their
 /// descendants on Linux.
-#[tauri::command]
 pub fn chat_list_processes() -> ChatProcessListRead {
     process_inventory::list_processes()
 }
 
 /// Stops one listed Chat process and its process group after confirming that its process ID
 /// still names the listed process.
-#[tauri::command]
 pub async fn chat_stop_process(request: ChatStopProcessRequest) -> ChatResult<()> {
     require_confirmation(&request.confirmation, STOP_PROCESS_CONFIRMATION)?;
     process_inventory::stop_process(request.pid, request.start_time).await
 }
 
-#[tauri::command]
 pub async fn chat_rebuild_projections(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
-    runtimes: tauri::State<'_, ChatRuntimeRegistry>,
     request: ChatMaintenanceConfirmation,
 ) -> ChatResult<ChatRebuildResult> {
+    let runtimes = runs.runtimes();
     require_confirmation(&request.confirmation, REBUILD_CONFIRMATION)?;
     let (_, active_turns) = runtimes.process_counts()?;
     if active_turns != 0 {
         return Err(active_turn_error());
     }
-    let pool = connect_pool(app, db_url).await?;
+    let pool = connect_pool(runs.store(), db_url).await?;
     let statement = format!(
         "SELECT COUNT(*) FROM chat_turns WHERE invalidated_at IS NULL AND state IN ({})",
         running_turn_states_sql()
@@ -244,11 +252,11 @@ pub async fn chat_rebuild_projections(
     })
 }
 
-pub fn attach_opt_in_diagnostic<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
+pub fn attach_opt_in_diagnostic(
+    store: &ChatStore,
     event: &mut ganbaru_chat_contracts::events::CanonicalRuntimeEvent,
 ) -> ChatResult<Option<ganbaru_chat_contracts::models::UtcTimestamp>> {
-    let preferences = read_active_device_scope(app)
+    let preferences = read_active_device_scope(store)
         .map_err(device_state_error)?
         .diagnostics;
     attach_diagnostic_with_preferences(&preferences, event)
@@ -302,12 +310,12 @@ fn attach_diagnostic_with_preferences(
 }
 
 async fn read_diagnostics(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     runtimes: &ChatRuntimeRegistry,
     terminals: &ChatTerminalRegistry,
 ) -> ChatResult<ChatDiagnosticsRead> {
-    let scope = read_active_device_scope(app).map_err(device_state_error)?;
+    let scope = read_active_device_scope(store).map_err(device_state_error)?;
     let inconsistent: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM chat_threads t WHERE t.last_projected_sequence != COALESCE(
             (SELECT MAX(e.sequence) FROM chat_events e
@@ -542,15 +550,8 @@ fn count(value: i64) -> ChatResult<u64> {
     })
 }
 
-async fn connect_pool(app: tauri::AppHandle, db_url: String) -> ChatResult<SqlitePool> {
-    crate::db::connect_sqlite(app, db_url)
-        .await
-        .map_err(persistence_error)
-}
-
-fn dialog_path(path: FilePath) -> ChatResult<std::path::PathBuf> {
-    path.into_path()
-        .map_err(|_| ChatError::validation("path", "Diagnostic export requires a local file path"))
+async fn connect_pool(store: &ChatStore, db_url: String) -> ChatResult<SqlitePool> {
+    store.connect(db_url).await.map_err(persistence_error)
 }
 
 fn write_restrictive(path: &Path, bytes: &[u8]) -> ChatResult<()> {
@@ -746,7 +747,7 @@ mod tests {
 
     #[test]
     fn redacted_export_omits_payloads_paths_and_sentinel_secrets() {
-        tauri::async_runtime::block_on(async {
+        tokio::runtime::Runtime::new().expect("start a runtime").block_on(async {
             let pool = crate::chat::tests::repository::pool_with_thread().await;
             sqlx::query(
                 "INSERT INTO chat_events

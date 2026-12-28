@@ -39,6 +39,11 @@ impl LocalPerson {
         }
     }
 
+    /// The devices paired with this one.
+    pub fn pairing(&self) -> &PairingManager {
+        &self.pairing
+    }
+
     /// Opens the database `db_url` names after the person identity exists, for the commands whose
     /// rows name their author by person id, such as Notes. The first such use of a vault creates
     /// the identity; later uses read only the stored public key row. A linked device that cannot

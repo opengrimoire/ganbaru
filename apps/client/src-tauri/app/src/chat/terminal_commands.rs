@@ -1,12 +1,12 @@
 //! Authorized commands for runtime terminals.
 
 use super::terminal::{
-    ChatTerminalCloseResult, ChatTerminalCreateInput, ChatTerminalId, ChatTerminalOutputChunk,
-    ChatTerminalRead, ChatTerminalRegistry, ChatTerminalSnapshotRead,
+    ChatTerminalCloseResult, ChatTerminalCreateInput, ChatTerminalId, ChatTerminalRead,
+    ChatTerminalSnapshotRead, TerminalOutputSink,
 };
 use super::workspace::commands::authorize_working_folder;
 use super::workspace::{AuthorizedWorkingFolder, WorkingFolderAuthorizationOperation};
-use crate::db;
+use crate::chat::context::{ChatStore, Workspaces};
 use chrono::{SecondsFormat, Utc};
 use ganbaru_chat_contracts::models::{
     ChatChannelId, ChatError, ChatErrorCode, ChatReplyThreadId, ChatResult, ProjectWorkingFolderId,
@@ -15,8 +15,6 @@ use ganbaru_chat_contracts::models::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{Row, SqlitePool};
-use tauri::Manager;
-use tauri::ipc::Channel;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -70,32 +68,28 @@ pub struct ChatTerminalLayoutRead {
     pub updated_at: Option<UtcTimestamp>,
 }
 
-#[tauri::command]
 pub async fn chat_list_terminals(
-    app: tauri::AppHandle,
+    workspaces: &Workspaces,
     db_url: String,
     channel_id: ChatChannelId,
     working_folder_id: ProjectWorkingFolderId,
     reply_thread_id: Option<ChatReplyThreadId>,
 ) -> ChatResult<Vec<ChatTerminalRead>> {
-    let pool = chat_pool(app.clone(), db_url).await?;
-    authorize_channel_workspace(&app, &pool, &channel_id, &working_folder_id).await?;
-    app.state::<ChatTerminalRegistry>().list_for_panel(
-        &channel_id,
-        &working_folder_id,
-        reply_thread_id.as_ref(),
-    )
+    let pool = chat_pool(workspaces.store(), db_url).await?;
+    authorize_channel_workspace(workspaces.store(), &pool, &channel_id, &working_folder_id).await?;
+    workspaces
+        .terminals()
+        .list_for_panel(&channel_id, &working_folder_id, reply_thread_id.as_ref())
 }
 
-#[tauri::command]
 pub async fn chat_read_terminal_layout(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     channel_id: ChatChannelId,
     working_folder_id: ProjectWorkingFolderId,
 ) -> ChatResult<ChatTerminalLayoutRead> {
-    let pool = chat_pool(app.clone(), db_url).await?;
-    authorize_channel_workspace(&app, &pool, &channel_id, &working_folder_id).await?;
+    let pool = chat_pool(store, db_url).await?;
+    authorize_channel_workspace(store, &pool, &channel_id, &working_folder_id).await?;
     let row = sqlx::query(
         "SELECT layout_schema_version, layout_data, updated_at
          FROM chat_terminal_layouts WHERE channel_id = ? AND working_folder_id = ?",
@@ -143,17 +137,16 @@ pub async fn chat_read_terminal_layout(
     })
 }
 
-#[tauri::command]
 pub async fn chat_save_terminal_panel_layout(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     channel_id: ChatChannelId,
     working_folder_id: ProjectWorkingFolderId,
     panel: ChatTerminalPanelLayout,
 ) -> ChatResult<ChatTerminalLayoutRead> {
     validate_terminal_layout_groups(std::slice::from_ref(&panel))?;
-    let pool = chat_pool(app.clone(), db_url).await?;
-    authorize_channel_workspace(&app, &pool, &channel_id, &working_folder_id).await?;
+    let pool = chat_pool(store, db_url).await?;
+    authorize_channel_workspace(store, &pool, &channel_id, &working_folder_id).await?;
     let mut transaction = pool.begin().await.map_err(persistence_error)?;
     let existing: Option<String> = sqlx::query_scalar(
         "SELECT layout_data FROM chat_terminal_layouts
@@ -238,19 +231,22 @@ fn validate_terminal_layout_groups(groups: &[ChatTerminalPanelLayout]) -> ChatRe
     Ok(())
 }
 
-#[tauri::command]
 pub async fn chat_terminal_create(
-    app: tauri::AppHandle,
+    workspaces: &Workspaces,
     db_url: String,
     request: CreateChatTerminalRequest,
 ) -> ChatResult<ChatTerminalSnapshotRead> {
-    let pool = chat_pool(app.clone(), db_url).await?;
-    let scope =
-        authorize_channel_scope(&app, &pool, &request.channel_id, &request.working_folder_id)
-            .await?;
+    let pool = chat_pool(workspaces.store(), db_url).await?;
+    let scope = authorize_channel_scope(
+        workspaces.store(),
+        &pool,
+        &request.channel_id,
+        &request.working_folder_id,
+    )
+    .await?;
     validate_terminal_start(scope.channel_archived, scope.folder_archived)?;
-    app.state::<ChatTerminalRegistry>().create(
-        app.clone(),
+    workspaces.terminals().create(
+        workspaces.store(),
         ChatTerminalCreateInput {
             terminal_id: request.terminal_id.into_inner(),
             channel_id: request.channel_id,
@@ -263,72 +259,74 @@ pub async fn chat_terminal_create(
     )
 }
 
-#[tauri::command]
 pub async fn chat_terminal_snapshot(
-    app: tauri::AppHandle,
+    workspaces: &Workspaces,
     db_url: String,
     terminal_id: ChatTerminalId,
     channel_id: ChatChannelId,
     working_folder_id: ProjectWorkingFolderId,
 ) -> ChatResult<ChatTerminalSnapshotRead> {
-    let pool = chat_pool(app.clone(), db_url).await?;
-    authorize_channel_workspace(&app, &pool, &channel_id, &working_folder_id).await?;
-    let registry = app.state::<ChatTerminalRegistry>();
+    let pool = chat_pool(workspaces.store(), db_url).await?;
+    authorize_channel_workspace(workspaces.store(), &pool, &channel_id, &working_folder_id).await?;
+    let registry = workspaces.terminals();
     registry.require_scope(terminal_id.as_str(), &channel_id, &working_folder_id)?;
     registry.snapshot(terminal_id.as_str())
 }
 
 /// Subscribes the calling view to live output through its own channel and returns the replay to render first.
-#[tauri::command]
 pub async fn chat_terminal_attach(
-    app: tauri::AppHandle,
+    workspaces: &Workspaces,
     db_url: String,
     terminal_id: ChatTerminalId,
     channel_id: ChatChannelId,
     working_folder_id: ProjectWorkingFolderId,
     subscription_id: String,
-    channel: Channel<ChatTerminalOutputChunk>,
+    output: Box<dyn TerminalOutputSink>,
 ) -> ChatResult<ChatTerminalSnapshotRead> {
-    let pool = chat_pool(app.clone(), db_url).await?;
-    authorize_channel_workspace(&app, &pool, &channel_id, &working_folder_id).await?;
-    let registry = app.state::<ChatTerminalRegistry>();
+    let pool = chat_pool(workspaces.store(), db_url).await?;
+    authorize_channel_workspace(workspaces.store(), &pool, &channel_id, &working_folder_id).await?;
+    let registry = workspaces.terminals();
     registry.require_scope(terminal_id.as_str(), &channel_id, &working_folder_id)?;
-    registry.attach(terminal_id.as_str(), subscription_id, Box::new(channel))
+    registry.attach(terminal_id.as_str(), subscription_id, output)
 }
 
 /// Flow control for an existing subscription. The random subscription ID, issued to the attached view, is the
 /// capability, so these frequent calls skip the database authorization that attaching already passed.
-#[tauri::command]
 pub fn chat_terminal_acknowledge(
-    app: tauri::AppHandle,
+    workspaces: &Workspaces,
     terminal_id: ChatTerminalId,
     subscription_id: String,
     bytes: u64,
 ) -> ChatResult<()> {
-    app.state::<ChatTerminalRegistry>()
+    workspaces
+        .terminals()
         .acknowledge(terminal_id.as_str(), &subscription_id, bytes)
 }
 
-#[tauri::command]
 pub fn chat_terminal_detach(
-    app: tauri::AppHandle,
+    workspaces: &Workspaces,
     terminal_id: ChatTerminalId,
     subscription_id: String,
 ) -> ChatResult<()> {
-    app.state::<ChatTerminalRegistry>()
+    workspaces
+        .terminals()
         .detach(terminal_id.as_str(), &subscription_id)
 }
 
-#[tauri::command]
 pub async fn chat_terminal_input(
-    app: tauri::AppHandle,
+    workspaces: &Workspaces,
     db_url: String,
     request: ChatTerminalInputRequest,
 ) -> ChatResult<()> {
-    let pool = chat_pool(app.clone(), db_url).await?;
-    authorize_channel_workspace(&app, &pool, &request.channel_id, &request.working_folder_id)
-        .await?;
-    let registry = app.state::<ChatTerminalRegistry>();
+    let pool = chat_pool(workspaces.store(), db_url).await?;
+    authorize_channel_workspace(
+        workspaces.store(),
+        &pool,
+        &request.channel_id,
+        &request.working_folder_id,
+    )
+    .await?;
+    let registry = workspaces.terminals();
     registry.require_scope(
         request.terminal_id.as_str(),
         &request.channel_id,
@@ -337,16 +335,20 @@ pub async fn chat_terminal_input(
     registry.input(request.terminal_id.as_str(), &request.text)
 }
 
-#[tauri::command]
 pub async fn chat_terminal_resize(
-    app: tauri::AppHandle,
+    workspaces: &Workspaces,
     db_url: String,
     request: ChatTerminalResizeRequest,
 ) -> ChatResult<()> {
-    let pool = chat_pool(app.clone(), db_url).await?;
-    authorize_channel_workspace(&app, &pool, &request.channel_id, &request.working_folder_id)
-        .await?;
-    let registry = app.state::<ChatTerminalRegistry>();
+    let pool = chat_pool(workspaces.store(), db_url).await?;
+    authorize_channel_workspace(
+        workspaces.store(),
+        &pool,
+        &request.channel_id,
+        &request.working_folder_id,
+    )
+    .await?;
+    let registry = workspaces.terminals();
     registry.require_scope(
         request.terminal_id.as_str(),
         &request.channel_id,
@@ -355,18 +357,17 @@ pub async fn chat_terminal_resize(
     registry.resize(request.terminal_id.as_str(), request.columns, request.rows)
 }
 
-#[tauri::command]
 pub async fn chat_terminal_close(
-    app: tauri::AppHandle,
+    workspaces: &Workspaces,
     db_url: String,
     terminal_id: ChatTerminalId,
     channel_id: ChatChannelId,
     working_folder_id: ProjectWorkingFolderId,
     confirmed: bool,
 ) -> ChatResult<ChatTerminalCloseResult> {
-    let pool = chat_pool(app.clone(), db_url).await?;
-    authorize_channel_workspace(&app, &pool, &channel_id, &working_folder_id).await?;
-    let registry = app.state::<ChatTerminalRegistry>();
+    let pool = chat_pool(workspaces.store(), db_url).await?;
+    authorize_channel_workspace(workspaces.store(), &pool, &channel_id, &working_folder_id).await?;
+    let registry = workspaces.terminals();
     registry.require_scope(terminal_id.as_str(), &channel_id, &working_folder_id)?;
     registry.close(terminal_id.as_str(), confirmed)
 }
@@ -388,20 +389,20 @@ struct StoredChannelScope {
 /// Authorizes a channel of the active vault in one of its project's working folders for terminal access on
 /// this device.
 pub(crate) async fn authorize_channel_workspace(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     channel_id: &ChatChannelId,
     working_folder_id: &ProjectWorkingFolderId,
 ) -> ChatResult<AuthorizedWorkingFolder> {
     Ok(
-        authorize_channel_scope(app, pool, channel_id, working_folder_id)
+        authorize_channel_scope(store, pool, channel_id, working_folder_id)
             .await?
             .authorized,
     )
 }
 
 async fn authorize_channel_scope(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     channel_id: &ChatChannelId,
     working_folder_id: &ProjectWorkingFolderId,
@@ -411,7 +412,7 @@ async fn authorize_channel_scope(
         ganbaru_chat::repository::workspaces::read_workspace(pool, working_folder_id).await?;
     validate_terminal_channel_scope(channel.as_ref(), &folder.project_id)?;
     let authorized = authorize_working_folder(
-        app,
+        store,
         pool,
         working_folder_id,
         WorkingFolderAuthorizationOperation::TerminalStart,
@@ -494,8 +495,9 @@ fn now_timestamp() -> ChatResult<UtcTimestamp> {
         .map_err(|_| ChatError::new(ChatErrorCode::Internal, "create Chat timestamp", false))
 }
 
-async fn chat_pool(app: tauri::AppHandle, db_url: String) -> ChatResult<SqlitePool> {
-    db::connect_sqlite(app, db_url)
+async fn chat_pool(store: &ChatStore, db_url: String) -> ChatResult<SqlitePool> {
+    store
+        .connect(db_url)
         .await
         .map_err(|_| ChatError::new(ChatErrorCode::Persistence, "open Chat database", true))
 }

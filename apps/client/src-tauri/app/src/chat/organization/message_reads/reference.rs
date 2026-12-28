@@ -8,8 +8,9 @@ use super::super::{
     identifier_error, local_participant_id, optional_timestamp, persistence_error, timestamp,
     u64_value,
 };
-use super::{RevisionContent, revision_content};
+use super::{RevisionContent, read_messages, revision_content};
 use crate::chat::channels::unseen_thread_failure_sql;
+use crate::chat::shared_authors::SharedAuthors;
 use ganbaru_chat_contracts::models::*;
 use sqlx::{AssertSqlSafe, Row, SqlitePool};
 
@@ -18,7 +19,7 @@ use sqlx::{AssertSqlSafe, Row, SqlitePool};
 pub(super) async fn read_message_with(
     pool: &SqlitePool,
     item_id: &ChatConversationItemId,
-    authors: &mut crate::chat::shared_authors::SharedAuthors,
+    authors: &mut SharedAuthors,
 ) -> ChatResult<ChatMessageRead> {
     let not_found = || ChatError::new(ChatErrorCode::NotFound, "Chat message was not found", true);
     let row = sqlx::query(AssertSqlSafe(format!(
@@ -149,7 +150,7 @@ pub(super) async fn read_message_with(
 async fn read_message_reactions(
     pool: &SqlitePool,
     item_id: &str,
-    authors: &mut crate::chat::shared_authors::SharedAuthors,
+    authors: &mut SharedAuthors,
 ) -> ChatResult<Vec<ChatMessageReactionRead>> {
     let rows = sqlx::query(
         "SELECT emoji, person_id FROM chat_message_reactions
@@ -501,4 +502,54 @@ async fn read_message_references(
         references.push(reference);
     }
     Ok(references)
+}
+
+/// Asserts that one read of `item_ids` equals the reference read of each, and returns it.
+pub(crate) async fn assert_page_matches_reference(
+    pool: &SqlitePool,
+    item_ids: &[ChatConversationItemId],
+) -> Vec<ChatMessageRead> {
+    let page = read_messages(pool, item_ids, &mut SharedAuthors::default())
+        .await
+        .unwrap();
+    assert_eq!(page.len(), item_ids.len());
+    for (item_id, read) in item_ids.iter().zip(&page) {
+        let alone = read_message_with(pool, item_id, &mut SharedAuthors::default())
+            .await
+            .unwrap();
+        assert_eq!(*read, alone, "{}", item_id.as_str());
+    }
+    page
+}
+
+/// The newest `limit` root messages of every conversation, and of the replies of every thread.
+pub(crate) async fn newest_message_pages(
+    pool: &SqlitePool,
+    limit: i64,
+) -> Vec<Vec<ChatConversationItemId>> {
+    let mut pages: std::collections::BTreeMap<String, Vec<ChatConversationItemId>> =
+        std::collections::BTreeMap::new();
+    let rows = sqlx::query_as::<_, (String, String)>(
+        "SELECT scope, id FROM (
+             SELECT coalesce(item.reply_thread_id, item.conversation_id) AS scope, item.id,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY coalesce(item.reply_thread_id, item.conversation_id)
+                        ORDER BY item.order_key DESC, item.id DESC
+                    ) AS place
+             FROM chat_conversation_items item
+             JOIN chat_communication_messages message ON message.item_id = item.id
+             WHERE item.item_kind = 'message'
+         ) WHERE place <= ? ORDER BY scope, place",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    for (scope, id) in rows {
+        pages
+            .entry(scope)
+            .or_default()
+            .push(ChatConversationItemId::new(id).unwrap());
+    }
+    pages.into_values().collect()
 }

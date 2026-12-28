@@ -6,11 +6,10 @@
 //! sync apply that touches Chat or Projects rows. A live authorization check that passed at one
 //! epoch is reused only while the epoch is unchanged.
 
+use crate::chat::context::ChatStore;
 use std::sync::atomic::{AtomicU64, Ordering};
-use tauri::{AppHandle, Manager, Runtime};
 
-/// Counts authority changes on this device. Desktop setup manages one instance; without it no
-/// live check is ever reused.
+/// Counts authority changes on this device. The Chat store holds the one instance.
 #[derive(Debug, Default)]
 pub(crate) struct ChatAuthorityEpoch(AtomicU64);
 
@@ -27,25 +26,22 @@ impl ChatAuthorityEpoch {
     }
 }
 
-/// Records an authority change on `app`, if it manages an epoch.
-pub(crate) fn bump_authority_epoch<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(epoch) = app.try_state::<ChatAuthorityEpoch>() {
-        epoch.bump();
-    }
+/// Records an authority change on this device.
+pub(crate) fn bump_authority_epoch(store: &ChatStore) {
+    store.authority().bump();
 }
 
-/// The current epoch of `app`, or `None` when it manages none.
+/// The current epoch of this device.
 #[cfg(desktop)]
-pub(crate) fn current_authority_epoch<R: Runtime>(app: &AppHandle<R>) -> Option<u64> {
-    app.try_state::<ChatAuthorityEpoch>()
-        .map(|epoch| epoch.current())
+pub(crate) fn current_authority_epoch(store: &ChatStore) -> u64 {
+    store.authority().current()
 }
 
 /// Records an authority change when a sync apply changed any Chat or Projects table, since
 /// either can remove a membership, revoke an authorization, or archive a project.
-pub(crate) fn on_sync_changes<R: Runtime>(app: &AppHandle<R>, tables: &[String]) {
+pub(crate) fn on_sync_changes(store: &ChatStore, tables: &[String]) {
     if touches_authority(tables) {
-        bump_authority_epoch(app);
+        bump_authority_epoch(store);
     }
 }
 

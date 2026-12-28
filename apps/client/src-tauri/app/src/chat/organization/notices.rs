@@ -9,6 +9,7 @@
 //! agents, whose work already reaches them through the review queue. A person this vault blocks,
 //! or their published agent, causes no notice anywhere, though their messages stay readable.
 
+use crate::chat::context::ChatStore;
 use chrono::{DateTime, SecondsFormat, Utc};
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatProjectPictureRead, ChatResult, ChatSharedAuthorRead,
@@ -90,12 +91,11 @@ struct NoticeCandidate {
     group_unread: u32,
 }
 
-#[tauri::command]
 pub async fn chat_list_personal_notices(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
 ) -> ChatResult<Vec<ChatPersonalNotice>> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     personal_notices_now(&pool).await
 }
 
@@ -340,5 +340,7 @@ fn preview_of(markdown: &str) -> String {
     cut
 }
 
+#[cfg(test)]
+pub(crate) mod reference;
 #[cfg(test)]
 mod tests;

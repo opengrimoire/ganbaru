@@ -1,14 +1,13 @@
 //! The page reader equals the reference reader on every message, and a page costs the same
 //! number of statements however many messages it holds.
 
-use super::reference;
+use super::reference::{self, assert_page_matches_reference};
 use super::*;
-use crate::benchmark::seeded_vault::{SeedOptions, SeedProfile, seeded_database};
 use crate::chat::tests::attention::{
     SEEDED_AT, SeedAssignment, seed_agent, seed_assignment, seed_channel, seed_reply_thread,
 };
 use crate::chat::tests::repository::pool_with_thread;
-use crate::first_use_contracts::SqlTrace;
+use ganbaru_db::test_support::sql_trace::SqlTrace;
 
 const LOCAL: &str = ganbaru_db::test_support::TEST_LOCAL_PARTICIPANT_ID;
 const AGENT: &str = "participant:reader-agent";
@@ -17,24 +16,6 @@ const CONVERSATION: &str = "conversation:channel:reader";
 
 fn item(id: &str) -> ChatConversationItemId {
     ChatConversationItemId::new(id).unwrap()
-}
-
-/// Asserts that one read of `item_ids` equals the reference read of each, and returns it.
-pub(in crate::chat::organization) async fn assert_page_matches_reference(
-    pool: &SqlitePool,
-    item_ids: &[ChatConversationItemId],
-) -> Vec<ChatMessageRead> {
-    let page = read_messages(pool, item_ids, &mut SharedAuthors::default())
-        .await
-        .unwrap();
-    assert_eq!(page.len(), item_ids.len());
-    for (item_id, read) in item_ids.iter().zip(&page) {
-        let alone = reference::read_message_with(pool, item_id, &mut SharedAuthors::default())
-            .await
-            .unwrap();
-        assert_eq!(*read, alone, "{}", item_id.as_str());
-    }
-    page
 }
 
 /// Writes message `id` by `author` with one revision per text, the last of them current.
@@ -470,54 +451,6 @@ async fn a_message_this_device_cannot_show_fails_its_page() {
         .await
         .unwrap_err();
     assert_eq!(error.code, ChatErrorCode::Persistence);
-}
-
-/// The newest `limit` root messages of every conversation of the seeded vault, and its replies.
-async fn seeded_item_ids(pool: &SqlitePool, limit: i64) -> Vec<Vec<ChatConversationItemId>> {
-    let mut pages: std::collections::BTreeMap<String, Vec<ChatConversationItemId>> =
-        std::collections::BTreeMap::new();
-    let rows = sqlx::query_as::<_, (String, String)>(
-        "SELECT scope, id FROM (
-             SELECT coalesce(item.reply_thread_id, item.conversation_id) AS scope, item.id,
-                    ROW_NUMBER() OVER (
-                        PARTITION BY coalesce(item.reply_thread_id, item.conversation_id)
-                        ORDER BY item.order_key DESC, item.id DESC
-                    ) AS place
-             FROM chat_conversation_items item
-             JOIN chat_communication_messages message ON message.item_id = item.id
-             WHERE item.item_kind = 'message'
-         ) WHERE place <= ? ORDER BY scope, place",
-    )
-    .bind(limit)
-    .fetch_all(pool)
-    .await
-    .unwrap();
-    for (scope, id) in rows {
-        pages.entry(scope).or_default().push(item(&id));
-    }
-    pages.into_values().collect()
-}
-
-#[tokio::test]
-async fn the_seeded_vault_reads_every_page_as_its_messages_alone() {
-    let seeded = seeded_database(SeedOptions::standalone(SeedProfile::Tiny))
-        .await
-        .unwrap();
-    let pool = crate::runtime::vault_pools()
-        .connect_path(&seeded.path)
-        .await
-        .unwrap();
-    let pages = seeded_item_ids(&pool, 50).await;
-    let mut threads = 0;
-    for page in &pages {
-        let reads = assert_page_matches_reference(&pool, page).await;
-        threads += reads
-            .iter()
-            .filter(|read| read.reply_thread.is_some())
-            .count();
-    }
-    assert!(threads > 0, "the seeded vault has reply threads");
-    pool.close().await;
 }
 
 #[tokio::test]

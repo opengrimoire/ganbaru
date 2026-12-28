@@ -7,6 +7,7 @@
 //! supplied them.
 
 use super::device_state_error;
+use crate::chat::context::{ChatStore, ConfirmPrompt, ProviderSettings};
 use crate::chat::device_state::{ChatProviderDeviceState, read_active_device_scope};
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatResult, ProviderInstanceConfig, ProviderInstanceId,
@@ -20,7 +21,6 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 /// How long a picker selection or test confirmation vouches for a later save.
 pub(crate) const RUNTIME_RECEIPT_TTL: Duration = Duration::from_secs(30 * 60);
@@ -231,19 +231,19 @@ pub(crate) fn require_approved_runtime(
 
 /// Resolves the provider runtime for an operation after the device approval check.
 pub(crate) fn approved_runtime(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     configuration: &ProviderInstanceConfig,
 ) -> ChatResult<ProviderInstanceConfig> {
-    require_runtime_approved_on_device(app, configuration)?;
-    super::launch_configuration(app, configuration)
+    require_runtime_approved_on_device(store, configuration)?;
+    super::launch_configuration(store, configuration)
 }
 
 /// Device approval check without resolving secrets.
 pub(crate) fn require_runtime_approved_on_device(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     configuration: &ProviderInstanceConfig,
 ) -> ChatResult<()> {
-    let scope = read_active_device_scope(app).map_err(device_state_error)?;
+    let scope = read_active_device_scope(store).map_err(device_state_error)?;
     require_approved_runtime(
         configuration,
         scope.provider_instances.get(&configuration.instance_id),
@@ -345,37 +345,27 @@ pub(crate) fn runtime_dialog_message(
 
 /// Shows the native confirmation and reports whether the user allowed the listed values.
 pub(crate) async fn ask_runtime_approval(
-    app: &tauri::AppHandle,
+    providers: &ProviderSettings,
     prompt: &ProviderRuntimePrompt,
     provider_label: &str,
     items: &[RuntimeReviewItem],
 ) -> ChatResult<bool> {
-    let allow_label = prompt.allow_label.trim().to_string();
-    let (sender, mut receiver) = tauri::async_runtime::channel(1);
-    app.dialog()
-        .message(runtime_dialog_message(prompt, provider_label, items))
-        .title(prompt.title.trim())
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            allow_label.clone(),
-            prompt.cancel_label.trim().to_string(),
-        ))
-        .show_with_result(move |result| {
-            let allowed = match result {
-                tauri_plugin_dialog::MessageDialogResult::Ok
-                | tauri_plugin_dialog::MessageDialogResult::Yes => true,
-                tauri_plugin_dialog::MessageDialogResult::Custom(label) => label == allow_label,
-                _ => false,
-            };
-            let _ = sender.try_send(allowed);
-        });
-    receiver.recv().await.ok_or_else(|| {
-        ChatError::new(
-            ChatErrorCode::Internal,
-            "Runtime confirmation closed without a result",
-            true,
-        )
-    })
+    providers
+        .prompts()
+        .confirm(ConfirmPrompt {
+            title: prompt.title.trim().to_string(),
+            message: runtime_dialog_message(prompt, provider_label, items),
+            allow_label: prompt.allow_label.trim().to_string(),
+            cancel_label: prompt.cancel_label.trim().to_string(),
+        })
+        .await
+        .ok_or_else(|| {
+            ChatError::new(
+                ChatErrorCode::Internal,
+                "Runtime confirmation closed without a result",
+                true,
+            )
+        })
 }
 
 #[cfg(test)]

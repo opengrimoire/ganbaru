@@ -5,15 +5,14 @@
 //! instance. That home holds no login, only what Grok creates there, and only the launched
 //! process uses it.
 
+use crate::chat::context::ChatStore;
 use crate::chat::credentials::{PlatformCredentialStore, materialize_provider_environment};
-use crate::vault;
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatResult, ProviderInstanceConfig, ProviderInstanceId,
 };
 use ganbaru_chat_providers::ProviderDriverRegistry;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use tauri::Manager;
 
 /// Folder under the app config folder that holds private provider homes.
 const PRIVATE_HOMES_DIRECTORY: &str = "chat-provider-homes";
@@ -26,15 +25,15 @@ const PRIVATE_HOMES_DIRECTORY: &str = "chat-provider-homes";
 /// Returns the credential resolution error, or an internal error when the app config folder or
 /// the active vault cannot be found.
 pub(crate) fn launch_configuration(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     configuration: &ProviderInstanceConfig,
 ) -> ChatResult<ProviderInstanceConfig> {
     let mut resolved =
         materialize_provider_environment(configuration, &PlatformCredentialStore::default())?;
     if needs_private_home(&resolved) {
         let home = private_home(
-            &config_dir(app)?,
-            &active_vault_id(app)?,
+            store.vault().config_dir(),
+            &active_vault_id(store)?,
             &resolved.instance_id,
         );
         resolved.private_home = Some(home.to_string_lossy().into_owned());
@@ -50,11 +49,11 @@ pub(crate) fn launch_configuration(
 ///
 /// Returns an internal error when the app config folder or the active vault cannot be found.
 pub(crate) fn maintenance_configuration(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     configuration: &ProviderInstanceConfig,
 ) -> ChatResult<ProviderInstanceConfig> {
     let mut resolved = configuration.clone();
-    resolved.private_home = configured_private_home(app, configuration)?
+    resolved.private_home = configured_private_home(store, configuration)?
         .map(|home| home.to_string_lossy().into_owned());
     Ok(resolved)
 }
@@ -66,15 +65,15 @@ pub(crate) fn maintenance_configuration(
 ///
 /// Returns an internal error when the app config folder or the active vault cannot be found.
 pub(crate) fn configured_private_home(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     configuration: &ProviderInstanceConfig,
 ) -> ChatResult<Option<PathBuf>> {
     if !needs_private_home(&credential_shape(configuration)) {
         return Ok(None);
     }
     Ok(Some(private_home(
-        &config_dir(app)?,
-        &active_vault_id(app)?,
+        store.vault().config_dir(),
+        &active_vault_id(store)?,
         &configuration.instance_id,
     )))
 }
@@ -91,11 +90,11 @@ pub(crate) fn credential_shape(configuration: &ProviderInstanceConfig) -> Provid
     shape
 }
 /// Removes the private home of a removed provider instance, when it has one.
-pub(crate) fn remove_private_home(app: &tauri::AppHandle, instance_id: &ProviderInstanceId) {
-    let (Ok(config_dir), Ok(vault_id)) = (config_dir(app), active_vault_id(app)) else {
+pub(crate) fn remove_private_home(store: &ChatStore, instance_id: &ProviderInstanceId) {
+    let Ok(vault_id) = active_vault_id(store) else {
         return;
     };
-    let home = private_home(&config_dir, &vault_id, instance_id);
+    let home = private_home(store.vault().config_dir(), &vault_id, instance_id);
     if home.exists()
         && let Err(error) = std::fs::remove_dir_all(&home)
     {
@@ -122,12 +121,8 @@ fn private_home(config_dir: &Path, vault_id: &str, instance_id: &ProviderInstanc
         .join(format!("{digest:x}"))
 }
 
-fn config_dir(app: &tauri::AppHandle) -> ChatResult<PathBuf> {
-    app.path().app_config_dir().map_err(|_| location_error())
-}
-
-fn active_vault_id(app: &tauri::AppHandle) -> ChatResult<String> {
-    vault::active_vault_id(app).map_err(|_| location_error())
+fn active_vault_id(store: &ChatStore) -> ChatResult<String> {
+    store.vault().vault_id().map_err(|_| location_error())
 }
 
 fn location_error() -> ChatError {

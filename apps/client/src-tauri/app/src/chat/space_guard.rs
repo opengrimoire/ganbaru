@@ -6,6 +6,7 @@
 //! in the conversation's space, channel changes need `manage_channels`, and a shared space never
 //! receives a device-local agent, which no other person's device can resolve or trust.
 
+use crate::chat::context::ChatStore;
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatMessageReference, ChatParticipantId, ChatResult,
 };
@@ -533,8 +534,8 @@ async fn standing_in_home(
 }
 
 /// The stable id of this device, whose person the guards judge.
-pub(crate) fn guard_device_id<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> ChatResult<String> {
-    crate::vault::devices::stable_device_id(app).map_err(|_| {
+pub(crate) fn guard_device_id(store: &ChatStore) -> ChatResult<String> {
+    store.vault().device_id().map_err(|_| {
         ChatError::new(
             ChatErrorCode::Persistence,
             "This device's identity is unavailable",

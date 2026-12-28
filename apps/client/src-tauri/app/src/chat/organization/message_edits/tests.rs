@@ -121,7 +121,7 @@ async fn count(pool: &SqlitePool, sql: &str) -> i64 {
 
 #[test]
 fn an_edit_writes_a_new_revision_marked_edited_and_starts_no_work() {
-    tauri::async_runtime::block_on(async {
+    tokio::runtime::Runtime::new().expect("start a runtime").block_on(async {
         let pool = seeded_pool().await;
         let assignments = count(&pool, "SELECT COUNT(*) FROM chat_work_assignments").await;
         let mut request = edit(ROOT, "revision:a1", "Rewritten");
@@ -158,7 +158,7 @@ fn an_edit_writes_a_new_revision_marked_edited_and_starts_no_work() {
 
 #[test]
 fn a_delete_drops_the_content_and_attachments_and_keeps_the_reply_thread() {
-    tauri::async_runtime::block_on(async {
+    tokio::runtime::Runtime::new().expect("start a runtime").block_on(async {
         let pool = seeded_pool().await;
         let deleted = delete_own_message(&pool, DEVICE, &item(ROOT))
             .await
@@ -231,24 +231,26 @@ fn a_delete_drops_the_content_and_attachments_and_keeps_the_reply_thread() {
 
 #[test]
 fn only_the_local_person_changes_their_own_messages() {
-    tauri::async_runtime::block_on(async {
-        let pool = seeded_pool().await;
-        for (item_id, revision) in [(REPLY, "revision:a2"), (AGENT_MESSAGE, "revision:a3")] {
-            let edited =
-                edit_own_message(&pool, DEVICE, &edit(item_id, revision, "Mine now")).await;
-            assert_eq!(edited.unwrap_err().code, ChatErrorCode::Permission);
-            let deleted = delete_own_message(&pool, DEVICE, &item(item_id)).await;
-            assert_eq!(deleted.unwrap_err().code, ChatErrorCode::Permission);
-        }
-        assert_eq!(
-            count(
-                &pool,
-                "SELECT COUNT(*) FROM chat_communication_messages WHERE deleted_at IS NOT NULL"
-            )
-            .await,
-            0
-        );
-        let missing = delete_own_message(&pool, DEVICE, &item("item:missing")).await;
-        assert_eq!(missing.unwrap_err().code, ChatErrorCode::NotFound);
-    });
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = seeded_pool().await;
+            for (item_id, revision) in [(REPLY, "revision:a2"), (AGENT_MESSAGE, "revision:a3")] {
+                let edited =
+                    edit_own_message(&pool, DEVICE, &edit(item_id, revision, "Mine now")).await;
+                assert_eq!(edited.unwrap_err().code, ChatErrorCode::Permission);
+                let deleted = delete_own_message(&pool, DEVICE, &item(item_id)).await;
+                assert_eq!(deleted.unwrap_err().code, ChatErrorCode::Permission);
+            }
+            assert_eq!(
+                count(
+                    &pool,
+                    "SELECT COUNT(*) FROM chat_communication_messages WHERE deleted_at IS NOT NULL"
+                )
+                .await,
+                0
+            );
+            let missing = delete_own_message(&pool, DEVICE, &item("item:missing")).await;
+            assert_eq!(missing.unwrap_err().code, ChatErrorCode::NotFound);
+        });
 }

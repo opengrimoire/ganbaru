@@ -5,6 +5,7 @@
 //! creation, and an edit creates a new revision, so a reader can compare the claim with the
 //! device that sealed the message and with the device that wrote its current text.
 
+use crate::chat::context::ChatStore;
 use ganbaru_chat_contracts::models::{ChatError, ChatErrorCode, ChatResult};
 use ganbaru_sync::manifest::vault::VAULT_MANIFEST;
 use ganbaru_sync::manifest::vault::chat::{MESSAGES_TABLE, REVISIONS_TABLE};
@@ -99,17 +100,16 @@ async fn provenance_from_pool(
 }
 
 /// The devices that sealed a message, for comparing with the author it claims.
-#[tauri::command]
 pub async fn chat_message_provenance(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     message_item_id: String,
 ) -> ChatResult<ChatMessageProvenance> {
-    let own_device_id = crate::vault::devices::stable_device_id(&app).map_err(|error| {
+    let own_device_id = store.vault().device_id().map_err(|error| {
         eprintln!("Read this device id: {error}");
         ChatError::new(ChatErrorCode::Persistence, "Read this device id", true)
     })?;
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     provenance_from_pool(&pool, &own_device_id, &message_item_id).await
 }
 

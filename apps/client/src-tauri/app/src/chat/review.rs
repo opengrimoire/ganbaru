@@ -2,9 +2,9 @@
 
 pub mod engine;
 
-use crate::{db, vault};
+use crate::chat::context::{ChatStore, Workspaces};
 use chrono::{SecondsFormat, Utc};
-use engine::{ResolveReviewSelectionRequest, ReviewDiffSource, TauriReviewAuthorizer};
+use engine::{ResolveReviewSelectionRequest, ReviewDiffSource, VaultReviewAuthorizer};
 use ganbaru_chat::repository::attachments;
 use ganbaru_chat_contracts::models::{
     ChatAttachmentId, ChatError, ChatErrorCode, ChatResult, ChatThreadId, ProjectWorkingFolderId,
@@ -98,14 +98,13 @@ pub struct ChatReviewCommentRead {
     pub applicability: Option<String>,
 }
 
-#[tauri::command]
 pub async fn chat_list_review_comments(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     thread_id: ChatThreadId,
     include_resolved: bool,
 ) -> ChatResult<Vec<ChatReviewCommentRead>> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     require_thread_workspace(&pool, &thread_id).await?;
     let query = format!(
         "SELECT id, thread_id, relative_path, content_revision, start_line, start_column,
@@ -147,15 +146,14 @@ pub async fn chat_list_review_comments(
     Ok(comments)
 }
 
-#[tauri::command]
 pub async fn chat_create_review_comment(
-    app: tauri::AppHandle,
-    reviews: tauri::State<'_, engine::ChatReviewRegistry>,
+    workspaces: &Workspaces,
     db_url: String,
     request: CreateChatReviewCommentRequest,
 ) -> ChatResult<ChatReviewCommentRead> {
+    let reviews = workspaces.reviews();
     validate_create_request(&request)?;
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(workspaces.store(), db_url).await?;
     let database_identity = database_identity(&pool).await?;
     require_thread_workspace(&pool, &request.thread_id).await?;
     if comment_id_exists(&pool, &request.id).await? {
@@ -177,7 +175,7 @@ pub async fn chat_create_review_comment(
         (Some(snapshot_id), Some(review_revision), Some(file_id), Some(side)) => Some(
             reviews
                 .resolve_selection(
-                    &TauriReviewAuthorizer::new(app.clone()),
+                    &VaultReviewAuthorizer::new(workspaces.store()),
                     &pool,
                     &database_identity,
                     ResolveReviewSelectionRequest {
@@ -380,16 +378,15 @@ async fn existing_comment_matches_request(
     .map_err(persistence_error)
 }
 
-#[tauri::command]
 pub async fn chat_set_review_comment_resolved(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     thread_id: ChatThreadId,
     comment_id: String,
     resolved: bool,
 ) -> ChatResult<ChatReviewCommentRead> {
     validate_id(&comment_id)?;
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     require_thread_workspace(&pool, &thread_id).await?;
     let now = now_timestamp()?;
     let result = sqlx::query(
@@ -420,14 +417,13 @@ pub async fn chat_set_review_comment_resolved(
     read_comment(&pool, &thread_id, &comment_id).await
 }
 
-#[tauri::command]
 pub async fn chat_attach_review_comment(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: AttachChatReviewCommentRequest,
 ) -> ChatResult<attachments::ChatAttachmentRead> {
     validate_id(&request.comment_id)?;
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     let working_folder_id = require_thread_workspace(&pool, &request.thread_id).await?;
     let comment = read_comment(&pool, &request.thread_id, &request.comment_id).await?;
     let expected_attachment_id =
@@ -441,7 +437,7 @@ pub async fn chat_attach_review_comment(
     }
     let context = bounded_review_context(&comment);
     let now = now_timestamp()?;
-    let vault_root = vault::active_writable_vault_path(&app).map_err(vault_error)?;
+    let vault_root = store.vault().writable_vault_path().map_err(vault_error)?;
     let _guard = REVIEW_ATTACHMENT_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
@@ -819,8 +815,9 @@ fn u64_value(value: i64) -> ChatResult<u64> {
     u64::try_from(value).map_err(|_| persistence_error("invalid review range"))
 }
 
-async fn chat_pool(app: tauri::AppHandle, db_url: String) -> ChatResult<SqlitePool> {
-    db::connect_sqlite(app, db_url)
+async fn chat_pool(store: &ChatStore, db_url: String) -> ChatResult<SqlitePool> {
+    store
+        .connect(db_url)
         .await
         .map_err(|_| ChatError::new(ChatErrorCode::Persistence, "open Chat database", true))
 }

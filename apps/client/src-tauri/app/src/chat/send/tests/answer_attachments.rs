@@ -87,47 +87,50 @@ fn answer_attachments_without_ids_keep_the_wire_shape() {
 
 #[test]
 fn answer_attachments_become_readable_by_the_thread() {
-    tauri::async_runtime::block_on(async {
-        let pool = pool_with_thread().await;
-        let thread_id = ChatThreadId::new("thread-1").unwrap();
-        let attachment_id = ChatAttachmentId::new("attachment-answer").unwrap();
-        sqlx::query(
-            "INSERT INTO chat_attachments
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = pool_with_thread().await;
+            let thread_id = ChatThreadId::new("thread-1").unwrap();
+            let attachment_id = ChatAttachmentId::new("attachment-answer").unwrap();
+            sqlx::query(
+                "INSERT INTO chat_attachments
                     (id, working_folder_id, kind, original_display_name, mime_type, byte_size,
                      sha256, managed_relative_path, signature_kind, created_at)
                  VALUES (?, 'workspace-1', 'image', 'answer.png', 'image/png', 14, ?, ?, 'png', ?)",
-        )
-        .bind(attachment_id.as_str())
-        .bind("0".repeat(64))
-        .bind("assets/chat/attachments/answer.png")
-        .bind("2026-07-21T12:00:00Z")
-        .execute(&pool)
-        .await
-        .unwrap();
-        let now = UtcTimestamp::new("2026-07-21T12:01:00Z").unwrap();
-        let mut connection = pool.acquire().await.unwrap();
-        for _ in 0..2 {
-            expose_attachments_to_thread(
-                &mut connection,
-                &thread_id,
-                std::slice::from_ref(&attachment_id),
-                &now,
             )
+            .bind(attachment_id.as_str())
+            .bind("0".repeat(64))
+            .bind("assets/chat/attachments/answer.png")
+            .bind("2026-07-21T12:00:00Z")
+            .execute(&pool)
             .await
             .unwrap();
-        }
-        drop(connection);
-        let references: Vec<(String, String)> =
-            sqlx::query_as("SELECT resource_id, thread_id FROM chat_resource_thread_references")
-                .fetch_all(&pool)
+            let now = UtcTimestamp::new("2026-07-21T12:01:00Z").unwrap();
+            let mut connection = pool.acquire().await.unwrap();
+            for _ in 0..2 {
+                expose_attachments_to_thread(
+                    &mut connection,
+                    &thread_id,
+                    std::slice::from_ref(&attachment_id),
+                    &now,
+                )
                 .await
                 .unwrap();
-        assert_eq!(
-            references,
-            vec![(
-                attachment_id.as_str().to_string(),
-                thread_id.as_str().to_string()
-            )]
-        );
-    });
+            }
+            drop(connection);
+            let references: Vec<(String, String)> = sqlx::query_as(
+                "SELECT resource_id, thread_id FROM chat_resource_thread_references",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                references,
+                vec![(
+                    attachment_id.as_str().to_string(),
+                    thread_id.as_str().to_string()
+                )]
+            );
+        });
 }

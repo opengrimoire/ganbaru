@@ -6,7 +6,7 @@
 //! whose channel posted them.
 
 use super::channels::{chat_pool, now_timestamp};
-use crate::vault;
+use crate::chat::context::ChatStore;
 use base64::{Engine as _, engine::general_purpose};
 use ganbaru_chat::repository::attachments;
 use ganbaru_chat_contracts::models::{
@@ -51,16 +51,15 @@ pub struct ImportChatTextSnippetRequest {
 }
 
 /// Stores an image as a Chat attachment of the request's working folder.
-#[tauri::command]
 pub async fn chat_import_image(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: ImportChatImageRequest,
 ) -> ChatResult<attachments::ChatAttachmentRead> {
     let bytes = decode_image(&request.base64)?;
-    let pool = chat_pool(app.clone(), db_url).await?;
-    authorize_attachment_folder(&app, &pool, &request.working_folder_id).await?;
-    let vault_root = vault::active_writable_vault_path(&app).map_err(vault_error)?;
+    let pool = chat_pool(store, db_url).await?;
+    authorize_attachment_folder(store, &pool, &request.working_folder_id).await?;
+    let vault_root = store.vault().writable_vault_path().map_err(vault_error)?;
     let now = now_timestamp()?;
     attachments::import_attachment_bytes(
         &pool,
@@ -78,16 +77,15 @@ pub async fn chat_import_image(
 }
 
 /// Stores pasted text as a Chat text attachment of the request's working folder.
-#[tauri::command]
 pub async fn chat_import_text_snippet(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: ImportChatTextSnippetRequest,
 ) -> ChatResult<attachments::ChatAttachmentRead> {
     validate_text_snippet(&request.text)?;
-    let pool = chat_pool(app.clone(), db_url).await?;
-    authorize_attachment_folder(&app, &pool, &request.working_folder_id).await?;
-    let vault_root = vault::active_writable_vault_path(&app).map_err(vault_error)?;
+    let pool = chat_pool(store, db_url).await?;
+    authorize_attachment_folder(store, &pool, &request.working_folder_id).await?;
+    let vault_root = store.vault().writable_vault_path().map_err(vault_error)?;
     let now = now_timestamp()?;
     attachments::import_attachment_bytes(
         &pool,
@@ -105,13 +103,12 @@ pub async fn chat_import_text_snippet(
 }
 
 /// Returns a stored Chat image as a data URL.
-#[tauri::command]
 pub async fn chat_attachment_data_url(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     attachment_id: ChatAttachmentId,
 ) -> ChatResult<String> {
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     let attachment = attachments::read_attachment(&pool, &attachment_id)
         .await?
         .ok_or_else(|| ChatError::new(ChatErrorCode::NotFound, "Chat image was not found", true))?;
@@ -121,7 +118,7 @@ pub async fn chat_attachment_data_url(
             "Attachment is not an image",
         ));
     }
-    let path = managed_attachment_path(&app, &attachment.managed_relative_path)?;
+    let path = managed_attachment_path(store, &attachment.managed_relative_path)?;
     let bytes = ganbaru_atomic_files::read_regular_file_capped(
         &path,
         attachment.byte_size.min(MAX_IMAGE_BYTES as u64),
@@ -139,9 +136,8 @@ pub async fn chat_attachment_data_url(
 }
 
 /// Reads Chat attachments of `working_folder_id`, refusing one of another folder.
-#[tauri::command]
 pub async fn chat_read_attachments(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     attachment_ids: Vec<ChatAttachmentId>,
@@ -152,7 +148,7 @@ pub async fn chat_read_attachments(
             "Too many Chat attachments were requested",
         ));
     }
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     let mut result = Vec::with_capacity(attachment_ids.len());
     for id in attachment_ids {
         let attachment = attachments::read_attachment(&pool, &id)
@@ -179,12 +175,12 @@ pub async fn chat_read_attachments(
 /// Requires the device to hold the working folder binding, for reading files into the folder.
 #[cfg(desktop)]
 async fn authorize_attachment_folder(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     working_folder_id: &ProjectWorkingFolderId,
 ) -> ChatResult<()> {
     crate::chat::workspace::commands::authorize_working_folder(
-        app,
+        store,
         pool,
         working_folder_id,
         crate::chat::workspace::WorkingFolderAuthorizationOperation::FileRead,
@@ -196,7 +192,7 @@ async fn authorize_attachment_folder(
 /// Requires `working_folder_id` to be the effective primary working folder of its project.
 #[cfg(mobile)]
 async fn authorize_attachment_folder(
-    _app: &tauri::AppHandle,
+    _store: &ChatStore,
     pool: &SqlitePool,
     working_folder_id: &ProjectWorkingFolderId,
 ) -> ChatResult<()> {
@@ -270,7 +266,7 @@ fn validate_text_snippet(text: &str) -> ChatResult<()> {
     Ok(())
 }
 
-fn managed_attachment_path(app: &tauri::AppHandle, relative_path: &str) -> ChatResult<PathBuf> {
+fn managed_attachment_path(store: &ChatStore, relative_path: &str) -> ChatResult<PathBuf> {
     let relative = Path::new(relative_path);
     if relative.is_absolute()
         || !relative_path.starts_with("assets/chat/attachments/")
@@ -283,7 +279,9 @@ fn managed_attachment_path(app: &tauri::AppHandle, relative_path: &str) -> ChatR
             "Managed Chat attachment path is invalid",
         ));
     }
-    Ok(vault::active_vault_path(app)
+    Ok(store
+        .vault()
+        .vault_path()
         .map_err(vault_error)?
         .join(relative))
 }

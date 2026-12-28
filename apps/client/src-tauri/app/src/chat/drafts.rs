@@ -1,6 +1,6 @@
 //! Durable commands for the Chat composer draft.
 
-use crate::db;
+use crate::chat::context::ChatStore;
 use chrono::{SecondsFormat, Utc};
 use ganbaru_chat::repository::drafts::{self, ChatDraftBase, ChatDraftRead, ChatDraftWrite};
 use ganbaru_chat_contracts::models::{
@@ -28,9 +28,8 @@ pub struct SaveChatDraftRequest {
     base: ChatDraftBase,
 }
 
-#[tauri::command]
 pub async fn chat_save_draft(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     draft: SaveChatDraftRequest,
 ) -> ChatResult<ChatDraftRead> {
@@ -50,27 +49,30 @@ pub async fn chat_save_draft(
         sent_snapshot: draft.sent_snapshot,
         updated_at: now_timestamp()?,
     };
-    drafts::save_draft(&chat_pool(app, db_url).await?, &draft, &base).await
+    drafts::save_draft(&chat_pool(store, db_url).await?, &draft, &base).await
 }
 
-#[tauri::command]
 pub async fn chat_read_draft(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     draft_id: String,
 ) -> ChatResult<Option<ChatDraftRead>> {
     validate_draft_id(&draft_id)?;
-    drafts::read_draft(&chat_pool(app, db_url).await?, &draft_id).await
+    drafts::read_draft(&chat_pool(store, db_url).await?, &draft_id).await
 }
 
-#[tauri::command]
 pub async fn chat_delete_draft(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     draft_id: String,
 ) -> ChatResult<bool> {
     validate_draft_id(&draft_id)?;
-    drafts::delete_draft(&chat_pool(app, db_url).await?, &draft_id, &now_timestamp()?).await
+    drafts::delete_draft(
+        &chat_pool(store, db_url).await?,
+        &draft_id,
+        &now_timestamp()?,
+    )
+    .await
 }
 
 fn validate_draft_id(value: &str) -> ChatResult<()> {
@@ -80,8 +82,9 @@ fn validate_draft_id(value: &str) -> ChatResult<()> {
     Ok(())
 }
 
-async fn chat_pool(app: tauri::AppHandle, db_url: String) -> ChatResult<SqlitePool> {
-    db::connect_sqlite(app, db_url)
+async fn chat_pool(store: &ChatStore, db_url: String) -> ChatResult<SqlitePool> {
+    store
+        .connect(db_url)
         .await
         .map_err(|_| ChatError::new(ChatErrorCode::Persistence, "open Chat database", true))
 }

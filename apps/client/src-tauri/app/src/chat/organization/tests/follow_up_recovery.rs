@@ -50,195 +50,143 @@ async fn rekey_review_inputs_by_message(pool: &SqlitePool) -> Vec<String> {
 
 #[test]
 fn restart_rehomes_review_replies_into_one_ordered_follow_up_assignment() {
-    tauri::async_runtime::block_on(async {
-        let pool = migrated_pool().await;
-        seed_review_assignment_with_stranded_replies(&pool).await;
-        let now = UtcTimestamp::new("2026-08-04T17:03:00.000Z").unwrap();
-        let input_ids = rekey_review_inputs_by_message(&pool).await;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = migrated_pool().await;
+            seed_review_assignment_with_stranded_replies(&pool).await;
+            let now = UtcTimestamp::new("2026-08-04T17:03:00.000Z").unwrap();
+            let input_ids = rekey_review_inputs_by_message(&pool).await;
 
-        let desk_writers = chat_writers_of(&["device:desk"]);
-        let elsewhere = assignments::recover_stranded_follow_up_assignments(
-            &pool,
-            PostingDevice::this_device("device:phone", &desk_writers),
-            &now,
-        )
-        .await
-        .unwrap();
-        assert_eq!(elsewhere, 0, "only the executing device rehomes replies");
-        let recovered = assignments::recover_stranded_follow_up_assignments(
-            &pool,
-            PostingDevice::this_device("device:desk", &desk_writers),
-            &now,
-        )
-        .await
-        .unwrap();
+            let desk_writers = chat_writers_of(&["device:desk"]);
+            let elsewhere = assignments::recover_stranded_follow_up_assignments(
+                &pool,
+                PostingDevice::this_device("device:phone", &desk_writers),
+                &now,
+            )
+            .await
+            .unwrap();
+            assert_eq!(elsewhere, 0, "only the executing device rehomes replies");
+            let recovered = assignments::recover_stranded_follow_up_assignments(
+                &pool,
+                PostingDevice::this_device("device:desk", &desk_writers),
+                &now,
+            )
+            .await
+            .unwrap();
 
-        assert_eq!(recovered, 1);
-        let all_inputs: Vec<String> =
-            sqlx::query_scalar("SELECT id FROM chat_work_assignment_inputs ORDER BY id")
-                .fetch_all(&pool)
-                .await
-                .unwrap();
-        let mut expected_ids = input_ids.clone();
-        expected_ids.sort();
-        assert_eq!(
-            all_inputs, expected_ids,
-            "inputs move instead of being replaced"
-        );
-        let old_state: String = sqlx::query_scalar(
-            "SELECT state FROM chat_work_assignments WHERE id = 'assignment:review'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(old_state, "completed");
-        let follow_up = sqlx::query(
-            "SELECT id, triggering_message_item_id, previous_assignment_id, state,
+            assert_eq!(recovered, 1);
+            let all_inputs: Vec<String> =
+                sqlx::query_scalar("SELECT id FROM chat_work_assignment_inputs ORDER BY id")
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap();
+            let mut expected_ids = input_ids.clone();
+            expected_ids.sort();
+            assert_eq!(
+                all_inputs, expected_ids,
+                "inputs move instead of being replaced"
+            );
+            let old_state: String = sqlx::query_scalar(
+                "SELECT state FROM chat_work_assignments WHERE id = 'assignment:review'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(old_state, "completed");
+            let follow_up = sqlx::query(
+                "SELECT id, triggering_message_item_id, previous_assignment_id, state,
                     executing_device_id
              FROM chat_work_assignments WHERE previous_assignment_id = 'assignment:review'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        let follow_up_id = follow_up.get::<String, _>("id");
-        assert_eq!(
-            follow_up.get::<String, _>("executing_device_id"),
-            "device:desk"
-        );
-        assert_eq!(
-            follow_up.get::<String, _>("triggering_message_item_id"),
-            "item:review-reply-1"
-        );
-        assert_eq!(follow_up.get::<String, _>("state"), "queued");
-        let inputs = sqlx::query(
-            "SELECT message_item_id, ordinal, routing_kind, delivery_state
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            let follow_up_id = follow_up.get::<String, _>("id");
+            assert_eq!(
+                follow_up.get::<String, _>("executing_device_id"),
+                "device:desk"
+            );
+            assert_eq!(
+                follow_up.get::<String, _>("triggering_message_item_id"),
+                "item:review-reply-1"
+            );
+            assert_eq!(follow_up.get::<String, _>("state"), "queued");
+            let inputs = sqlx::query(
+                "SELECT message_item_id, ordinal, routing_kind, delivery_state
              FROM chat_work_assignment_inputs WHERE assignment_id = ? ORDER BY ordinal",
-        )
-        .bind(&follow_up_id)
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(inputs.len(), 2);
-        assert_eq!(
-            inputs[0].get::<String, _>("message_item_id"),
-            "item:review-reply-1"
-        );
-        assert_eq!(inputs[0].get::<String, _>("routing_kind"), "follow_up");
-        assert_eq!(
-            inputs[1].get::<String, _>("message_item_id"),
-            "item:review-reply-2"
-        );
-        assert_eq!(inputs[1].get::<String, _>("routing_kind"), "steer");
-        assert!(
-            inputs
-                .iter()
-                .all(|input| input.get::<String, _>("delivery_state") == "pending")
-        );
-        let queued_job: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM chat_assignment_dispatch_jobs
+            )
+            .bind(&follow_up_id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert_eq!(inputs.len(), 2);
+            assert_eq!(
+                inputs[0].get::<String, _>("message_item_id"),
+                "item:review-reply-1"
+            );
+            assert_eq!(inputs[0].get::<String, _>("routing_kind"), "follow_up");
+            assert_eq!(
+                inputs[1].get::<String, _>("message_item_id"),
+                "item:review-reply-2"
+            );
+            assert_eq!(inputs[1].get::<String, _>("routing_kind"), "steer");
+            assert!(
+                inputs
+                    .iter()
+                    .all(|input| input.get::<String, _>("delivery_state") == "pending")
+            );
+            let queued_job: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM chat_assignment_dispatch_jobs
              WHERE assignment_id = ? AND state = 'queued'",
-        )
-        .bind(follow_up_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(queued_job, 1);
-    });
+            )
+            .bind(follow_up_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(queued_job, 1);
+        });
 }
 
 #[test]
 fn unmentioned_replies_continue_only_with_a_agent_that_still_participates() {
-    tauri::async_runtime::block_on(async {
-        let pool = migrated_pool().await;
-        seed_review_assignment_with_stranded_replies(&pool).await;
-        let conversation_id = ChatConversationId::new("conversation:review").unwrap();
-        let reply_thread_id = ChatReplyThreadId::new("reply-thread:review").unwrap();
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = migrated_pool().await;
+            seed_review_assignment_with_stranded_replies(&pool).await;
+            let conversation_id = ChatConversationId::new("conversation:review").unwrap();
+            let reply_thread_id = ChatReplyThreadId::new("reply-thread:review").unwrap();
 
-        let invocation =
-            resolve_invoked_agent(&pool, &conversation_id, Some(&reply_thread_id), &[])
-                .await
-                .unwrap()
-                .expect("a reply in an assignment thread continues with its agent");
-        assert_eq!(invocation.agent_id.as_str(), "participant:review-agent");
+            let invocation =
+                resolve_invoked_agent(&pool, &conversation_id, Some(&reply_thread_id), &[])
+                    .await
+                    .unwrap()
+                    .expect("a reply in an assignment thread continues with its agent");
+            assert_eq!(invocation.agent_id.as_str(), "participant:review-agent");
 
-        sqlx::query(
-            "UPDATE chat_conversation_memberships SET removed_at = '2026-08-04T17:03:00.000Z'
+            sqlx::query(
+                "UPDATE chat_conversation_memberships SET removed_at = '2026-08-04T17:03:00.000Z'
              WHERE participant_id = 'participant:review-agent'",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        let error = resolve_invoked_agent(&pool, &conversation_id, Some(&reply_thread_id), &[])
+            )
+            .execute(&pool)
             .await
-            .expect_err("a removed agent is not re-invoked by an unmentioned reply");
-        assert_eq!(error.code, ChatErrorCode::Conflict);
-    });
+            .unwrap();
+            let error = resolve_invoked_agent(&pool, &conversation_id, Some(&reply_thread_id), &[])
+                .await
+                .expect_err("a removed agent is not re-invoked by an unmentioned reply");
+            assert_eq!(error.code, ChatErrorCode::Conflict);
+        });
 }
 
 #[test]
 fn follow_up_recovery_continues_synced_work_without_a_local_acceptance() {
-    tauri::async_runtime::block_on(async {
-        let pool = migrated_pool().await;
-        seed_review_assignment_with_stranded_replies(&pool).await;
-        let writers = chat_writers_of(&["device:desk"]);
-
-        let recovered = assignments::recover_stranded_follow_up_assignments(
-            &pool,
-            PostingDevice::this_device("device:desk", &writers),
-            &UtcTimestamp::new("2026-08-04T17:03:00.000Z").unwrap(),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(
-            recovered, 1,
-            "work another enrolled device queued here continues by itself"
-        );
-        assert_eq!(review_follow_ups(&pool).await, 1);
-    });
-}
-
-#[test]
-fn follow_up_recovery_continues_after_the_channel_access_widens() {
-    tauri::async_runtime::block_on(async {
-        let pool = migrated_pool().await;
-        seed_review_assignment_with_stranded_replies(&pool).await;
-        widen_review_channel_access(&pool).await;
-        let writers = chat_writers_of(&["device:desk"]);
-
-        let recovered = assignments::recover_stranded_follow_up_assignments(
-            &pool,
-            PostingDevice::this_device("device:desk", &writers),
-            &UtcTimestamp::new("2026-08-04T17:03:00.000Z").unwrap(),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(
-            recovered, 1,
-            "an enrolled device's settings edit is the user's own"
-        );
-        assert_eq!(review_follow_ups(&pool).await, 1);
-    });
-}
-
-#[test]
-fn follow_up_recovery_skips_work_whose_agent_cannot_run_here() {
-    tauri::async_runtime::block_on(async {
-        for (providers, case) in [
-            (
-                test_providers_with(ProviderAuthoritySupport::default()),
-                "no access resolves on this device",
-            ),
-            (
-                super::provider_agents::DeviceProviders::default(),
-                "no provider installation runs the agent",
-            ),
-        ] {
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
             let pool = migrated_pool().await;
             seed_review_assignment_with_stranded_replies(&pool).await;
-            let writers = super::workflow::ChatWriters::new(["device:desk".to_owned()])
-                .with_providers(providers);
+            let writers = chat_writers_of(&["device:desk"]);
 
             let recovered = assignments::recover_stranded_follow_up_assignments(
                 &pool,
@@ -248,168 +196,238 @@ fn follow_up_recovery_skips_work_whose_agent_cannot_run_here() {
             .await
             .unwrap();
 
-            assert_eq!(recovered, 0, "{case}");
-            assert_eq!(review_follow_ups(&pool).await, 0, "{case}");
             assert_eq!(
-                pending_review_inputs(&pool).await,
-                2,
-                "{case}: the replies stay"
+                recovered, 1,
+                "work another enrolled device queued here continues by itself"
             );
-        }
-    });
+            assert_eq!(review_follow_ups(&pool).await, 1);
+        });
+}
+
+#[test]
+fn follow_up_recovery_continues_after_the_channel_access_widens() {
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = migrated_pool().await;
+            seed_review_assignment_with_stranded_replies(&pool).await;
+            widen_review_channel_access(&pool).await;
+            let writers = chat_writers_of(&["device:desk"]);
+
+            let recovered = assignments::recover_stranded_follow_up_assignments(
+                &pool,
+                PostingDevice::this_device("device:desk", &writers),
+                &UtcTimestamp::new("2026-08-04T17:03:00.000Z").unwrap(),
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(
+                recovered, 1,
+                "an enrolled device's settings edit is the user's own"
+            );
+            assert_eq!(review_follow_ups(&pool).await, 1);
+        });
+}
+
+#[test]
+fn follow_up_recovery_skips_work_whose_agent_cannot_run_here() {
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            for (providers, case) in [
+                (
+                    test_providers_with(ProviderAuthoritySupport::default()),
+                    "no access resolves on this device",
+                ),
+                (
+                    super::provider_agents::DeviceProviders::default(),
+                    "no provider installation runs the agent",
+                ),
+            ] {
+                let pool = migrated_pool().await;
+                seed_review_assignment_with_stranded_replies(&pool).await;
+                let writers = super::workflow::ChatWriters::new(["device:desk".to_owned()])
+                    .with_providers(providers);
+
+                let recovered = assignments::recover_stranded_follow_up_assignments(
+                    &pool,
+                    PostingDevice::this_device("device:desk", &writers),
+                    &UtcTimestamp::new("2026-08-04T17:03:00.000Z").unwrap(),
+                )
+                .await
+                .unwrap();
+
+                assert_eq!(recovered, 0, "{case}");
+                assert_eq!(review_follow_ups(&pool).await, 0, "{case}");
+                assert_eq!(
+                    pending_review_inputs(&pool).await,
+                    2,
+                    "{case}: the replies stay"
+                );
+            }
+        });
 }
 
 #[test]
 fn follow_ups_that_cannot_recover_do_not_block_the_others() {
-    tauri::async_runtime::block_on(async {
-        let pool = migrated_pool().await;
-        seed_review_assignment_with_stranded_replies(&pool).await;
-        insert_foreign_trigger_review_assignments(&pool, 40).await;
-        let writers = chat_writers_of(&["device:desk"]);
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = migrated_pool().await;
+            seed_review_assignment_with_stranded_replies(&pool).await;
+            insert_foreign_trigger_review_assignments(&pool, 40).await;
+            let writers = chat_writers_of(&["device:desk"]);
 
-        let recovered = assignments::recover_stranded_follow_up_assignments(
-            &pool,
-            PostingDevice::this_device("device:desk", &writers),
-            &UtcTimestamp::new("2026-08-04T17:03:00.000Z").unwrap(),
-        )
-        .await
-        .unwrap();
+            let recovered = assignments::recover_stranded_follow_up_assignments(
+                &pool,
+                PostingDevice::this_device("device:desk", &writers),
+                &UtcTimestamp::new("2026-08-04T17:03:00.000Z").unwrap(),
+            )
+            .await
+            .unwrap();
 
-        assert_eq!(recovered, 1);
-    });
+            assert_eq!(recovered, 1);
+        });
 }
 
 #[test]
 fn recovery_skips_a_row_it_cannot_freeze() {
-    tauri::async_runtime::block_on(async {
-        let pool = migrated_pool().await;
-        seed_review_assignment_with_stranded_replies(&pool).await;
-        insert_review_assignment_with_outside_reply(&pool).await;
-        let writers = chat_writers_of(&["device:desk"]);
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = migrated_pool().await;
+            seed_review_assignment_with_stranded_replies(&pool).await;
+            insert_review_assignment_with_outside_reply(&pool).await;
+            let writers = chat_writers_of(&["device:desk"]);
 
-        let recovered = assignments::recover_stranded_follow_up_assignments(
-            &pool,
-            PostingDevice::this_device("device:desk", &writers),
-            &UtcTimestamp::new("2026-08-04T17:03:00.000Z").unwrap(),
-        )
-        .await
-        .expect("a row that cannot freeze its context does not stop recovery");
+            let recovered = assignments::recover_stranded_follow_up_assignments(
+                &pool,
+                PostingDevice::this_device("device:desk", &writers),
+                &UtcTimestamp::new("2026-08-04T17:03:00.000Z").unwrap(),
+            )
+            .await
+            .expect("a row that cannot freeze its context does not stop recovery");
 
-        assert_eq!(recovered, 1, "the rows after it still recover");
-        assert_eq!(review_follow_ups(&pool).await, 1);
-        let (state, pending): (String, i64) = sqlx::query_as(
-            "SELECT assignment.state,
+            assert_eq!(recovered, 1, "the rows after it still recover");
+            assert_eq!(review_follow_ups(&pool).await, 1);
+            let (state, pending): (String, i64) = sqlx::query_as(
+                "SELECT assignment.state,
                     (SELECT count(*) FROM chat_work_assignment_inputs input
                      WHERE input.assignment_id = assignment.id
                        AND input.delivery_state = 'pending')
              FROM chat_work_assignments assignment WHERE assignment.id = 'assignment:a-outside'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(state, "ready_for_review", "the refused row stays as it was");
-        assert_eq!(pending, 1, "its reply stays pending");
-    });
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(state, "ready_for_review", "the refused row stays as it was");
+            assert_eq!(pending, 1, "its reply stays pending");
+        });
 }
 
 #[test]
 fn follow_up_recovery_stays_in_the_thread() {
-    tauri::async_runtime::block_on(async {
-        let pool = migrated_pool().await;
-        seed_review_assignment_with_stranded_replies(&pool).await;
-        rekey_review_inputs_by_message(&pool).await;
-        insert_pending_review_input_from_outside_the_thread(&pool).await;
-        let writers = chat_writers_of(&["device:desk"]);
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = migrated_pool().await;
+            seed_review_assignment_with_stranded_replies(&pool).await;
+            rekey_review_inputs_by_message(&pool).await;
+            insert_pending_review_input_from_outside_the_thread(&pool).await;
+            let writers = chat_writers_of(&["device:desk"]);
 
-        let recovered = assignments::recover_stranded_follow_up_assignments(
-            &pool,
-            PostingDevice::this_device("device:desk", &writers),
-            &UtcTimestamp::new("2026-08-04T17:03:00.000Z").unwrap(),
-        )
-        .await
-        .unwrap();
+            let recovered = assignments::recover_stranded_follow_up_assignments(
+                &pool,
+                PostingDevice::this_device("device:desk", &writers),
+                &UtcTimestamp::new("2026-08-04T17:03:00.000Z").unwrap(),
+            )
+            .await
+            .unwrap();
 
-        assert_eq!(recovered, 1, "the replies inside the thread recover");
-        let (follow_up_id, trigger): (String, String) = sqlx::query_as(
-            "SELECT id, triggering_message_item_id FROM chat_work_assignments
+            assert_eq!(recovered, 1, "the replies inside the thread recover");
+            let (follow_up_id, trigger): (String, String) = sqlx::query_as(
+                "SELECT id, triggering_message_item_id FROM chat_work_assignments
              WHERE previous_assignment_id = 'assignment:review'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            trigger, "item:review-reply-1",
-            "a message outside the thread never triggers the follow-up"
-        );
-        assert_eq!(
-            assignment_input_messages(&pool, &follow_up_id).await,
-            ["item:review-reply-1", "item:review-reply-2"],
-            "only replies of the thread move onto the follow-up"
-        );
-        assert_eq!(
-            assignment_input_messages(&pool, "assignment:review").await,
-            ["item:review-root", "item:review-elsewhere"],
-            "the outside message stays with the settled assignment"
-        );
-    });
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                trigger, "item:review-reply-1",
+                "a message outside the thread never triggers the follow-up"
+            );
+            assert_eq!(
+                assignment_input_messages(&pool, &follow_up_id).await,
+                ["item:review-reply-1", "item:review-reply-2"],
+                "only replies of the thread move onto the follow-up"
+            );
+            assert_eq!(
+                assignment_input_messages(&pool, "assignment:review").await,
+                ["item:review-root", "item:review-elsewhere"],
+                "the outside message stays with the settled assignment"
+            );
+        });
 }
 
 #[test]
 fn a_local_post_carries_pending_review_replies_forward() {
-    tauri::async_runtime::block_on(async {
-        let pool = migrated_pool().await;
-        seed_review_assignment_with_stranded_replies(&pool).await;
-        let writers = chat_writers_of(&["device:desk"]);
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = migrated_pool().await;
+            seed_review_assignment_with_stranded_replies(&pool).await;
+            let writers = chat_writers_of(&["device:desk"]);
 
-        let posted = persist_post(
-            &pool,
-            &review_reply_mention("command:review-follow-up"),
-            None,
-            PostingDevice::this_device("device:desk", &writers),
-        )
-        .await
-        .unwrap();
+            let posted = persist_post(
+                &pool,
+                &review_reply_mention("command:review-follow-up"),
+                None,
+                PostingDevice::this_device("device:desk", &writers),
+            )
+            .await
+            .unwrap();
 
-        let follow_up_id = posted.assignment_write.assignment_id.unwrap();
-        let (previous, state): (Option<String>, String) = sqlx::query_as(
-            "SELECT follow_up.previous_assignment_id, previous.state
+            let follow_up_id = posted.assignment_write.assignment_id.unwrap();
+            let (previous, state): (Option<String>, String) = sqlx::query_as(
+                "SELECT follow_up.previous_assignment_id, previous.state
              FROM chat_work_assignments follow_up
              JOIN chat_work_assignments previous ON previous.id = follow_up.previous_assignment_id
              WHERE follow_up.id = ?",
-        )
-        .bind(follow_up_id.as_str())
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(previous.as_deref(), Some("assignment:review"));
-        assert_eq!(state, "completed");
-        assert_eq!(
-            pending_review_inputs(&pool).await,
-            0,
-            "no reply is stranded on the settled assignment"
-        );
-        let inputs = sqlx::query(
-            "SELECT message_item_id, routing_kind, delivery_state
+            )
+            .bind(follow_up_id.as_str())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(previous.as_deref(), Some("assignment:review"));
+            assert_eq!(state, "completed");
+            assert_eq!(
+                pending_review_inputs(&pool).await,
+                0,
+                "no reply is stranded on the settled assignment"
+            );
+            let inputs = sqlx::query(
+                "SELECT message_item_id, routing_kind, delivery_state
              FROM chat_work_assignment_inputs WHERE assignment_id = ? ORDER BY ordinal, id",
-        )
-        .bind(follow_up_id.as_str())
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(inputs.len(), 3, "the replies follow the new post");
-        assert_eq!(inputs[0].get::<String, _>("routing_kind"), "follow_up");
-        assert_eq!(
-            inputs[1..]
-                .iter()
-                .map(|input| input.get::<String, _>("message_item_id"))
-                .collect::<Vec<_>>(),
-            ["item:review-reply-1", "item:review-reply-2"]
-        );
-        assert!(inputs[1..].iter().all(|input| {
-            input.get::<String, _>("routing_kind") == "steer"
-                && input.get::<String, _>("delivery_state") == "pending"
-        }));
-    });
+            )
+            .bind(follow_up_id.as_str())
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert_eq!(inputs.len(), 3, "the replies follow the new post");
+            assert_eq!(inputs[0].get::<String, _>("routing_kind"), "follow_up");
+            assert_eq!(
+                inputs[1..]
+                    .iter()
+                    .map(|input| input.get::<String, _>("message_item_id"))
+                    .collect::<Vec<_>>(),
+                ["item:review-reply-1", "item:review-reply-2"]
+            );
+            assert!(inputs[1..].iter().all(|input| {
+                input.get::<String, _>("routing_kind") == "steer"
+                    && input.get::<String, _>("delivery_state") == "pending"
+            }));
+        });
 }
 
 /// Message ids of the inputs of `assignment_id`, in delivery order.

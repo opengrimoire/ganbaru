@@ -269,14 +269,14 @@ Temporary, backup, and recovery names carry a 256-bit token from the safe system
 
 ### Test-only SQLite statement tracing
 
-**Owned module:** `apps/client/src-tauri/app/src/first_use_contracts.rs`, compiled only for tests.
+**Owned module:** `crates/ganbaru-db/src/test_support/sql_trace.rs`, compiled only for tests and the `test-support` feature.
 
-**Contract:** First-use contract tests and the query plan guard install [`sqlite3_trace_v2`](https://www.sqlite.org/c3ref/trace_v2.html), because SQLx exposes no safe statement-trace hook. The plan guard calls the same wrapper from a sibling test module and adds no unsafe code. This boundary must never enter production behavior.
+**Contract:** First-use contract tests, the scale guards, and the Chat read tests install [`sqlite3_trace_v2`](https://www.sqlite.org/c3ref/trace_v2.html), because SQLx exposes no safe statement-trace hook. They call one wrapper and add no unsafe code. This boundary must never enter production behavior.
 
 **Safety invariants:**
 
 - SQLx holds the connection lock while the hook changes.
-- Every traced pool holds at most one connection and installs and removes the hook through it. The traced pools are the in-memory first-use fixture and the seeded vault of the plan guard. This is not a general pool-safe abstraction.
+- Every traced pool holds at most one connection and installs and removes the hook through it. The traced pools are in-memory fixtures and the seeded vault of the plan guard. This is not a general pool-safe abstraction.
 - On normal completion, the context outlives unregistration, and the raw `Arc` reference is balanced once. Cancellation leaks that reference on purpose, because SQLite can still hold the pointer.
 - The callback checks every pointer before borrowing and copies SQL before the native lifetime ends. It synchronizes shared state, ignores a poisoned counter instead of unwinding, and contains every panic.
 

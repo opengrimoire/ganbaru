@@ -136,7 +136,7 @@ pub(super) async fn delegate(
     let input = parse_input(arguments)?;
     let folders = folder_ceiling(context, input.folders.as_deref())?;
     let child = delegate_assignment(
-        context.app,
+        context.runs,
         context.pool,
         DelegationRequest {
             parent_assignment_id: &context.scope.assignment_id,

@@ -2,23 +2,21 @@
 
 use super::credentials::PlatformSourceControlCredentialStore;
 use super::workspace::{AuthorizedWorkingFolder, WorkingFolderAuthorizationOperation};
-use crate::db;
+use crate::chat::context::{ChatStore, Workspaces};
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatResult, ProjectWorkingFolderId,
 };
-use tauri::Manager;
 
 pub use ganbaru_chat::source_control::*;
 
-#[tauri::command]
 pub async fn chat_discover_source_control(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     execution_environment_id: Option<String>,
 ) -> ChatResult<Vec<HostedSourceControlRead>> {
     let authorized = source_control_folder(
-        &app,
+        store,
         &db_url,
         &working_folder_id,
         execution_environment_id.as_deref(),
@@ -32,9 +30,8 @@ pub async fn chat_discover_source_control(
     .await
 }
 
-#[tauri::command]
 pub async fn chat_list_hosted_change_requests(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     execution_environment_id: Option<String>,
@@ -43,7 +40,7 @@ pub async fn chat_list_hosted_change_requests(
     limit: u32,
 ) -> ChatResult<Vec<HostedChangeRequestRead>> {
     let authorized = source_control_folder(
-        &app,
+        store,
         &db_url,
         &working_folder_id,
         execution_environment_id.as_deref(),
@@ -60,14 +57,13 @@ pub async fn chat_list_hosted_change_requests(
     .await
 }
 
-#[tauri::command]
 pub async fn chat_create_hosted_change_request(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: CreateHostedChangeRequest,
 ) -> ChatResult<HostedChangeRequestRead> {
     let authorized = source_control_folder(
-        &app,
+        store,
         &db_url,
         &request.working_folder_id,
         request.execution_environment_id.as_deref(),
@@ -82,9 +78,8 @@ pub async fn chat_create_hosted_change_request(
     .await
 }
 
-#[tauri::command]
 pub async fn chat_checkout_hosted_change_request(
-    app: tauri::AppHandle,
+    workspaces: &Workspaces,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     execution_environment_id: Option<String>,
@@ -93,15 +88,15 @@ pub async fn chat_checkout_hosted_change_request(
     remote_name: Option<String>,
 ) -> ChatResult<ganbaru_chat::git::GitStatusRead> {
     let authorized = source_control_folder(
-        &app,
+        workspaces.store(),
         &db_url,
         &working_folder_id,
         execution_environment_id.as_deref(),
         WorkingFolderAuthorizationOperation::GitUser,
     )
     .await?;
-    let _guard = app
-        .state::<super::workspace::mutation::ChatWorkspaceMutationRegistry>()
+    let _guard = workspaces
+        .mutations()
         .try_mutation(&authorized.canonical_path)?;
     checkout_hosted_change_request(
         authorized.git_folder(),
@@ -112,14 +107,12 @@ pub async fn chat_checkout_hosted_change_request(
     .await
 }
 
-#[tauri::command]
 pub async fn chat_configure_bitbucket_credential(
     request: ConfigureBitbucketCredential,
 ) -> ChatResult<()> {
     configure_bitbucket_credential(&PlatformSourceControlCredentialStore::default(), request).await
 }
 
-#[tauri::command]
 pub fn chat_remove_bitbucket_credential(repository_slug: String) -> ChatResult<bool> {
     remove_bitbucket_credential(
         &PlatformSourceControlCredentialStore::default(),
@@ -128,24 +121,25 @@ pub fn chat_remove_bitbucket_credential(repository_slug: String) -> ChatResult<b
 }
 
 async fn source_control_folder(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     db_url: &str,
     working_folder_id: &ProjectWorkingFolderId,
     execution_environment_id: Option<&str>,
     operation: WorkingFolderAuthorizationOperation,
 ) -> ChatResult<AuthorizedWorkingFolder> {
-    let pool = db::connect_sqlite(app.clone(), db_url.to_string())
+    let pool = store
+        .connect(db_url.to_string())
         .await
         .map_err(|_| ChatError::new(ChatErrorCode::Persistence, "open Chat database", true))?;
     let authorized = super::workspace::commands::authorize_working_folder(
-        app,
+        store,
         &pool,
         working_folder_id,
         operation,
     )
     .await?;
     super::execution_environment::resolve_environment_workspace(
-        app,
+        store,
         &pool,
         authorized,
         execution_environment_id,

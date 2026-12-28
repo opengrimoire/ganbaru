@@ -199,43 +199,45 @@ async fn authorized_target(
 
 #[test]
 fn talk_work_of_a_channel_agent_is_conversation_only_and_reaches_its_launch() {
-    tauri::async_runtime::block_on(async {
-        let pool = migrated_pool().await;
-        let vault_root = empty_vault_root();
-        let channel_id = create_project_channel(&pool, &vault_root).await;
-        add_channel_agent(&pool, &channel_id, "talk").await;
-        let assignment_id = mention_agent(&pool, &channel_id).await;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = migrated_pool().await;
+            let vault_root = empty_vault_root();
+            let channel_id = create_project_channel(&pool, &vault_root).await;
+            add_channel_agent(&pool, &channel_id, "talk").await;
+            let assignment_id = mention_agent(&pool, &channel_id).await;
 
-        assert_eq!(
-            authorized_target(&pool, &assignment_id).await,
-            (None, None),
-            "talk work has no folder"
-        );
+            assert_eq!(
+                authorized_target(&pool, &assignment_id).await,
+                (None, None),
+                "talk work has no folder"
+            );
 
-        let claim = super::super::dispatch::claim_dispatch_job(
-            &pool,
-            &assignment_id,
-            HOME_DEVICE,
-            &test_providers(),
-            &now_timestamp().unwrap(),
-        )
-        .await
-        .unwrap()
-        .expect("the post queued a dispatch this device claims");
-        let row = super::super::dispatch::read_dispatch_row(&pool, &assignment_id)
+            let claim = super::super::dispatch::claim_dispatch_job(
+                &pool,
+                &assignment_id,
+                HOME_DEVICE,
+                &test_providers(),
+                &now_timestamp().unwrap(),
+            )
             .await
-            .unwrap();
-        assert_eq!(
-            row.try_get::<String, _>("claim_token").unwrap(),
-            claim.token
-        );
-        assert_eq!(
-            row.try_get::<Option<String>, _>("scratch_generation_id")
-                .unwrap(),
-            None
-        );
-        let _ = std::fs::remove_dir_all(&vault_root);
-    });
+            .unwrap()
+            .expect("the post queued a dispatch this device claims");
+            let row = super::super::dispatch::read_dispatch_row(&pool, &assignment_id)
+                .await
+                .unwrap();
+            assert_eq!(
+                row.try_get::<String, _>("claim_token").unwrap(),
+                claim.token
+            );
+            assert_eq!(
+                row.try_get::<Option<String>, _>("scratch_generation_id")
+                    .unwrap(),
+                None
+            );
+            let _ = std::fs::remove_dir_all(&vault_root);
+        });
 }
 
 /// Creates an external working folder `id` in the project with its current-folder environment,
@@ -309,94 +311,102 @@ async fn project_with_two_folders(
 
 #[test]
 fn work_that_names_no_folder_runs_in_the_primary_folder_at_read_or_above() {
-    tauri::async_runtime::block_on(async {
-        for access in ["read", "ask", "own"] {
-            let (pool, vault_root, channel_id, primary, _) = project_with_two_folders(access).await;
-            let assignment_id = mention_agent(&pool, &channel_id).await;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            for access in ["read", "ask", "own"] {
+                let (pool, vault_root, channel_id, primary, _) =
+                    project_with_two_folders(access).await;
+                let assignment_id = mention_agent(&pool, &channel_id).await;
 
-            assert_eq!(
-                authorized_target(&pool, &assignment_id).await.0.as_deref(),
-                Some(primary.as_str()),
-                "a channel at {access}"
-            );
-            let _ = std::fs::remove_dir_all(&vault_root);
-        }
-    });
+                assert_eq!(
+                    authorized_target(&pool, &assignment_id).await.0.as_deref(),
+                    Some(primary.as_str()),
+                    "a channel at {access}"
+                );
+                let _ = std::fs::remove_dir_all(&vault_root);
+            }
+        });
 }
 
 #[test]
 fn a_requested_folder_wins_over_the_primary_folder() {
-    tauri::async_runtime::block_on(async {
-        let (pool, vault_root, channel_id, _, docs) = project_with_two_folders("ask").await;
-        let environment = current_folder_environment(&pool, &docs).await;
-        let assignment_id = mention_agent_in(
-            &pool,
-            &channel_id,
-            None,
-            Some(ChatExecutionTarget::WorkingFolder {
-                working_folder_id: docs.clone(),
-                execution_environment_id: environment.clone(),
-            }),
-        )
-        .await;
-
-        assert_eq!(
-            authorized_target(&pool, &assignment_id).await,
-            (
-                Some(docs.as_str().to_string()),
-                Some(environment.as_str().to_string())
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let (pool, vault_root, channel_id, _, docs) = project_with_two_folders("ask").await;
+            let environment = current_folder_environment(&pool, &docs).await;
+            let assignment_id = mention_agent_in(
+                &pool,
+                &channel_id,
+                None,
+                Some(ChatExecutionTarget::WorkingFolder {
+                    working_folder_id: docs.clone(),
+                    execution_environment_id: environment.clone(),
+                }),
             )
-        );
-        let _ = std::fs::remove_dir_all(&vault_root);
-    });
+            .await;
+
+            assert_eq!(
+                authorized_target(&pool, &assignment_id).await,
+                (
+                    Some(docs.as_str().to_string()),
+                    Some(environment.as_str().to_string())
+                )
+            );
+            let _ = std::fs::remove_dir_all(&vault_root);
+        });
 }
 
 #[test]
 fn a_new_mention_in_a_thread_keeps_the_thread_folder() {
-    tauri::async_runtime::block_on(async {
-        let (pool, vault_root, channel_id, _, docs) = project_with_two_folders("ask").await;
-        let environment = current_folder_environment(&pool, &docs).await;
-        let first = mention_agent_in(
-            &pool,
-            &channel_id,
-            None,
-            Some(ChatExecutionTarget::WorkingFolder {
-                working_folder_id: docs.clone(),
-                execution_environment_id: environment,
-            }),
-        )
-        .await;
-        let reply_thread_id: String =
-            sqlx::query_scalar("SELECT reply_thread_id FROM chat_work_assignments WHERE id = ?")
-                .bind(first.as_str())
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        sqlx::query(
-            "UPDATE chat_work_assignments
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let (pool, vault_root, channel_id, _, docs) = project_with_two_folders("ask").await;
+            let environment = current_folder_environment(&pool, &docs).await;
+            let first = mention_agent_in(
+                &pool,
+                &channel_id,
+                None,
+                Some(ChatExecutionTarget::WorkingFolder {
+                    working_folder_id: docs.clone(),
+                    execution_environment_id: environment,
+                }),
+            )
+            .await;
+            let reply_thread_id: String = sqlx::query_scalar(
+                "SELECT reply_thread_id FROM chat_work_assignments WHERE id = ?",
+            )
+            .bind(first.as_str())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "UPDATE chat_work_assignments
              SET state = 'completed', settled_at = updated_at, revision = revision + 1
              WHERE id = ?",
-        )
-        .bind(first.as_str())
-        .execute(&pool)
-        .await
-        .unwrap();
+            )
+            .bind(first.as_str())
+            .execute(&pool)
+            .await
+            .unwrap();
 
-        let second = mention_agent_in(
-            &pool,
-            &channel_id,
-            Some(ChatReplyThreadId::new(reply_thread_id).unwrap()),
-            None,
-        )
-        .await;
+            let second = mention_agent_in(
+                &pool,
+                &channel_id,
+                Some(ChatReplyThreadId::new(reply_thread_id).unwrap()),
+                None,
+            )
+            .await;
 
-        assert_ne!(second, first);
-        assert_eq!(
-            authorized_target(&pool, &second).await.0.as_deref(),
-            Some(docs.as_str())
-        );
-        let _ = std::fs::remove_dir_all(&vault_root);
-    });
+            assert_ne!(second, first);
+            assert_eq!(
+                authorized_target(&pool, &second).await.0.as_deref(),
+                Some(docs.as_str())
+            );
+            let _ = std::fs::remove_dir_all(&vault_root);
+        });
 }
 
 /// The model and instructions `assignment_id` froze when it was created.
@@ -469,87 +479,93 @@ fn named_model(model: &str) -> ChatModelSelection {
 
 #[test]
 fn new_work_freezes_the_agent_model_and_the_channel_instructions_over_a_stored_override() {
-    tauri::async_runtime::block_on(async {
-        let (pool, vault_root, channel_id, _, _) = project_with_two_folders("ask").await;
-        let default_work = mention_agent(&pool, &channel_id).await;
-        configure_channel(&pool, "Answer in Spanish.", Some("override-model")).await;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let (pool, vault_root, channel_id, _, _) = project_with_two_folders("ask").await;
+            let default_work = mention_agent(&pool, &channel_id).await;
+            configure_channel(&pool, "Answer in Spanish.", Some("override-model")).await;
 
-        let override_work = mention_agent(&pool, &channel_id).await;
+            let override_work = mention_agent(&pool, &channel_id).await;
 
-        assert_eq!(
-            frozen_settings(&pool, &default_work).await.0,
-            named_model(AGENT_MODEL)
-        );
-        let (model, instructions) = frozen_settings(&pool, &override_work).await;
-        assert_eq!(model, named_model(AGENT_MODEL));
-        assert!(instructions.contains("Answer in Spanish."));
-        let _ = std::fs::remove_dir_all(&vault_root);
-    });
+            assert_eq!(
+                frozen_settings(&pool, &default_work).await.0,
+                named_model(AGENT_MODEL)
+            );
+            let (model, instructions) = frozen_settings(&pool, &override_work).await;
+            assert_eq!(model, named_model(AGENT_MODEL));
+            assert!(instructions.contains("Answer in Spanish."));
+            let _ = std::fs::remove_dir_all(&vault_root);
+        });
 }
 
 #[test]
 fn a_model_command_wins_and_a_continuation_keeps_what_its_predecessor_froze() {
-    tauri::async_runtime::block_on(async {
-        let (pool, vault_root, channel_id, _, _) = project_with_two_folders("ask").await;
-        configure_channel(&pool, "Answer in Spanish.", Some("override-model")).await;
-        let first = post_mention(
-            &pool,
-            &channel_id,
-            None,
-            None,
-            "@Basic agent /model command-model Say hi",
-        )
-        .await;
-        let reply_thread_id = complete(&pool, &first).await;
-        configure_channel(&pool, "Answer in French.", Some("later-model")).await;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let (pool, vault_root, channel_id, _, _) = project_with_two_folders("ask").await;
+            configure_channel(&pool, "Answer in Spanish.", Some("override-model")).await;
+            let first = post_mention(
+                &pool,
+                &channel_id,
+                None,
+                None,
+                "@Basic agent /model command-model Say hi",
+            )
+            .await;
+            let reply_thread_id = complete(&pool, &first).await;
+            configure_channel(&pool, "Answer in French.", Some("later-model")).await;
 
-        let continued =
-            mention_agent_in(&pool, &channel_id, Some(reply_thread_id.clone()), None).await;
-        complete(&pool, &continued).await;
-        let switched = post_mention(
-            &pool,
-            &channel_id,
-            Some(reply_thread_id),
-            None,
-            "@Basic agent /model switched-model Go on",
-        )
-        .await;
+            let continued =
+                mention_agent_in(&pool, &channel_id, Some(reply_thread_id.clone()), None).await;
+            complete(&pool, &continued).await;
+            let switched = post_mention(
+                &pool,
+                &channel_id,
+                Some(reply_thread_id),
+                None,
+                "@Basic agent /model switched-model Go on",
+            )
+            .await;
 
-        let (model, instructions) = frozen_settings(&pool, &first).await;
-        assert_eq!(model, named_model("command-model"));
-        assert!(instructions.contains("Answer in Spanish."));
-        assert_eq!(
-            frozen_settings(&pool, &continued).await,
-            (model, instructions.clone())
-        );
-        assert_eq!(
-            frozen_settings(&pool, &switched).await,
-            (named_model("switched-model"), instructions)
-        );
-        let _ = std::fs::remove_dir_all(&vault_root);
-    });
+            let (model, instructions) = frozen_settings(&pool, &first).await;
+            assert_eq!(model, named_model("command-model"));
+            assert!(instructions.contains("Answer in Spanish."));
+            assert_eq!(
+                frozen_settings(&pool, &continued).await,
+                (model, instructions.clone())
+            );
+            assert_eq!(
+                frozen_settings(&pool, &switched).await,
+                (named_model("switched-model"), instructions)
+            );
+            let _ = std::fs::remove_dir_all(&vault_root);
+        });
 }
 
 #[test]
 fn talk_work_discloses_no_folder_and_no_path_in_its_context() {
-    tauri::async_runtime::block_on(async {
-        let pool = migrated_pool().await;
-        let vault_root = empty_vault_root();
-        let channel_id = create_project_channel(&pool, &vault_root).await;
-        add_channel_agent(&pool, &channel_id, "talk").await;
-        let assignment_id = mention_agent(&pool, &channel_id).await;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = migrated_pool().await;
+            let vault_root = empty_vault_root();
+            let channel_id = create_project_channel(&pool, &vault_root).await;
+            add_channel_agent(&pool, &channel_id, "talk").await;
+            let assignment_id = mention_agent(&pool, &channel_id).await;
 
-        let folder_sources: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM chat_assignment_authorized_folder_sources source
+            let folder_sources: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM chat_assignment_authorized_folder_sources source
              JOIN chat_assignment_authorization_revisions authorization
                ON authorization.id = source.authorization_revision_id
              WHERE authorization.assignment_id = ?",
-        )
-        .bind(assignment_id.as_str())
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        let context: String = sqlx::query_scalar(
+            )
+            .bind(assignment_id.as_str())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            let context: String = sqlx::query_scalar(
             "SELECT serialized_text FROM chat_assignment_context_packages WHERE assignment_id = ?",
         )
         .bind(assignment_id.as_str())
@@ -557,78 +573,80 @@ fn talk_work_discloses_no_folder_and_no_path_in_its_context() {
         .await
         .unwrap();
 
-        assert_eq!(folder_sources, 0);
-        assert!(context.contains("Say \\\"hi\\\""), "{context}");
-        assert!(
-            !context.contains(vault_root.to_string_lossy().as_ref()),
-            "{context}"
-        );
-        let _ = std::fs::remove_dir_all(&vault_root);
-    });
+            assert_eq!(folder_sources, 0);
+            assert!(context.contains("Say \\\"hi\\\""), "{context}");
+            assert!(
+                !context.contains(vault_root.to_string_lossy().as_ref()),
+                "{context}"
+            );
+            let _ = std::fs::remove_dir_all(&vault_root);
+        });
 }
 
 #[test]
 fn named_and_catalog_agents_keep_their_own_models_over_a_stored_override() {
-    tauri::async_runtime::block_on(async {
-        let (pool, vault_root, channel_id, _, _) = project_with_two_folders("ask").await;
-        let named = super::super::provider_agents::create_custom_agent(
-            &pool,
-            &ProviderFamilyId::new(TEST_FAMILY).unwrap(),
-            "Reviewer",
-            &ChatAgentPolicyInput {
-                provider_managed_model: false,
-                model_id: Some(ModelId::new("named-model").unwrap()),
-                model_options: Vec::new(),
-                provider_options: VersionedJson {
-                    schema_version: 1,
-                    value: json!({}),
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let (pool, vault_root, channel_id, _, _) = project_with_two_folders("ask").await;
+            let named = super::super::provider_agents::create_custom_agent(
+                &pool,
+                &ProviderFamilyId::new(TEST_FAMILY).unwrap(),
+                "Reviewer",
+                &ChatAgentPolicyInput {
+                    provider_managed_model: false,
+                    model_id: Some(ModelId::new("named-model").unwrap()),
+                    model_options: Vec::new(),
+                    provider_options: VersionedJson {
+                        schema_version: 1,
+                        value: json!({}),
+                    },
+                    interaction_mode: InteractionMode::Build,
                 },
-                interaction_mode: InteractionMode::Build,
-            },
-        )
-        .await
-        .unwrap();
-        let conversation_id = default_channel_ids(PROJECT_ID).unwrap().0;
-        let mut connection = pool.acquire().await.unwrap();
-        super::super::access::add_agent_to_conversation(
-            &mut connection,
-            &named,
-            &conversation_id,
-            &now_timestamp().unwrap(),
-        )
-        .await
-        .unwrap();
-        sqlx::query(
-            "UPDATE chat_agent_channel_memberships
+            )
+            .await
+            .unwrap();
+            let conversation_id = default_channel_ids(PROJECT_ID).unwrap().0;
+            let mut connection = pool.acquire().await.unwrap();
+            super::super::access::add_agent_to_conversation(
+                &mut connection,
+                &named,
+                &conversation_id,
+                &now_timestamp().unwrap(),
+            )
+            .await
+            .unwrap();
+            sqlx::query(
+                "UPDATE chat_agent_channel_memberships
              SET model_selection_schema_version = 1, model_selection_data = ?1
              WHERE conversation_id = ?2",
-        )
-        .bind(serde_json::to_string(&named_model("override-model")).unwrap())
-        .bind(&conversation_id)
-        .execute(&mut *connection)
-        .await
-        .unwrap();
-        drop(connection);
+            )
+            .bind(serde_json::to_string(&named_model("override-model")).unwrap())
+            .bind(&conversation_id)
+            .execute(&mut *connection)
+            .await
+            .unwrap();
+            drop(connection);
 
-        let named_work = post_mention_of(
-            &pool,
-            &channel_id,
-            None,
-            None,
-            "@Basic agent review this",
-            named,
-        )
-        .await;
-        let provider_work = mention_agent(&pool, &channel_id).await;
+            let named_work = post_mention_of(
+                &pool,
+                &channel_id,
+                None,
+                None,
+                "@Basic agent review this",
+                named,
+            )
+            .await;
+            let provider_work = mention_agent(&pool, &channel_id).await;
 
-        assert_eq!(
-            frozen_settings(&pool, &named_work).await.0,
-            named_model("named-model")
-        );
-        assert_eq!(
-            frozen_settings(&pool, &provider_work).await.0,
-            named_model(AGENT_MODEL)
-        );
-        let _ = std::fs::remove_dir_all(&vault_root);
-    });
+            assert_eq!(
+                frozen_settings(&pool, &named_work).await.0,
+                named_model("named-model")
+            );
+            assert_eq!(
+                frozen_settings(&pool, &provider_work).await.0,
+                named_model(AGENT_MODEL)
+            );
+            let _ = std::fs::remove_dir_all(&vault_root);
+        });
 }

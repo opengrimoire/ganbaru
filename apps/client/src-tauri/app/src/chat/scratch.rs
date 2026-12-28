@@ -4,7 +4,7 @@ pub(crate) mod commands;
 
 use super::device_state::{read_active_device_scope, update_active_device_scope};
 use super::workspace::AuthorizedWorkingFolder;
-use crate::vault;
+use crate::chat::context::ChatStore;
 use ganbaru_chat::coordination::access::{effective_access_level_sql, exceeds_access};
 use ganbaru_chat_contracts::models::{
     ChatAgentAccess, ChatError, ChatErrorCode, ChatFolderCapability, ChatResult,
@@ -14,7 +14,6 @@ use sha2::{Digest, Sha256};
 use sqlx::{Row, SqliteConnection, SqlitePool};
 use std::fs;
 use std::path::{Path, PathBuf};
-use tauri::Manager;
 
 const SCRATCH_DIRECTORY: &str = "chat-scratch";
 const CONVERSATION_RUNTIME_DIRECTORY: &str = "chat-conversation-runtime";
@@ -29,15 +28,12 @@ pub(crate) struct BoundedScratchSize {
 /// Authorizes a neutral, application-managed provider workspace for a
 /// conversation assignment that has no organizational execution target.
 pub(crate) fn authorize_conversation_runtime(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     thread_id: &ChatThreadId,
 ) -> ChatResult<AuthorizedWorkingFolder> {
-    let runtime_root = managed_path(app, CONVERSATION_RUNTIME_DIRECTORY, thread_id.as_str())?;
-    let local_root = app
-        .path()
-        .app_local_data_dir()
-        .map_err(device_state_error)?;
-    prepare_managed_directory(&local_root, CONVERSATION_RUNTIME_DIRECTORY, &runtime_root)?;
+    let runtime_root = managed_path(store, CONVERSATION_RUNTIME_DIRECTORY, thread_id.as_str())?;
+    let local_root = &store.directories().local_data;
+    prepare_managed_directory(local_root, CONVERSATION_RUNTIME_DIRECTORY, &runtime_root)?;
     let synthetic_id = ProjectWorkingFolderId::new(format!(
         "conversation-runtime:{}",
         hex_digest(thread_id.as_str(), 32)
@@ -56,26 +52,26 @@ pub(crate) fn authorize_conversation_runtime(
 }
 
 pub(crate) async fn authorize_scratch_target(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     scratch_generation_id: &str,
     execution_environment_id: &str,
 ) -> ChatResult<AuthorizedWorkingFolder> {
     require_active_scratch_target(pool, scratch_generation_id, execution_environment_id).await?;
 
-    let expected = scratch_path(app, scratch_generation_id)?;
-    let paths = read_active_device_scope(app)
+    let expected = scratch_path(store, scratch_generation_id)?;
+    let paths = read_active_device_scope(store)
         .map_err(device_state_error)?
         .execution_environment_paths;
     let path = match paths.get(execution_environment_id) {
         Some(stored) => validate_stored_scratch_path(&expected, stored)?,
         None => {
-            prepare_scratch_directory(app, &expected)?;
+            prepare_scratch_directory(store, &expected)?;
             let text = expected
                 .to_str()
                 .ok_or_else(scratch_unavailable_error)?
                 .to_string();
-            update_active_device_scope(app, |scope| {
+            update_active_device_scope(store, |scope| {
                 scope
                     .execution_environment_paths
                     .insert(execution_environment_id.to_string(), text);
@@ -103,7 +99,7 @@ pub(crate) async fn authorize_scratch_target(
 }
 
 pub(crate) async fn resolve_managed_scratch_path_for_inspection(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     scratch_generation_id: &str,
     execution_environment_id: &str,
@@ -131,8 +127,8 @@ pub(crate) async fn resolve_managed_scratch_path_for_inspection(
     if !valid {
         return Err(scratch_unavailable_error());
     }
-    let expected = scratch_path(app, scratch_generation_id)?;
-    let paths = read_active_device_scope(app)
+    let expected = scratch_path(store, scratch_generation_id)?;
+    let paths = read_active_device_scope(store)
         .map_err(device_state_error)?
         .execution_environment_paths;
     let stored = paths
@@ -203,19 +199,19 @@ pub(crate) fn remove_managed_scratch_generation(root: &Path) -> ChatResult<u64> 
 /// Removes the directory of a scratch generation whose rows are gone, and the device paths that
 /// name it.
 pub(super) fn remove_deleted_generation(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     scratch_generation_id: &str,
 ) -> ChatResult<()> {
-    let path = scratch_path(app, scratch_generation_id)?;
+    let path = scratch_path(store, scratch_generation_id)?;
     remove_managed_directory(&path)?;
-    let scope = read_active_device_scope(app).map_err(device_state_error)?;
+    let scope = read_active_device_scope(store).map_err(device_state_error)?;
     let names_path = |stored: &str| Path::new(stored) == path;
     if scope
         .execution_environment_paths
         .values()
         .any(|stored| names_path(stored))
     {
-        update_active_device_scope(app, |scope| {
+        update_active_device_scope(store, |scope| {
             scope
                 .execution_environment_paths
                 .retain(|_, stored| !names_path(stored));
@@ -228,11 +224,11 @@ pub(super) fn remove_deleted_generation(
 
 /// Removes the managed runtime directory of a deleted conversation thread.
 pub(super) fn remove_conversation_runtime(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     thread_id: &ChatThreadId,
 ) -> ChatResult<()> {
     remove_managed_directory(&managed_path(
-        app,
+        store,
         CONVERSATION_RUNTIME_DIRECTORY,
         thread_id.as_str(),
     )?)
@@ -620,29 +616,23 @@ fn validate_stored_scratch_path(expected: &Path, stored: &str) -> ChatResult<Pat
     Ok(stored)
 }
 
-fn scratch_path(app: &tauri::AppHandle, scratch_generation_id: &str) -> ChatResult<PathBuf> {
-    managed_path(app, SCRATCH_DIRECTORY, scratch_generation_id)
+fn scratch_path(store: &ChatStore, scratch_generation_id: &str) -> ChatResult<PathBuf> {
+    managed_path(store, SCRATCH_DIRECTORY, scratch_generation_id)
 }
 
 /// The directory of `id` in the active vault's part of a managed `category`.
-fn managed_path(app: &tauri::AppHandle, category: &str, id: &str) -> ChatResult<PathBuf> {
-    let local_root = app
-        .path()
-        .app_local_data_dir()
-        .map_err(device_state_error)?;
-    let vault_id = vault::active_vault_id(app).map_err(device_state_error)?;
+fn managed_path(store: &ChatStore, category: &str, id: &str) -> ChatResult<PathBuf> {
+    let local_root = &store.directories().local_data;
+    let vault_id = store.vault().vault_id().map_err(device_state_error)?;
     Ok(local_root
         .join(category)
         .join(hex_digest(&vault_id, 24))
         .join(hex_digest(id, 32)))
 }
 
-fn prepare_scratch_directory(app: &tauri::AppHandle, target: &Path) -> ChatResult<()> {
-    let local_root = app
-        .path()
-        .app_local_data_dir()
-        .map_err(device_state_error)?;
-    prepare_managed_directory(&local_root, SCRATCH_DIRECTORY, target)
+fn prepare_scratch_directory(store: &ChatStore, target: &Path) -> ChatResult<()> {
+    let local_root = &store.directories().local_data;
+    prepare_managed_directory(local_root, SCRATCH_DIRECTORY, target)
 }
 
 fn prepare_managed_directory(local_root: &Path, category: &str, target: &Path) -> ChatResult<()> {

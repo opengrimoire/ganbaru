@@ -20,6 +20,7 @@ use super::workflow::{
     new_assignment_executing_device, next_item_order_key, require_participating_agent,
 };
 use super::{identifier_error, local_participant_id, now_timestamp, persistence_error};
+use crate::chat::context::AgentRuns;
 use ganbaru_chat::coordination::contracts::*;
 use ganbaru_chat::coordination::reductions::approval_rank;
 use ganbaru_chat::coordination::revocation::PARENT_AUTHORITY_REVOKED_REASON;
@@ -77,12 +78,12 @@ const OPEN_CHILD_STATES_SQL: &str =
 /// first call created; different input is refused. The work starts like a post's: through its
 /// dispatch when this device executes it, else on its executing device.
 pub(crate) async fn delegate_assignment(
-    app: &tauri::AppHandle,
+    runs: &AgentRuns,
     pool: &SqlitePool,
     request: DelegationRequest<'_>,
 ) -> ChatResult<Result<DelegatedChild, DelegationRefusal>> {
-    let device_id = this_device_id(app)?;
-    let writers = chat_writers(app, pool).await?;
+    let device_id = this_device_id(runs.store())?;
+    let writers = chat_writers(runs.store(), pool).await?;
     let created = match persist_delegation(
         pool,
         &device_id,
@@ -96,7 +97,7 @@ pub(crate) async fn delegate_assignment(
         Err(refusal) => return Ok(Err(refusal)),
     };
     if created.starts_here {
-        start_child(app, &created.child.assignment_id);
+        start_child(runs, &created.child.assignment_id);
     }
     Ok(Ok(created.child))
 }
@@ -267,13 +268,13 @@ pub(super) async fn persist_delegation(
 }
 
 /// Starts a child this device executes through its queued dispatch.
-fn start_child(app: &tauri::AppHandle, assignment_id: &ChatWorkAssignmentId) {
-    let app = app.clone();
+fn start_child(runs: &AgentRuns, assignment_id: &ChatWorkAssignmentId) {
+    let runs = runs.clone();
     let assignment_id = assignment_id.clone();
-    tauri::async_runtime::spawn(async move {
+    runs.store().clone().spawn(async move {
         let db_url = format!("sqlite:{}", crate::vault::APP_SQLITE_FILE);
         if let Err(error) =
-            super::dispatch::dispatch_assignment_job(app, db_url, assignment_id).await
+            super::dispatch::dispatch_assignment_job(&runs, db_url, assignment_id).await
         {
             eprintln!("Delegated Chat work did not start: {error}");
         }

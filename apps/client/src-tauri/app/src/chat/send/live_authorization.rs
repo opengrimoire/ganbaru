@@ -26,15 +26,15 @@ pub(super) struct LiveAuthorizationCache {
 impl LiveAuthorizationCache {
     /// Whether `event` of `turn_id` may skip the live check. Only plain text and proposed plan
     /// deltas qualify, and only within the recheck interval of a check that passed for the same
-    /// turn at the same epoch. Without an epoch nothing is reused.
+    /// turn at the same epoch.
     pub(super) fn may_reuse(
         &self,
-        epoch: Option<u64>,
+        epoch: u64,
         turn_id: Option<&ChatTurnId>,
         event: &CanonicalEvent,
         now: Instant,
     ) -> bool {
-        let (Some(epoch), Some(turn_id), Some(last)) = (epoch, turn_id, self.last.as_ref()) else {
+        let (Some(turn_id), Some(last)) = (turn_id, self.last.as_ref()) else {
             return false;
         };
         is_reusable_event(event)
@@ -47,18 +47,15 @@ impl LiveAuthorizationCache {
     /// it started, so an authority change during the check forces the next one.
     pub(super) fn record_pass(
         &mut self,
-        epoch: Option<u64>,
+        epoch: u64,
         turn_id: Option<&ChatTurnId>,
         started_at: Instant,
     ) {
-        self.last = match (epoch, turn_id) {
-            (Some(epoch), Some(turn_id)) => Some(PassingCheck {
-                epoch,
-                turn_id: turn_id.clone(),
-                started_at,
-            }),
-            _ => None,
-        };
+        self.last = turn_id.map(|turn_id| PassingCheck {
+            epoch,
+            turn_id: turn_id.clone(),
+            started_at,
+        });
     }
 
     /// Forgets the last passing check, after a failed check or a settled turn.
@@ -95,7 +92,7 @@ mod tests {
 
     fn passed_at(epoch: u64, turn_id: &ChatTurnId, started_at: Instant) -> LiveAuthorizationCache {
         let mut cache = LiveAuthorizationCache::default();
-        cache.record_pass(Some(epoch), Some(turn_id), started_at);
+        cache.record_pass(epoch, Some(turn_id), started_at);
         cache
     }
 
@@ -105,7 +102,7 @@ mod tests {
         let turn_id = turn("turn:1");
         let cache = passed_at(4, &turn_id, start);
         let now = start + Duration::from_millis(499);
-        assert!(cache.may_reuse(Some(4), Some(&turn_id), &delta(), now));
+        assert!(cache.may_reuse(4, Some(&turn_id), &delta(), now));
     }
 
     #[test]
@@ -114,7 +111,7 @@ mod tests {
         let turn_id = turn("turn:1");
         let cache = passed_at(4, &turn_id, start);
         let now = start + LIVE_AUTHORIZATION_RECHECK_INTERVAL;
-        assert!(!cache.may_reuse(Some(4), Some(&turn_id), &delta(), now));
+        assert!(!cache.may_reuse(4, Some(&turn_id), &delta(), now));
     }
 
     #[test]
@@ -122,15 +119,15 @@ mod tests {
         let start = Instant::now();
         let turn_id = turn("turn:1");
         let cache = passed_at(4, &turn_id, start);
-        assert!(!cache.may_reuse(Some(5), Some(&turn_id), &delta(), start));
+        assert!(!cache.may_reuse(5, Some(&turn_id), &delta(), start));
     }
 
     #[test]
     fn live_authorization_never_covers_another_turn() {
         let start = Instant::now();
         let cache = passed_at(4, &turn("turn:1"), start);
-        assert!(!cache.may_reuse(Some(4), Some(&turn("turn:2")), &delta(), start));
-        assert!(!cache.may_reuse(Some(4), None, &delta(), start));
+        assert!(!cache.may_reuse(4, Some(&turn("turn:2")), &delta(), start));
+        assert!(!cache.may_reuse(4, None, &delta(), start));
     }
 
     #[test]
@@ -143,19 +140,15 @@ mod tests {
             reason: "Stopped".to_string(),
             recoverable: true,
         });
-        assert!(!cache.may_reuse(Some(4), Some(&turn_id), &aborted, start));
+        assert!(!cache.may_reuse(4, Some(&turn_id), &aborted, start));
     }
 
     #[test]
-    fn live_authorization_reuses_nothing_without_an_epoch_or_after_clearing() {
+    fn live_authorization_reuses_nothing_after_clearing() {
         let start = Instant::now();
         let turn_id = turn("turn:1");
-        let mut unmanaged = LiveAuthorizationCache::default();
-        unmanaged.record_pass(None, Some(&turn_id), start);
-        assert!(!unmanaged.may_reuse(None, Some(&turn_id), &delta(), start));
-        assert!(!unmanaged.may_reuse(Some(0), Some(&turn_id), &delta(), start));
         let mut cleared = passed_at(4, &turn_id, start);
         cleared.clear();
-        assert!(!cleared.may_reuse(Some(4), Some(&turn_id), &delta(), start));
+        assert!(!cleared.may_reuse(4, Some(&turn_id), &delta(), start));
     }
 }

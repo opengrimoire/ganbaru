@@ -11,24 +11,23 @@ use super::support::{
 use super::validation::{
     validate_answers, validate_approval_decision, validate_pending_request, validate_prompt,
 };
+use crate::chat::context::{AgentRuns, ChatStore};
 use crate::chat::send_commands::{
     ResolveChatApprovalCommand, ResolveChatUserInputCommand, SteerChatTurnCommand,
 };
 use ganbaru_chat::driver_operations::{complete_driver_operation, replay_driver_receipt};
 use ganbaru_chat::repository::receipts::{CommandReceiptClaim, claim_command_receipt};
-use ganbaru_chat::runtime::ChatRuntimeRegistry;
 use ganbaru_chat_contracts::models::*;
-use tauri::Manager;
 
 pub(crate) async fn steer_turn(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     request: SteerChatTurnCommand,
 ) -> ChatResult<DriverOperationReceipt> {
     validate_prompt(&request.prompt, false)?;
-    let pool = chat_pool(app.clone(), db_url).await?;
-    let owner = app
-        .state::<ChatRuntimeRegistry>()
+    let pool = chat_pool(runs.store(), db_url).await?;
+    let owner = runs
+        .runtimes()
         .existing_owner(&request.thread_id)?
         .ok_or_else(runtime_not_running_error)?;
     let snapshot = owner.snapshot()?;
@@ -65,7 +64,7 @@ pub(crate) async fn steer_turn(
         return complete_driver_operation(&pool, &command_id, Err(error)).await;
     }
     crate::chat::ingestion::notify_rows_changed(
-        &app,
+        runs.store(),
         &pool,
         &request.thread_id,
         &[ChatProjectionKey::Thread, ChatProjectionKey::Messages],
@@ -86,18 +85,18 @@ pub(crate) async fn steer_turn(
 }
 
 pub(crate) async fn resolve_approval(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     request: ResolveChatApprovalCommand,
 ) -> ChatResult<DriverOperationReceipt> {
-    let pool = chat_pool(app.clone(), db_url).await?;
-    resolve_approval_in(&app, &pool, request).await
+    let pool = chat_pool(runs.store(), db_url).await?;
+    resolve_approval_in(runs, &pool, request).await
 }
 
 /// Resolves an open approval through `pool`. A choice to remember the approval is checked
 /// before the provider receives the choice and recorded only after the provider accepted it.
 pub(super) async fn resolve_approval_in(
-    app: &tauri::AppHandle,
+    runs: &AgentRuns,
     pool: &sqlx::SqlitePool,
     request: ResolveChatApprovalCommand,
 ) -> ChatResult<DriverOperationReceipt> {
@@ -122,8 +121,8 @@ pub(super) async fn resolve_approval_in(
             false,
         ));
     }
-    let owner = app
-        .state::<ChatRuntimeRegistry>()
+    let owner = runs
+        .runtimes()
         .existing_owner(&request.thread_id)?
         .ok_or_else(runtime_not_running_error)?;
     let session_id = owner
@@ -187,12 +186,12 @@ async fn organizational_conversation_is_active(
 }
 
 pub(crate) async fn resolve_user_input(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     request: ResolveChatUserInputCommand,
 ) -> ChatResult<DriverOperationReceipt> {
     validate_answers(&request.answers)?;
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(runs.store(), db_url).await?;
     validate_pending_request(
         &pool,
         &request.thread_id,
@@ -201,8 +200,8 @@ pub(crate) async fn resolve_user_input(
         "user_input",
     )
     .await?;
-    let owner = app
-        .state::<ChatRuntimeRegistry>()
+    let owner = runs
+        .runtimes()
         .existing_owner(&request.thread_id)?
         .ok_or_else(runtime_not_running_error)?;
     let session_id = owner
@@ -223,7 +222,7 @@ pub(crate) async fn resolve_user_input(
         CommandReceiptClaim::Claimed(_) => {}
     }
     let command_id = request.command.client_command_id.clone();
-    let provider_answers = match resolve_answer_attachments(&app, &pool, &request).await {
+    let provider_answers = match resolve_answer_attachments(runs.store(), &pool, &request).await {
         Ok(answers) => answers,
         Err(error) => return complete_driver_operation(&pool, &command_id, Err(error)).await,
     };
@@ -256,7 +255,7 @@ pub(crate) async fn resolve_user_input(
 /// Resolves the attachments of each answer in the thread's working folder and returns the
 /// answers the provider receives, with one `Attached:` line per attachment.
 async fn resolve_answer_attachments(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &sqlx::SqlitePool,
     request: &ResolveChatUserInputCommand,
 ) -> ChatResult<Vec<UserInputAnswer>> {
@@ -279,7 +278,7 @@ async fn resolve_answer_attachments(
     let mut answers = Vec::with_capacity(request.answers.len());
     for answer in &request.answers {
         let attachments = read_attachment_references(
-            app,
+            store,
             pool,
             AttachmentFolderScope::Folder(Some(&working_folder_id)),
             &answer.attachment_ids,

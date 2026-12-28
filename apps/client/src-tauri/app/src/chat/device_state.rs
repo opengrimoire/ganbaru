@@ -1,18 +1,15 @@
 //! Access to the Chat state this device keeps for the active vault.
 
-use crate::vault::{active_vault_id, ensure_device_id, read_app_state, update_app_state};
+use crate::chat::context::ChatStore;
 #[cfg(any(mobile, test))]
 use ganbaru_chat::scheduling::QuietPeriodPreferences;
-use tauri::Runtime;
 
 pub use crate::vault::chat_device_state::*;
 
-pub fn read_active_device_scope<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> Result<ChatDeviceScope, String> {
-    let vault_id = active_vault_id(app)?;
-    let device_id = ensure_device_id(app)?;
-    let state = read_app_state(app)?;
+pub fn read_active_device_scope(store: &ChatStore) -> Result<ChatDeviceScope, String> {
+    let vault_id = store.vault().vault_id()?;
+    let device_id = store.vault().device_id()?;
+    let state = store.vault().app_state()?;
     Ok(state
         .chat
         .scope(&vault_id, &device_id)
@@ -36,13 +33,13 @@ pub(crate) fn quiet_periods_in(
         .unwrap_or_default())
 }
 
-pub fn update_active_device_scope<R: Runtime, T>(
-    app: &tauri::AppHandle<R>,
+pub fn update_active_device_scope<T>(
+    store: &ChatStore,
     update: impl FnOnce(&mut ChatDeviceScope) -> Result<T, String>,
 ) -> Result<T, String> {
-    let vault_id = active_vault_id(app)?;
-    let device_id = ensure_device_id(app)?;
-    let updated = update_app_state(app, |state| {
+    let vault_id = store.vault().vault_id()?;
+    let device_id = store.vault().device_id()?;
+    let updated = store.vault().update_app_state(|state| {
         if state.chat.schema_version != CHAT_DEVICE_STATE_SCHEMA_VERSION {
             return Err("Chat device state schema is unsupported".to_string());
         }
@@ -50,6 +47,6 @@ pub fn update_active_device_scope<R: Runtime, T>(
     })?;
     // Probes, catalogs, and plan limits land in the device state, so enrolled devices hear of them.
     #[cfg(desktop)]
-    crate::chat::provider_status::wake(app);
+    crate::chat::provider_status::wake(store);
     Ok(updated)
 }

@@ -23,7 +23,12 @@ fn participant(app: &AppHandle, owner: TransitionOwner) -> TransitionParticipant
             Ok(())
         }),
         #[cfg(desktop)]
-        TransitionOwner::ChatTerminals => chat_terminals(app),
+        TransitionOwner::ChatTerminals => {
+            let app = app.clone();
+            crate::chat::terminal::transition_participant(move || {
+                crate::chat::handles::try_runs(&app).map(|runs| runs.workspaces().clone())
+            })
+        }
         TransitionOwner::Sync => sync(app),
         TransitionOwner::Focus => entry
             .on_pause(move || {
@@ -92,41 +97,6 @@ fn sync(app: &AppHandle) -> TransitionParticipant {
             async move { crate::sync::stop_for_vault_replacement(&app).await }
         })
         .on_resume(move || crate::sync::resume_after_vault_replacement(&resuming))
-}
-
-/// Running shells hold files of the vault open, so they refuse a move or replacement.
-#[cfg(desktop)]
-fn chat_terminals(app: &AppHandle) -> TransitionParticipant {
-    use crate::chat::terminal::ChatTerminalRegistry;
-
-    let (checking, pausing, resuming) = (app.clone(), app.clone(), app.clone());
-    TransitionParticipant::default()
-        .allow_replacement(move || {
-            let running = checking
-                .state::<ChatTerminalRegistry>()
-                .live_count()
-                .map_err(|error| format!("check running Chat terminals: {}", error.message))?;
-            if running > 0 {
-                Err(
-                    "Close running Chat terminals before moving or replacing this vault"
-                        .to_string(),
-                )
-            } else {
-                Ok(())
-            }
-        })
-        .on_pause(move || {
-            std::future::ready(
-                pausing
-                    .state::<ChatTerminalRegistry>()
-                    .suspend_creation()
-                    .map_err(|error| format!("pause Chat terminals: {}", error.message)),
-            )
-        })
-        .on_resume(move || {
-            resuming.state::<ChatTerminalRegistry>().resume_creation();
-            Ok(())
-        })
 }
 
 /// Names a failed pause that depends on Android's Guardian process, so the join screen can explain

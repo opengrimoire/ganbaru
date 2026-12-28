@@ -1,32 +1,29 @@
 //! Provider runtime operations initiated by interaction controls.
 
 use super::support::{chat_pool, now_timestamp, persistence_error, require_workspace};
+use crate::chat::context::{AgentRuns, ChatStore};
 use crate::chat::device_state::{read_active_device_scope, update_active_device_scope};
 use crate::chat::workspace::WorkingFolderAuthorizationOperation;
 use ganbaru_chat::driver_operations::{complete_driver_operation, replay_driver_receipt};
 use ganbaru_chat::repository::receipts::{CommandReceiptClaim, claim_command_receipt};
-use ganbaru_chat::runtime::ChatRuntimeRegistry;
 use ganbaru_chat_contracts::models::{
     ChatCommandContext, ChatCommandId, ChatError, ChatErrorCode, ChatResult, ChatThreadId,
     ChatTurnId, CompactContextRequest, DriverOperationReceipt, InterruptTurnRequest, McpStatusRead,
     McpStatusRequest, ProjectConfigurationAccess, ProjectWorkingFolderId, ProviderInstanceId,
 };
-use ganbaru_chat_providers::{
-    DriverCancellation, DriverOperationContext, ProviderDriverFactory, ProviderDriverRegistry,
-};
+use ganbaru_chat_providers::{DriverCancellation, DriverOperationContext};
 use sqlx::Row;
 use std::time::{Duration, Instant};
-use tauri::Manager;
 
 pub(crate) async fn compact_context(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     thread_id: ChatThreadId,
     client_command_id: ChatCommandId,
 ) -> ChatResult<DriverOperationReceipt> {
-    let pool = chat_pool(app.clone(), db_url).await?;
-    let owner = app
-        .state::<ChatRuntimeRegistry>()
+    let pool = chat_pool(runs.store(), db_url).await?;
+    let owner = runs
+        .runtimes()
         .existing_owner(&thread_id)?
         .ok_or_else(session_not_running_error)?;
     let session_id = owner
@@ -61,21 +58,22 @@ pub(crate) async fn compact_context(
 }
 
 pub(crate) async fn read_mcp_status(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     provider_instance_id: ProviderInstanceId,
     thread_id: Option<ChatThreadId>,
 ) -> ChatResult<McpStatusRead> {
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(runs.store(), db_url).await?;
     let workspace = require_workspace(
-        &app,
+        runs.store(),
         &pool,
         &working_folder_id,
         WorkingFolderAuthorizationOperation::ProviderStart,
     )
     .await?;
-    let provider = crate::chat::settings_commands::read_provider(&app, &provider_instance_id)?;
+    let provider =
+        crate::chat::settings_commands::read_provider(runs.store(), &provider_instance_id)?;
     let context = operation_context("ui-read-mcp-status", Duration::from_secs(30));
 
     if let Some(thread_id) = thread_id {
@@ -105,9 +103,7 @@ pub(crate) async fn read_mcp_status(
                 true,
             ));
         }
-        let owner = app
-            .state::<ChatRuntimeRegistry>()
-            .existing_owner(&thread_id)?;
+        let owner = runs.runtimes().existing_owner(&thread_id)?;
         if let Some(owner) = owner
             && let Some(session_id) = owner.snapshot()?.session_id
         {
@@ -124,11 +120,12 @@ pub(crate) async fn read_mcp_status(
         }
     }
 
-    let configuration = crate::chat::settings::approved_runtime(&app, &provider.configuration)?;
-    let mut driver = ProviderDriverRegistry.create_driver(configuration)?;
+    let configuration =
+        crate::chat::settings::approved_runtime(runs.store(), &provider.configuration)?;
+    let mut driver = runs.store().drivers().create_driver(configuration)?;
     let root = workspace.canonical_path.clone();
     let workspace = crate::chat::workspace::commands::settle_project_configuration(
-        &app,
+        runs.store(),
         &root,
         workspace,
         crate::chat::workspace::commands::UndecidedProjectConfiguration::Restrict,
@@ -149,13 +146,13 @@ pub(crate) async fn read_mcp_status(
 }
 
 pub(crate) fn set_full_access_trust(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     provider_instance_id: ProviderInstanceId,
     working_folder_id: ProjectWorkingFolderId,
     trusted: bool,
 ) -> ChatResult<bool> {
     let timestamp = now_timestamp()?;
-    update_active_device_scope(&app, |scope| {
+    update_active_device_scope(store, |scope| {
         crate::chat::device_state::set_full_access_trust(
             scope,
             provider_instance_id,
@@ -169,11 +166,11 @@ pub(crate) fn set_full_access_trust(
 }
 
 pub(crate) fn has_full_access_trust(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     provider_instance_id: ProviderInstanceId,
     working_folder_id: ProjectWorkingFolderId,
 ) -> ChatResult<bool> {
-    let scope = read_active_device_scope(&app).map_err(device_state_error)?;
+    let scope = read_active_device_scope(store).map_err(device_state_error)?;
     Ok(crate::chat::device_state::full_access_is_trusted(
         &scope,
         &provider_instance_id,
@@ -182,14 +179,14 @@ pub(crate) fn has_full_access_trust(
 }
 
 pub(crate) async fn stop_session(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     thread_id: ChatThreadId,
     force: bool,
     client_command_id: ChatCommandId,
 ) -> ChatResult<DriverOperationReceipt> {
-    let pool = chat_pool(app.clone(), db_url).await?;
-    let registry = app.state::<ChatRuntimeRegistry>();
+    let pool = chat_pool(runs.store(), db_url).await?;
+    let registry = runs.runtimes();
     let owner = match registry.existing_owner(&thread_id)? {
         Some(owner) => owner,
         None if force => {
@@ -235,20 +232,17 @@ pub(crate) async fn stop_session(
         CommandReceiptClaim::Claimed(_) => {}
     }
     if force {
-        let mutations =
-            app.state::<crate::chat::workspace::mutation::ChatWorkspaceMutationRegistry>();
+        let mutations = runs.workspaces().mutations();
         let result = owner
             .stop_session_and_release(
                 true,
                 operation_context("ui-force-stop-session", Duration::from_secs(5)),
-                &mutations,
+                mutations,
             )
             .await;
         let result = complete_driver_operation(&pool, &client_command_id, result).await;
         if result.is_ok() {
-            app.state::<crate::chat::internal_mcp::InternalMcpRegistry>()
-                .stop_thread_endpoint(&thread_id)
-                .await;
+            runs.internal_mcp().stop_thread_endpoint(&thread_id).await;
         }
         return result;
     }
@@ -259,7 +253,7 @@ pub(crate) async fn stop_session(
             true,
         )
     })?;
-    app.state::<crate::chat::internal_mcp::InternalMcpRegistry>()
+    runs.internal_mcp()
         .end_direct_turn(&thread_id, Some(&turn_id))
         .await;
     let result = owner

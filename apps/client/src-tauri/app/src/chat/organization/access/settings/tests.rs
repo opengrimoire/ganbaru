@@ -138,169 +138,180 @@ fn all_states(state: &str) -> Vec<(String, String)> {
 
 #[test]
 fn narrowing_at_each_scope_revokes_the_work_and_the_push_approvals_it_no_longer_covers() {
-    tauri::async_runtime::block_on(async {
-        for scope in [Scope::App, Scope::Project, Scope::Channel] {
-            let pool = pool_with_folder_runs().await;
-            approve_push(&pool).await;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            for scope in [Scope::App, Scope::Project, Scope::Channel] {
+                let pool = pool_with_folder_runs().await;
+                approve_push(&pool).await;
 
-            save_access(&pool, scope, ChatAgentAccess::Read).await;
+                save_access(&pool, scope, ChatAgentAccess::Read).await;
 
-            // The queued authorization holds only its folder target, which read still covers;
-            // the working one executes in its folder, which read does not.
-            assert_eq!(
-                authorization_states(&pool).await,
-                vec![
-                    ("authorization:queued".to_string(), "allowed".to_string()),
-                    ("authorization:working".to_string(), "revoked".to_string()),
-                ],
-                "{scope:?}"
-            );
-            assert!(!push_approved(&pool).await, "{scope:?}");
-            let jobs: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM chat_access_revocation_jobs WHERE state = 'queued'",
-            )
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            assert!(jobs > 0, "{scope:?} queues the stop of the revoked runs");
-        }
-    });
+                // The queued authorization holds only its folder target, which read still covers;
+                // the working one executes in its folder, which read does not.
+                assert_eq!(
+                    authorization_states(&pool).await,
+                    vec![
+                        ("authorization:queued".to_string(), "allowed".to_string()),
+                        ("authorization:working".to_string(), "revoked".to_string()),
+                    ],
+                    "{scope:?}"
+                );
+                assert!(!push_approved(&pool).await, "{scope:?}");
+                let jobs: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM chat_access_revocation_jobs WHERE state = 'queued'",
+                )
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+                assert!(jobs > 0, "{scope:?} queues the stop of the revoked runs");
+            }
+        });
 }
 
 #[test]
 fn widening_at_each_scope_keeps_the_work_and_the_push_approvals() {
-    tauri::async_runtime::block_on(async {
-        for scope in [Scope::App, Scope::Project, Scope::Channel] {
-            let pool = pool_with_folder_runs().await;
-            save_access(&pool, Scope::App, ChatAgentAccess::Ask).await;
-            approve_push(&pool).await;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            for scope in [Scope::App, Scope::Project, Scope::Channel] {
+                let pool = pool_with_folder_runs().await;
+                save_access(&pool, Scope::App, ChatAgentAccess::Ask).await;
+                approve_push(&pool).await;
 
-            save_access(&pool, scope, ChatAgentAccess::Own).await;
+                save_access(&pool, scope, ChatAgentAccess::Own).await;
 
-            assert_eq!(
-                authorization_states(&pool).await,
-                all_states("allowed"),
-                "{scope:?}"
-            );
-            assert!(push_approved(&pool).await, "{scope:?}");
-        }
-    });
+                assert_eq!(
+                    authorization_states(&pool).await,
+                    all_states("allowed"),
+                    "{scope:?}"
+                );
+                assert!(push_approved(&pool).await, "{scope:?}");
+            }
+        });
 }
 
 #[test]
 fn a_channel_that_sets_its_own_access_keeps_its_work_when_the_vault_narrows() {
-    tauri::async_runtime::block_on(async {
-        let pool = pool_with_folder_runs().await;
-        approve_push(&pool).await;
-        save_access(&pool, Scope::Channel, ChatAgentAccess::Ask).await;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = pool_with_folder_runs().await;
+            approve_push(&pool).await;
+            save_access(&pool, Scope::Channel, ChatAgentAccess::Ask).await;
 
-        save_access(&pool, Scope::App, ChatAgentAccess::Talk).await;
-        save_access(&pool, Scope::Project, ChatAgentAccess::Talk).await;
+            save_access(&pool, Scope::App, ChatAgentAccess::Talk).await;
+            save_access(&pool, Scope::Project, ChatAgentAccess::Talk).await;
 
-        assert_eq!(authorization_states(&pool).await, all_states("allowed"));
-        assert!(push_approved(&pool).await);
-    });
+            assert_eq!(authorization_states(&pool).await, all_states("allowed"));
+            assert!(push_approved(&pool).await);
+        });
 }
 
 #[test]
 fn saving_project_settings_twice_advances_the_revision_and_refuses_a_stale_save() {
-    tauri::async_runtime::block_on(async {
-        let pool = pool_with_folder_runs().await;
-        let now = now_timestamp().unwrap();
-        let request =
-            |instructions: &str, expected_revision: u64| UpdateChatProjectAgentSettingsCommand {
-                project_id: PROJECT.to_string(),
-                access: Some(ChatAgentAccess::Ask),
-                instructions: instructions.to_string(),
-                expected_revision,
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = pool_with_folder_runs().await;
+            let now = now_timestamp().unwrap();
+            let request = |instructions: &str, expected_revision: u64| {
+                UpdateChatProjectAgentSettingsCommand {
+                    project_id: PROJECT.to_string(),
+                    access: Some(ChatAgentAccess::Ask),
+                    instructions: instructions.to_string(),
+                    expected_revision,
+                }
             };
-        let mut connection = pool.acquire().await.unwrap();
-        assert_eq!(
-            read_project_agent_settings(&mut connection, PROJECT)
-                .await
-                .unwrap()
-                .revision,
-            0
-        );
+            let mut connection = pool.acquire().await.unwrap();
+            assert_eq!(
+                read_project_agent_settings(&mut connection, PROJECT)
+                    .await
+                    .unwrap()
+                    .revision,
+                0
+            );
 
-        let first = save_project_settings(&mut connection, &request("First", 0), &now)
-            .await
-            .unwrap();
-        let second =
-            save_project_settings(&mut connection, &request("Second", first.revision), &now)
+            let first = save_project_settings(&mut connection, &request("First", 0), &now)
                 .await
                 .unwrap();
+            let second =
+                save_project_settings(&mut connection, &request("Second", first.revision), &now)
+                    .await
+                    .unwrap();
 
-        assert_eq!(first.revision, 1);
-        assert_eq!(second.revision, 2);
-        assert_eq!(second.instructions, "Second");
-        assert_eq!(second.access, Some(ChatAgentAccess::Ask));
-        assert_eq!(second.effective.source, ChatAgentAccessSource::Project);
-        for stale in [0, first.revision] {
-            let error = save_project_settings(&mut connection, &request("Stale", stale), &now)
-                .await
-                .unwrap_err();
-            assert_eq!(error.code, ChatErrorCode::StaleRevision, "revision {stale}");
-        }
-        assert_eq!(
-            read_project_agent_settings(&mut connection, PROJECT)
-                .await
-                .unwrap()
-                .instructions,
-            "Second"
-        );
-    });
+            assert_eq!(first.revision, 1);
+            assert_eq!(second.revision, 2);
+            assert_eq!(second.instructions, "Second");
+            assert_eq!(second.access, Some(ChatAgentAccess::Ask));
+            assert_eq!(second.effective.source, ChatAgentAccessSource::Project);
+            for stale in [0, first.revision] {
+                let error = save_project_settings(&mut connection, &request("Stale", stale), &now)
+                    .await
+                    .unwrap_err();
+                assert_eq!(error.code, ChatErrorCode::StaleRevision, "revision {stale}");
+            }
+            assert_eq!(
+                read_project_agent_settings(&mut connection, PROJECT)
+                    .await
+                    .unwrap()
+                    .instructions,
+                "Second"
+            );
+        });
 }
 
 #[test]
 fn own_is_not_offered_to_an_agent_whose_provider_cannot_confine_commands() {
-    tauri::async_runtime::block_on(async {
-        let pool = pool_with_folder_runs().await;
-        save_access(&pool, Scope::Channel, ChatAgentAccess::Own).await;
-        let unconfined = ProviderAuthoritySupport {
-            confined_commands: false,
-            ..full_support()
-        };
-        let mut connection = pool.acquire().await.unwrap();
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = pool_with_folder_runs().await;
+            save_access(&pool, Scope::Channel, ChatAgentAccess::Own).await;
+            let unconfined = ProviderAuthoritySupport {
+                confined_commands: false,
+                ..full_support()
+            };
+            let mut connection = pool.acquire().await.unwrap();
 
-        let offered = read_channel_settings(
-            &mut connection,
-            &channel_ids().0,
-            &test_providers_with(full_support()),
-        )
-        .await
-        .unwrap();
-        let unoffered = read_channel_settings(
-            &mut connection,
-            &channel_ids().0,
-            &test_providers_with(unconfined),
-        )
-        .await
-        .unwrap();
+            let offered = read_channel_settings(
+                &mut connection,
+                &channel_ids().0,
+                &test_providers_with(full_support()),
+            )
+            .await
+            .unwrap();
+            let unoffered = read_channel_settings(
+                &mut connection,
+                &channel_ids().0,
+                &test_providers_with(unconfined),
+            )
+            .await
+            .unwrap();
 
-        let agent = |read: &ChatChannelAgentSettingsRead| {
-            read.agents
-                .iter()
-                .find(|agent| agent.agent_id.as_str() == AGENT)
-                .cloned()
-                .unwrap()
-        };
-        assert!(agent(&offered).own_offered);
-        assert_eq!(
-            agent(&offered).effective,
-            Some(ChatEffectiveAgentAccess::Own)
-        );
-        assert_eq!(agent(&offered).downgrade_reason, None);
-        let unoffered = agent(&unoffered);
-        assert!(!unoffered.own_offered);
-        assert!(unoffered.installed);
-        assert_eq!(unoffered.requested, ChatAgentAccess::Own);
-        assert_eq!(unoffered.effective, Some(ChatEffectiveAgentAccess::Ask));
-        assert_eq!(
-            unoffered.downgrade_reason,
-            Some(ChatAccessDowngradeReason::CannotConfineCommands)
-        );
-    });
+            let agent = |read: &ChatChannelAgentSettingsRead| {
+                read.agents
+                    .iter()
+                    .find(|agent| agent.agent_id.as_str() == AGENT)
+                    .cloned()
+                    .unwrap()
+            };
+            assert!(agent(&offered).own_offered);
+            assert_eq!(
+                agent(&offered).effective,
+                Some(ChatEffectiveAgentAccess::Own)
+            );
+            assert_eq!(agent(&offered).downgrade_reason, None);
+            let unoffered = agent(&unoffered);
+            assert!(!unoffered.own_offered);
+            assert!(unoffered.installed);
+            assert_eq!(unoffered.requested, ChatAgentAccess::Own);
+            assert_eq!(unoffered.effective, Some(ChatEffectiveAgentAccess::Ask));
+            assert_eq!(
+                unoffered.downgrade_reason,
+                Some(ChatAccessDowngradeReason::CannotConfineCommands)
+            );
+        });
 }
 
 /// Homes the fixture channel in a shared space, where another person's device wrote its level.
@@ -373,38 +384,40 @@ async fn share_channel_leveled_by_another_person(pool: &SqlitePool) {
 
 #[test]
 fn choosing_the_level_another_person_set_makes_it_this_persons_own() {
-    tauri::async_runtime::block_on(async {
-        let pool = pool_with_folder_runs().await;
-        save_access(&pool, Scope::Channel, ChatAgentAccess::Own).await;
-        save_access(&pool, Scope::App, ChatAgentAccess::Read).await;
-        share_channel_leveled_by_another_person(&pool).await;
-        let effective = async || {
-            let mut connection = pool.acquire().await.unwrap();
-            read_channel_agent_settings(&mut connection, &channel_ids().0)
-                .await
-                .unwrap()
-                .effective
-                .access
-        };
-        assert_eq!(effective().await, ChatAgentAccess::Read);
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = pool_with_folder_runs().await;
+            save_access(&pool, Scope::Channel, ChatAgentAccess::Own).await;
+            save_access(&pool, Scope::App, ChatAgentAccess::Read).await;
+            share_channel_leveled_by_another_person(&pool).await;
+            let effective = async || {
+                let mut connection = pool.acquire().await.unwrap();
+                read_channel_agent_settings(&mut connection, &channel_ids().0)
+                    .await
+                    .unwrap()
+                    .effective
+                    .access
+            };
+            assert_eq!(effective().await, ChatAgentAccess::Read);
 
-        save_access(&pool, Scope::Channel, ChatAgentAccess::Own).await;
+            save_access(&pool, Scope::Channel, ChatAgentAccess::Own).await;
 
-        assert_eq!(effective().await, ChatAgentAccess::Own);
-        let forced: i64 = sqlx::query_scalar(
-            "SELECT forced_mask FROM sync_capture WHERE table_id = ? AND row_key = ?",
-        )
-        .bind(i64::from(CHANNELS_TABLE.0))
-        .bind(channel_ids().1)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            forced,
-            1_i64 << channel_group::AGENT_ACCESS.get(),
-            "the unchanged level is sealed again"
-        );
-    });
+            assert_eq!(effective().await, ChatAgentAccess::Own);
+            let forced: i64 = sqlx::query_scalar(
+                "SELECT forced_mask FROM sync_capture WHERE table_id = ? AND row_key = ?",
+            )
+            .bind(i64::from(CHANNELS_TABLE.0))
+            .bind(channel_ids().1)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                forced,
+                1_i64 << channel_group::AGENT_ACCESS.get(),
+                "the unchanged level is sealed again"
+            );
+        });
 }
 
 #[test]

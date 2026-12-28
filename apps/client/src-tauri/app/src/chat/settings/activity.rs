@@ -1,11 +1,11 @@
 //! Provider activity that turns report and the provider order and limits views read.
 
+use crate::chat::context::{ChatEvent, ChatStore};
 use crate::chat::device_state::{
     record_provider_usage_limits, record_provider_use, update_active_device_scope,
 };
 use ganbaru_chat_contracts::events::{CanonicalEvent, CanonicalRuntimeEvent, RateLimitStatusEvent};
 use ganbaru_chat_contracts::models::{ProviderInstanceId, UtcTimestamp};
-use tauri::Emitter;
 
 /// Event that tells views a provider's stored limits or recent use changed on this device.
 pub(crate) const CHAT_PROVIDER_ACTIVITY_EVENT: &str = "chat://provider-activity";
@@ -38,11 +38,11 @@ impl ProviderActivity {
 /// it changes the most recent provider, so this writes rarely. Failures are logged because the
 /// event was already ingested and the activity only orders and annotates provider views.
 pub(crate) fn record_provider_activity(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     activity: ProviderActivity,
     observed_at: UtcTimestamp,
 ) {
-    let recorded = update_active_device_scope(app, |scope| {
+    let recorded = update_active_device_scope(store, |scope| {
         Ok(match activity {
             ProviderActivity::Used(instance_id) => {
                 record_provider_use(scope, &instance_id, observed_at)
@@ -54,7 +54,7 @@ pub(crate) fn record_provider_activity(
     });
     match recorded {
         Ok(true) => {
-            if app.emit(CHAT_PROVIDER_ACTIVITY_EVENT, ()).is_err() {
+            if store.emit(ChatEvent::ProviderActivity).is_err() {
                 eprintln!("Chat provider activity notification failed");
             }
         }

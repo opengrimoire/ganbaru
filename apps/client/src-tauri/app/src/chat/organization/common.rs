@@ -1,6 +1,7 @@
 //! Shared validation, wire conversion, and identifier helpers.
 
 use super::super::channels::{identifier_error, persistence_error};
+use crate::chat::context::ChatStore;
 use ganbaru_chat::coordination::contracts::*;
 pub(super) use ganbaru_chat::ids::new_id;
 use ganbaru_chat::ids::{
@@ -700,8 +701,8 @@ pub(super) fn serialization_error<E>(_error: E) -> ChatError {
 }
 
 /// The stable id of this device, which decides where assignments and scheduled messages run.
-pub(super) fn this_device_id<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> ChatResult<String> {
-    crate::vault::devices::stable_device_id(app).map_err(|_| {
+pub(super) fn this_device_id(store: &ChatStore) -> ChatResult<String> {
+    store.vault().device_id().map_err(|_| {
         ChatError::new(
             ChatErrorCode::Persistence,
             "This device's identity is unavailable",
@@ -714,14 +715,14 @@ pub(super) fn this_device_id<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Ch
 /// devices with an active sync writer, so work another enrolled device executes is not taken for
 /// stranded. On desktop it also carries the providers configured on this device.
 pub(super) async fn chat_writers(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &sqlx::SqlitePool,
 ) -> ChatResult<super::workflow::ChatWriters> {
-    let device_id = this_device_id(app)?;
+    let device_id = this_device_id(store)?;
     let enrolled = active_writer_devices(pool).await?;
     let writers = super::workflow::ChatWriters::new(std::iter::once(device_id).chain(enrolled));
     #[cfg(desktop)]
-    let writers = writers.with_providers(super::provider_agents::read_device_providers(app));
+    let writers = writers.with_providers(super::provider_agents::read_device_providers(store));
     Ok(writers)
 }
 

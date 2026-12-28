@@ -1,5 +1,6 @@
 //! Durable send, steer, approval, and structured-input command facade.
 
+use crate::chat::context::AgentRuns;
 use ganbaru_chat::agent_runs::TurnOrigin;
 use ganbaru_chat_contracts::models::{
     ApprovalDecision, ChatAttachmentId, ChatCommandContext, ChatError, ChatMessageId,
@@ -77,14 +78,13 @@ pub struct ResolveChatUserInputCommand {
     pub answers: Vec<UserInputAnswer>,
 }
 
-#[tauri::command]
 pub async fn chat_send_turn(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     request: SendChatTurnCommand,
 ) -> ChatResult<SendChatTurnResult> {
     super::turns::send_turn(
-        app,
+        runs,
         db_url,
         super::turns::SendChatTurnInvocation {
             command: request,
@@ -94,29 +94,26 @@ pub async fn chat_send_turn(
     .await
 }
 
-#[tauri::command]
 pub async fn chat_steer_turn(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     request: SteerChatTurnCommand,
 ) -> ChatResult<DriverOperationReceipt> {
-    super::turns::steer_turn(app, db_url, request).await
+    super::turns::steer_turn(runs, db_url, request).await
 }
 
-#[tauri::command]
 pub async fn chat_resolve_approval(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     request: ResolveChatApprovalCommand,
 ) -> ChatResult<DriverOperationReceipt> {
-    super::send::resolve_approval(app, db_url, request).await
+    super::send::resolve_approval(runs, db_url, request).await
 }
 
-#[tauri::command]
 pub async fn chat_resolve_user_input(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     request: ResolveChatUserInputCommand,
 ) -> ChatResult<DriverOperationReceipt> {
-    super::send::resolve_user_input(app, db_url, request).await
+    super::send::resolve_user_input(runs, db_url, request).await
 }

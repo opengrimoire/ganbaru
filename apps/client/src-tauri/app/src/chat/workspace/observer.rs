@@ -2,7 +2,7 @@
 
 use super::WorkingFolderAuthorizationOperation;
 use super::files::require_workspace_for;
-use crate::db;
+use crate::chat::context::{ChatEvent, ChatStore, Workspaces};
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatResult, ProjectWorkingFolderId,
 };
@@ -18,7 +18,6 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use tauri::Emitter;
 
 mod changes;
 mod git;
@@ -126,7 +125,7 @@ struct ObserverSession {
 }
 
 struct ObserverWorkerContext {
-    app: tauri::AppHandle,
+    store: ChatStore,
     scope: ObserverScope,
     generation: u64,
     receiver: Receiver<ObserverMessage>,
@@ -197,7 +196,7 @@ impl Default for ChatWorkspaceObserverRegistry {
 impl ChatWorkspaceObserverRegistry {
     fn start(
         &self,
-        app: tauri::AppHandle,
+        store: &ChatStore,
         scope: ObserverScope,
     ) -> ChatResult<ChatWorkspaceObserverStatusRead> {
         let mut inner = self.inner.lock().map_err(|_| observer_state_error())?;
@@ -220,7 +219,12 @@ impl ChatWorkspaceObserverRegistry {
             .fetch_add(1, Ordering::AcqRel)
             .saturating_add(1);
         self.current_generation.store(generation, Ordering::Release);
-        let session = create_session(app, scope, generation, Arc::clone(&self.current_generation));
+        let session = create_session(
+            store,
+            scope,
+            generation,
+            Arc::clone(&self.current_generation),
+        );
         let status = session.status();
         if session.mode != ChatWorkspaceObserverMode::Unavailable {
             inner.session = Some(session);
@@ -228,6 +232,18 @@ impl ChatWorkspaceObserverRegistry {
             self.current_generation.store(0, Ordering::Release);
         }
         Ok(status)
+    }
+
+    /// Stops the active observer, if there is one.
+    pub fn stop_active(&self) {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.current_generation.store(0, Ordering::Release);
+        if let Some(session) = inner.session.take() {
+            session.stop();
+        }
     }
 
     pub fn stop(&self, generation: u64) -> ChatResult<bool> {
@@ -276,31 +292,30 @@ impl ChatWorkspaceObserverRegistry {
     }
 }
 
-#[tauri::command]
 pub async fn chat_watch_workspace(
-    app: tauri::AppHandle,
-    observers: tauri::State<'_, ChatWorkspaceObserverRegistry>,
+    workspaces: &Workspaces,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     execution_environment_id: Option<String>,
 ) -> ChatResult<ChatWorkspaceObserverStatusRead> {
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let observers = workspaces.observers();
+    let pool = chat_pool(workspaces.store(), db_url).await?;
     let authorized = require_workspace_for(
-        &app,
+        workspaces.store(),
         &pool,
         &working_folder_id,
         WorkingFolderAuthorizationOperation::FileRead,
     )
     .await?;
     let authorized = crate::chat::execution_environment::resolve_environment_workspace(
-        &app,
+        workspaces.store(),
         &pool,
         authorized,
         execution_environment_id.as_deref(),
     )
     .await?;
     observers.start(
-        app,
+        workspaces.store(),
         ObserverScope {
             working_folder_id,
             execution_environment_id,
@@ -309,16 +324,13 @@ pub async fn chat_watch_workspace(
     )
 }
 
-#[tauri::command]
-pub fn chat_unwatch_workspace(
-    observers: tauri::State<'_, ChatWorkspaceObserverRegistry>,
-    generation: u64,
-) -> ChatResult<bool> {
+pub fn chat_unwatch_workspace(workspaces: &Workspaces, generation: u64) -> ChatResult<bool> {
+    let observers = workspaces.observers();
     observers.stop(generation)
 }
 
 fn create_session(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     scope: ObserverScope,
     generation: u64,
     current_generation: Arc<AtomicU64>,
@@ -393,6 +405,7 @@ fn create_session(
 
     let watcher = Arc::new(Mutex::new(Some(watcher)));
     let worker_scope = scope.clone();
+    let worker_store = store.clone();
     let worker_watcher = Arc::clone(&watcher);
     let worker_stopped = Arc::clone(&stopped);
     let worker_runtime_unavailable = Arc::clone(&runtime_unavailable);
@@ -402,7 +415,7 @@ fn create_session(
         .name(format!("chat-workspace-watch-{generation}"))
         .spawn(move || {
             run_observer_worker(ObserverWorkerContext {
-                app,
+                store: worker_store,
                 scope: worker_scope,
                 generation,
                 receiver,
@@ -570,7 +583,7 @@ fn forward_notify_result(
 
 fn run_observer_worker(context: ObserverWorkerContext) {
     let ObserverWorkerContext {
-        app,
+        store,
         scope,
         generation,
         receiver,
@@ -646,7 +659,7 @@ fn run_observer_worker(context: ObserverWorkerContext) {
         }
         if current_generation.load(Ordering::Acquire) == generation {
             if let Some(batch) = batch {
-                let _ = app.emit(CHAT_WORKSPACE_CHANGE_EVENT, batch);
+                let _ = store.emit(ChatEvent::WorkspaceChanged(&batch));
             }
         }
         if runtime_unavailable.load(Ordering::Acquire) {
@@ -772,8 +785,9 @@ fn remove_directory_watches(
     }
 }
 
-async fn chat_pool(app: tauri::AppHandle, db_url: String) -> ChatResult<SqlitePool> {
-    db::connect_sqlite(app, db_url)
+async fn chat_pool(store: &ChatStore, db_url: String) -> ChatResult<SqlitePool> {
+    store
+        .connect(db_url)
         .await
         .map_err(|_| ChatError::new(ChatErrorCode::Persistence, "open Chat database", true))
 }

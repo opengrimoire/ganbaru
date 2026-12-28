@@ -3,8 +3,8 @@
 use super::support::{corrupt_data_error, i64_value, json_error, persistence_error};
 use super::validation::{prompt_preview, prompt_title, wire_interaction, wire_safety};
 use crate::chat::attachment_commands::MAX_IMAGE_COUNT;
+use crate::chat::context::ChatStore;
 use crate::chat::send_commands::{SendChatTurnCommand, SendChatTurnResult, SteerChatTurnCommand};
-use crate::vault;
 use ganbaru_chat::agent_runs::{StartingAgentRun, TurnOrigin};
 use ganbaru_chat::repository::receipts::{CommandReceiptRead, CommandReceiptState};
 use ganbaru_chat::repository::state_writes::{
@@ -134,7 +134,7 @@ pub(super) async fn attachment_folder_in_scope(
 }
 
 pub(super) async fn read_attachment_references(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     scope: AttachmentFolderScope<'_>,
     attachment_ids: &[ChatAttachmentId],
@@ -147,7 +147,7 @@ pub(super) async fn read_attachment_references(
     }
     let mut result = Vec::with_capacity(attachment_ids.len());
     let mut total_bytes = 0_u64;
-    let vault_root = vault::active_vault_path(app).map_err(|_| {
+    let vault_root = store.vault().vault_path().map_err(|_| {
         ChatError::new(
             ChatErrorCode::Persistence,
             "Active Ganbaru folder is unavailable",

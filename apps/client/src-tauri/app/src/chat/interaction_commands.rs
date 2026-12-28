@@ -2,8 +2,8 @@
 
 use super::command_support::{chat_pool, now_timestamp};
 use super::interaction;
+use crate::chat::context::{AgentRuns, ChatStore, Workspaces};
 use ganbaru_chat::repository::{attachments, recovery::recover_orphaned_turns};
-use ganbaru_chat::runtime::ChatRuntimeRegistry;
 use ganbaru_chat_contracts::events::{
     AccountStatusEvent, RateLimitStatusEvent, ThreadUsageUpdatedEvent,
 };
@@ -14,7 +14,6 @@ use ganbaru_chat_contracts::models::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use tauri::Manager;
 
 pub use ganbaru_chat::composer::workspace_mentions::ProjectWorkingFolderPathPage;
 
@@ -106,34 +105,31 @@ pub struct ChatUserInputDraftRead {
     pub updated_at: UtcTimestamp,
 }
 
-#[tauri::command]
 pub async fn chat_pick_images(
-    app: tauri::AppHandle,
+    workspaces: &Workspaces,
     db_url: String,
     request: PickChatImagesRequest,
 ) -> ChatResult<Vec<attachments::ChatAttachmentRead>> {
-    interaction::pick_images(app, db_url, request).await
+    interaction::pick_images(workspaces, db_url, request).await
 }
 
-#[tauri::command]
 pub async fn chat_search_working_folder_paths(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: SearchWorkingFolderPathsRequest,
 ) -> ChatResult<ProjectWorkingFolderPathPage> {
-    interaction::search_working_folder_paths(app, db_url, request).await
+    interaction::search_working_folder_paths(store, db_url, request).await
 }
 
-#[tauri::command]
 pub async fn chat_validate_working_folder_mentions(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     relative_paths: Vec<String>,
     execution_environment_id: Option<String>,
 ) -> ChatResult<()> {
     interaction::validate_working_folder_mentions(
-        app,
+        store,
         db_url,
         working_folder_id,
         relative_paths,
@@ -142,16 +138,15 @@ pub async fn chat_validate_working_folder_mentions(
     .await
 }
 
-#[tauri::command]
 pub async fn chat_list_prompt_catalog(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     provider_instance_id: ProviderInstanceId,
     thread_id: Option<ChatThreadId>,
 ) -> ChatResult<Vec<ChatPromptCatalogEntry>> {
     interaction::list_prompt_catalog(
-        app,
+        runs,
         db_url,
         working_folder_id,
         provider_instance_id,
@@ -160,28 +155,23 @@ pub async fn chat_list_prompt_catalog(
     .await
 }
 
-#[tauri::command]
 pub async fn chat_read_interaction_state(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     thread_id: ChatThreadId,
 ) -> ChatResult<ChatInteractionStateRead> {
-    interaction::read_interaction_state(app, db_url, thread_id).await
+    interaction::read_interaction_state(runs, db_url, thread_id).await
 }
 
-#[tauri::command]
-pub async fn chat_recover_interrupted_turns(
-    app: tauri::AppHandle,
-    db_url: String,
-) -> ChatResult<()> {
+pub async fn chat_recover_interrupted_turns(runs: &AgentRuns, db_url: String) -> ChatResult<()> {
     let mut live_threads = HashSet::new();
-    for owner in app.state::<ChatRuntimeRegistry>().owners()? {
+    for owner in runs.runtimes().owners()? {
         if owner.snapshot()?.session_id.is_some() {
             live_threads.insert(owner.thread_id().clone());
         }
     }
     recover_orphaned_turns(
-        &chat_pool(app, db_url).await?,
+        &chat_pool(runs.store(), db_url).await?,
         &live_threads,
         &now_timestamp()?,
     )
@@ -189,26 +179,24 @@ pub async fn chat_recover_interrupted_turns(
     Ok(())
 }
 
-#[tauri::command]
 pub async fn chat_compact_context(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     thread_id: ChatThreadId,
     client_command_id: ChatCommandId,
 ) -> ChatResult<DriverOperationReceipt> {
-    interaction::compact_context(app, db_url, thread_id, client_command_id).await
+    interaction::compact_context(runs, db_url, thread_id, client_command_id).await
 }
 
-#[tauri::command]
 pub async fn chat_read_mcp_status(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     provider_instance_id: ProviderInstanceId,
     thread_id: Option<ChatThreadId>,
 ) -> ChatResult<McpStatusRead> {
     interaction::read_mcp_status(
-        app,
+        runs,
         db_url,
         working_folder_id,
         provider_instance_id,
@@ -217,81 +205,73 @@ pub async fn chat_read_mcp_status(
     .await
 }
 
-#[tauri::command]
 pub fn chat_set_full_access_trust(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     provider_instance_id: ProviderInstanceId,
     working_folder_id: ProjectWorkingFolderId,
     trusted: bool,
 ) -> ChatResult<bool> {
-    interaction::set_full_access_trust(app, provider_instance_id, working_folder_id, trusted)
+    interaction::set_full_access_trust(store, provider_instance_id, working_folder_id, trusted)
 }
 
-#[tauri::command]
 pub fn chat_has_full_access_trust(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     provider_instance_id: ProviderInstanceId,
     working_folder_id: ProjectWorkingFolderId,
 ) -> ChatResult<bool> {
-    interaction::has_full_access_trust(app, provider_instance_id, working_folder_id)
+    interaction::has_full_access_trust(store, provider_instance_id, working_folder_id)
 }
 
-#[tauri::command]
 pub async fn chat_save_queued_followup(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: SaveQueuedFollowupRequest,
 ) -> ChatResult<ChatQueuedFollowupRead> {
-    interaction::save_queued_followup(app, db_url, request).await
+    interaction::save_queued_followup(store, db_url, request).await
 }
 
-#[tauri::command]
 pub async fn chat_cancel_queued_followup(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     thread_id: ChatThreadId,
 ) -> ChatResult<bool> {
-    interaction::cancel_queued_followup(app, db_url, thread_id).await
+    interaction::cancel_queued_followup(store, db_url, thread_id).await
 }
 
-#[tauri::command]
 pub async fn chat_mark_queued_followup_dispatched(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     thread_id: ChatThreadId,
     queued_followup_id: String,
 ) -> ChatResult<bool> {
-    interaction::mark_queued_followup_dispatched(app, db_url, thread_id, queued_followup_id).await
+    interaction::mark_queued_followup_dispatched(store, db_url, thread_id, queued_followup_id).await
 }
 
-#[tauri::command]
 pub async fn chat_read_user_input_draft(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request_id: String,
 ) -> ChatResult<Option<ChatUserInputDraftRead>> {
-    interaction::read_user_input_draft(app, db_url, request_id).await
+    interaction::read_user_input_draft(store, db_url, request_id).await
 }
 
-#[tauri::command]
 pub async fn chat_save_user_input_draft(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request_id: String,
     answers: VersionedJson,
 ) -> ChatResult<ChatUserInputDraftRead> {
-    interaction::save_user_input_draft(app, db_url, request_id, answers).await
+    interaction::save_user_input_draft(store, db_url, request_id, answers).await
 }
 
-#[tauri::command]
 pub async fn chat_stop_session(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     thread_id: ChatThreadId,
     force: bool,
     client_command_id: ChatCommandId,
 ) -> ChatResult<DriverOperationReceipt> {
-    interaction::stop_session(app, db_url, thread_id, force, client_command_id).await
+    interaction::stop_session(runs, db_url, thread_id, force, client_command_id).await
 }
 
 pub(crate) fn workspace_mention_is_safety_excluded(relative_path: &str) -> bool {

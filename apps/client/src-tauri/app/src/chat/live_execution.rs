@@ -9,13 +9,13 @@ mod approvals;
 #[cfg(any(test, mobile))]
 pub mod follow;
 #[cfg(any(test, mobile))]
+#[cfg_attr(not(mobile), allow(dead_code))]
 mod remote;
 #[cfg(desktop)]
 mod serve;
 
-#[cfg(desktop)]
-pub(crate) use approvals::RemoteApprovals;
 #[cfg(any(test, mobile))]
+#[cfg_attr(not(mobile), allow(unused_imports))]
 pub(crate) use remote::{
     ChatApprovalRequest, ChatLiveRequest, LiveWorkAnswer, RemoteLiveWork, SharedRemoteLiveWork,
 };

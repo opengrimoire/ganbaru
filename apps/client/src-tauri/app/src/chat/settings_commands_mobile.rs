@@ -3,6 +3,7 @@
 use crate::chat::configuration::{
     read_chat_configuration, update_chat_configuration, write_chat_behavior,
 };
+use crate::chat::context::ChatStore;
 use ganbaru_chat::credentials::CredentialStoreAvailability;
 use ganbaru_chat_contracts::config::{
     ChatBehaviorPreferences, ChatConfiguration, ChatPanelPreferences,
@@ -40,9 +41,9 @@ pub struct ChatSettingsRead {
     pub last_selected_thread_id: Option<ChatThreadId>,
 }
 
-async fn read_settings(app: &tauri::AppHandle) -> ChatResult<ChatSettingsRead> {
+async fn read_settings(store: &ChatStore) -> ChatResult<ChatSettingsRead> {
     Ok(ChatSettingsRead {
-        configuration: read_chat_configuration(app).await?,
+        configuration: read_chat_configuration(store).await?,
         provider_families: Vec::new(),
         provider_instances: Vec::new(),
         installed_executables: BTreeMap::new(),
@@ -52,34 +53,28 @@ async fn read_settings(app: &tauri::AppHandle) -> ChatResult<ChatSettingsRead> {
     })
 }
 
-#[tauri::command]
-pub async fn chat_read_settings(app: tauri::AppHandle) -> ChatResult<ChatSettingsRead> {
-    read_settings(&app).await
+pub async fn chat_read_settings(store: &ChatStore) -> ChatResult<ChatSettingsRead> {
+    read_settings(store).await
 }
 
-#[tauri::command]
-pub async fn chat_discover_default_providers(
-    app: tauri::AppHandle,
-) -> ChatResult<ChatSettingsRead> {
-    read_settings(&app).await
+pub async fn chat_discover_default_providers(store: &ChatStore) -> ChatResult<ChatSettingsRead> {
+    read_settings(store).await
 }
 
 /// Stores the Chat behavior preferences. Portable fields replicate to the vault's other devices.
-#[tauri::command]
 pub async fn chat_update_behavior(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     behavior: ChatBehaviorPreferences,
 ) -> ChatResult<ChatConfiguration> {
-    write_chat_behavior(&app, &behavior).await?;
-    read_chat_configuration(&app).await
+    write_chat_behavior(store, &behavior).await?;
+    read_chat_configuration(store).await
 }
 
-#[tauri::command]
 pub async fn chat_update_panels(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     panels: ChatPanelPreferences,
 ) -> ChatResult<ChatConfiguration> {
-    update_chat_configuration(&app, |config| {
+    update_chat_configuration(store, |config| {
         config.panels = panels;
         Ok(())
     })

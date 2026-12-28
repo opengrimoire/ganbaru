@@ -6,6 +6,7 @@
 //! settled run reaches other devices without waiting for the next tick.
 
 use super::channels::chat_pool;
+use crate::chat::context::ChatStore;
 use ganbaru_chat::usage_summaries::{ChatAgentUsageDayRead, read_agent_usage};
 #[cfg(desktop)]
 use ganbaru_chat::usage_summaries::{FlushScope, USAGE_SUMMARY_FLUSH_SECONDS, flush_agent_usage};
@@ -76,11 +77,11 @@ pub(crate) async fn read_usage_at(
 
 #[cfg(desktop)]
 /// Runs one flush for the active vault, logging failures by code only.
-async fn flush_active_vault(app: &tauri::AppHandle, scope: FlushScope) {
-    if crate::vault::active_vault_path(app).is_err() {
+async fn flush_active_vault(store: &ChatStore, scope: FlushScope) {
+    if store.vault().vault_path().is_err() {
         return;
     }
-    let device_id = match crate::vault::ensure_device_id(app) {
+    let device_id = match store.vault().device_id() {
         Ok(device_id) => device_id,
         Err(error) => {
             eprintln!("Chat usage summaries could not read the device id: {error}");
@@ -88,7 +89,7 @@ async fn flush_active_vault(app: &tauri::AppHandle, scope: FlushScope) {
         }
     };
     let db_url = format!("sqlite:{}", crate::vault::APP_SQLITE_FILE);
-    let pool = match crate::db::connect_sqlite(app.clone(), db_url).await {
+    let pool = match store.connect(db_url).await {
         Ok(pool) => pool,
         Err(error) => {
             eprintln!("Chat usage summaries could not open the database: {error}");
@@ -107,46 +108,43 @@ async fn flush_active_vault(app: &tauri::AppHandle, scope: FlushScope) {
 #[cfg(desktop)]
 /// Starts the flush loop. The first flush runs at startup; a wake flushes only runs that are
 /// not working, and every tick flushes all of them.
-pub(crate) fn start(app: &tauri::AppHandle) {
-    use tauri::Manager;
-    app.manage(UsageSummaryWake::default());
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
+pub(crate) fn start(store: &ChatStore) -> tokio::task::JoinHandle<()> {
+    let loop_store = store.clone();
+    store.spawn(async move {
+        let store = loop_store;
         let mut interval =
             tokio::time::interval(std::time::Duration::from_secs(USAGE_SUMMARY_FLUSH_SECONDS));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let wake = app.state::<UsageSummaryWake>();
+        let wake = store.usage_wake();
+        let mut stop = store.background().stop_signal();
         loop {
             let scope = tokio::select! {
+                () = stop.stopped() => return,
                 _ = interval.tick() => FlushScope::All,
                 () = wake.0.notified() => FlushScope::NotWorking,
             };
-            flush_active_vault(&app, scope).await;
+            flush_active_vault(&store, scope).await;
         }
-    });
+    })
 }
 
 #[cfg(desktop)]
-/// Wakes the flush loop when it runs; does nothing on a device without it.
-pub(crate) fn wake<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    use tauri::Manager;
-    if let Some(wake) = app.try_state::<UsageSummaryWake>() {
-        wake.wake();
-    }
+/// Wakes the flush loop, where the host started it.
+pub(crate) fn wake(store: &ChatStore) {
+    store.usage_wake().wake();
 }
 
 /// Reads an agent's usage per local day from `from_date` to `to_date` (`YYYY-MM-DD`, both
 /// included), summed across the devices that ran it, within the last
 /// [`ganbaru_chat::usage_summaries::USAGE_DAILY_RETENTION_DAYS`] local days.
-#[tauri::command]
 pub async fn chat_read_agent_usage(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     agent_id: ChatParticipantId,
     from_date: String,
     to_date: String,
 ) -> ChatResult<Vec<ChatAgentUsageDayRead>> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     let zone = ganbaru_civil_time::system_zone().map_err(local_time_error)?;
     read_usage_at(&pool, &agent_id, &from_date, &to_date, now_millis(), &zone).await
 }

@@ -1,7 +1,8 @@
 //! Shared persistence, authorization, and timestamp helpers for interactions.
 
+use crate::chat;
+use crate::chat::context::ChatStore;
 use crate::chat::workspace::{AuthorizedWorkingFolder, WorkingFolderAuthorizationOperation};
-use crate::{chat, db};
 use chrono::{SecondsFormat, Utc};
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatResult, ProjectWorkingFolderId, UtcTimestamp, VersionedJson,
@@ -9,17 +10,18 @@ use ganbaru_chat_contracts::models::{
 use sqlx::{Row, SqlitePool};
 
 pub(super) async fn require_workspace(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     working_folder_id: &ProjectWorkingFolderId,
     operation: WorkingFolderAuthorizationOperation,
 ) -> ChatResult<AuthorizedWorkingFolder> {
-    chat::workspace::commands::authorize_working_folder(app, pool, working_folder_id, operation)
+    chat::workspace::commands::authorize_working_folder(store, pool, working_folder_id, operation)
         .await
 }
 
-pub(super) async fn chat_pool(app: tauri::AppHandle, db_url: String) -> ChatResult<SqlitePool> {
-    db::connect_sqlite(app, db_url)
+pub(super) async fn chat_pool(store: &ChatStore, db_url: String) -> ChatResult<SqlitePool> {
+    store
+        .connect(db_url)
         .await
         .map_err(|_| ChatError::new(ChatErrorCode::Persistence, "open Chat database", true))
 }

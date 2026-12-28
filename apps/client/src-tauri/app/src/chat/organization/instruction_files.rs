@@ -9,6 +9,7 @@
 //! hold conversations without a folder, and neither gets anything here.
 
 use super::common::truncate_utf8;
+use crate::chat::context::ChatStore;
 use ganbaru_atomic_files::{FinalSymlink, read_regular_file_capped, require_directories_within};
 use ganbaru_chat_contracts::models::{
     MAX_DEVELOPER_INSTRUCTIONS_BYTES, ProjectWorkingFolderId, ProviderInstanceId,
@@ -91,14 +92,14 @@ pub(super) struct InstructionFile {
 /// file that cannot be read adds nothing, because dispatch reports those failures itself when
 /// it starts the run.
 pub(super) async fn with_instruction_files(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     provider_instance_id: &ProviderInstanceId,
     working_folder_id: Option<&ProjectWorkingFolderId>,
     execution_environment_id: Option<&str>,
     instructions: &str,
 ) -> String {
-    let Ok(provider) = crate::chat::settings_commands::read_provider(app, provider_instance_id)
+    let Ok(provider) = crate::chat::settings_commands::read_provider(store, provider_instance_id)
     else {
         return instructions.to_string();
     };
@@ -115,11 +116,11 @@ pub(super) async fn with_instruction_files(
     };
     let working_folder = match working_folder_id {
         Some(working_folder_id) => {
-            execution_folder(app, pool, working_folder_id, execution_environment_id).await
+            execution_folder(store, pool, working_folder_id, execution_environment_id).await
         }
         None => None,
     };
-    let files = tauri::async_runtime::spawn_blocking(move || {
+    let files = tokio::task::spawn_blocking(move || {
         collect_instruction_files(family, user_folder.as_deref(), working_folder.as_deref())
     })
     .await
@@ -130,13 +131,13 @@ pub(super) async fn with_instruction_files(
 /// The folder a run with a working folder target executes in: the folder itself or its
 /// execution environment's worktree.
 async fn execution_folder(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     working_folder_id: &ProjectWorkingFolderId,
     execution_environment_id: Option<&str>,
 ) -> Option<PathBuf> {
     let authorized = crate::chat::workspace::commands::authorize_working_folder(
-        app,
+        store,
         pool,
         working_folder_id,
         ganbaru_chat::workspace::WorkingFolderAuthorizationOperation::ProviderStart,
@@ -144,7 +145,7 @@ async fn execution_folder(
     .await
     .ok()?;
     crate::chat::execution_environment::resolve_environment_workspace(
-        app,
+        store,
         pool,
         authorized,
         execution_environment_id,

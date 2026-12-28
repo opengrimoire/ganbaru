@@ -1,4 +1,5 @@
 use super::*;
+use crate::chat::context::AgentRuns;
 use ganbaru_chat::runtime::ThreadRuntimeOwner;
 use ganbaru_chat_contracts::models::ChatProjectionKey;
 use ganbaru_chat_contracts::models::ProviderSessionState;
@@ -11,7 +12,7 @@ pub(super) enum RestoreFailurePhase {
 }
 
 pub(super) async fn execute_restore(
-    app: &tauri::AppHandle,
+    runs: &AgentRuns,
     pool: &SqlitePool,
     request: &ExecuteChatRestoreRequest,
     now: &UtcTimestamp,
@@ -31,7 +32,8 @@ pub(super) async fn execute_restore(
             true,
         ));
     }
-    let (_, authorized, revision) = authorize_thread(app, pool, &request.thread_id).await?;
+    let (_, authorized, revision) =
+        authorize_thread(runs.store(), pool, &request.thread_id).await?;
     if revision != preview.expected_thread_revision
         || authorized.repository_identity.as_deref() != Some(&preview.repository_identity)
     {
@@ -45,7 +47,7 @@ pub(super) async fn execute_restore(
     let current = {
         let authorized = authorized.clone();
         let target = target.clone();
-        tauri::async_runtime::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             verify_checkpoint(&authorized, &target)?;
             let current = current_git_snapshot(authorized.git_folder())?;
             require_head_context(&current, &target)?;
@@ -70,8 +72,7 @@ pub(super) async fn execute_restore(
     mark_preview_state(pool, &preview.id, "executing", now).await?;
     let mut failure_phase = RestoreFailurePhase::SafeRetry;
     let execution: ChatResult<ChatRestoreResultRead> = async {
-    let owner = app
-        .state::<ChatRuntimeRegistry>()
+    let owner = runs.runtimes()
         .owner(request.thread_id.clone())?;
     let snapshot = owner.snapshot()?;
     if let (Some(session_id), Some(turn_id)) =
@@ -88,14 +89,13 @@ pub(super) async fn execute_restore(
             )
             .await?;
     }
-    let _mutation_guard = app
-        .state::<crate::chat::workspace::mutation::ChatWorkspaceMutationRegistry>()
+    let _mutation_guard = runs.workspaces().mutations()
         .mutation_with_timeout(&authorized.canonical_path, Duration::from_secs(30))
         .await?;
     let current = {
         let authorized = authorized.clone();
         let target = target.clone();
-        tauri::async_runtime::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             verify_checkpoint(&authorized, &target)?;
             let current = current_git_snapshot(authorized.git_folder())?;
             require_head_context(&current, &target)?;
@@ -123,7 +123,7 @@ pub(super) async fn execute_restore(
     let restore_folder = authorized.clone();
     let current_for_restore = current.clone();
     let target_for_restore = target.clone();
-    let restore_result = tauri::async_runtime::spawn_blocking(move || {
+    let restore_result = tokio::task::spawn_blocking(move || {
         restore_git_snapshot(restore_folder.git_folder(), &current_for_restore, &target_for_restore)
     })
     .await
@@ -205,7 +205,7 @@ pub(super) async fn execute_restore(
     };
     mark_preview_state(pool, &preview.id, "completed", now).await?;
     crate::chat::ingestion::notify_rows_changed(
-        app,
+        runs.store(),
         pool,
         &request.thread_id,
         &[ChatProjectionKey::Thread, ChatProjectionKey::Turns],

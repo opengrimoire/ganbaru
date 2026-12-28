@@ -1,7 +1,7 @@
 //! Coordinated checkpoint restore preview and execution.
 
 use super::workspace::{AuthorizedWorkingFolder, WorkingFolderAuthorizationOperation};
-use crate::db;
+use crate::chat::context::{AgentRuns, ChatStore};
 use chrono::{SecondsFormat, Utc};
 use ganbaru_chat::checkpoints::{
     ChatChangedFileRead, CurrentGitSnapshot, StoredCheckpoint, current_git_snapshot, diff_files,
@@ -11,7 +11,6 @@ use ganbaru_chat::repository::receipts::{
     CommandReceiptClaim, CommandReceiptRead, CommandReceiptState, claim_command_receipt,
     complete_command_receipt,
 };
-use ganbaru_chat::runtime::ChatRuntimeRegistry;
 use ganbaru_chat_contracts::events::{CanonicalEvent, ThreadRevertedEvent};
 use ganbaru_chat_contracts::models::{
     ChatCheckpointId, ChatCommandContext, ChatError, ChatErrorCode, ChatResult, ChatThreadId,
@@ -24,7 +23,6 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 use std::time::{Duration, Instant};
-use tauri::Manager;
 
 mod persistence;
 mod preview;
@@ -91,15 +89,14 @@ pub struct ChatRestoreResultRead {
     pub thread_revision: u64,
 }
 
-#[tauri::command]
 pub async fn chat_preview_checkpoint_restore(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     request: PreviewChatRestoreRequest,
 ) -> ChatResult<ChatRestorePreviewRead> {
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(runs.store(), db_url).await?;
     let (working_folder_id, authorized, revision) =
-        authorize_thread(&app, &pool, &request.thread_id).await?;
+        authorize_thread(runs.store(), &pool, &request.thread_id).await?;
     let target = read_stored_checkpoint(&pool, &request.checkpoint_id).await?;
     if target.thread_id != request.thread_id
         || authorized.repository_identity.as_deref() != Some(&target.repository_identity)
@@ -112,7 +109,7 @@ pub async fn chat_preview_checkpoint_restore(
     }
     let authorized_for_git = authorized.clone();
     let target_for_git = target.clone();
-    let (current, files) = tauri::async_runtime::spawn_blocking(move || {
+    let (current, files) = tokio::task::spawn_blocking(move || {
         verify_checkpoint(&authorized_for_git, &target_for_git)?;
         let current = current_git_snapshot(authorized_for_git.git_folder())?;
         require_head_context(&current, &target_for_git)?;
@@ -155,10 +152,7 @@ pub async fn chat_preview_checkpoint_restore(
     .execute(&pool)
     .await
     .map_err(persistence_error)?;
-    let capabilities = app
-        .state::<ChatRuntimeRegistry>()
-        .snapshot(&request.thread_id)?
-        .capabilities;
+    let capabilities = runs.runtimes().snapshot(&request.thread_id)?.capabilities;
     let staged_changes = current.index_tree_oid != target.index_tree_oid;
     let native_rollback = capabilities.supports(ProviderCapability::NativeRollback);
     if working_folder_id != authorized.working_folder_id {
@@ -192,9 +186,8 @@ fn restore_warnings(staged_changes: bool, native_rollback: bool) -> Vec<ChatRest
     warnings
 }
 
-#[tauri::command]
 pub async fn chat_execute_checkpoint_restore(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     request: ExecuteChatRestoreRequest,
 ) -> ChatResult<ChatRestoreResultRead> {
@@ -204,7 +197,7 @@ pub async fn chat_execute_checkpoint_restore(
             "Checkpoint restore requires explicit confirmation",
         ));
     }
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(runs.store(), db_url).await?;
     let now = now_timestamp()?;
     match claim_command_receipt(
         &pool,
@@ -219,7 +212,7 @@ pub async fn chat_execute_checkpoint_restore(
         CommandReceiptClaim::Replay(receipt) => return replay_restore(receipt),
         CommandReceiptClaim::Claimed(_) => {}
     }
-    let result = execute_restore(&app, &pool, &request, &now).await;
+    let result = execute_restore(runs, &pool, &request, &now).await;
     match result {
         Ok(result) => {
             let value = versioned_value(&result)?;
@@ -251,13 +244,13 @@ pub async fn chat_execute_checkpoint_restore(
 }
 
 async fn authorize_thread(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     thread_id: &ChatThreadId,
 ) -> ChatResult<(ProjectWorkingFolderId, AuthorizedWorkingFolder, u64)> {
     let (working_folder_id, _, authorized, revision) =
         super::execution_environment::authorize_thread_environment(
-            app,
+            store,
             pool,
             thread_id,
             WorkingFolderAuthorizationOperation::Restore,
@@ -315,8 +308,9 @@ fn now_timestamp() -> ChatResult<UtcTimestamp> {
         .map_err(|_| ChatError::new(ChatErrorCode::Internal, "create Chat timestamp", false))
 }
 
-async fn chat_pool(app: tauri::AppHandle, db_url: String) -> ChatResult<SqlitePool> {
-    db::connect_sqlite(app, db_url)
+async fn chat_pool(store: &ChatStore, db_url: String) -> ChatResult<SqlitePool> {
+    store
+        .connect(db_url)
         .await
         .map_err(|_| ChatError::new(ChatErrorCode::Persistence, "open Chat database", true))
 }

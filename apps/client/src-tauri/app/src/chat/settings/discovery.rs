@@ -7,9 +7,9 @@ use super::{
     read_chat_config,
     store::mutate_chat_config,
 };
+use crate::chat::context::ChatStore;
 use crate::chat::device_state::{ChatProviderDeviceState, update_active_device_scope};
 use crate::chat::settings_commands::ChatSettingsState;
-use crate::vault;
 use ganbaru_chat_contracts::config::ChatDeviceConfig;
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatResult, ProbeState, ProviderFamilyId, ProviderFamilyMetadataRead,
@@ -421,10 +421,10 @@ pub(crate) struct ProviderDiscoveryRun {
 /// Discovers default providers the first time this app session asks for the active vault, and
 /// reports whether this call ran the discovery.
 pub(crate) async fn discover_default_providers_once(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     state: &ChatSettingsState,
 ) -> ChatResult<bool> {
-    let vault_id = vault::active_vault_id(app).map_err(config_io_error)?;
+    let vault_id = store.vault().vault_id().map_err(config_io_error)?;
     if discovery_finished(state, &vault_id)? {
         return Ok(false);
     }
@@ -433,13 +433,13 @@ pub(crate) async fn discover_default_providers_once(
     if discovery_finished(state, &vault_id)? {
         return Ok(false);
     }
-    discover_default_providers(app, state).await?;
+    discover_default_providers(store, state).await?;
     mark_discovery_finished(state, vault_id)?;
     Ok(true)
 }
 
 pub(crate) async fn discover_default_providers(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     state: &ChatSettingsState,
 ) -> ChatResult<ProviderDiscoveryRun> {
     let metadata = ProviderDriverRegistry
@@ -451,7 +451,7 @@ pub(crate) async fn discover_default_providers(
         families_scanned: metadata.len() as u32,
         ..ProviderDiscoveryRun::default()
     };
-    let mut current = read_chat_config(app)?;
+    let mut current = read_chat_config(store)?;
     let search_directories = executable_search_directories();
 
     for family in metadata {
@@ -459,14 +459,15 @@ pub(crate) async fn discover_default_providers(
             continue;
         }
         let Some((configuration, probe, model_catalog)) =
-            probe_installed_provider(&family, &current, &search_directories).await?
+            probe_installed_provider(store.drivers(), &family, &current, &search_directories)
+                .await?
         else {
             continue;
         };
 
         let portable = portable_configuration(&configuration);
         let mut inserted = false;
-        mutate_chat_config(app, state, |config| {
+        mutate_chat_config(store, state, |config| {
             if !should_discover_default_provider(config, &family)
                 || config
                     .providers
@@ -483,7 +484,7 @@ pub(crate) async fn discover_default_providers(
             continue;
         }
 
-        update_active_device_scope(app, |scope| {
+        update_active_device_scope(store, |scope| {
             let mut device = ChatProviderDeviceState {
                 executable_path: Some(configuration.executable.clone()),
                 ..ChatProviderDeviceState::default()
@@ -504,6 +505,7 @@ pub(crate) async fn discover_default_providers(
 }
 
 pub(crate) async fn probe_installed_provider(
+    drivers: &dyn ProviderDriverFactory,
     metadata: &ProviderFamilyMetadataRead,
     config: &ChatDeviceConfig,
     search_directories: &[PathBuf],
@@ -522,7 +524,7 @@ pub(crate) async fn probe_installed_provider(
             instance_id.clone(),
             program.executable.clone(),
         )?;
-        let mut driver = ProviderDriverRegistry.create_driver(configuration.clone())?;
+        let mut driver = drivers.create_driver(configuration.clone())?;
         let Ok(probe) = driver
             .probe(&operation_context("discover-default-provider"))
             .await

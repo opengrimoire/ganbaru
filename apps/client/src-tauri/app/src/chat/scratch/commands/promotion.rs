@@ -6,9 +6,9 @@ use super::{
     require_current_scratch_authority, require_local_owner,
 };
 use crate::chat::channels::{chat_pool, now_timestamp, persistence_error, timestamp};
+use crate::chat::context::ChatStore;
 use crate::chat::scratch;
 use crate::chat::workspace::WorkingFolderAuthorizationOperation;
-use crate::vault;
 use ganbaru_chat::coordination::access::{access_ceiling, effective_access_level_sql};
 use ganbaru_chat::coordination::contracts::*;
 use ganbaru_chat::repository::attachments::{self, AttachmentBytesImport, ChatAttachmentKind};
@@ -16,15 +16,14 @@ use ganbaru_chat_contracts::models::*;
 use sha2::{Digest, Sha256};
 use sqlx::{Row, SqlitePool};
 
-#[tauri::command]
 pub async fn chat_promote_scratch_file(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: PromoteChatScratchFileCommand,
 ) -> ChatResult<ChatScratchPromotionResultRead> {
     validate_required_relative_path(&request.source_relative_path)?;
     validate_content_revision(&request.expected_content_revision)?;
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     require_local_owner(&pool).await?;
     let identity = read_scratch_identity(&pool, &request.scratch_generation_id).await?;
     if identity.generation_lifecycle != ChatScratchGenerationLifecycleState::Active {
@@ -76,7 +75,7 @@ pub async fn chat_promote_scratch_file(
         return read_idempotent_promotion(&pool, &request.promotion_id, &request_digest).await;
     }
     let root = scratch::resolve_managed_scratch_path_for_inspection(
-        &app,
+        store,
         &pool,
         identity.generation_id.as_str(),
         identity.execution_environment_id.as_str(),
@@ -98,7 +97,7 @@ pub async fn chat_promote_scratch_file(
             working_folder_id, ..
         } => Some(
             crate::chat::workspace::commands::authorize_working_folder(
-                &app,
+                store,
                 &pool,
                 working_folder_id,
                 WorkingFolderAuthorizationOperation::FileWrite,
@@ -192,7 +191,7 @@ pub async fn chat_promote_scratch_file(
                     false,
                 )
             })?;
-            let vault_root = vault::active_writable_vault_path(&app).map_err(vault_error)?;
+            let vault_root = store.vault().writable_vault_path().map_err(vault_error)?;
             if let Err(error) = attachments::import_attachment_bytes(
                 &pool,
                 &vault_root,

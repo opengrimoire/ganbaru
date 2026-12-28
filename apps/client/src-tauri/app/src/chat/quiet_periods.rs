@@ -5,6 +5,7 @@
 //! counts as quiet; its state comes from the native Focus owner.
 
 use super::device_state::{read_active_device_scope, update_active_device_scope};
+use crate::chat::context::ChatStore;
 use chrono::NaiveDateTime;
 use ganbaru_chat::scheduling::{
     FocusQuiet, QuietPeriodPreferences, QuietPeriodState, QuietReason, evaluate_quiet_period,
@@ -15,7 +16,6 @@ use ganbaru_pomodoro::FocusPhaseActivity;
 use jiff::tz::TimeZone;
 use serde::Serialize;
 use std::time::SystemTime;
-use tauri::Runtime;
 
 /// The quiet state of this device at one instant, with the end as an instant.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -104,23 +104,18 @@ fn reading_in_zone(
 }
 
 /// The Focus phase in progress on this device. A host that composes no Focus has none.
-pub(crate) async fn focus_phase_activity<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> Option<FocusPhaseActivity> {
-    crate::focus_phase::of(app).activity().await
+pub(crate) async fn focus_phase_activity(store: &ChatStore) -> Option<FocusPhaseActivity> {
+    store.focus().activity().await
 }
 
 /// This device's quiet state at `now_ms`: its quiet windows in the device zone, captured once,
 /// and the Focus phase in progress here.
-pub(crate) async fn quiet_reading_at<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-    now_ms: i64,
-) -> ChatResult<QuietReading> {
-    let preferences = read_active_device_scope(app)
+pub(crate) async fn quiet_reading_at(store: &ChatStore, now_ms: i64) -> ChatResult<QuietReading> {
+    let preferences = read_active_device_scope(store)
         .map_err(device_state_error)?
         .quiet_periods;
     let zone = ganbaru_civil_time::system_zone().map_err(local_time_error)?;
-    let activity = focus_phase_activity(app).await;
+    let activity = focus_phase_activity(store).await;
     reading_in_zone(&preferences, activity, now_ms, &zone)
 }
 
@@ -139,10 +134,8 @@ pub(crate) fn quiet_at(
 
 /// This device's quiet state now, with its end as an instant. Repeating scheduled messages,
 /// notifications, and budget warnings hold for it.
-pub(crate) async fn current_quiet_state<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> ChatResult<QuietReading> {
-    quiet_reading_at(app, now_millis()?).await
+pub(crate) async fn current_quiet_state(store: &ChatStore) -> ChatResult<QuietReading> {
+    quiet_reading_at(store, now_millis()?).await
 }
 
 fn timestamp_at_millis(epoch_ms: i64) -> ChatResult<UtcTimestamp> {
@@ -173,22 +166,20 @@ fn quiet_state_read(reading: QuietReading) -> ChatResult<ChatQuietStateRead> {
 }
 
 /// Reads this device's quiet windows.
-#[tauri::command]
-pub fn chat_read_quiet_periods(app: tauri::AppHandle) -> ChatResult<QuietPeriodPreferences> {
-    Ok(read_active_device_scope(&app)
+pub fn chat_read_quiet_periods(store: &ChatStore) -> ChatResult<QuietPeriodPreferences> {
+    Ok(read_active_device_scope(store)
         .map_err(device_state_error)?
         .quiet_periods)
 }
 
 /// Stores this device's quiet windows after validating them. They never sync.
-#[tauri::command]
 pub fn chat_save_quiet_periods(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     preferences: QuietPeriodPreferences,
 ) -> ChatResult<QuietPeriodPreferences> {
     validate_quiet_preferences(&preferences)
         .map_err(|error| ChatError::validation("quietPeriods", error.to_string()))?;
-    update_active_device_scope(&app, |scope| {
+    update_active_device_scope(store, |scope| {
         scope.quiet_periods = preferences.clone();
         Ok(())
     })
@@ -197,9 +188,8 @@ pub fn chat_save_quiet_periods(
 }
 
 /// Reads whether this device is quiet now, why, and until when.
-#[tauri::command]
-pub async fn chat_read_quiet_state(app: tauri::AppHandle) -> ChatResult<ChatQuietStateRead> {
-    quiet_state_read(current_quiet_state(&app).await?)
+pub async fn chat_read_quiet_state(store: &ChatStore) -> ChatResult<ChatQuietStateRead> {
+    quiet_state_read(current_quiet_state(store).await?)
 }
 
 #[cfg(test)]

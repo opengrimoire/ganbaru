@@ -1,5 +1,6 @@
 use super::runtime_approval::{pending_portable_items, runtime_review_reads};
 use super::{device_state_error, provider_not_found_error, read_chat_config};
+use crate::chat::context::ChatStore;
 use crate::chat::device_state::{ChatProviderDeviceState, read_active_device_scope};
 use crate::chat::settings_commands::ProviderInstanceRead;
 use ganbaru_chat_contracts::config::ChatPortableProviderConfig;
@@ -11,16 +12,16 @@ use ganbaru_chat_providers::{ProviderDriverFactory, ProviderDriverRegistry};
 use std::collections::BTreeMap;
 
 pub(crate) fn read_provider(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     instance_id: &ProviderInstanceId,
 ) -> ChatResult<ProviderInstanceRead> {
-    let config = read_chat_config(app)?;
+    let config = read_chat_config(store)?;
     let portable = config
         .providers
         .iter()
         .find(|candidate| &candidate.instance_id == instance_id)
         .ok_or_else(provider_not_found_error)?;
-    let scope = read_active_device_scope(app).map_err(device_state_error)?;
+    let scope = read_active_device_scope(store).map_err(device_state_error)?;
     Ok(provider_instance_read(portable, &scope.provider_instances))
 }
 

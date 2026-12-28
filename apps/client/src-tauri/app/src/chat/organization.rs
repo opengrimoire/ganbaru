@@ -5,6 +5,7 @@ use super::channels::{
     sync_key, timestamp, u64_value,
 };
 use super::space_guard;
+use crate::chat::context::{AgentRuns, ChatStore};
 pub use channel_notes::{
     AcceptChatNoteProposalCommand, ChatNoteProposalStateRead, CreateChatChannelNoteCommand,
     DeleteChatChannelNoteCommand, DismissChatNoteProposalCommand, UpdateChatChannelNoteCommand,
@@ -47,7 +48,7 @@ mod inputs;
 #[cfg(desktop)]
 mod instruction_files;
 pub mod message_edits;
-mod message_reads;
+pub(crate) mod message_reads;
 mod model_choice;
 pub mod notices;
 pub mod people;
@@ -130,18 +131,17 @@ enum StoredPostMessageReceipt {
     },
 }
 
-#[tauri::command]
 pub async fn chat_list_agents(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     archived: bool,
 ) -> ChatResult<Vec<ChatAiAgentRead>> {
-    let local_instances = local_provider_instances(&app);
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let local_instances = local_provider_instances(store);
+    let pool = chat_pool(store, db_url).await?;
     #[cfg(desktop)]
     provider_agents::ensure_device_provider_agents(
         &pool,
-        &provider_agents::read_device_providers(&app),
+        &provider_agents::read_device_providers(store),
     )
     .await?;
     let rows = sqlx::query(
@@ -167,26 +167,30 @@ pub async fn chat_list_agents(
     Ok(agents)
 }
 
-#[tauri::command]
 pub async fn chat_read_agent(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     agent_id: ChatParticipantId,
 ) -> ChatResult<ChatAiAgentRead> {
-    let local_instances = local_provider_instances(&app);
-    read_agent(&chat_pool(app, db_url).await?, &agent_id, &local_instances).await
+    let local_instances = local_provider_instances(store);
+    read_agent(
+        &chat_pool(store, db_url).await?,
+        &agent_id,
+        &local_instances,
+    )
+    .await
 }
 
 /// The provider instance of each family on this device. Android runs no provider, so it has
 /// none and reads what the enrolled desktop that would run each agent shares instead.
-fn local_provider_instances(app: &tauri::AppHandle) -> reads::LocalProviderInstances {
+fn local_provider_instances(store: &ChatStore) -> reads::LocalProviderInstances {
     #[cfg(desktop)]
     {
-        provider_agents::read_device_providers(app).local_instances()
+        provider_agents::read_device_providers(store).local_instances()
     }
     #[cfg(mobile)]
     {
-        match common::this_device_id(app) {
+        match common::this_device_id(store) {
             Ok(device_id) => reads::LocalProviderInstances::peer_reader(device_id),
             Err(error) => {
                 eprintln!(
@@ -200,31 +204,29 @@ fn local_provider_instances(app: &tauri::AppHandle) -> reads::LocalProviderInsta
 }
 
 /// Sets the default model and options of an agent as a new policy revision.
-#[tauri::command]
 #[cfg(desktop)]
 pub async fn chat_set_agent_policy(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: SetChatAgentPolicyCommand,
 ) -> ChatResult<ChatAiAgentRead> {
     validate_policy(&request.policy)?;
-    let local_instances = local_provider_instances(&app);
-    let pool = chat_pool(app, db_url).await?;
+    let local_instances = local_provider_instances(store);
+    let pool = chat_pool(store, db_url).await?;
     set_agent_policy(&pool, &request).await?;
     read_agent(&pool, &request.agent_id, &local_instances).await
 }
 
 /// Creates an agent a person names, with its own model and effort, on a provider family this
 /// device runs.
-#[tauri::command]
 #[cfg(desktop)]
 pub async fn chat_create_agent(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: CreateChatAgentCommand,
 ) -> ChatResult<ChatAiAgentRead> {
     validate_policy(&request.policy)?;
-    let providers = provider_agents::read_device_providers(&app);
+    let providers = provider_agents::read_device_providers(store);
     if providers.get(request.provider_family_id.as_str()).is_none() {
         return Err(ChatError::validation(
             "providerFamilyId",
@@ -232,7 +234,7 @@ pub async fn chat_create_agent(
         ));
     }
     let local_instances = providers.local_instances();
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     let agent_id = provider_agents::create_custom_agent(
         &pool,
         &request.provider_family_id,
@@ -271,17 +273,16 @@ async fn set_agent_policy(
     transaction.commit().await.map_err(persistence_error)
 }
 
-#[tauri::command]
 #[cfg(desktop)]
 pub async fn chat_archive_agent(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     agent_id: ChatParticipantId,
     expected_revision: u64,
     archived: bool,
 ) -> ChatResult<ChatAiAgentRead> {
-    let local_instances = local_provider_instances(&app);
-    let pool = chat_pool(app, db_url).await?;
+    let local_instances = local_provider_instances(store);
+    let pool = chat_pool(store, db_url).await?;
     set_agent_archived(
         &pool,
         &agent_id,
@@ -294,41 +295,38 @@ pub async fn chat_archive_agent(
 
 /// Removes an agent a person named: deletes it when it was never used, and archives and hides it
 /// otherwise.
-#[tauri::command]
 #[cfg(desktop)]
 pub async fn chat_remove_custom_agent(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     agent_id: ChatParticipantId,
     expected_revision: u64,
 ) -> ChatResult<ChatCustomAgentRemoval> {
-    let local_instances = local_provider_instances(&app);
-    let pool = chat_pool(app, db_url).await?;
+    let local_instances = local_provider_instances(store);
+    let pool = chat_pool(store, db_url).await?;
     remove_custom_agent(&pool, &agent_id, expected_revision, &local_instances).await
 }
 
 /// Brings a hidden agent a person named back to the agent list, still archived.
-#[tauri::command]
 #[cfg(desktop)]
 pub async fn chat_restore_custom_agent(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     agent_id: ChatParticipantId,
     expected_revision: u64,
 ) -> ChatResult<ChatAiAgentRead> {
-    let local_instances = local_provider_instances(&app);
-    let pool = chat_pool(app, db_url).await?;
+    let local_instances = local_provider_instances(store);
+    let pool = chat_pool(store, db_url).await?;
     restore_custom_agent(&pool, &agent_id, expected_revision, &local_instances).await
 }
 
-#[tauri::command]
 #[cfg(any(test, mobile))]
 pub async fn chat_read_mobile_channel_roster(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     channel_id: ChatChannelId,
 ) -> ChatResult<ChatChannelRosterRead> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     let channel = super::channels::read_channel(&pool, &channel_id).await?;
     let audience_revision: i64 = sqlx::query_scalar(
         "SELECT revision FROM chat_conversation_audience_state WHERE conversation_id = ?",
@@ -346,26 +344,24 @@ pub async fn chat_read_mobile_channel_roster(
     })
 }
 
-#[tauri::command]
 pub async fn chat_read_project_primary_working_folder(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     project_id: String,
 ) -> ChatResult<ChatProjectPrimaryWorkingFolderRead> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     primary_folder::read_effective_primary_working_folder(&pool, &project_id).await
 }
 
-#[tauri::command]
 #[cfg(desktop)]
 pub async fn chat_set_project_primary_working_folder(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     project_id: String,
     working_folder_id: ProjectWorkingFolderId,
     expected_revision: u64,
 ) -> ChatResult<ChatProjectPrimaryWorkingFolderRead> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     primary_folder::set_primary_working_folder(
         &pool,
         &project_id,
@@ -376,13 +372,12 @@ pub async fn chat_set_project_primary_working_folder(
     .await
 }
 
-#[tauri::command]
 pub async fn chat_post_message(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     request: PostChatMessageCommand,
 ) -> ChatResult<PostChatMessageResult> {
-    match post_message(app, db_url, &request, None, None).await? {
+    match post_message(runs, db_url, &request, None, None).await? {
         PostOutcome::Posted(result) => Ok(result),
         PostOutcome::Refused(refusal) => Err(refusal),
     }
@@ -521,18 +516,18 @@ pub(super) struct ReviewedWork<'a> {
 /// post routes to. A scheduled send whose request does not match its stored row is refused
 /// and starts nothing. With `review`, the post is the note that asks changes on that work.
 pub(super) async fn post_message(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     request: &PostChatMessageCommand,
     scheduled: Option<ScheduledSend<'_>>,
     review: Option<ReviewedWork<'_>>,
 ) -> ChatResult<PostOutcome<PostChatMessageResult>> {
     #[cfg(desktop)]
-    let dispatch_app = app.clone();
+    let dispatch_runs = runs.clone();
     #[cfg(desktop)]
     let dispatch_db_url = db_url.clone();
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let device_id = this_device_id(runs.store())?;
+    let pool = chat_pool(runs.store(), db_url).await?;
     let home = space_guard::require_channel_capability(
         &pool,
         &device_id,
@@ -541,7 +536,7 @@ pub(super) async fn post_message(
     )
     .await?;
     space_guard::require_shareable_references(&pool, home, &request.references).await?;
-    let writers = chat_writers(&app, &pool).await?;
+    let writers = chat_writers(runs.store(), &pool).await?;
     let posted = match write_post(
         &pool,
         request,
@@ -565,9 +560,9 @@ pub(super) async fn post_message(
             // A queued reply waits for the current turn to end, when follow-up recovery
             // continues the work with it.
             let input_message_id = posted.item_id.clone();
-            tauri::async_runtime::spawn(async move {
+            dispatch_runs.store().clone().spawn(async move {
                 let _ = deliver_assignment_input(
-                    dispatch_app.clone(),
+                    &dispatch_runs,
                     dispatch_db_url.clone(),
                     assignment_id.clone(),
                     input_message_id,
@@ -575,7 +570,7 @@ pub(super) async fn post_message(
                 .await;
                 // An answer to a question whose asking run ended needs a new run to reach.
                 if let Err(error) = assignments::resume_answered_assignments(
-                    dispatch_app,
+                    &dispatch_runs,
                     dispatch_db_url,
                     [assignment_id.as_str().to_owned()],
                 )
@@ -585,8 +580,9 @@ pub(super) async fn post_message(
                 }
             });
         } else {
-            tauri::async_runtime::spawn(async move {
-                let _ = dispatch_assignment_job(dispatch_app, dispatch_db_url, assignment_id).await;
+            dispatch_runs.store().clone().spawn(async move {
+                let _ =
+                    dispatch_assignment_job(&dispatch_runs, dispatch_db_url, assignment_id).await;
             });
         }
     }
@@ -944,132 +940,120 @@ async fn persist_post_with(
     })
 }
 
-#[tauri::command]
 pub async fn chat_schedule_message(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: ScheduleChatMessageCommand,
 ) -> ChatResult<ChatScheduledMessageRead> {
-    scheduling::schedule_message(app, db_url, request).await
+    scheduling::schedule_message(store, db_url, request).await
 }
 
 /// Schedules the message a person confirmed from an agent's schedule proposal.
-#[tauri::command]
 pub async fn chat_confirm_schedule_proposal(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: ConfirmScheduleProposalCommand,
 ) -> ChatResult<ChatScheduledMessageRead> {
-    scheduling::confirm_schedule_proposal(app, db_url, request).await
+    scheduling::confirm_schedule_proposal(store, db_url, request).await
 }
 
 /// Hides an agent's schedule proposal on this device. The dismissal never syncs.
-#[tauri::command]
 pub fn chat_dismiss_schedule_proposal(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     proposal_item_id: ChatConversationItemId,
 ) -> ChatResult<()> {
-    scheduling::dismiss_schedule_proposal(&app, &proposal_item_id)
+    scheduling::dismiss_schedule_proposal(store, &proposal_item_id)
 }
 
 /// Reads whether each schedule proposal is pending, confirmed, or dismissed on this device.
-#[tauri::command]
 pub async fn chat_read_schedule_proposal_states(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     proposal_item_ids: Vec<ChatConversationItemId>,
 ) -> ChatResult<Vec<ChatScheduleProposalStateRead>> {
-    scheduling::read_schedule_proposal_states(app, db_url, proposal_item_ids).await
+    scheduling::read_schedule_proposal_states(store, db_url, proposal_item_ids).await
 }
 
 /// Pushes the commit an agent's open push request names, after checking that the folder
 /// still names it, and answers the request.
 #[cfg(desktop)]
-#[tauri::command]
 pub async fn chat_confirm_push_request(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     request: ConfirmPushRequestCommand,
 ) -> ChatResult<PostChatMessageResult> {
-    push_requests::confirm_push_request(app, db_url, request).await
+    push_requests::confirm_push_request(runs, db_url, request).await
 }
 
 /// Reads whether each push request is waiting, open, pushed, or closed.
 #[cfg(desktop)]
-#[tauri::command]
 pub async fn chat_read_push_request_states(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request_item_ids: Vec<ChatConversationItemId>,
 ) -> ChatResult<Vec<ChatPushRequestStateRead>> {
-    push_requests::read_push_request_states(app, db_url, request_item_ids).await
+    push_requests::read_push_request_states(store, db_url, request_item_ids).await
 }
 
 /// Lists the active standing push approvals of a channel.
-#[tauri::command]
 pub async fn chat_list_push_approvals(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     channel_id: ChatChannelId,
 ) -> ChatResult<Vec<ChatChannelPushApprovalRead>> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     let channel = super::channels::read_channel(&pool, &channel_id).await?;
     push_approvals::list_push_approvals(&pool, &channel.conversation_id).await
 }
 
 /// Revokes a standing push approval, so later matching push requests ask again.
-#[tauri::command]
 pub async fn chat_revoke_push_approval(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: RevokeChatPushApprovalCommand,
 ) -> ChatResult<()> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     push_approvals::revoke_push_approval(&pool, &request).await
 }
 
 /// Lists the active remembered agent approvals of a channel.
-#[tauri::command]
 pub async fn chat_list_remembered_approvals(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     channel_id: ChatChannelId,
 ) -> ChatResult<Vec<ChatChannelRememberedApprovalRead>> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     let channel = super::channels::read_channel(&pool, &channel_id).await?;
     remembered_approvals::list_remembered_approvals(&pool, &channel.conversation_id).await
 }
 
 /// Revokes a remembered agent approval, so later matching requests ask again.
-#[tauri::command]
 pub async fn chat_revoke_remembered_approval(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: RevokeChatRememberedApprovalCommand,
 ) -> ChatResult<()> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     remembered_approvals::revoke(&pool, &request).await
 }
 
 /// Lists the live notes of a channel the local person belongs to, newest updated first.
-#[tauri::command]
 pub async fn chat_list_channel_notes(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     channel_id: ChatChannelId,
 ) -> ChatResult<Vec<ChatChannelNoteRead>> {
-    channel_notes::list_channel_notes(&chat_pool(app, db_url).await?, &channel_id).await
+    channel_notes::list_channel_notes(&chat_pool(store, db_url).await?, &channel_id).await
 }
 
 /// Saves a note a person wrote in a channel.
-#[tauri::command]
 pub async fn chat_create_channel_note(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: CreateChatChannelNoteCommand,
 ) -> ChatResult<ChatChannelNoteRead> {
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app, db_url).await?;
+    let device_id = this_device_id(store)?;
+    let pool = chat_pool(store, db_url).await?;
     space_guard::require_channel_capability(
         &pool,
         &device_id,
@@ -1081,14 +1065,13 @@ pub async fn chat_create_channel_note(
 }
 
 /// Rewords a channel note at the revision the person saw.
-#[tauri::command]
 pub async fn chat_update_channel_note(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: UpdateChatChannelNoteCommand,
 ) -> ChatResult<ChatChannelNoteRead> {
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app, db_url).await?;
+    let device_id = this_device_id(store)?;
+    let pool = chat_pool(store, db_url).await?;
     space_guard::require_note_capability(
         &pool,
         &device_id,
@@ -1100,14 +1083,13 @@ pub async fn chat_update_channel_note(
 }
 
 /// Deletes a channel note at the revision the person saw.
-#[tauri::command]
 pub async fn chat_delete_channel_note(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: DeleteChatChannelNoteCommand,
 ) -> ChatResult<()> {
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app, db_url).await?;
+    let device_id = this_device_id(store)?;
+    let pool = chat_pool(store, db_url).await?;
     space_guard::require_note_capability(
         &pool,
         &device_id,
@@ -1119,14 +1101,13 @@ pub async fn chat_delete_channel_note(
 }
 
 /// Saves an agent's note proposal as a channel note, as suggested or with the person's text.
-#[tauri::command]
 pub async fn chat_accept_note_proposal(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: AcceptChatNoteProposalCommand,
 ) -> ChatResult<ChatChannelNoteRead> {
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app, db_url).await?;
+    let device_id = this_device_id(store)?;
+    let pool = chat_pool(store, db_url).await?;
     space_guard::require_item_capability(
         &pool,
         &device_id,
@@ -1138,14 +1119,13 @@ pub async fn chat_accept_note_proposal(
 }
 
 /// Dismisses an agent's note proposal so no device saves it.
-#[tauri::command]
 pub async fn chat_dismiss_note_proposal(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: DismissChatNoteProposalCommand,
 ) -> ChatResult<()> {
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app, db_url).await?;
+    let device_id = this_device_id(store)?;
+    let pool = chat_pool(store, db_url).await?;
     space_guard::require_item_capability(
         &pool,
         &device_id,
@@ -1157,88 +1137,79 @@ pub async fn chat_dismiss_note_proposal(
 }
 
 /// Reads whether each note proposal is pending, saved, or dismissed on every enrolled device.
-#[tauri::command]
 pub async fn chat_read_note_proposal_states(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     proposal_item_ids: Vec<ChatConversationItemId>,
 ) -> ChatResult<Vec<ChatNoteProposalStateRead>> {
-    channel_notes::read_note_proposal_states(&chat_pool(app, db_url).await?, proposal_item_ids)
+    channel_notes::read_note_proposal_states(&chat_pool(store, db_url).await?, proposal_item_ids)
         .await
 }
 
-#[tauri::command]
 pub async fn chat_list_scheduled_messages(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     channel_id: ChatChannelId,
     reply_thread_id: Option<ChatReplyThreadId>,
 ) -> ChatResult<Vec<ChatScheduledMessageRead>> {
-    scheduling::list_scheduled_messages(app, db_url, channel_id, reply_thread_id).await
+    scheduling::list_scheduled_messages(store, db_url, channel_id, reply_thread_id).await
 }
 
-#[tauri::command]
 pub async fn chat_cancel_scheduled_message(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     scheduled_message_id: ChatScheduledMessageId,
 ) -> ChatResult<()> {
-    scheduling::cancel_scheduled_message(app, db_url, scheduled_message_id).await
+    scheduling::cancel_scheduled_message(store, db_url, scheduled_message_id).await
 }
 
-#[tauri::command]
 pub async fn chat_update_scheduled_message(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: UpdateScheduledChatMessageCommand,
 ) -> ChatResult<ChatScheduledMessageRead> {
-    scheduling::update_scheduled_message(app, db_url, request).await
+    scheduling::update_scheduled_message(store, db_url, request).await
 }
 
-#[tauri::command]
 pub async fn chat_retry_scheduled_message(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     scheduled_message_id: ChatScheduledMessageId,
 ) -> ChatResult<ChatScheduledMessageRead> {
-    scheduling::retry_scheduled_message(app, db_url, scheduled_message_id).await
+    scheduling::retry_scheduled_message(store, db_url, scheduled_message_id).await
 }
 
-#[tauri::command]
 pub async fn chat_send_scheduled_message_now(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     scheduled_message_id: ChatScheduledMessageId,
 ) -> ChatResult<PostChatMessageResult> {
-    scheduling::send_scheduled_message_now(app, db_url, scheduled_message_id).await
+    scheduling::send_scheduled_message_now(runs, db_url, scheduled_message_id).await
 }
 
-#[tauri::command]
 pub async fn chat_dispatch_due_scheduled_messages(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
 ) -> ChatResult<ChatScheduledMessageDispatchRead> {
-    scheduling::dispatch_due_scheduled_messages(app, db_url).await
+    scheduling::dispatch_due_scheduled_messages(runs, db_url).await
 }
 
-#[tauri::command]
 #[cfg(desktop)]
 pub async fn chat_recover_assignment_dispatch_jobs(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
 ) -> ChatResult<u32> {
-    assignments::recover_assignment_dispatch_jobs(app, db_url).await
+    assignments::recover_assignment_dispatch_jobs(runs, db_url).await
 }
 
-#[tauri::command]
 pub async fn chat_read_channel_page(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     channel_id: ChatChannelId,
     cursor: Option<String>,
     limit: Option<u32>,
 ) -> ChatResult<ChatChannelPageRead> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     read_channel_page(&pool, channel_id, cursor.as_deref(), limit).await
 }
 
@@ -1368,15 +1339,14 @@ async fn read_root_message_page(
     })
 }
 
-#[tauri::command]
 pub async fn chat_read_reply_thread_page(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     reply_thread_id: ChatReplyThreadId,
     cursor: Option<String>,
     limit: Option<u32>,
 ) -> ChatResult<ChatReplyThreadPageRead> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     read_reply_thread_page(
         &pool,
         &reply_thread_id,
@@ -1386,16 +1356,15 @@ pub async fn chat_read_reply_thread_page(
     .await
 }
 
-#[tauri::command]
 pub async fn chat_search_messages(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     query: String,
     project_id: Option<String>,
     limit: Option<u32>,
 ) -> ChatResult<Vec<ChatMessageSearchResultRead>> {
     let fts_query = normalized_fts_query(&query)?;
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     search_messages(&pool, fts_query, project_id.as_deref(), limit).await
 }
 
@@ -1517,131 +1486,120 @@ async fn search_messages(
 
 /// Cancels active work from any enrolled device. The settled state replicates, and the executing
 /// device stops the run when it applies it; a desktop also stops what it runs itself.
-#[tauri::command]
 pub async fn chat_cancel_assignment(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     assignment_id: ChatWorkAssignmentId,
     expected_revision: u64,
 ) -> ChatResult<ChatWorkAssignmentRead> {
-    let pool = chat_pool(app.clone(), db_url.clone()).await?;
+    let pool = chat_pool(runs.store(), db_url.clone()).await?;
     let cancelled =
         workflow::cancel_assignment_work(&pool, &assignment_id, expected_revision).await?;
     let assignment = cancelled.assignment.clone();
     #[cfg(desktop)]
-    assignments::end_cancelled_work(&app, &db_url, &pool, cancelled, "assignment-cancel").await?;
+    assignments::end_cancelled_work(runs, &db_url, &pool, cancelled, "assignment-cancel").await?;
     Ok(assignment)
 }
 
 /// Accepts ready-for-review work or requests changes with a note, which continues the work in the same thread.
-#[tauri::command]
 #[cfg(desktop)]
 pub async fn chat_review_assignment(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     assignment_id: ChatWorkAssignmentId,
     expected_revision: u64,
     review: ChatAssignmentReviewRequest,
 ) -> ChatResult<ChatWorkAssignmentRead> {
-    assignments::review_assignment(app, db_url, assignment_id, expected_revision, review).await
+    assignments::review_assignment(runs, db_url, assignment_id, expected_revision, review).await
 }
 
-#[tauri::command]
 #[cfg(desktop)]
 pub async fn chat_retry_assignment(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     assignment_id: ChatWorkAssignmentId,
     expected_revision: u64,
 ) -> ChatResult<ChatWorkAssignmentRead> {
-    assignments::retry_assignment(app, db_url, assignment_id, expected_revision).await
+    assignments::retry_assignment(runs, db_url, assignment_id, expected_revision).await
 }
 
 /// Lists the assignments that wait for the person in every channel, or in one project's
 /// channels, by priority and recency, with how many match in all.
-#[tauri::command]
 pub async fn chat_list_review_queue(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     project_id: Option<String>,
 ) -> ChatResult<ChatReviewQueueRead> {
-    review_queue::list_review_queue(app, db_url, project_id).await
+    review_queue::list_review_queue(store, db_url, project_id).await
 }
 
 /// Lists the replies routed to an assignment after the message that started it, with their
 /// delivery state.
-#[tauri::command]
 pub async fn chat_list_assignment_inputs(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     assignment_id: ChatWorkAssignmentId,
 ) -> ChatResult<Vec<ChatAssignmentInputRead>> {
-    inputs::list_assignment_inputs_command(app, db_url, assignment_id).await
+    inputs::list_assignment_inputs_command(store, db_url, assignment_id).await
 }
 
 /// Replaces the text of a reply that has not reached the agent yet.
-#[tauri::command]
 pub async fn chat_edit_assignment_input(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     input_id: ChatAssignmentInputId,
     edit: ChatAssignmentInputEditRequest,
 ) -> ChatResult<ChatAssignmentInputRead> {
-    inputs::edit_assignment_input_command(app, db_url, input_id, edit).await
+    inputs::edit_assignment_input_command(store, db_url, input_id, edit).await
 }
 
 /// Cancels a reply that has not reached the agent yet, keeping it in the thread.
-#[tauri::command]
 pub async fn chat_cancel_assignment_input(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     input_id: ChatAssignmentInputId,
 ) -> ChatResult<ChatAssignmentInputRead> {
-    inputs::cancel_assignment_input_command(app, db_url, input_id).await
+    inputs::cancel_assignment_input_command(store, db_url, input_id).await
 }
 
 /// Holds a waiting reply back from delivery, or resumes it, keeping its place in the queue.
-#[tauri::command]
 pub async fn chat_set_assignment_input_held(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     input_id: ChatAssignmentInputId,
     held: bool,
 ) -> ChatResult<ChatAssignmentInputRead> {
-    inputs::set_assignment_input_held_command(app, db_url, input_id, held).await
+    inputs::set_assignment_input_held_command(runs, db_url, input_id, held).await
 }
 
 /// Sends a waiting reply into the current turn of its work instead of after it.
-#[tauri::command]
 pub async fn chat_steer_assignment_input(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     input_id: ChatAssignmentInputId,
 ) -> ChatResult<ChatAssignmentInputRead> {
-    inputs::steer_assignment_input_command(app, db_url, input_id).await
+    inputs::steer_assignment_input_command(runs, db_url, input_id).await
 }
 
 /// Puts the waiting replies of an assignment in a new order, returning every input it lists.
-#[tauri::command]
 pub async fn chat_reorder_assignment_inputs(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     assignment_id: ChatWorkAssignmentId,
     ordered_input_ids: Vec<ChatAssignmentInputId>,
 ) -> ChatResult<Vec<ChatAssignmentInputRead>> {
-    inputs::reorder_assignment_inputs_command(app, db_url, assignment_id, ordered_input_ids).await
+    inputs::reorder_assignment_inputs_command(store, db_url, assignment_id, ordered_input_ids).await
 }
 
 /// Starts the work of a mention whose post recorded no assignment, running it on this device.
-#[tauri::command]
 #[cfg(desktop)]
 pub async fn chat_start_mentioned_assignment(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     message_item_id: ChatConversationItemId,
     agent_id: ChatParticipantId,
 ) -> ChatResult<ChatWorkAssignmentRead> {
-    assignments::start_mentioned_assignment(app, db_url, message_item_id, agent_id).await
+    assignments::start_mentioned_assignment(runs, db_url, message_item_id, agent_id).await
 }
 
 #[cfg(test)]

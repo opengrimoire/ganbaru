@@ -69,11 +69,11 @@ pub(super) async fn request_secret(
     context: &HostToolContext<'_>,
     arguments: &Map<String, Value>,
 ) -> ChatResult<Value> {
-    let root = secret_root(context.app)?;
+    let root = secret_root(context.runs.store());
     let opened = request_secret_in(context.pool, &root, context.scope, arguments, Utc::now()).await;
     if opened.is_ok() {
         notify_rows_changed(
-            context.app,
+            context.runs.store(),
             context.pool,
             context.thread_id,
             &[ChatProjectionKey::Organizational],

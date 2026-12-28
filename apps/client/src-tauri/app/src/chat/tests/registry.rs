@@ -300,7 +300,10 @@ fn codex_driver_is_available_with_declared_capabilities() {
         deadline: Instant::now() + Duration::from_secs(1),
         cancellation: Default::default(),
     };
-    let result = tauri::async_runtime::block_on(driver.probe(&context)).unwrap();
+    let result = tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(driver.probe(&context))
+        .unwrap();
     assert_eq!(
         result.state,
         ganbaru_chat_contracts::models::ProbeState::ExecutableMissing
@@ -319,7 +322,10 @@ fn codex_probe_reports_invalid_home_before_missing_executable() {
         deadline: Instant::now() + Duration::from_secs(1),
         cancellation: Default::default(),
     };
-    let result = tauri::async_runtime::block_on(driver.probe(&context)).unwrap();
+    let result = tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(driver.probe(&context))
+        .unwrap();
     assert_eq!(
         result.state,
         ganbaru_chat_contracts::models::ProbeState::ConfigurationInvalid

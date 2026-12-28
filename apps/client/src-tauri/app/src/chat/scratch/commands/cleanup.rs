@@ -5,6 +5,7 @@ use super::{ScratchIdentity, read_scratch_identity, require_local_owner};
 use crate::chat::channels::{
     chat_pool, i64_value, identifier_error, now_timestamp, persistence_error, u64_value,
 };
+use crate::chat::context::ChatStore;
 use crate::chat::device_state::update_active_device_scope;
 use crate::chat::scratch;
 use ganbaru_chat::coordination::contracts::*;
@@ -12,16 +13,15 @@ use ganbaru_chat::ids::new_id;
 use ganbaru_chat_contracts::models::*;
 use sqlx::SqlitePool;
 
-#[tauri::command]
 pub async fn chat_preview_scratch_cleanup(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: PreviewChatScratchCleanupCommand,
 ) -> ChatResult<ChatScratchCleanupPreviewRead> {
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     require_local_owner(&pool).await?;
     let identity = read_scratch_identity(&pool, &request.scratch_generation_id).await?;
-    let (device_availability, size) = read_generation_size(&app, &pool, &identity).await?;
+    let (device_availability, size) = read_generation_size(store, &pool, &identity).await?;
     let active_run_count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM chat_agent_runs
          WHERE scratch_generation_id = ?
@@ -55,9 +55,8 @@ pub async fn chat_preview_scratch_cleanup(
     })
 }
 
-#[tauri::command]
 pub async fn chat_cleanup_scratch(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: CleanupChatScratchCommand,
 ) -> ChatResult<ChatScratchCleanupResultRead> {
@@ -68,7 +67,7 @@ pub async fn chat_cleanup_scratch(
             true,
         ));
     }
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     require_local_owner(&pool).await?;
     let identity = read_scratch_identity(&pool, &request.scratch_generation_id).await?;
     if identity.scope_revision != request.expected_scope_revision {
@@ -126,7 +125,7 @@ pub async fn chat_cleanup_scratch(
     };
     let now = now_timestamp()?;
     let path = scratch::resolve_managed_scratch_path_for_inspection(
-        &app,
+        store,
         &pool,
         identity.generation_id.as_str(),
         identity.execution_environment_id.as_str(),
@@ -250,7 +249,7 @@ pub async fn chat_cleanup_scratch(
             return Err(error);
         }
     };
-    update_active_device_scope(&app, |scope| {
+    update_active_device_scope(store, |scope| {
         scope
             .execution_environment_paths
             .remove(identity.execution_environment_id.as_str());

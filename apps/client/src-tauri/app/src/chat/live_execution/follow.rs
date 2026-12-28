@@ -3,6 +3,7 @@
 
 use super::remote::{ChatLiveRequest, remote_live_work};
 use crate::chat::channels::chat_pool;
+use crate::chat::context::{AgentRuns, ChatStore};
 use ganbaru_chat_contracts::models::{ChatError, ChatErrorCode, ChatLiveExecutionRead, ChatResult};
 use ganbaru_sync_network::protocol::{CHAT_LIVE_NOT_HERE_CODE, ControlMessage};
 use serde::Serialize;
@@ -24,15 +25,15 @@ pub enum ChatLiveFollowRead {
 /// Reads one page of the live execution of `assignment_id` after `after_change` from the
 /// desktop that executes it. With `wait`, the desktop holds the answer until the execution
 /// changes or a short bound passes.
-#[tauri::command]
 pub async fn chat_read_live_execution(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     assignment_id: String,
     after_change: Option<u64>,
     wait: bool,
 ) -> ChatResult<ChatLiveFollowRead> {
-    let Some(executing_device_id) = remote_executing_device(&app, db_url, &assignment_id).await?
+    let Some(executing_device_id) =
+        remote_executing_device(runs.store(), db_url, &assignment_id).await?
     else {
         return Ok(ChatLiveFollowRead::NotServed);
     };
@@ -42,7 +43,7 @@ pub async fn chat_read_live_execution(
         after_change,
         wait,
     };
-    let response = match remote_live_work(&app) {
+    let response = match remote_live_work(runs) {
         Ok(work) => work.read(request).await,
         Err(error) => Err(error),
     };
@@ -52,11 +53,11 @@ pub async fn chat_read_live_execution(
 /// The other device that synced rows name as executing `assignment_id`, or `None` when the work
 /// runs nowhere yet or runs here.
 pub(super) async fn remote_executing_device(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     assignment_id: &str,
 ) -> ChatResult<Option<String>> {
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     let executing: Option<Option<String>> =
         sqlx::query_scalar("SELECT executing_device_id FROM chat_work_assignments WHERE id = ?")
             .bind(assignment_id)
@@ -68,7 +69,7 @@ pub(super) async fn remote_executing_device(
     let Some(Some(executing_device_id)) = executing else {
         return Ok(None);
     };
-    let own_device_id = crate::vault::devices::stable_device_id(app).map_err(|_| {
+    let own_device_id = store.vault().device_id().map_err(|_| {
         ChatError::new(ChatErrorCode::Internal, "read this device's identity", true)
     })?;
     Ok((executing_device_id != own_device_id).then_some(executing_device_id))

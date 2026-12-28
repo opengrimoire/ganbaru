@@ -5,6 +5,8 @@
 pub mod acp_registry;
 pub mod attachment_commands;
 pub(crate) mod authority_epoch;
+#[cfg(desktop)]
+pub mod background;
 pub mod channels;
 #[cfg(desktop)]
 pub mod checkpoint_commands;
@@ -13,8 +15,10 @@ pub mod checkpoints;
 #[cfg(desktop)]
 pub(crate) mod cleanup_service;
 pub(crate) mod command_support;
+pub mod commands;
 pub(crate) mod configuration;
 pub mod conflicts;
+pub mod context;
 #[cfg(desktop)]
 pub mod credentials;
 #[cfg(desktop)]
@@ -28,6 +32,7 @@ pub mod drafts;
 pub mod execution_environment;
 #[cfg(desktop)]
 pub mod git;
+pub(crate) mod handles;
 #[cfg(desktop)]
 pub mod ingestion;
 #[cfg(desktop)]
@@ -43,6 +48,7 @@ pub mod organization;
 #[cfg(desktop)]
 pub mod preview;
 pub(crate) mod private_standing;
+pub(crate) mod project_deletion;
 pub mod provenance;
 #[cfg(desktop)]
 pub mod provider_files;
@@ -93,5 +99,7 @@ pub(crate) mod settings_commands_mobile;
 #[cfg(mobile)]
 pub(crate) use settings_commands_mobile as settings_commands;
 
+#[cfg(all(test, desktop))]
+pub(crate) mod test_support;
 #[cfg(all(test, desktop))]
 mod tests;

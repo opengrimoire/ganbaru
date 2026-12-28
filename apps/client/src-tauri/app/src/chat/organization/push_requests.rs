@@ -11,10 +11,10 @@ use super::{
     PostOutcome, chat_pool, identifier_error, local_participant_id, persistence_error, post_message,
 };
 use crate::chat::channels::now_timestamp;
+use crate::chat::context::{AgentRuns, ChatStore};
 use crate::chat::internal_mcp::InternalMcpFolderSource;
 use crate::chat::internal_mcp_tools::verify_authorized_folder_source;
 use crate::chat::workspace::WorkingFolderAuthorizationOperation;
-use crate::chat::workspace::mutation::ChatWorkspaceMutationRegistry;
 use ganbaru_chat::coordination::access::effective_access_level_sql;
 use ganbaru_chat::coordination::contracts::*;
 use ganbaru_chat::coordination::push_requests::claims::{
@@ -37,7 +37,6 @@ use ganbaru_sync_contracts::chat_push_approvals::PUSH_APPROVAL_KEY_PREFIX;
 use serde_json::json;
 use sqlx::{Row, SqlitePool};
 use std::sync::OnceLock;
-use tauri::Manager;
 
 /// Most push requests one state read may name.
 const MAX_PUSH_REQUEST_STATE_READS: usize = 200;
@@ -86,7 +85,7 @@ impl StandingPermission {
 /// when the publish grant no longer holds, and a conflict carrying Git's output when the push
 /// fails.
 pub(in crate::chat::organization) async fn confirm_push_request(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     request: ConfirmPushRequestCommand,
 ) -> ChatResult<PostChatMessageResult> {
@@ -94,7 +93,7 @@ pub(in crate::chat::organization) async fn confirm_push_request(
         remember: request.remember_approval,
     };
     answer_push_request(
-        app,
+        runs,
         db_url,
         request.request_item_id.as_str(),
         Some(&request.normalized_markdown),
@@ -107,11 +106,11 @@ pub(in crate::chat::organization) async fn confirm_push_request(
 /// run asked that a standing approval lets push, through the checks a
 /// person's confirmation runs. A request nothing lets push stays open for a person. Call it
 /// after the turn's settlement committed and its workspace mutation ended.
-pub(crate) fn push_standing_requests_after_turn(app: &tauri::AppHandle, turn_id: &ChatTurnId) {
-    let app = app.clone();
+pub(crate) fn push_standing_requests_after_turn(runs: &AgentRuns, turn_id: &ChatTurnId) {
+    let runs = runs.clone();
     let turn_id = turn_id.clone();
-    tauri::async_runtime::spawn(async move {
-        if let Err(error) = push_standing_requests(app, &turn_id).await {
+    runs.store().clone().spawn(async move {
+        if let Err(error) = push_standing_requests(&runs, &turn_id).await {
             eprintln!(
                 "Chat push requests of a turn were not checked for standing approval: {error}"
             );
@@ -119,13 +118,13 @@ pub(crate) fn push_standing_requests_after_turn(app: &tauri::AppHandle, turn_id:
     });
 }
 
-async fn push_standing_requests(app: tauri::AppHandle, turn_id: &ChatTurnId) -> ChatResult<()> {
+async fn push_standing_requests(runs: &AgentRuns, turn_id: &ChatTurnId) -> ChatResult<()> {
     let db_url = format!("sqlite:{}", crate::vault::APP_SQLITE_FILE);
-    let pool = chat_pool(app.clone(), db_url.clone()).await?;
+    let pool = chat_pool(runs.store(), db_url.clone()).await?;
     let item_ids = push_request_items_of_turn(&pool, turn_id).await?;
     for item_id in item_ids {
         match answer_push_request(
-            app.clone(),
+            runs,
             db_url.clone(),
             &item_id,
             None,
@@ -134,7 +133,7 @@ async fn push_standing_requests(app: tauri::AppHandle, turn_id: &ChatTurnId) -> 
         .await
         {
             // Nobody in a view caused this push, so open cards and the reply thread reread.
-            Ok(_) => crate::chat::ingestion::notify_organization_changed(&app),
+            Ok(_) => crate::chat::ingestion::notify_organization_changed(runs.store()),
             // A refused request waits for a person, who sees the same refusal on the card.
             Err(error) if error.code == ChatErrorCode::Permission => {}
             Err(error) => eprintln!("A standing Chat push did not complete: {error}"),
@@ -170,13 +169,13 @@ async fn push_request_items_of_turn(
 /// Pushes the open push request `item_id` when `authority` lets it, and answers it with `text`,
 /// or with the standing reply when `text` is `None`.
 async fn answer_push_request(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     item_id: &str,
     text: Option<&str>,
     authority: PushAuthority,
 ) -> ChatResult<PostChatMessageResult> {
-    let pool = chat_pool(app.clone(), db_url.clone()).await?;
+    let pool = chat_pool(runs.store(), db_url.clone()).await?;
     let mut connection = pool.acquire().await.map_err(persistence_error)?;
     let stored = read_push_request(&mut connection, item_id).await?;
     drop(connection);
@@ -212,14 +211,14 @@ async fn answer_push_request(
         };
     let answered = async {
         if let Some(interrupted) = interrupted {
-            push_confirmed(&app, &pool, &stored.request, &claim, interrupted).await?;
+            push_confirmed(runs, &pool, &stored.request, &claim, interrupted).await?;
             if authority == (PushAuthority::Person { remember: true })
                 && let Err(error) = remember_push_approval(&pool, &stored).await
             {
                 eprintln!("The standing push approval was not saved: {error}");
             }
         }
-        match post_message(app, db_url, &reply, None, None).await? {
+        match post_message(runs, db_url, &reply, None, None).await? {
             PostOutcome::Posted(result) => Ok(result),
             PostOutcome::Refused(refusal) => Err(refusal),
         }
@@ -383,7 +382,7 @@ fn confirmation_needed() -> ChatError {
 
 /// Reads where each push request in `request_item_ids` stands.
 pub(in crate::chat::organization) async fn read_push_request_states(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request_item_ids: Vec<ChatConversationItemId>,
 ) -> ChatResult<Vec<ChatPushRequestStateRead>> {
@@ -393,7 +392,7 @@ pub(in crate::chat::organization) async fn read_push_request_states(
             format!("Read at most {MAX_PUSH_REQUEST_STATE_READS} push requests at once"),
         ));
     }
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     let mut connection = pool.acquire().await.map_err(persistence_error)?;
     let mut states = Vec::with_capacity(request_item_ids.len());
     for request_item_id in request_item_ids {
@@ -418,7 +417,7 @@ pub(in crate::chat::organization) async fn read_push_request_states(
 /// names the commit an earlier attempt was pushing, the remote is asked first, and a commit it
 /// already holds is marked pushed without pushing again.
 async fn push_confirmed(
-    app: &tauri::AppHandle,
+    runs: &AgentRuns,
     pool: &SqlitePool,
     request: &PushRequest,
     claim: &ClaimedPush<'_>,
@@ -427,21 +426,22 @@ async fn push_confirmed(
     let working_folder_id =
         ProjectWorkingFolderId::new(request.working_folder_id.clone()).map_err(identifier_error)?;
     let authorized = crate::chat::workspace::commands::authorize_working_folder(
-        app,
+        runs.store(),
         pool,
         &working_folder_id,
         WorkingFolderAuthorizationOperation::Git,
     )
     .await?;
     let authorized = crate::chat::execution_environment::resolve_environment_workspace(
-        app,
+        runs.store(),
         pool,
         authorized,
         request.execution_environment_id.as_deref(),
     )
     .await?;
-    let _guard = app
-        .state::<ChatWorkspaceMutationRegistry>()
+    let _guard = runs
+        .workspaces()
+        .mutations()
         .try_mutation(&authorized.canonical_path)?;
     let folder = GitFolder::untrusted(&authorized.canonical_path);
     let configuration = requested_configuration(authorized.canonical_path.clone())

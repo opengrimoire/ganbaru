@@ -17,9 +17,9 @@ use sqlx::{AssertSqlSafe, Row, SqlitePool};
 use std::collections::{BTreeSet, HashMap};
 
 #[cfg(test)]
-mod reference;
+pub(crate) mod reference;
 #[cfg(test)]
-pub(super) mod tests;
+mod tests;
 
 /// How many of the people who wrote in a thread its summary shows.
 const SUMMARY_AUTHORS: i64 = 3;

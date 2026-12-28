@@ -6,6 +6,7 @@
 //! columns as a local edit and seals the group even when nothing changed, so the conflict
 //! closes on every device.
 
+use crate::chat::context::ChatStore;
 use ganbaru_chat_contracts::models::{ChatError, ChatErrorCode, ChatResult};
 use ganbaru_sync::manifest::vault::chat::{
     self as chat_manifest, app_settings_group, channel_group, channel_note_group, message_group,
@@ -453,28 +454,24 @@ fn vault_error(error: String) -> ChatError {
 }
 
 /// The open Chat conflicts of the vault, each with the devices that wrote the versions.
-#[tauri::command]
-pub async fn chat_conflicts(
-    app: tauri::AppHandle,
-    db_url: String,
-) -> ChatResult<Vec<ChatConflict>> {
-    let vault_id = crate::vault::active_vault_id(&app).map_err(vault_error)?;
-    let devices = crate::vault::devices::read(&app).map_err(vault_error)?;
-    let pool = chat_pool(app, db_url).await?;
+pub async fn chat_conflicts(store: &ChatStore, db_url: String) -> ChatResult<Vec<ChatConflict>> {
+    let vault_id = store.vault().vault_id().map_err(vault_error)?;
+    let own = store.vault().device_id().map_err(vault_error)?;
+    let devices = ganbaru_sync_replica::service::devices::read_with(own, store.person().pairing());
+    let pool = chat_pool(store, db_url).await?;
     conflicts_from_pool(&pool, &vault_id, &devices).await
 }
 
 /// Resolves a Chat conflict by keeping the displayed version or using another one.
-#[tauri::command]
 pub async fn chat_resolve_conflict(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     resolution: ChatConflictResolution,
 ) -> ChatResult<()> {
-    let vault_id = crate::vault::active_vault_id(&app).map_err(vault_error)?;
+    let vault_id = store.vault().vault_id().map_err(vault_error)?;
     let now_ms = ganbaru_sync_replica::now_ms().map_err(vault_error)?;
-    let device_id = crate::chat::space_guard::guard_device_id(&app)?;
-    let pool = chat_pool(app, db_url).await?;
+    let device_id = crate::chat::space_guard::guard_device_id(store)?;
+    let pool = chat_pool(store, db_url).await?;
     crate::chat::space_guard::require_row_write(
         &pool,
         &device_id,

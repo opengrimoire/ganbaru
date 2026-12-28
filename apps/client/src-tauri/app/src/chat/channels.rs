@@ -1,5 +1,6 @@
 //! Organizational project channels.
 
+use crate::chat::context::ChatStore;
 use chrono::{DateTime, SecondsFormat, Utc};
 use ganbaru_chat::derived_keys::{conversation_cursor_key, membership_key};
 use ganbaru_chat::ids::{creator_bound_id, derived_creator_id, new_creator_id};
@@ -167,25 +168,23 @@ pub struct UpdateChatChannelDetailsCommand {
     pub expected_revision: u64,
 }
 
-#[tauri::command]
 pub async fn chat_list_channels(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     project_id: String,
     archived: bool,
 ) -> ChatResult<Vec<ChatChannelRead>> {
     validate_project_id(&project_id)?;
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     ensure_chat_defaults(&pool, ChatDefaultsScope::Project(&project_id)).await?;
     read_channels(&pool, Some(&project_id), archived).await
 }
 
-#[tauri::command]
 pub async fn chat_list_navigation_channels(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
 ) -> ChatResult<Vec<ChatChannelRead>> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     ensure_chat_defaults(&pool, ChatDefaultsScope::AllProjects).await?;
     read_channels(&pool, None, false).await
 }
@@ -207,9 +206,8 @@ pub struct ChatReferenceItems {
 }
 
 /// Lists the open tasks and Notes pages of a project that a message may link with `#`.
-#[tauri::command]
 pub async fn chat_search_reference_items(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     project_id: String,
     query: String,
@@ -220,7 +218,7 @@ pub async fn chat_search_reference_items(
         .chars()
         .take(MAX_REFERENCE_QUERY_CHARS)
         .collect::<String>();
-    search_reference_items(&chat_pool(app, db_url).await?, &project_id, &query).await
+    search_reference_items(&chat_pool(store, db_url).await?, &project_id, &query).await
 }
 
 /// Reads the titled, open tasks and pages of `project_id` whose titles contain `query`, ignoring
@@ -275,34 +273,31 @@ async fn read_reference_items(
         .collect()
 }
 
-#[tauri::command]
 pub async fn chat_read_channel(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     channel_id: ChatChannelId,
 ) -> ChatResult<ChatChannelRead> {
-    read_channel(&chat_pool(app, db_url).await?, &channel_id).await
+    read_channel(&chat_pool(store, db_url).await?, &channel_id).await
 }
 
 /// Returns the id of the participant that is the local person, which every device derives from
 /// the same person key.
-#[tauri::command]
 pub async fn chat_read_local_participant_id(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
 ) -> ChatResult<String> {
-    local_participant_id(&chat_pool(app, db_url).await?).await
+    local_participant_id(&chat_pool(store, db_url).await?).await
 }
 
-#[tauri::command]
 pub async fn chat_create_channel(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: CreateChatChannelCommand,
 ) -> ChatResult<ChatChannelRead> {
     validate_project_id(&request.project_id)?;
-    let device_id = guard_device_id(&app)?;
-    let pool = chat_pool(app, db_url).await?;
+    let device_id = guard_device_id(store)?;
+    let pool = chat_pool(store, db_url).await?;
     space_guard::require_project_capability(
         &pool,
         &device_id,
@@ -492,14 +487,13 @@ pub(crate) async fn new_channel_details(
     Ok((name, topic))
 }
 
-#[tauri::command]
 pub async fn chat_update_channel_details(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request: UpdateChatChannelDetailsCommand,
 ) -> ChatResult<ChatChannelRead> {
-    let device_id = guard_device_id(&app)?;
-    let pool = chat_pool(app, db_url).await?;
+    let device_id = guard_device_id(store)?;
+    let pool = chat_pool(store, db_url).await?;
     space_guard::require_channel_capability(
         &pool,
         &device_id,
@@ -535,36 +529,33 @@ pub async fn chat_update_channel_details(
     read_channel(&pool, &request.channel_id).await
 }
 
-#[tauri::command]
 pub async fn chat_archive_channel(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     channel_id: ChatChannelId,
     expected_revision: u64,
 ) -> ChatResult<ChatChannelRead> {
-    set_channel_archived(app, db_url, channel_id, expected_revision, true).await
+    set_channel_archived(store, db_url, channel_id, expected_revision, true).await
 }
 
-#[tauri::command]
 pub async fn chat_restore_channel(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     channel_id: ChatChannelId,
     expected_revision: u64,
 ) -> ChatResult<ChatChannelRead> {
-    set_channel_archived(app, db_url, channel_id, expected_revision, false).await
+    set_channel_archived(store, db_url, channel_id, expected_revision, false).await
 }
 
 /// Deletes an archived channel with everything posted in it.
-#[tauri::command]
 pub async fn chat_delete_channel(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     channel_id: ChatChannelId,
     expected_revision: u64,
 ) -> ChatResult<()> {
-    let device_id = guard_device_id(&app)?;
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let device_id = guard_device_id(store)?;
+    let pool = chat_pool(store, db_url).await?;
     space_guard::require_channel_capability(
         &pool,
         &device_id,
@@ -572,7 +563,7 @@ pub async fn chat_delete_channel(
         Capability::ManageChannels,
     )
     .await?;
-    delete_channel_and_wake(&pool, &channel_id, expected_revision, &app).await
+    delete_channel_and_wake(&pool, &channel_id, expected_revision, store).await
 }
 
 /// Deletes the conversation of archived channel `?1` at revision `?2` when both live in one
@@ -670,14 +661,13 @@ async fn delete_channel_and_wake(
     Ok(())
 }
 
-#[tauri::command]
 pub async fn chat_set_channel_read(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     channel_id: ChatChannelId,
     read: bool,
 ) -> ChatResult<ChatChannelRead> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     let channel = read_channel(&pool, &channel_id).await?;
     let local_id = local_participant_id(&pool).await?;
     let now = now_timestamp()?;
@@ -1117,14 +1107,14 @@ fn parse_audience(value: &str) -> ChatResult<ChatChannelAudience> {
 }
 
 async fn set_channel_archived(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     channel_id: ChatChannelId,
     expected_revision: u64,
     archived: bool,
 ) -> ChatResult<ChatChannelRead> {
-    let device_id = guard_device_id(&app)?;
-    let pool = chat_pool(app, db_url).await?;
+    let device_id = guard_device_id(store)?;
+    let pool = chat_pool(store, db_url).await?;
     space_guard::require_channel_capability(
         &pool,
         &device_id,
@@ -1468,5 +1458,7 @@ pub(crate) fn identifier_error(_error: String) -> ChatError {
     )
 }
 
+#[cfg(test)]
+pub(crate) mod reference;
 #[cfg(test)]
 mod tests;

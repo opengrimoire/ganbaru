@@ -1,13 +1,14 @@
 use super::{device_state_error, read_chat_config};
+use crate::chat::context::ChatStore;
 use crate::chat::device_state::update_active_device_scope;
 use ganbaru_chat_contracts::models::{ChatResult, CredentialReferenceId};
 use std::collections::BTreeSet;
 
 pub(crate) fn invalidate_provider_state_for_credential(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     reference_id: &CredentialReferenceId,
 ) -> ChatResult<()> {
-    let affected = read_chat_config(app)?
+    let affected = read_chat_config(store)?
         .providers
         .into_iter()
         .filter(|provider| {
@@ -21,7 +22,7 @@ pub(crate) fn invalidate_provider_state_for_credential(
     if affected.is_empty() {
         return Ok(());
     }
-    update_active_device_scope(app, |scope| {
+    update_active_device_scope(store, |scope| {
         for instance_id in &affected {
             if let Some(provider) = scope.provider_instances.get_mut(instance_id) {
                 provider.last_probe = None;

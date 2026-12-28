@@ -1,6 +1,7 @@
 //! Bounded access to documented coding-agent configuration and instruction files.
 
 use super::settings_commands::read_provider;
+use crate::chat::context::{ChatStore, ProviderSettings};
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatResult, ProviderInstanceConfig, ProviderInstanceId,
 };
@@ -79,15 +80,14 @@ struct ProviderFileSpec {
     starting_text: &'static str,
 }
 
-#[tauri::command]
 pub fn chat_read_provider_files(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     instance_id: ProviderInstanceId,
 ) -> ChatResult<Vec<ProviderFileRead>> {
-    let provider = read_provider(&app, &instance_id)?;
-    crate::chat::settings::require_runtime_approved_on_device(&app, &provider.configuration)?;
+    let provider = read_provider(store, &instance_id)?;
+    crate::chat::settings::require_runtime_approved_on_device(store, &provider.configuration)?;
     let private_home =
-        crate::chat::settings::configured_private_home(&app, &provider.configuration)?;
+        crate::chat::settings::configured_private_home(store, &provider.configuration)?;
     provider_file_specs(&provider.configuration, private_home.as_deref())?
         .into_iter()
         .map(read_provider_file)
@@ -97,21 +97,23 @@ pub fn chat_read_provider_files(
 /// Writes the edited text of a provider file, after checking that the file still has the
 /// revision the edit started from. Returns the file the provider reads after the save, which is
 /// another one when the save emptied an override file.
-#[tauri::command]
 pub fn chat_save_provider_file(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, ProviderFileState>,
+    providers: &ProviderSettings,
     request: SaveProviderFileRequest,
 ) -> ChatResult<ProviderFileRead> {
+    let state = providers.files();
     validate_contents(&request.contents)?;
     let _guard = state
         .mutation_lock
         .lock()
         .map_err(|_| provider_file_error())?;
-    let provider = read_provider(&app, &request.instance_id)?;
-    crate::chat::settings::require_runtime_approved_on_device(&app, &provider.configuration)?;
+    let provider = read_provider(providers.store(), &request.instance_id)?;
+    crate::chat::settings::require_runtime_approved_on_device(
+        providers.store(),
+        &provider.configuration,
+    )?;
     let private_home =
-        crate::chat::settings::configured_private_home(&app, &provider.configuration)?;
+        crate::chat::settings::configured_private_home(providers.store(), &provider.configuration)?;
     let find_spec = || {
         provider_file_specs(&provider.configuration, private_home.as_deref())?
             .into_iter()

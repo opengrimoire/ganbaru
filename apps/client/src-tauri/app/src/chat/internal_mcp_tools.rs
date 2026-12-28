@@ -1,6 +1,7 @@
 //! Closed-world organizational host tools for provider assignments.
 
 use super::internal_mcp::{InternalMcpRunScope, generate_opaque_handle};
+use crate::chat::context::AgentRuns;
 use ganbaru_chat::coordination::push_requests::PushRequestRefusal;
 use ganbaru_chat::coordination::reports::HostReportRefusal;
 use ganbaru_chat::coordination::schedule_proposals::ScheduleProposalRefusal;
@@ -68,7 +69,7 @@ enum OpaqueCursor {
 }
 
 pub(crate) struct HostToolContext<'a> {
-    pub app: &'a tauri::AppHandle,
+    pub runs: &'a AgentRuns,
     pub pool: &'a SqlitePool,
     pub thread_id: &'a ganbaru_chat_contracts::models::ChatThreadId,
     pub scope: &'a InternalMcpRunScope,
@@ -269,9 +270,11 @@ pub(crate) async fn call(
 ) -> ChatResult<Value> {
     // A provided secret never reaches the audit hash, a replicated row, or a workspace file
     // through a host tool; an agent that must write one uses its own shell.
-    let redacted =
-        tauri::Manager::try_state::<crate::chat::secrets::ChatSecretRegistry>(context.app)
-            .and_then(|registry| registry.redact_arguments(context.thread_id, arguments));
+    let redacted = context
+        .runs
+        .providers()
+        .secrets()
+        .redact_arguments(context.thread_id, arguments);
     let arguments = redacted.as_ref().unwrap_or(arguments);
     let request_hash = request_hash(name, arguments)?;
     let tool = HostTool::from_name(name);

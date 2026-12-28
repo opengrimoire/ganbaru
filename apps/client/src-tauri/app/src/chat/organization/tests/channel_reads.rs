@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn channel_unread_count_excludes_local_messages() {
-    tauri::async_runtime::block_on(async {
+    tokio::runtime::Runtime::new().expect("start a runtime").block_on(async {
         let pool = migrated_pool().await;
         sqlx::raw_sql(
             "INSERT INTO project_groups (id, name, order_key) VALUES ('group:unread', 'Unread', 'a1');
@@ -63,7 +63,7 @@ fn channel_unread_count_excludes_local_messages() {
 
 #[test]
 fn reply_thread_unread_excludes_local_messages_and_tracks_item_positions() {
-    tauri::async_runtime::block_on(async {
+    tokio::runtime::Runtime::new().expect("start a runtime").block_on(async {
         let pool = migrated_pool().await;
         sqlx::raw_sql(
             "INSERT INTO project_groups (id, name, order_key)
@@ -277,185 +277,191 @@ async fn seed_review_root_messages(pool: &SqlitePool, messages: &[(&str, &str, b
 
 #[test]
 fn channel_pages_break_equal_order_keys_by_item_id_without_gaps() {
-    tauri::async_runtime::block_on(async {
-        let pool = migrated_pool().await;
-        seed_review_assignment_with_stranded_replies(&pool).await;
-        seed_review_root_messages(
-            &pool,
-            &[("item:tie-b", "a2", false), ("item:tie-a", "a2", false)],
-        )
-        .await;
-        let channel_id = ChatChannelId::new("channel:review").unwrap();
-        let ids = |page: &ChatChannelPageRead| {
-            page.messages
-                .iter()
-                .map(|message| message.item_id.as_str().to_owned())
-                .collect::<Vec<_>>()
-        };
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = migrated_pool().await;
+            seed_review_assignment_with_stranded_replies(&pool).await;
+            seed_review_root_messages(
+                &pool,
+                &[("item:tie-b", "a2", false), ("item:tie-a", "a2", false)],
+            )
+            .await;
+            let channel_id = ChatChannelId::new("channel:review").unwrap();
+            let ids = |page: &ChatChannelPageRead| {
+                page.messages
+                    .iter()
+                    .map(|message| message.item_id.as_str().to_owned())
+                    .collect::<Vec<_>>()
+            };
 
-        let newest = read_channel_page(&pool, channel_id.clone(), None, Some(1))
+            let newest = read_channel_page(&pool, channel_id.clone(), None, Some(1))
+                .await
+                .unwrap();
+            assert_eq!(ids(&newest), ["item:tie-b"]);
+            assert_eq!(newest.messages[0].order_key, "a2");
+            let middle = read_channel_page(
+                &pool,
+                channel_id.clone(),
+                newest.previous_cursor.as_deref(),
+                Some(1),
+            )
             .await
             .unwrap();
-        assert_eq!(ids(&newest), ["item:tie-b"]);
-        assert_eq!(newest.messages[0].order_key, "a2");
-        let middle = read_channel_page(
-            &pool,
-            channel_id.clone(),
-            newest.previous_cursor.as_deref(),
-            Some(1),
-        )
-        .await
-        .unwrap();
-        assert_eq!(ids(&middle), ["item:tie-a"]);
-        let oldest = read_channel_page(
-            &pool,
-            channel_id.clone(),
-            middle.previous_cursor.as_deref(),
-            Some(2),
-        )
-        .await
-        .unwrap();
-        assert_eq!(ids(&oldest), ["item:review-root"]);
-        assert_eq!(oldest.previous_cursor, None);
-
-        let through = super::common::PageCursor::through("a2", "item:tie-a");
-        let anchored = read_channel_page(&pool, channel_id, Some(&through), Some(5))
+            assert_eq!(ids(&middle), ["item:tie-a"]);
+            let oldest = read_channel_page(
+                &pool,
+                channel_id.clone(),
+                middle.previous_cursor.as_deref(),
+                Some(2),
+            )
             .await
             .unwrap();
-        assert_eq!(ids(&anchored), ["item:review-root", "item:tie-a"]);
-    });
+            assert_eq!(ids(&oldest), ["item:review-root"]);
+            assert_eq!(oldest.previous_cursor, None);
+
+            let through = super::common::PageCursor::through("a2", "item:tie-a");
+            let anchored = read_channel_page(&pool, channel_id, Some(&through), Some(5))
+                .await
+                .unwrap();
+            assert_eq!(ids(&anchored), ["item:review-root", "item:tie-a"]);
+        });
 }
 
 #[test]
 fn reply_thread_summaries_count_only_live_reply_messages() {
-    tauri::async_runtime::block_on(async {
-        let pool = migrated_pool().await;
-        seed_review_assignment_with_stranded_replies(&pool).await;
-        let thread_id = ChatReplyThreadId::new("reply-thread:review").unwrap();
-        let summary = super::read_reply_thread_summary(&pool, &thread_id)
-            .await
-            .unwrap();
-        assert_eq!(
-            summary.reply_count, 0,
-            "replies waiting for the work are in the queue"
-        );
-        sqlx::raw_sql(
-            "UPDATE chat_work_assignment_inputs
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = migrated_pool().await;
+            seed_review_assignment_with_stranded_replies(&pool).await;
+            let thread_id = ChatReplyThreadId::new("reply-thread:review").unwrap();
+            let summary = super::read_reply_thread_summary(&pool, &thread_id)
+                .await
+                .unwrap();
+            assert_eq!(
+                summary.reply_count, 0,
+                "replies waiting for the work are in the queue"
+            );
+            sqlx::raw_sql(
+                "UPDATE chat_work_assignment_inputs
              SET delivery_state = 'delivered', delivered_at = '2026-08-04T17:02:30.000Z'
              WHERE assignment_id = 'assignment:review' AND routing_kind <> 'trigger'",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        let summary = super::read_reply_thread_summary(&pool, &thread_id)
+            )
+            .execute(&pool)
             .await
             .unwrap();
-        assert_eq!(summary.reply_count, 2);
+            let summary = super::read_reply_thread_summary(&pool, &thread_id)
+                .await
+                .unwrap();
+            assert_eq!(summary.reply_count, 2);
 
-        sqlx::raw_sql(
-            "INSERT INTO chat_conversation_items
+            sqlx::raw_sql(
+                "INSERT INTO chat_conversation_items
                  (id, conversation_id, reply_thread_id, item_kind, order_key, created_at)
              VALUES ('item:review-update', 'conversation:review', 'reply-thread:review',
                      'work_update', 'a3', '2026-08-04T17:03:00.000Z');
              UPDATE chat_communication_messages SET deleted_at = '2026-08-04T17:04:00.000Z'
              WHERE item_id = 'item:review-reply-1';",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        let summary = super::read_reply_thread_summary(&pool, &thread_id)
+            )
+            .execute(&pool)
             .await
             .unwrap();
-        assert_eq!(summary.reply_count, 1);
-    });
+            let summary = super::read_reply_thread_summary(&pool, &thread_id)
+                .await
+                .unwrap();
+            assert_eq!(summary.reply_count, 1);
+        });
 }
 
 #[test]
 fn channel_reference_ranges_break_equal_order_keys_at_both_ends() {
-    tauri::async_runtime::block_on(async {
-        let pool = migrated_pool().await;
-        seed_review_assignment_with_stranded_replies(&pool).await;
-        seed_review_root_messages(
-            &pool,
-            &[
-                ("item:tie-a", "a2", false),
-                ("item:tie-b", "a2", false),
-                ("item:tie-c", "a2", true),
-            ],
-        )
-        .await;
-        let first_root: String = sqlx::query_scalar(
-            "SELECT min(order_key) FROM chat_conversation_items
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = migrated_pool().await;
+            seed_review_assignment_with_stranded_replies(&pool).await;
+            seed_review_root_messages(
+                &pool,
+                &[
+                    ("item:tie-a", "a2", false),
+                    ("item:tie-b", "a2", false),
+                    ("item:tie-c", "a2", true),
+                ],
+            )
+            .await;
+            let first_root: String = sqlx::query_scalar(
+                "SELECT min(order_key) FROM chat_conversation_items
              WHERE conversation_id = 'conversation:review' AND reply_thread_id IS NULL",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        let mut request = message("See general");
-        request.channel_id = ChatChannelId::new("channel:review").unwrap();
-        request.reply_thread_id = Some(ChatReplyThreadId::new("reply-thread:review").unwrap());
-        request.references = vec![ChatMessageReference::Channel {
-            metadata: ChatReferenceMetadata {
-                reference_id: ChatMessageReferenceId::new("reference:general").unwrap(),
-                label_snapshot: "general".to_owned(),
-                start_offset: 4,
-                end_offset: 11,
-                plain_text_projection: "#general".to_owned(),
-            },
-            channel_id: ChatChannelId::new("channel:review").unwrap(),
-        }];
-        let agent_id = ChatParticipantId::new("participant:review-agent").unwrap();
-        let person_id = ganbaru_chat::local_participant::local_participant_id(&pool)
+            )
+            .fetch_one(&pool)
             .await
             .unwrap();
-        let reference_key = ganbaru_chat::ids::creator_id(
-            ganbaru_chat::ids::MESSAGE_REFERENCE_ID_PREFIX,
-            &person_id,
-            "reference:general",
-        )
-        .unwrap();
-        let mut transaction = pool.begin().await.unwrap();
-        super::workflow::insert_communication_message(
-            &mut transaction,
-            super::workflow::CommunicationMessageWrite {
-                author: super::workflow::MessageAuthor::LocalPerson,
-                item_id: &super::common::conversation_item_id(&person_id).unwrap(),
-                revision_id: &super::common::message_revision_id(&person_id).unwrap(),
-                conversation_id: &ChatConversationId::new("conversation:review").unwrap(),
-                reply_thread_id: request.reply_thread_id.as_ref(),
-                order_key: "a3",
-                content: (&request).into(),
-                attachments: super::common::AttachmentSource::Device(&request.attachment_ids),
-                invoked_agent_id: Some(&agent_id),
-                now: &UtcTimestamp::new("2026-08-04T17:07:00.000Z").unwrap(),
-            },
-        )
-        .await
-        .unwrap();
-        transaction.commit().await.unwrap();
+            let mut request = message("See general");
+            request.channel_id = ChatChannelId::new("channel:review").unwrap();
+            request.reply_thread_id = Some(ChatReplyThreadId::new("reply-thread:review").unwrap());
+            request.references = vec![ChatMessageReference::Channel {
+                metadata: ChatReferenceMetadata {
+                    reference_id: ChatMessageReferenceId::new("reference:general").unwrap(),
+                    label_snapshot: "general".to_owned(),
+                    start_offset: 4,
+                    end_offset: 11,
+                    plain_text_projection: "#general".to_owned(),
+                },
+                channel_id: ChatChannelId::new("channel:review").unwrap(),
+            }];
+            let agent_id = ChatParticipantId::new("participant:review-agent").unwrap();
+            let person_id = ganbaru_chat::local_participant::local_participant_id(&pool)
+                .await
+                .unwrap();
+            let reference_key = ganbaru_chat::ids::creator_id(
+                ganbaru_chat::ids::MESSAGE_REFERENCE_ID_PREFIX,
+                &person_id,
+                "reference:general",
+            )
+            .unwrap();
+            let mut transaction = pool.begin().await.unwrap();
+            super::workflow::insert_communication_message(
+                &mut transaction,
+                super::workflow::CommunicationMessageWrite {
+                    author: super::workflow::MessageAuthor::LocalPerson,
+                    item_id: &super::common::conversation_item_id(&person_id).unwrap(),
+                    revision_id: &super::common::message_revision_id(&person_id).unwrap(),
+                    conversation_id: &ChatConversationId::new("conversation:review").unwrap(),
+                    reply_thread_id: request.reply_thread_id.as_ref(),
+                    order_key: "a3",
+                    content: (&request).into(),
+                    attachments: super::common::AttachmentSource::Device(&request.attachment_ids),
+                    invoked_agent_id: Some(&agent_id),
+                    now: &UtcTimestamp::new("2026-08-04T17:07:00.000Z").unwrap(),
+                },
+            )
+            .await
+            .unwrap();
+            transaction.commit().await.unwrap();
 
-        let bounds: (String, String, String, String) = sqlx::query_as(
-            "SELECT source_lower_order_key, source_lower_item_id,
+            let bounds: (String, String, String, String) = sqlx::query_as(
+                "SELECT source_lower_order_key, source_lower_item_id,
                     source_high_order_key, source_high_item_id
              FROM chat_channel_reference_targets WHERE reference_id = ?",
-        )
-        .bind(&reference_key)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            bounds,
-            (
-                first_root,
-                String::new(),
-                "a2".to_owned(),
-                "item:tie-b".to_owned()
             )
-        );
+            .bind(&reference_key)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                bounds,
+                (
+                    first_root,
+                    String::new(),
+                    "a2".to_owned(),
+                    "item:tie-b".to_owned()
+                )
+            );
 
-        seed_review_root_messages(&pool, &[("item:tie-z", "a2", false)]).await;
-        let in_range: Vec<String> = sqlx::query_scalar(
-            "SELECT item.id FROM chat_conversation_items item
+            seed_review_root_messages(&pool, &[("item:tie-z", "a2", false)]).await;
+            let in_range: Vec<String> = sqlx::query_scalar(
+                "SELECT item.id FROM chat_conversation_items item
              JOIN chat_channel_reference_targets target
                ON target.reference_id = ?
              WHERE item.conversation_id = target.source_conversation_id
@@ -465,111 +471,115 @@ fn channel_reference_ranges_break_equal_order_keys_at_both_ends() {
                AND (item.order_key, item.id)
                    <= (target.source_high_order_key, target.source_high_item_id)
              ORDER BY item.order_key, item.id",
-        )
-        .bind(&reference_key)
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert!(
-            in_range.ends_with(&["item:tie-a".to_owned(), "item:tie-b".to_owned()]),
-            "the range ends at the last live root of equal order key: {in_range:?}"
-        );
-    });
+            )
+            .bind(&reference_key)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert!(
+                in_range.ends_with(&["item:tie-a".to_owned(), "item:tie-b".to_owned()]),
+                "the range ends at the last live root of equal order key: {in_range:?}"
+            );
+        });
 }
 
 #[test]
 fn message_search_keeps_messages_whose_author_identity_is_gone() {
-    tauri::async_runtime::block_on(async {
-        let pool = migrated_pool().await;
-        seed_review_assignment_with_stranded_replies(&pool).await;
-        seed_review_root_messages(
-            &pool,
-            &[
-                ("item:attributed", "a5", false),
-                ("item:unattributed", "a6", false),
-            ],
-        )
-        .await;
-        sqlx::raw_sql(
-            "UPDATE chat_communication_messages SET author_participant_id = NULL
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = migrated_pool().await;
+            seed_review_assignment_with_stranded_replies(&pool).await;
+            seed_review_root_messages(
+                &pool,
+                &[
+                    ("item:attributed", "a5", false),
+                    ("item:unattributed", "a6", false),
+                ],
+            )
+            .await;
+            sqlx::raw_sql(
+                "UPDATE chat_communication_messages SET author_participant_id = NULL
              WHERE item_id = 'item:unattributed';
              UPDATE chat_participants SET display_name = 'Renamed owner'
              WHERE id = 'person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC';",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
 
-        let results = search_messages(
-            &pool,
-            normalized_fts_query("Text of item").unwrap(),
-            Some("project:review"),
-            None,
-        )
-        .await
-        .unwrap();
-        let result = |item_id: &str| {
-            results
-                .iter()
-                .find(|result| result.message_item_id.as_str() == item_id)
-                .unwrap_or_else(|| panic!("search dropped {item_id}"))
-        };
+            let results = search_messages(
+                &pool,
+                normalized_fts_query("Text of item").unwrap(),
+                Some("project:review"),
+                None,
+            )
+            .await
+            .unwrap();
+            let result = |item_id: &str| {
+                results
+                    .iter()
+                    .find(|result| result.message_item_id.as_str() == item_id)
+                    .unwrap_or_else(|| panic!("search dropped {item_id}"))
+            };
 
-        let attributed = result("item:attributed");
-        assert_eq!(
-            attributed
-                .author_participant_id
-                .as_ref()
-                .map(ChatParticipantId::as_str),
-            Some("person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC")
-        );
-        assert_eq!(attributed.author_kind, Some(ChatParticipantKind::LocalUser));
-        assert_eq!(attributed.author_display_name, "Renamed owner");
-        let unattributed = result("item:unattributed");
-        assert_eq!(unattributed.author_participant_id, None);
-        assert_eq!(unattributed.author_kind, None);
-        assert_eq!(unattributed.author_display_name, "You");
-    });
+            let attributed = result("item:attributed");
+            assert_eq!(
+                attributed
+                    .author_participant_id
+                    .as_ref()
+                    .map(ChatParticipantId::as_str),
+                Some("person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC")
+            );
+            assert_eq!(attributed.author_kind, Some(ChatParticipantKind::LocalUser));
+            assert_eq!(attributed.author_display_name, "Renamed owner");
+            let unattributed = result("item:unattributed");
+            assert_eq!(unattributed.author_participant_id, None);
+            assert_eq!(unattributed.author_kind, None);
+            assert_eq!(unattributed.author_display_name, "You");
+        });
 }
 
 /// A mention that arrived for a named agent an enrolled device deleted concurrently still reads,
 /// naming the absent agent.
 #[test]
 fn a_mention_of_a_deleted_named_agent_still_reads() {
-    tauri::async_runtime::block_on(async {
-        let pool = review_thread_with_unrouted_mention().await;
-        sqlx::raw_sql(
-            "INSERT INTO chat_message_references
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = review_thread_with_unrouted_mention().await;
+            sqlx::raw_sql(
+                "INSERT INTO chat_message_references
                  (id, message_revision_id, reference_kind, label_snapshot,
                   plain_text_projection, start_offset, end_offset, ordinal, created_at)
              VALUES ('reference:named', 'revision:review-reply-2', 'participant', 'Named',
                      '@Named', 14, 20, 1, '2026-08-04T17:02:00.000Z');
              INSERT INTO chat_participant_reference_targets (reference_id, participant_id)
              VALUES ('reference:named', 'agent:0123456789abcdef0123456789abcdef');",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
 
-        let references =
-            super::message_reads::read_revision_references(&pool, &["revision:review-reply-2"])
-                .await
-                .unwrap()
-                .remove("revision:review-reply-2")
-                .unwrap()
-                .references;
-        let named = references
-            .iter()
-            .find_map(|reference| match reference {
-                ChatMessageReference::Participant {
-                    participant_id,
-                    participant_kind,
-                    ..
-                } if participant_id.as_str() == NAMED_AGENT_ID => Some(*participant_kind),
-                _ => None,
-            })
-            .expect("the mention of the absent agent reads");
-        assert_eq!(named, ChatParticipantKind::AiAgent);
-        assert_eq!(references.len(), 2);
-    });
+            let references =
+                super::message_reads::read_revision_references(&pool, &["revision:review-reply-2"])
+                    .await
+                    .unwrap()
+                    .remove("revision:review-reply-2")
+                    .unwrap()
+                    .references;
+            let named = references
+                .iter()
+                .find_map(|reference| match reference {
+                    ChatMessageReference::Participant {
+                        participant_id,
+                        participant_kind,
+                        ..
+                    } if participant_id.as_str() == NAMED_AGENT_ID => Some(*participant_kind),
+                    _ => None,
+                })
+                .expect("the mention of the absent agent reads");
+            assert_eq!(named, ChatParticipantKind::AiAgent);
+            assert_eq!(references.len(), 2);
+        });
 }

@@ -10,13 +10,13 @@ use super::device_state::ChatProviderDeviceState;
 use super::device_state::{read_active_device_scope, update_active_device_scope};
 pub(crate) use super::settings::read_provider;
 use super::settings::{
-    CHAT_PROVIDER_ACTIVITY_EVENT, ProbedProgram, apply_provider_probe, config_io_error,
-    credential_error, device_configuration, device_state_error, discover_default_providers,
-    discover_default_providers_once, duplicate_configuration_error, executable_search_directories,
-    find_duplicate, invalidate_provider_state_for_credential, mark_discovery_finished,
-    mutate_chat_config, mutate_chat_configuration, operation_context, pick_local_path,
-    portable_configuration, provider_instance_read, provider_mut, provider_not_found_error,
-    provider_runtime_changed, read_chat_config, read_settings, remember_composer_selection,
+    ProbedProgram, apply_provider_probe, config_io_error, credential_error, device_configuration,
+    device_state_error, discover_default_providers, discover_default_providers_once,
+    duplicate_configuration_error, executable_search_directories, find_duplicate,
+    invalidate_provider_state_for_credential, mark_discovery_finished, mutate_chat_config,
+    mutate_chat_configuration, operation_context, pick_local_path, portable_configuration,
+    provider_instance_read, provider_mut, provider_not_found_error, provider_runtime_changed,
+    read_chat_config, read_settings, remember_composer_selection,
     replacement_provider_configurations, set_working_folder_provider_preference,
     validate_picker_title,
 };
@@ -37,7 +37,7 @@ use super::settings::{
     provider_programs,
 };
 use crate::chat::configuration::{read_chat_configuration, write_chat_behavior};
-use crate::vault;
+use crate::chat::context::{AgentRuns, ChatEvent, ChatStore, ProviderSettings};
 use ganbaru_chat_contracts::config::{
     ChatBehaviorPreferences, ChatConfiguration, ChatPanelPreferences, RememberedComposerSelection,
 };
@@ -46,12 +46,11 @@ use ganbaru_chat_contracts::models::{
     ProjectWorkingFolderId, ProviderFamilyId, ProviderFamilyMetadataRead, ProviderInstanceConfig,
     ProviderInstanceId, ProviderModelCatalog, ProviderProbeResult,
 };
+use ganbaru_chat_providers::ProviderDriverRegistry;
 use ganbaru_chat_providers::runtime_review::DevicePathKind;
-use ganbaru_chat_providers::{ProviderDriverFactory, ProviderDriverRegistry};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
-use tauri::{Emitter, Manager};
 
 #[derive(Default)]
 pub struct ChatSettingsState {
@@ -123,25 +122,26 @@ pub struct ProviderRefreshResult {
     pub issues: u32,
 }
 
-#[tauri::command]
-pub async fn chat_read_settings(app: tauri::AppHandle) -> ChatResult<ChatSettingsRead> {
-    read_settings(&app).await
+pub async fn chat_read_settings(store: &ChatStore) -> ChatResult<ChatSettingsRead> {
+    read_settings(store).await
 }
 
 /// Age after which opening Chat rereads a provider's status and plan limits; matches when the
 /// limits views call a reading out of date.
 const PROVIDER_READING_MAX_AGE: chrono::TimeDelta = chrono::TimeDelta::hours(1);
 
-#[tauri::command]
 pub async fn chat_discover_default_providers(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, ChatSettingsState>,
+    providers: &ProviderSettings,
 ) -> ChatResult<ChatSettingsRead> {
-    if discover_default_providers_once(&app, &state).await? {
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move { refresh_stale_provider_readings(app).await });
+    let state = providers.settings();
+    if discover_default_providers_once(providers.store(), state).await? {
+        let providers = providers.clone();
+        providers
+            .store()
+            .clone()
+            .spawn(async move { refresh_stale_provider_readings(&providers).await });
     }
-    read_settings(&app).await
+    read_settings(providers.store()).await
 }
 
 /// Probes, one at a time, each enabled provider whose usage limits this device has not read within
@@ -149,13 +149,13 @@ pub async fn chat_discover_default_providers(
 /// visit to Settings. It runs once per vault and app session, beside discovery, and stops
 /// when the active vault changes. Views reread settings after each probe, so a provider's
 /// limits appear as soon as it answers instead of after the slowest provider.
-async fn refresh_stale_provider_readings(app: tauri::AppHandle) {
-    let state = app.state::<ChatSettingsState>();
+async fn refresh_stale_provider_readings(providers: &ProviderSettings) {
+    let state = providers.settings();
     let _guard = state.discovery_lock.lock().await;
     let (Ok(vault_id), Ok(config), Ok(scope)) = (
-        vault::active_vault_id(&app),
-        read_chat_config(&app),
-        read_active_device_scope(&app),
+        providers.store().vault().vault_id(),
+        read_chat_config(providers.store()),
+        read_active_device_scope(providers.store()),
     ) else {
         eprintln!("Chat could not read providers to refresh their status");
         return;
@@ -169,12 +169,12 @@ async fn refresh_stale_provider_readings(app: tauri::AppHandle) {
                 .is_some_and(|device| device.has_usage_limits_within(now, PROVIDER_READING_MAX_AGE))
     });
     for provider in stale {
-        if vault::active_vault_id(&app).ok().as_ref() != Some(&vault_id) {
+        if providers.store().vault().vault_id().ok().as_ref() != Some(&vault_id) {
             break;
         }
-        match chat_probe_provider(app.clone(), provider.instance_id).await {
+        match chat_probe_provider(providers.store(), provider.instance_id).await {
             Ok(_) => {
-                if app.emit(CHAT_PROVIDER_ACTIVITY_EVENT, ()).is_err() {
+                if providers.store().emit(ChatEvent::ProviderActivity).is_err() {
                     eprintln!("Chat provider activity notification failed");
                 }
             }
@@ -183,17 +183,20 @@ async fn refresh_stale_provider_readings(app: tauri::AppHandle) {
     }
 }
 
-#[tauri::command]
 pub async fn chat_refresh_all_providers(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, ChatSettingsState>,
+    providers: &ProviderSettings,
 ) -> ChatResult<ProviderRefreshResult> {
+    let state = providers.settings();
     let _guard = state.discovery_lock.lock().await;
-    let discovery = discover_default_providers(&app, &state).await?;
-    let vault_id = vault::active_vault_id(&app).map_err(config_io_error)?;
-    mark_discovery_finished(&state, vault_id)?;
+    let discovery = discover_default_providers(providers.store(), state).await?;
+    let vault_id = providers
+        .store()
+        .vault()
+        .vault_id()
+        .map_err(config_io_error)?;
+    mark_discovery_finished(state, vault_id)?;
 
-    let provider_ids = read_chat_config(&app)?
+    let provider_ids = read_chat_config(providers.store())?
         .providers
         .into_iter()
         .map(|provider| provider.instance_id)
@@ -202,7 +205,7 @@ pub async fn chat_refresh_all_providers(
     for instance_id in &provider_ids {
         let probe = match discovery.discovered_probes.get(instance_id) {
             Some(probe) => Ok(probe.clone()),
-            None => chat_probe_provider(app.clone(), instance_id.clone()).await,
+            None => chat_probe_provider(providers.store(), instance_id.clone()).await,
         };
         if probe.is_err() || probe.is_ok_and(|probe| probe.state != ProbeState::Healthy) {
             issues += 1;
@@ -217,12 +220,11 @@ pub async fn chat_refresh_all_providers(
     })
 }
 
-#[tauri::command]
 pub fn chat_set_last_selected_thread(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     thread_id: Option<ChatThreadId>,
 ) -> ChatResult<()> {
-    update_active_device_scope(&app, |scope| {
+    update_active_device_scope(store, |scope| {
         scope.preferences.last_selected_thread_id = thread_id;
         Ok(())
     })
@@ -232,18 +234,20 @@ pub fn chat_set_last_selected_thread(
 /// Saves a provider after this device confirms any runtime values nothing has vouched for.
 ///
 /// Returns `None` when the user cancels the native confirmation.
-#[tauri::command]
 pub async fn chat_save_provider(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, ChatSettingsState>,
+    providers: &ProviderSettings,
     request: SaveProviderInstanceRequest,
     prompt: ProviderRuntimePrompt,
 ) -> ChatResult<Option<ProviderInstanceRead>> {
+    let state = providers.settings();
     validate_runtime_prompt(&prompt)?;
     require_no_stored_sign_in_tokens(&request.configuration)?;
-    ProviderDriverRegistry.create_driver(request.configuration.clone())?;
-    let scope = read_active_device_scope(&app).map_err(device_state_error)?;
-    let saved: Vec<ProviderInstanceConfig> = read_chat_configuration(&app)
+    providers
+        .store()
+        .drivers()
+        .create_driver(request.configuration.clone())?;
+    let scope = read_active_device_scope(providers.store()).map_err(device_state_error)?;
+    let saved: Vec<ProviderInstanceConfig> = read_chat_configuration(providers.store())
         .await?
         .device
         .providers
@@ -265,19 +269,19 @@ pub async fn chat_save_provider(
         &state.runtime_receipts,
     );
     if !pending.is_empty()
-        && !ask_runtime_approval(&app, &prompt, &request.configuration.label, &pending).await?
+        && !ask_runtime_approval(providers, &prompt, &request.configuration.label, &pending).await?
     {
         return Ok(None);
     }
-    save_confirmed_provider(&app, &state, &request.configuration).map(Some)
+    save_confirmed_provider(providers.store(), state, &request.configuration).map(Some)
 }
 
 fn save_confirmed_provider(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     state: &ChatSettingsState,
     configuration: &ProviderInstanceConfig,
 ) -> ChatResult<ProviderInstanceRead> {
-    let previous = match read_provider(app, &configuration.instance_id) {
+    let previous = match read_provider(store, &configuration.instance_id) {
         Ok(read) => Some(read.configuration),
         Err(error) if error.code == ChatErrorCode::NotFound => None,
         Err(error) => return Err(error),
@@ -288,7 +292,7 @@ fn save_confirmed_provider(
     let portable = portable_configuration(configuration);
     let device = device_configuration(configuration);
     let approvals = approval_digests(configuration);
-    mutate_chat_config(app, state, |config| {
+    mutate_chat_config(store, state, |config| {
         config
             .automatic_provider_setup_disabled
             .remove(&portable.family_id);
@@ -303,7 +307,7 @@ fn save_confirmed_provider(
         }
         Ok(())
     })?;
-    update_active_device_scope(app, |scope| {
+    update_active_device_scope(store, |scope| {
         let existing = scope
             .provider_instances
             .entry(configuration.instance_id.clone())
@@ -321,22 +325,21 @@ fn save_confirmed_provider(
         Ok(())
     })
     .map_err(device_state_error)?;
-    let scope = read_active_device_scope(app).map_err(device_state_error)?;
+    let scope = read_active_device_scope(store).map_err(device_state_error)?;
     Ok(provider_instance_read(&portable, &scope.provider_instances))
 }
 
 /// Confirms a stored provider's portable runtime values on this device.
 ///
 /// Returns `None` when the user cancels; approvals stay unchanged in that case.
-#[tauri::command]
 pub async fn chat_confirm_provider_runtime(
-    app: tauri::AppHandle,
+    providers: &ProviderSettings,
     instance_id: ProviderInstanceId,
     prompt: ProviderRuntimePrompt,
 ) -> ChatResult<Option<ProviderInstanceRead>> {
     validate_runtime_prompt(&prompt)?;
-    let read = read_provider(&app, &instance_id)?;
-    let scope = read_active_device_scope(&app).map_err(device_state_error)?;
+    let read = read_provider(providers.store(), &instance_id)?;
+    let scope = read_active_device_scope(providers.store()).map_err(device_state_error)?;
     let pending = pending_portable_items(
         &read.configuration,
         scope.provider_instances.get(&instance_id),
@@ -344,11 +347,11 @@ pub async fn chat_confirm_provider_runtime(
     if pending.is_empty() {
         return Ok(Some(read));
     }
-    if !ask_runtime_approval(&app, &prompt, &read.configuration.label, &pending).await? {
+    if !ask_runtime_approval(providers, &prompt, &read.configuration.label, &pending).await? {
         return Ok(None);
     }
     let approvals = approval_digests(&read.configuration);
-    update_active_device_scope(&app, |scope| {
+    update_active_device_scope(providers.store(), |scope| {
         scope
             .provider_instances
             .entry(instance_id.clone())
@@ -357,37 +360,35 @@ pub async fn chat_confirm_provider_runtime(
         Ok(())
     })
     .map_err(device_state_error)?;
-    read_provider(&app, &instance_id).map(Some)
+    read_provider(providers.store(), &instance_id).map(Some)
 }
 
-#[tauri::command]
 pub fn chat_set_provider_enabled(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, ChatSettingsState>,
+    providers: &ProviderSettings,
     instance_id: ProviderInstanceId,
     enabled: bool,
 ) -> ChatResult<ProviderInstanceRead> {
-    mutate_chat_config(&app, &state, |config| {
+    let state = providers.settings();
+    mutate_chat_config(providers.store(), state, |config| {
         provider_mut(config, &instance_id)?.enabled = enabled;
         Ok(())
     })?;
-    read_provider(&app, &instance_id)
+    read_provider(providers.store(), &instance_id)
 }
 
-#[tauri::command]
 pub fn chat_remove_provider(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, ChatSettingsState>,
+    providers: &ProviderSettings,
     instance_id: ProviderInstanceId,
 ) -> ChatResult<RemoveProviderResult> {
-    let current = read_chat_config(&app)?;
+    let state = providers.settings();
+    let current = read_chat_config(providers.store())?;
     let provider = current
         .providers
         .iter()
         .find(|candidate| candidate.instance_id == instance_id)
         .cloned()
         .ok_or_else(provider_not_found_error)?;
-    mutate_chat_config(&app, &state, |config| {
+    mutate_chat_config(providers.store(), state, |config| {
         config
             .providers
             .retain(|candidate| candidate.instance_id != instance_id);
@@ -408,12 +409,12 @@ pub fn chat_remove_provider(
             .retain(|_, provider_id| provider_id != &instance_id);
         Ok(())
     })?;
-    update_active_device_scope(&app, |scope| {
+    update_active_device_scope(providers.store(), |scope| {
         scope.provider_instances.remove(&instance_id);
         Ok(())
     })
     .map_err(device_state_error)?;
-    remove_private_home(&app, &instance_id);
+    remove_private_home(providers.store(), &instance_id);
     let store = PlatformCredentialStore::default();
     let mut credential_cleanup_failed = false;
     for (name, reference) in &provider.credential_references {
@@ -434,15 +435,14 @@ pub fn chat_remove_provider(
 ///
 /// A confirmation here is remembered briefly in memory so the following save does not ask again;
 /// it never becomes a stored approval. Returns `None` when the user cancels.
-#[tauri::command]
 pub async fn chat_test_provider(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, ChatSettingsState>,
+    providers: &ProviderSettings,
     request: SaveProviderInstanceRequest,
     prompt: ProviderRuntimePrompt,
 ) -> ChatResult<Option<ProviderSetupTestRead>> {
+    let state = providers.settings();
     validate_runtime_prompt(&prompt)?;
-    let scope = read_active_device_scope(&app).map_err(device_state_error)?;
+    let scope = read_active_device_scope(providers.store()).map_err(device_state_error)?;
     let pending = ingress_review_items(
         &request.configuration,
         scope
@@ -451,15 +451,16 @@ pub async fn chat_test_provider(
         &state.runtime_receipts,
     );
     if !pending.is_empty() {
-        if !ask_runtime_approval(&app, &prompt, &request.configuration.label, &pending).await? {
+        if !ask_runtime_approval(providers, &prompt, &request.configuration.label, &pending).await?
+        {
             return Ok(None);
         }
         state
             .runtime_receipts
             .record_confirmed_items(&request.configuration.instance_id, &pending);
     }
-    let configuration = launch_configuration(&app, &request.configuration)?;
-    let mut driver = ProviderDriverRegistry.create_driver(configuration)?;
+    let configuration = launch_configuration(providers.store(), &request.configuration)?;
+    let mut driver = providers.store().drivers().create_driver(configuration)?;
     let probe = driver.probe(&operation_context("test-provider")).await?;
     let model_catalog = if probe.state == ProbeState::Healthy {
         Some(
@@ -477,19 +478,18 @@ pub async fn chat_test_provider(
     }))
 }
 
-#[tauri::command]
 pub async fn chat_probe_provider(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     instance_id: ProviderInstanceId,
 ) -> ChatResult<ProviderProbeResult> {
-    let read = read_provider(&app, &instance_id)?;
+    let read = read_provider(store, &instance_id)?;
     let original_configuration = read.configuration;
-    require_runtime_approved_on_device(&app, &original_configuration)?;
+    require_runtime_approved_on_device(store, &original_configuration)?;
     let original =
-        probe_provider_configuration(&app, original_configuration.clone(), "probe-provider")
+        probe_provider_configuration(store, original_configuration.clone(), "probe-provider")
             .await?;
     let selected = if original.probe.state == ProbeState::ExecutableMissing {
-        discover_replacement_provider_executable(&app, &original_configuration)
+        discover_replacement_provider_executable(store, &original_configuration)
             .await?
             .unwrap_or(original)
     } else {
@@ -497,7 +497,7 @@ pub async fn chat_probe_provider(
     };
     let probe = selected.probe;
     let model_catalog = selected.model_catalog;
-    update_active_device_scope(&app, |scope| {
+    update_active_device_scope(store, |scope| {
         let device = scope.provider_instances.entry(instance_id).or_default();
         let executable = selected.configuration.executable.trim();
         device.executable_path = (!executable.is_empty()).then(|| executable.to_string());
@@ -515,12 +515,12 @@ struct ProviderProbeAttempt {
 }
 
 async fn probe_provider_configuration(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     configuration: ProviderInstanceConfig,
     operation_id: &str,
 ) -> ChatResult<ProviderProbeAttempt> {
-    let materialized = launch_configuration(app, &configuration)?;
-    let mut driver = ProviderDriverRegistry.create_driver(materialized)?;
+    let materialized = launch_configuration(store, &configuration)?;
+    let mut driver = store.drivers().create_driver(materialized)?;
     let probe = driver.probe(&operation_context(operation_id)).await?;
     Ok(ProviderProbeAttempt {
         configuration,
@@ -530,7 +530,7 @@ async fn probe_provider_configuration(
 }
 
 async fn discover_replacement_provider_executable(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     configuration: &ProviderInstanceConfig,
 ) -> ChatResult<Option<ProviderProbeAttempt>> {
     let Some(metadata) = ProviderDriverRegistry
@@ -548,7 +548,8 @@ async fn discover_replacement_provider_executable(
     let mut fallback = None;
     for (program, replacement) in replacements {
         let Ok(attempt) =
-            probe_provider_configuration(app, replacement, "rediscover-provider-executable").await
+            probe_provider_configuration(store, replacement, "rediscover-provider-executable")
+                .await
         else {
             continue;
         };
@@ -563,19 +564,18 @@ async fn discover_replacement_provider_executable(
     Ok(fallback)
 }
 
-#[tauri::command]
 pub async fn chat_refresh_provider_models(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     instance_id: ProviderInstanceId,
 ) -> ChatResult<ProviderModelCatalog> {
-    let read = read_provider(&app, &instance_id)?;
-    let configuration = approved_runtime(&app, &read.configuration)?;
-    let mut driver = ProviderDriverRegistry.create_driver(configuration)?;
+    let read = read_provider(store, &instance_id)?;
+    let configuration = approved_runtime(store, &read.configuration)?;
+    let mut driver = store.drivers().create_driver(configuration)?;
     let catalog = driver
         .discover_models(&operation_context("discover-provider-models"))
         .await?
         .without_deprecated_models();
-    update_active_device_scope(&app, |scope| {
+    update_active_device_scope(store, |scope| {
         scope
             .provider_instances
             .entry(instance_id)
@@ -588,55 +588,50 @@ pub async fn chat_refresh_provider_models(
 }
 
 /// Stores the Chat behavior preferences. Portable fields replicate to the vault's other devices.
-#[tauri::command]
 pub async fn chat_update_behavior(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     behavior: ChatBehaviorPreferences,
 ) -> ChatResult<ChatConfiguration> {
-    write_chat_behavior(&app, &behavior).await?;
-    crate::chat::configuration::apply_runtime_behavior(&app, &behavior);
-    read_chat_configuration(&app).await
+    write_chat_behavior(runs.store(), &behavior).await?;
+    crate::chat::configuration::apply_runtime_behavior(runs, &behavior);
+    read_chat_configuration(runs.store()).await
 }
 
-#[tauri::command]
 pub async fn chat_update_panels(
-    app: tauri::AppHandle,
+    providers: &ProviderSettings,
     panels: ChatPanelPreferences,
 ) -> ChatResult<ChatConfiguration> {
-    mutate_chat_configuration(&app, |config| {
+    mutate_chat_configuration(providers, |config| {
         config.panels = panels;
         Ok(())
     })
     .await
 }
 
-#[tauri::command]
 pub async fn chat_set_working_folder_provider_preference(
-    app: tauri::AppHandle,
+    providers: &ProviderSettings,
     working_folder_id: ProjectWorkingFolderId,
     instance_id: Option<ProviderInstanceId>,
 ) -> ChatResult<ChatConfiguration> {
-    mutate_chat_configuration(&app, |config| {
+    mutate_chat_configuration(providers, |config| {
         set_working_folder_provider_preference(config, working_folder_id, instance_id)
     })
     .await
 }
 
-#[tauri::command]
 pub async fn chat_remember_composer_selection(
-    app: tauri::AppHandle,
+    providers: &ProviderSettings,
     selection: RememberedComposerSelection,
 ) -> ChatResult<ChatConfiguration> {
-    mutate_chat_configuration(&app, |config| {
+    mutate_chat_configuration(providers, |config| {
         remember_composer_selection(config, selection)
     })
     .await
 }
 
 /// Store a provider secret under the reference Rust derives for this instance and variable.
-#[tauri::command]
 pub fn chat_replace_credential(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     instance_id: ProviderInstanceId,
     environment_name: String,
     secret: String,
@@ -647,13 +642,12 @@ pub fn chat_replace_credential(
     PlatformCredentialStore::default()
         .replace(&reference_id, &secret)
         .map_err(credential_error)?;
-    invalidate_provider_state_for_credential(&app, &reference_id)?;
+    invalidate_provider_state_for_credential(store, &reference_id)?;
     Ok(reference_id)
 }
 
-#[tauri::command]
 pub fn chat_remove_credential(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     instance_id: ProviderInstanceId,
     environment_name: String,
 ) -> ChatResult<bool> {
@@ -661,17 +655,16 @@ pub fn chat_remove_credential(
     let removed = PlatformCredentialStore::default()
         .remove(&reference_id)
         .map_err(credential_error)?;
-    invalidate_provider_state_for_credential(&app, &reference_id)?;
+    invalidate_provider_state_for_credential(store, &reference_id)?;
     Ok(removed)
 }
 
-#[tauri::command]
 pub async fn chat_pick_provider_executable(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, ChatSettingsState>,
+    providers: &ProviderSettings,
     title: String,
 ) -> ChatResult<Option<String>> {
-    let picked = pick_local_path(&app, false, validate_picker_title(&title)?).await?;
+    let state = providers.settings();
+    let picked = pick_local_path(providers, false, validate_picker_title(&title)?).await?;
     if let Some(path) = &picked {
         state
             .runtime_receipts
@@ -680,13 +673,12 @@ pub async fn chat_pick_provider_executable(
     Ok(picked)
 }
 
-#[tauri::command]
 pub async fn chat_pick_provider_home(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, ChatSettingsState>,
+    providers: &ProviderSettings,
     title: String,
 ) -> ChatResult<Option<String>> {
-    let picked = pick_local_path(&app, true, validate_picker_title(&title)?).await?;
+    let state = providers.settings();
+    let picked = pick_local_path(providers, true, validate_picker_title(&title)?).await?;
     if let Some(path) = &picked {
         state
             .runtime_receipts
@@ -698,6 +690,7 @@ pub async fn chat_pick_provider_home(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ganbaru_chat_providers::ProviderDriverFactory;
 
     #[test]
     fn default_provider_configurations_use_the_installed_cli_and_native_account_home() {
@@ -1025,12 +1018,15 @@ mod tests {
         let directories = [root.clone()];
         let config = ganbaru_chat_contracts::config::ChatDeviceConfig::default();
         let probe = || {
-            tauri::async_runtime::block_on(probe_installed_provider(
-                &grok_metadata(),
-                &config,
-                &directories,
-            ))
-            .unwrap()
+            tokio::runtime::Runtime::new()
+                .expect("start a runtime")
+                .block_on(probe_installed_provider(
+                    &ProviderDriverRegistry,
+                    &grok_metadata(),
+                    &config,
+                    &directories,
+                ))
+                .unwrap()
         };
 
         assert!(probe().is_none());

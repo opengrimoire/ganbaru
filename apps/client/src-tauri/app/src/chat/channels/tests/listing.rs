@@ -1,31 +1,16 @@
 //! Channel lists: every count equals its reference read, on fixtures for the cases where a
-//! rewritten read could differ and on the seeded vault.
+//! rewritten read could differ.
 
-use super::super::{
-    LOCAL_PARTICIPANT_ID, channel_read_query, current_failure_window_start, local_participant_sql,
-    mark_conversation_read, took_part_in_thread_sql,
-};
+use super::super::reference::assert_unread_replies_match_reference;
+use super::super::{LOCAL_PARTICIPANT_ID, mark_conversation_read};
 use super::timestamp;
-use crate::benchmark::seeded_vault::{SeedOptions, SeedProfile, seeded_database};
 use crate::chat::tests::attention::{SEEDED_AT, minutes_after_seed, seed_agent, seed_channel};
 use ganbaru_chat_contracts::models::{ChatConversationId, ChatReplyThreadId};
-use sqlx::{AssertSqlSafe, Row, SqlitePool};
+use sqlx::{AssertSqlSafe, SqlitePool};
 use std::collections::BTreeMap;
 
 const AGENT: &str = "participant:listing-agent";
 const OTHER_AGENT: &str = "participant:listing-other";
-
-/// The reference form of [`took_part_in_thread_sql`]: one condition over roots and replies.
-fn took_part_reference_sql(local_sql: &str) -> String {
-    format!(
-        "EXISTS (
-            SELECT 1 FROM chat_conversation_items own
-            JOIN chat_communication_messages own_message ON own_message.item_id = own.id
-            WHERE (own.id = thread.root_item_id OR own.reply_thread_id = thread.id)
-              AND own_message.author_participant_id = {local_sql}
-        )"
-    )
-}
 
 /// Writes the message `item_id` by `author`, a root when `thread_id` is missing.
 async fn seed_item(
@@ -260,34 +245,6 @@ async fn seed_unread_reply_cases(pool: &SqlitePool) -> BTreeMap<String, i64> {
     expected
 }
 
-async fn unread_reply_counts(pool: &SqlitePool, query: &str) -> BTreeMap<String, i64> {
-    sqlx::query(AssertSqlSafe(query.to_owned()))
-        .bind(current_failure_window_start())
-        .fetch_all(pool)
-        .await
-        .unwrap()
-        .iter()
-        .map(|row| (row.get("id"), row.get("unread_reply_count")))
-        .collect()
-}
-
-/// Asserts that every channel counts the unread replies of the reference read and returns them.
-async fn assert_unread_replies_match_reference(pool: &SqlitePool) -> BTreeMap<String, i64> {
-    let local_id = ganbaru_chat::local_participant::local_participant_id(pool)
-        .await
-        .unwrap();
-    let local_sql = local_participant_sql(&local_id).unwrap();
-    let query = channel_read_query(&local_sql, "1", None);
-    let reference = query.replace(
-        &took_part_in_thread_sql(&local_sql),
-        &took_part_reference_sql(&local_sql),
-    );
-    assert_ne!(query, reference, "the reference form is not in place");
-    let counts = unread_reply_counts(pool, &query).await;
-    assert_eq!(counts, unread_reply_counts(pool, &reference).await);
-    counts
-}
-
 #[tokio::test]
 async fn unread_replies_count_only_threads_the_person_took_part_in() {
     let pool = crate::chat::tests::repository::pool_with_thread().await;
@@ -298,22 +255,6 @@ async fn unread_replies_count_only_threads_the_person_took_part_in() {
     for (channel_id, count) in expected {
         assert_eq!(counts[&channel_id], count, "{channel_id}");
     }
-}
-
-#[tokio::test]
-async fn unread_replies_of_the_seeded_vault_match_the_reference() {
-    let seeded = seeded_database(SeedOptions::standalone(SeedProfile::Tiny))
-        .await
-        .unwrap();
-    let pool = crate::runtime::vault_pools()
-        .connect_path(&seeded.path)
-        .await
-        .unwrap();
-
-    let counts = assert_unread_replies_match_reference(&pool).await;
-
-    assert!(counts.values().any(|count| *count > 0));
-    pool.close().await;
 }
 
 #[tokio::test]

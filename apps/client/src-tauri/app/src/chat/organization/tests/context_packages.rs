@@ -108,11 +108,13 @@ async fn freeze_review_reply_context(
 
 #[test]
 fn context_packages_include_the_thread_and_later_channel_messages() {
-    tauri::async_runtime::block_on(async {
-        let (kinds, excluded) = freeze_review_reply_context(None, false).await;
-        assert_eq!(kinds, REVIEW_REPLY_SOURCES.map(String::from));
-        assert_eq!(excluded, 0);
-    });
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let (kinds, excluded) = freeze_review_reply_context(None, false).await;
+            assert_eq!(kinds, REVIEW_REPLY_SOURCES.map(String::from));
+            assert_eq!(excluded, 0);
+        });
 }
 
 /// The sources a reply to the review thread freezes when every record fits.
@@ -125,29 +127,34 @@ const REVIEW_REPLY_SOURCES: [&str; 4] = [
 
 #[test]
 fn a_reply_in_a_channel_held_without_its_project_freezes_its_context() {
-    tauri::async_runtime::block_on(async {
-        let (kinds, excluded) = freeze_review_reply_context(None, true).await;
-        assert_eq!(kinds, REVIEW_REPLY_SOURCES.map(String::from));
-        assert_eq!(excluded, 0);
-    });
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let (kinds, excluded) = freeze_review_reply_context(None, true).await;
+            assert_eq!(kinds, REVIEW_REPLY_SOURCES.map(String::from));
+            assert_eq!(excluded, 0);
+        });
 }
 
 #[test]
 fn context_package_sources_list_only_the_records_that_fit() {
-    tauri::async_runtime::block_on(async {
-        let oversized_reply = "x".repeat(super::common::MAX_MESSAGE_BYTES - 64);
-        let (kinds, excluded) = freeze_review_reply_context(Some(&oversized_reply), false).await;
-        assert_eq!(
-            kinds,
-            [
-                "thread_root:item:review-root",
-                "channel_message:item:review-later",
-                "trigger:item:review-reply-2",
-            ]
-            .map(String::from)
-        );
-        assert_eq!(excluded, 1);
-    });
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let oversized_reply = "x".repeat(super::common::MAX_MESSAGE_BYTES - 64);
+            let (kinds, excluded) =
+                freeze_review_reply_context(Some(&oversized_reply), false).await;
+            assert_eq!(
+                kinds,
+                [
+                    "thread_root:item:review-root",
+                    "channel_message:item:review-later",
+                    "trigger:item:review-reply-2",
+                ]
+                .map(String::from)
+            );
+            assert_eq!(excluded, 1);
+        });
 }
 
 /// Freezes the review assignment after `author` wrote a 10 KiB older reply, and returns the
@@ -205,92 +212,99 @@ async fn freeze_long_older_reply(author: &str) -> (SqlitePool, String, String, S
 #[test]
 fn frozen_packages_point_to_long_agent_replies_and_deliver_them_as_pointers() {
     use ganbaru_chat::agent_runs::DeliveryKind;
-    tauri::async_runtime::block_on(async {
-        let (pool, package_id, serialized, long_reply) =
-            freeze_long_older_reply("participant:review-agent").await;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let (pool, package_id, serialized, long_reply) =
+                freeze_long_older_reply("participant:review-agent").await;
 
-        let records = super::continuation::read_package_records(&pool, &package_id, &serialized)
-            .await
-            .unwrap();
-        let pointer = records
-            .iter()
-            .find(|record| {
-                record
-                    .source
-                    .as_ref()
-                    .is_some_and(|source| source.source_id == "item:review-reply-1")
-            })
-            .unwrap();
-        let record: serde_json::Value = serde_json::from_str(pointer.line).unwrap();
-        assert_eq!(record["kind"], "pointer");
-        assert_eq!(record["bytes"], long_reply.len());
-        assert!(record.get("text").is_none());
-        let source = pointer.source.as_ref().unwrap();
-        assert_eq!(source.source_kind, "thread_reply");
-        assert_eq!(
-            source.content_sha256,
-            super::common::sha256_hex(long_reply.as_bytes())
-        );
-        assert_eq!(
-            super::context::record_delivery_kind(pointer.line),
-            DeliveryKind::Pointer
-        );
+            let records =
+                super::continuation::read_package_records(&pool, &package_id, &serialized)
+                    .await
+                    .unwrap();
+            let pointer = records
+                .iter()
+                .find(|record| {
+                    record
+                        .source
+                        .as_ref()
+                        .is_some_and(|source| source.source_id == "item:review-reply-1")
+                })
+                .unwrap();
+            let record: serde_json::Value = serde_json::from_str(pointer.line).unwrap();
+            assert_eq!(record["kind"], "pointer");
+            assert_eq!(record["bytes"], long_reply.len());
+            assert!(record.get("text").is_none());
+            let source = pointer.source.as_ref().unwrap();
+            assert_eq!(source.source_kind, "thread_reply");
+            assert_eq!(
+                source.content_sha256,
+                super::common::sha256_hex(long_reply.as_bytes())
+            );
+            assert_eq!(
+                super::context::record_delivery_kind(pointer.line),
+                DeliveryKind::Pointer
+            );
 
-        let assignment_id = ChatWorkAssignmentId::new("assignment:review").unwrap();
-        let fresh = super::continuation::select_delta(
-            &assignment_id,
-            &records,
-            &super::continuation::SessionHistory::default(),
-        )
-        .unwrap()
-        .unwrap();
-        assert!(fresh.sources.iter().any(|delivered| {
-            delivered.source_id == "item:review-reply-1" && delivered.kind == DeliveryKind::Pointer
-        }));
-        let mut history = super::continuation::SessionHistory::default();
-        history
-            .delivered
-            .insert((source.source_id.clone(), source.content_sha256.clone()));
-        let later = super::continuation::select_delta(&assignment_id, &records, &history)
+            let assignment_id = ChatWorkAssignmentId::new("assignment:review").unwrap();
+            let fresh = super::continuation::select_delta(
+                &assignment_id,
+                &records,
+                &super::continuation::SessionHistory::default(),
+            )
             .unwrap()
             .unwrap();
-        assert!(
-            later
-                .sources
-                .iter()
-                .all(|delivered| delivered.source_id != "item:review-reply-1")
-        );
-        assert!(!later.text.contains("item:review-reply-1"));
-    });
+            assert!(fresh.sources.iter().any(|delivered| {
+                delivered.source_id == "item:review-reply-1"
+                    && delivered.kind == DeliveryKind::Pointer
+            }));
+            let mut history = super::continuation::SessionHistory::default();
+            history
+                .delivered
+                .insert((source.source_id.clone(), source.content_sha256.clone()));
+            let later = super::continuation::select_delta(&assignment_id, &records, &history)
+                .unwrap()
+                .unwrap();
+            assert!(
+                later
+                    .sources
+                    .iter()
+                    .all(|delivered| delivered.source_id != "item:review-reply-1")
+            );
+            assert!(!later.text.contains("item:review-reply-1"));
+        });
 }
 
 #[test]
 fn frozen_packages_keep_long_human_replies_as_text() {
-    tauri::async_runtime::block_on(async {
-        let (pool, package_id, serialized, long_reply) =
-            freeze_long_older_reply("person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC").await;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let (pool, package_id, serialized, long_reply) =
+                freeze_long_older_reply("person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC").await;
 
-        let records = super::continuation::read_package_records(&pool, &package_id, &serialized)
-            .await
-            .unwrap();
-        let reply = records
-            .iter()
-            .find(|record| {
-                record
-                    .source
-                    .as_ref()
-                    .is_some_and(|source| source.source_id == "item:review-reply-1")
-            })
-            .unwrap();
-        let record: serde_json::Value = serde_json::from_str(reply.line).unwrap();
-        assert_eq!(record["kind"], "thread_reply");
-        assert_eq!(record["text"], long_reply);
-    });
+            let records =
+                super::continuation::read_package_records(&pool, &package_id, &serialized)
+                    .await
+                    .unwrap();
+            let reply = records
+                .iter()
+                .find(|record| {
+                    record
+                        .source
+                        .as_ref()
+                        .is_some_and(|source| source.source_id == "item:review-reply-1")
+                })
+                .unwrap();
+            let record: serde_json::Value = serde_json::from_str(reply.line).unwrap();
+            assert_eq!(record["kind"], "thread_reply");
+            assert_eq!(record["text"], long_reply);
+        });
 }
 
 #[test]
 fn messages_of_several_people_reach_the_agent_past_many_agent_replies() {
-    tauri::async_runtime::block_on(async {
+    tokio::runtime::Runtime::new().expect("start a runtime").block_on(async {
         let pool = migrated_pool().await;
         seed_review_assignment_with_stranded_replies(&pool).await;
         let root_key: String = sqlx::query_scalar(

@@ -1,8 +1,7 @@
 //! Authorized Tauri commands for the local Git workspace service.
 
-use super::workspace::mutation::ChatWorkspaceMutationRegistry;
 use super::workspace::{AuthorizedWorkingFolder, WorkingFolderAuthorizationOperation};
-use crate::db;
+use crate::chat::context::{ChatStore, Workspaces};
 use ganbaru_chat::git::{self, ChatCommitDraftContextRead, GitStatusRead};
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatResult, ProjectWorkingFolderId,
@@ -20,15 +19,14 @@ pub struct GitPushRequest {
     pub execution_environment_id: Option<String>,
 }
 
-#[tauri::command]
 pub async fn chat_git_status(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     execution_environment_id: Option<String>,
 ) -> ChatResult<GitStatusRead> {
     let authorized = authorized_folder(
-        &app,
+        store,
         &db_url,
         &working_folder_id,
         execution_environment_id.as_deref(),
@@ -40,15 +38,14 @@ pub async fn chat_git_status(
 }
 
 /// Reads the bounded staged changes and recent subjects an agent drafts a commit message from.
-#[tauri::command]
 pub async fn chat_read_commit_draft_context(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     execution_environment_id: Option<String>,
 ) -> ChatResult<ChatCommitDraftContextRead> {
     let authorized = authorized_folder(
-        &app,
+        store,
         &db_url,
         &working_folder_id,
         execution_environment_id.as_deref(),
@@ -59,9 +56,8 @@ pub async fn chat_read_commit_draft_context(
 }
 
 /// Reads the bounded branch range changes and subjects an agent drafts change request text from.
-#[tauri::command]
 pub async fn chat_read_change_request_draft_context(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     base: String,
@@ -69,7 +65,7 @@ pub async fn chat_read_change_request_draft_context(
     execution_environment_id: Option<String>,
 ) -> ChatResult<ChatCommitDraftContextRead> {
     let authorized = authorized_folder(
-        &app,
+        store,
         &db_url,
         &working_folder_id,
         execution_environment_id.as_deref(),
@@ -79,18 +75,17 @@ pub async fn chat_read_change_request_draft_context(
     git::change_request_draft_context(authorized.git_folder(), &base, &head).await
 }
 
-#[tauri::command]
 pub async fn chat_git_stage(
-    app: tauri::AppHandle,
-    mutations: tauri::State<'_, ChatWorkspaceMutationRegistry>,
+    workspaces: &Workspaces,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     paths: Vec<String>,
     execution_environment_id: Option<String>,
 ) -> ChatResult<GitStatusRead> {
+    let mutations = workspaces.mutations();
     validate_paths(&paths)?;
     let authorized = authorized_folder(
-        &app,
+        workspaces.store(),
         &db_url,
         &working_folder_id,
         execution_environment_id.as_deref(),
@@ -103,18 +98,17 @@ pub async fn chat_git_stage(
     git::status(folder).await
 }
 
-#[tauri::command]
 pub async fn chat_git_unstage(
-    app: tauri::AppHandle,
-    mutations: tauri::State<'_, ChatWorkspaceMutationRegistry>,
+    workspaces: &Workspaces,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     paths: Vec<String>,
     execution_environment_id: Option<String>,
 ) -> ChatResult<GitStatusRead> {
+    let mutations = workspaces.mutations();
     validate_paths(&paths)?;
     let authorized = authorized_folder(
-        &app,
+        workspaces.store(),
         &db_url,
         &working_folder_id,
         execution_environment_id.as_deref(),
@@ -127,18 +121,17 @@ pub async fn chat_git_unstage(
     git::status(folder).await
 }
 
-#[tauri::command]
 pub async fn chat_git_commit(
-    app: tauri::AppHandle,
-    mutations: tauri::State<'_, ChatWorkspaceMutationRegistry>,
+    workspaces: &Workspaces,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     message: String,
     execution_environment_id: Option<String>,
 ) -> ChatResult<GitStatusRead> {
+    let mutations = workspaces.mutations();
     let message = normalize_commit_message(&message)?;
     let authorized = authorized_folder(
-        &app,
+        workspaces.store(),
         &db_url,
         &working_folder_id,
         execution_environment_id.as_deref(),
@@ -151,18 +144,17 @@ pub async fn chat_git_commit(
     git::status(folder).await
 }
 
-#[tauri::command]
 pub async fn chat_git_fetch(
-    app: tauri::AppHandle,
-    mutations: tauri::State<'_, ChatWorkspaceMutationRegistry>,
+    workspaces: &Workspaces,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     remote: Option<String>,
     execution_environment_id: Option<String>,
 ) -> ChatResult<GitStatusRead> {
+    let mutations = workspaces.mutations();
     let remote = remote.as_deref().map(validate_ref_name).transpose()?;
     let authorized = authorized_folder(
-        &app,
+        workspaces.store(),
         &db_url,
         &working_folder_id,
         execution_environment_id.as_deref(),
@@ -175,20 +167,19 @@ pub async fn chat_git_fetch(
     git::status(folder).await
 }
 
-#[tauri::command]
 pub async fn chat_git_pull(
-    app: tauri::AppHandle,
-    mutations: tauri::State<'_, ChatWorkspaceMutationRegistry>,
+    workspaces: &Workspaces,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     remote: Option<String>,
     branch: Option<String>,
     execution_environment_id: Option<String>,
 ) -> ChatResult<GitStatusRead> {
+    let mutations = workspaces.mutations();
     let remote = remote.as_deref().map(validate_ref_name).transpose()?;
     let branch = branch.as_deref().map(validate_ref_name).transpose()?;
     let authorized = authorized_folder(
-        &app,
+        workspaces.store(),
         &db_url,
         &working_folder_id,
         execution_environment_id.as_deref(),
@@ -201,13 +192,12 @@ pub async fn chat_git_pull(
     git::status(folder).await
 }
 
-#[tauri::command]
 pub async fn chat_git_push(
-    app: tauri::AppHandle,
-    mutations: tauri::State<'_, ChatWorkspaceMutationRegistry>,
+    workspaces: &Workspaces,
     db_url: String,
     request: GitPushRequest,
 ) -> ChatResult<GitStatusRead> {
+    let mutations = workspaces.mutations();
     if request.force_with_lease && !request.destructive_confirmed {
         return Err(ChatError::new(
             ChatErrorCode::Permission,
@@ -226,7 +216,7 @@ pub async fn chat_git_push(
         .map(validate_ref_name)
         .transpose()?;
     let authorized = authorized_folder(
-        &app,
+        workspaces.store(),
         &db_url,
         &request.working_folder_id,
         request.execution_environment_id.as_deref(),
@@ -239,21 +229,20 @@ pub async fn chat_git_push(
     git::status(folder).await
 }
 
-#[tauri::command]
 pub async fn chat_git_initialize(
-    app: tauri::AppHandle,
-    mutations: tauri::State<'_, ChatWorkspaceMutationRegistry>,
+    workspaces: &Workspaces,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     initial_branch: Option<String>,
     execution_environment_id: Option<String>,
 ) -> ChatResult<GitStatusRead> {
+    let mutations = workspaces.mutations();
     let initial_branch = initial_branch
         .as_deref()
         .map(validate_ref_name)
         .transpose()?;
     let authorized = authorized_folder(
-        &app,
+        workspaces.store(),
         &db_url,
         &working_folder_id,
         execution_environment_id.as_deref(),
@@ -264,7 +253,7 @@ pub async fn chat_git_initialize(
     let _guard = mutations.try_mutation(&authorized.canonical_path)?;
     git::initialize(folder, initial_branch).await?;
     super::workspace::commands::reconcile_working_folder_binding_for_id(
-        &app,
+        workspaces.store(),
         &db_url,
         &working_folder_id,
     )
@@ -272,20 +261,19 @@ pub async fn chat_git_initialize(
     git::status(folder).await
 }
 
-#[tauri::command]
 pub async fn chat_git_clone(
-    app: tauri::AppHandle,
-    mutations: tauri::State<'_, ChatWorkspaceMutationRegistry>,
+    workspaces: &Workspaces,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     remote_url: String,
     remote_name: String,
     execution_environment_id: Option<String>,
 ) -> ChatResult<GitStatusRead> {
+    let mutations = workspaces.mutations();
     validate_remote_url(&remote_url)?;
     let remote_name = validate_ref_name(&remote_name)?;
     let authorized = authorized_folder(
-        &app,
+        workspaces.store(),
         &db_url,
         &working_folder_id,
         execution_environment_id.as_deref(),
@@ -321,7 +309,7 @@ pub async fn chat_git_clone(
     }
     git::clone_into(folder, &remote_url, remote_name).await?;
     super::workspace::commands::reconcile_working_folder_binding_for_id(
-        &app,
+        workspaces.store(),
         &db_url,
         &working_folder_id,
     )
@@ -329,16 +317,15 @@ pub async fn chat_git_clone(
     git::status(folder).await
 }
 
-#[tauri::command]
 pub async fn chat_git_discard(
-    app: tauri::AppHandle,
-    mutations: tauri::State<'_, ChatWorkspaceMutationRegistry>,
+    workspaces: &Workspaces,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     paths: Vec<String>,
     destructive_confirmed: bool,
     execution_environment_id: Option<String>,
 ) -> ChatResult<GitStatusRead> {
+    let mutations = workspaces.mutations();
     if !destructive_confirmed {
         return Err(ChatError::new(
             ChatErrorCode::Permission,
@@ -348,7 +335,7 @@ pub async fn chat_git_discard(
     }
     validate_paths(&paths)?;
     let authorized = authorized_folder(
-        &app,
+        workspaces.store(),
         &db_url,
         &working_folder_id,
         execution_environment_id.as_deref(),
@@ -386,24 +373,25 @@ pub async fn chat_git_discard(
 }
 
 async fn authorized_folder(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     db_url: &str,
     working_folder_id: &ProjectWorkingFolderId,
     execution_environment_id: Option<&str>,
     operation: WorkingFolderAuthorizationOperation,
 ) -> ChatResult<AuthorizedWorkingFolder> {
-    let pool = db::connect_sqlite(app.clone(), db_url.to_string())
+    let pool = store
+        .connect(db_url.to_string())
         .await
         .map_err(|_| ChatError::new(ChatErrorCode::Persistence, "open Chat database", true))?;
     let authorized = super::workspace::commands::authorize_working_folder(
-        app,
+        store,
         &pool,
         working_folder_id,
         operation,
     )
     .await?;
     super::execution_environment::resolve_environment_workspace(
-        app,
+        store,
         &pool,
         authorized,
         execution_environment_id,

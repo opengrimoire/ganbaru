@@ -3,6 +3,7 @@
 use super::inspection::MAX_SIZE_BYTES;
 use super::{parse_generation_lifecycle, parse_id, parse_scope_lifecycle, require_local_owner};
 use crate::chat::channels::{chat_pool, persistence_error, timestamp, u64_value};
+use crate::chat::context::ChatStore;
 use crate::chat::scratch;
 use chrono::{DateTime, Duration, Utc};
 use ganbaru_chat_contracts::models::*;
@@ -20,18 +21,17 @@ const MAX_RECLAIM_SIZE_ENTRIES: u64 = 10_000;
 /// Sizes are measured inside the managed scratch storage of this device with the same bounds
 /// as the scratch manager, because the stored size is not maintained. Project working folders
 /// are never read.
-#[tauri::command]
 pub async fn chat_read_scratch_reclaim_report(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
 ) -> ChatResult<ChatScratchReclaimReportRead> {
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     require_local_owner(&pool).await?;
     let candidates = read_reclaim_candidates(&pool).await?;
     let qualifying = qualify_candidates(candidates, Utc::now())?;
     let mut rows = Vec::with_capacity(qualifying.len());
     for (candidate, reason) in qualifying {
-        let (device_availability, size) = measure_generation(&app, &pool, &candidate).await;
+        let (device_availability, size) = measure_generation(store, &pool, &candidate).await;
         rows.push(candidate.into_row(reason, device_availability, size));
     }
     Ok(build_reclaim_report(rows, MAX_RECLAIM_REPORT_ROWS))
@@ -228,7 +228,7 @@ fn reclaim_reason(candidate: &ReclaimCandidate, idle: bool) -> Option<ChatScratc
 
 /// Measures a generation on this device, falling back to its stored size when unavailable.
 async fn measure_generation(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     candidate: &ReclaimCandidate,
 ) -> (ChatScratchDeviceAvailability, scratch::BoundedScratchSize) {
@@ -243,7 +243,7 @@ async fn measure_generation(
         )
     };
     let Ok(path) = scratch::resolve_managed_scratch_path_for_inspection(
-        app,
+        store,
         pool,
         candidate.generation_id.as_str(),
         candidate.execution_environment_id.as_str(),

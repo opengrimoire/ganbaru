@@ -623,7 +623,7 @@ async fn a_page_of_a_shared_conversation_names_the_verified_author() {
     let pool = migrated_pool().await;
     granted_mention(&pool).await;
 
-    let page = crate::chat::organization::message_reads::tests::assert_page_matches_reference(
+    let page = crate::chat::organization::message_reads::reference::assert_page_matches_reference(
         &pool,
         &[ChatConversationItemId::new(MESSAGE).unwrap()],
     )

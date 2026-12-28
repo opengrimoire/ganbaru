@@ -241,10 +241,7 @@ pub async fn collaboration_claim_invitation_notices<R: Runtime>(
         .await?;
     let gate = if !preference(&view, NOTIFY_INVITATIONS_PATH, NOTIFY_INVITATIONS_DEFAULT) {
         NoticeGate::Disabled
-    } else if crate::chat::quiet_periods::focus_phase_activity(&app)
-        .await
-        .is_some()
-    {
+    } else if crate::focus_phase::of(&app).activity().await.is_some() {
         NoticeGate::Focus
     } else {
         NoticeGate::Open {

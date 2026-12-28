@@ -8,6 +8,7 @@
 
 use super::command_support::now_timestamp;
 use super::organization::DeviceProviders;
+use crate::chat::context::ChatStore;
 
 /// How often the loop republishes without a wake, to catch a vault switch or a provider that
 /// stopped being ready without a settings change.
@@ -23,18 +24,18 @@ pub(crate) struct ProviderStatusWake(tokio::sync::Notify);
 
 /// Publishes this device's provider statuses to the active vault, logging failures without
 /// their details.
-async fn publish_active_vault(app: &tauri::AppHandle) {
-    if crate::vault::active_vault_path(app).is_err() {
+async fn publish_active_vault(store: &ChatStore) {
+    if store.vault().vault_path().is_err() {
         return;
     }
-    let device_id = match crate::vault::ensure_device_id(app) {
+    let device_id = match store.vault().device_id() {
         Ok(device_id) => device_id,
         Err(error) => {
             eprintln!("Chat provider status could not read the device id: {error}");
             return;
         }
     };
-    let statuses = match DeviceProviders::read_shared_statuses(app) {
+    let statuses = match DeviceProviders::read_shared_statuses(store) {
         Ok(statuses) => statuses,
         Err(error) => {
             eprintln!(
@@ -45,7 +46,7 @@ async fn publish_active_vault(app: &tauri::AppHandle) {
         }
     };
     let db_url = format!("sqlite:{}", crate::vault::APP_SQLITE_FILE);
-    let pool = match crate::db::connect_sqlite(app.clone(), db_url).await {
+    let pool = match store.connect(db_url).await {
         Ok(pool) => pool,
         Err(error) => {
             eprintln!("Chat provider status could not open the database: {error}");
@@ -70,18 +71,19 @@ async fn publish_active_vault(app: &tauri::AppHandle) {
 }
 
 /// Starts the publish loop. The first publish runs at startup.
-pub(crate) fn start(app: &tauri::AppHandle) {
-    use tauri::Manager;
-    app.manage(ProviderStatusWake::default());
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
+pub(crate) fn start(store: &ChatStore) -> tokio::task::JoinHandle<()> {
+    let loop_store = store.clone();
+    store.spawn(async move {
+        let store = loop_store;
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(
             PROVIDER_STATUS_PUBLISH_SECONDS,
         ));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let wake = app.state::<ProviderStatusWake>();
+        let wake = store.provider_status_wake();
+        let mut stop = store.background().stop_signal();
         loop {
             tokio::select! {
+                () = stop.stopped() => return,
                 _ = interval.tick() => {}
                 () = wake.0.notified() => {
                     tokio::time::sleep(std::time::Duration::from_millis(
@@ -90,15 +92,12 @@ pub(crate) fn start(app: &tauri::AppHandle) {
                     .await;
                 }
             }
-            publish_active_vault(&app).await;
+            publish_active_vault(&store).await;
         }
-    });
+    })
 }
 
-/// Wakes the publish loop when it runs; does nothing on a device without it.
-pub(crate) fn wake<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    use tauri::Manager;
-    if let Some(wake) = app.try_state::<ProviderStatusWake>() {
-        wake.0.notify_one();
-    }
+/// Wakes the publish loop, where the host started it.
+pub(crate) fn wake(store: &ChatStore) {
+    store.provider_status_wake().0.notify_one();
 }

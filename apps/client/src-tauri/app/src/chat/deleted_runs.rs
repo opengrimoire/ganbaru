@@ -7,6 +7,7 @@
 //! it stopped the orphaned runs that could still use them.
 
 use super::{scratch, threads};
+use crate::chat::context::AgentRuns;
 use ganbaru_chat::repository::reads;
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatResult, ChatThreadId, ChatThreadShellRead,
@@ -28,21 +29,21 @@ pub(super) trait DeletedRunHost {
 
 /// [`DeletedRunHost`] over the running app.
 pub(super) struct AppDeletedRunHost<'a> {
-    pub(super) app: &'a tauri::AppHandle,
+    pub(super) runs: &'a AgentRuns,
     pub(super) pool: &'a SqlitePool,
 }
 
 impl DeletedRunHost for AppDeletedRunHost<'_> {
     async fn delete_thread(&self, shell: &ChatThreadShellRead) -> ChatResult<()> {
-        threads::delete_thread(self.app, self.pool, shell, shell.revision).await
+        threads::delete_thread(self.runs, self.pool, shell, shell.revision).await
     }
 
     fn remove_thread_runtime(&self, thread_id: &ChatThreadId) -> ChatResult<()> {
-        scratch::remove_conversation_runtime(self.app, thread_id)
+        scratch::remove_conversation_runtime(self.runs.store(), thread_id)
     }
 
     fn remove_scratch_generation(&self, scratch_generation_id: &str) -> ChatResult<()> {
-        scratch::remove_deleted_generation(self.app, scratch_generation_id)
+        scratch::remove_deleted_generation(self.runs.store(), scratch_generation_id)
     }
 }
 

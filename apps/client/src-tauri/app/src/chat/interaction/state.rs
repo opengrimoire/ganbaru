@@ -2,22 +2,21 @@
 
 use super::followups::read_queued_followup;
 use super::support::{chat_pool, corrupt_data_error, json_error, persistence_error, versioned_row};
+use crate::chat::context::AgentRuns;
 use crate::chat::interaction_commands::{ChatInteractionStateRead, ChatPendingRequestRead};
-use ganbaru_chat::runtime::ChatRuntimeRegistry;
 use ganbaru_chat_contracts::events::{
     AccountStatusEvent, CanonicalEvent, RateLimitStatusEvent, ThreadUsageUpdatedEvent,
 };
 use ganbaru_chat_contracts::models::{ChatResult, ChatThreadId, UtcTimestamp};
 use sqlx::{Row, SqlitePool};
-use tauri::Manager;
 
 pub(crate) async fn read_interaction_state(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     thread_id: ChatThreadId,
 ) -> ChatResult<ChatInteractionStateRead> {
-    let pool = chat_pool(app.clone(), db_url).await?;
-    let snapshot = app.state::<ChatRuntimeRegistry>().snapshot(&thread_id)?;
+    let pool = chat_pool(runs.store(), db_url).await?;
+    let snapshot = runs.runtimes().snapshot(&thread_id)?;
     let session_state = snapshot.session_state();
     let active_turn_id = snapshot
         .active_turn_id()
@@ -181,56 +180,58 @@ mod tests {
 
     #[test]
     fn every_open_request_is_read_oldest_first_and_settled_ones_are_left_out() {
-        tauri::async_runtime::block_on(async {
-            let pool = pool_with_thread().await;
-            for (id, kind, sequence, state) in [
-                ("request-b", "user_input", 2, "open"),
-                ("request-a", "approval", 1, "open"),
-                ("request-c", "approval", 3, "open"),
-                ("request-settled", "approval", 4, "resolved"),
-            ] {
-                sqlx::query(
-                    "INSERT INTO chat_pending_requests
+        tokio::runtime::Runtime::new()
+            .expect("start a runtime")
+            .block_on(async {
+                let pool = pool_with_thread().await;
+                for (id, kind, sequence, state) in [
+                    ("request-b", "user_input", 2, "open"),
+                    ("request-a", "approval", 1, "open"),
+                    ("request-c", "approval", 3, "open"),
+                    ("request-settled", "approval", 4, "resolved"),
+                ] {
+                    sqlx::query(
+                        "INSERT INTO chat_pending_requests
                         (id, thread_id, provider_request_id, request_kind, safe_display_data,
                          allowed_decisions_data, opened_sequence, resolution_state, resolved_at,
                          opened_at)
                      VALUES (?, 'thread-1', ?, ?, '{}', '[]', ?, ?,
                              CASE WHEN ? = 'open' THEN NULL ELSE '2026-11-20T12:05:00.000Z' END,
                              '2026-11-20T12:00:00.000Z')",
-                )
-                .bind(id)
-                .bind(format!("provider-{id}"))
-                .bind(kind)
-                .bind(sequence)
-                .bind(state)
-                .bind(state)
-                .execute(&pool)
-                .await
-                .unwrap();
-            }
-
-            let thread = ChatThreadId::new("thread-1").unwrap();
-            let requests = read_pending_requests(&pool, &thread).await.unwrap();
-
-            assert_eq!(
-                requests
-                    .iter()
-                    .map(|request| (request.id.as_str(), request.provider_request_id.as_str()))
-                    .collect::<Vec<_>>(),
-                [
-                    ("request-a", "provider-request-a"),
-                    ("request-b", "provider-request-b"),
-                    ("request-c", "provider-request-c"),
-                ]
-            );
-            assert_eq!(requests[1].request_kind, "user_input");
-            let other = ChatThreadId::new("thread-other").unwrap();
-            assert!(
-                read_pending_requests(&pool, &other)
+                    )
+                    .bind(id)
+                    .bind(format!("provider-{id}"))
+                    .bind(kind)
+                    .bind(sequence)
+                    .bind(state)
+                    .bind(state)
+                    .execute(&pool)
                     .await
-                    .unwrap()
-                    .is_empty()
-            );
-        });
+                    .unwrap();
+                }
+
+                let thread = ChatThreadId::new("thread-1").unwrap();
+                let requests = read_pending_requests(&pool, &thread).await.unwrap();
+
+                assert_eq!(
+                    requests
+                        .iter()
+                        .map(|request| (request.id.as_str(), request.provider_request_id.as_str()))
+                        .collect::<Vec<_>>(),
+                    [
+                        ("request-a", "provider-request-a"),
+                        ("request-b", "provider-request-b"),
+                        ("request-c", "provider-request-c"),
+                    ]
+                );
+                assert_eq!(requests[1].request_kind, "user_input");
+                let other = ChatThreadId::new("thread-other").unwrap();
+                assert!(
+                    read_pending_requests(&pool, &other)
+                        .await
+                        .unwrap()
+                        .is_empty()
+                );
+            });
     }
 }

@@ -221,86 +221,90 @@ mod tests {
 
     #[test]
     fn preview_tool_calls_are_recorded_and_stop_at_the_turn_call_budget() {
-        tauri::async_runtime::block_on(async {
-            let pool = pool_with_turn("turn-1").await;
-            let turn_id = ChatTurnId::new("turn-1").unwrap();
-            let arguments = Map::new();
-            let invocation = reserve(&pool, &turn_id, "preview_snapshot", &arguments)
-                .await
-                .unwrap();
-            assert_eq!(
-                rows(&pool).await,
-                vec![(
-                    "preview_snapshot".to_string(),
-                    "pending".to_string(),
-                    byte_count(MAX_PREVIEW_TOOL_RESPONSE_BYTES).unwrap()
-                )]
-            );
-            complete(&pool, &invocation, PreviewToolOutcome::Succeeded, 42)
-                .await
-                .unwrap();
-            assert_eq!(
-                rows(&pool).await,
-                vec![("preview_snapshot".to_string(), "succeeded".to_string(), 42)]
-            );
-            assert!(
-                complete(&pool, &invocation, PreviewToolOutcome::Failed, 0)
+        tokio::runtime::Runtime::new()
+            .expect("start a runtime")
+            .block_on(async {
+                let pool = pool_with_turn("turn-1").await;
+                let turn_id = ChatTurnId::new("turn-1").unwrap();
+                let arguments = Map::new();
+                let invocation = reserve(&pool, &turn_id, "preview_snapshot", &arguments)
                     .await
-                    .is_err(),
-                "a settled call cannot be rewritten"
-            );
+                    .unwrap();
+                assert_eq!(
+                    rows(&pool).await,
+                    vec![(
+                        "preview_snapshot".to_string(),
+                        "pending".to_string(),
+                        byte_count(MAX_PREVIEW_TOOL_RESPONSE_BYTES).unwrap()
+                    )]
+                );
+                complete(&pool, &invocation, PreviewToolOutcome::Succeeded, 42)
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    rows(&pool).await,
+                    vec![("preview_snapshot".to_string(), "succeeded".to_string(), 42)]
+                );
+                assert!(
+                    complete(&pool, &invocation, PreviewToolOutcome::Failed, 0)
+                        .await
+                        .is_err(),
+                    "a settled call cannot be rewritten"
+                );
 
-            for _ in 1..MAX_PREVIEW_TOOL_CALLS_PER_TURN {
-                let invocation = reserve(&pool, &turn_id, "preview_status", &arguments)
+                for _ in 1..MAX_PREVIEW_TOOL_CALLS_PER_TURN {
+                    let invocation = reserve(&pool, &turn_id, "preview_status", &arguments)
+                        .await
+                        .unwrap();
+                    complete(&pool, &invocation, PreviewToolOutcome::Succeeded, 1)
+                        .await
+                        .unwrap();
+                }
+                let refused = reserve(&pool, &turn_id, "preview_status", &arguments)
                     .await
-                    .unwrap();
-                complete(&pool, &invocation, PreviewToolOutcome::Succeeded, 1)
-                    .await
-                    .unwrap();
-            }
-            let refused = reserve(&pool, &turn_id, "preview_status", &arguments)
-                .await
-                .unwrap_err();
-            assert_eq!(refused.code, ChatErrorCode::Busy);
-            assert_eq!(
-                rows(&pool).await.len(),
-                usize::try_from(MAX_PREVIEW_TOOL_CALLS_PER_TURN).unwrap()
-            );
-        });
+                    .unwrap_err();
+                assert_eq!(refused.code, ChatErrorCode::Busy);
+                assert_eq!(
+                    rows(&pool).await.len(),
+                    usize::try_from(MAX_PREVIEW_TOOL_CALLS_PER_TURN).unwrap()
+                );
+            });
     }
 
     #[test]
     fn preview_tool_byte_reservations_stop_at_the_turn_byte_budget() {
-        tauri::async_runtime::block_on(async {
-            let pool = pool_with_turn("turn-1").await;
-            let turn_id = ChatTurnId::new("turn-1").unwrap();
-            let arguments = Map::new();
-            let in_flight = MAX_PREVIEW_TOOL_BYTES_PER_TURN / MAX_PREVIEW_TOOL_RESPONSE_BYTES;
-            let mut pending = Vec::new();
-            for _ in 0..in_flight {
-                pending.push(
-                    reserve(&pool, &turn_id, "preview_snapshot", &arguments)
-                        .await
-                        .unwrap(),
-                );
-            }
-            let refused = reserve(&pool, &turn_id, "preview_snapshot", &arguments)
-                .await
-                .unwrap_err();
-            assert_eq!(refused.code, ChatErrorCode::Busy);
+        tokio::runtime::Runtime::new()
+            .expect("start a runtime")
+            .block_on(async {
+                let pool = pool_with_turn("turn-1").await;
+                let turn_id = ChatTurnId::new("turn-1").unwrap();
+                let arguments = Map::new();
+                let in_flight = MAX_PREVIEW_TOOL_BYTES_PER_TURN / MAX_PREVIEW_TOOL_RESPONSE_BYTES;
+                let mut pending = Vec::new();
+                for _ in 0..in_flight {
+                    pending.push(
+                        reserve(&pool, &turn_id, "preview_snapshot", &arguments)
+                            .await
+                            .unwrap(),
+                    );
+                }
+                let refused = reserve(&pool, &turn_id, "preview_snapshot", &arguments)
+                    .await
+                    .unwrap_err();
+                assert_eq!(refused.code, ChatErrorCode::Busy);
 
-            complete(&pool, &pending[0], PreviewToolOutcome::Failed, 0)
-                .await
-                .unwrap();
-            reserve(&pool, &turn_id, "preview_snapshot", &arguments)
-                .await
-                .expect("a settled reservation frees its unused bytes");
-        });
+                complete(&pool, &pending[0], PreviewToolOutcome::Failed, 0)
+                    .await
+                    .unwrap();
+                reserve(&pool, &turn_id, "preview_snapshot", &arguments)
+                    .await
+                    .expect("a settled reservation frees its unused bytes");
+            });
     }
 
     #[test]
     fn a_new_turn_starts_with_a_fresh_budget_and_deleting_a_turn_removes_its_rows() {
-        tauri::async_runtime::block_on(async {
+        tokio::runtime::Runtime::new().expect("start a runtime").block_on(async {
             let pool = pool_with_turn("turn-1").await;
             sqlx::query(
                 "INSERT INTO chat_turns

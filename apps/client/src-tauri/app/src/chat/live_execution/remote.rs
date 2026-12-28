@@ -1,10 +1,10 @@
 //! What Chat asks of the device that executes its work, without knowing how it is reached.
 
+use crate::chat::context::AgentRuns;
 use ganbaru_sync_network::protocol::{ChatRemoteApprovalDecision, ControlMessage};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use tauri::Manager;
 
 /// The page of the live execution a device asks for.
 pub(crate) struct ChatLiveRequest<'a> {
@@ -42,8 +42,8 @@ pub(crate) trait RemoteLiveWork: Send + Sync {
 pub(crate) type SharedRemoteLiveWork = Arc<dyn RemoteLiveWork>;
 
 /// The connection the composition root supplied. A host without one reaches no other device.
-pub(super) fn remote_live_work(app: &tauri::AppHandle) -> Result<SharedRemoteLiveWork, String> {
-    app.try_state::<SharedRemoteLiveWork>()
-        .map(|work| work.inner().clone())
+pub(super) fn remote_live_work(runs: &AgentRuns) -> Result<SharedRemoteLiveWork, String> {
+    runs.remote_live_work()
+        .cloned()
         .ok_or_else(|| "this host reaches no other device".to_string())
 }

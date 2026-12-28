@@ -9,6 +9,7 @@ use super::{
 use crate::chat::configuration::{
     on_blocking_pool, read_chat_configuration, update_chat_device_config, with_behavior,
 };
+use crate::chat::context::{ChatStore, ProviderSettings};
 use crate::chat::credentials::{CredentialStore, PlatformCredentialStore};
 use crate::chat::device_state::read_active_device_scope;
 use crate::chat::organization::read_device_providers;
@@ -18,11 +19,10 @@ use ganbaru_chat_contracts::config::{
 };
 use ganbaru_chat_contracts::models::{ChatError, ChatErrorCode, ChatResult, ProviderInstanceId};
 use ganbaru_chat_providers::ProviderDriverRegistry;
-use tauri::Manager;
 
-pub(crate) async fn read_settings(app: &tauri::AppHandle) -> ChatResult<ChatSettingsRead> {
-    let configuration = read_chat_configuration(app).await?;
-    let scope = read_active_device_scope(app).map_err(device_state_error)?;
+pub(crate) async fn read_settings(store: &ChatStore) -> ChatResult<ChatSettingsRead> {
+    let configuration = read_chat_configuration(store).await?;
+    let scope = read_active_device_scope(store).map_err(device_state_error)?;
     let mut provider_instances: Vec<_> = configuration
         .device
         .providers
@@ -47,7 +47,7 @@ pub(crate) async fn read_settings(app: &tauri::AppHandle) -> ChatResult<ChatSett
         provider_families,
         provider_instances,
         installed_executables,
-        owner_only_families: read_device_providers(app).owner_only_families(),
+        owner_only_families: read_device_providers(store).owner_only_families(),
         credential_store_availability: PlatformCredentialStore::default().availability(),
         last_selected_thread_id: scope.preferences.last_selected_thread_id,
     })
@@ -55,8 +55,8 @@ pub(crate) async fn read_settings(app: &tauri::AppHandle) -> ChatResult<ChatSett
 
 /// Applies `mutate` to the device Chat settings under the settings mutation lock, which keeps
 /// read-modify-write command sequences on this device in order.
-pub(crate) fn mutate_chat_config<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) fn mutate_chat_config(
+    store: &ChatStore,
     state: &ChatSettingsState,
     mutate: impl FnOnce(&mut ChatDeviceConfig) -> ChatResult<()>,
 ) -> ChatResult<ChatDeviceConfig> {
@@ -67,23 +67,21 @@ pub(crate) fn mutate_chat_config<R: tauri::Runtime>(
             true,
         )
     })?;
-    update_chat_device_config(app, mutate)
+    update_chat_device_config(store, mutate)
 }
 
 /// Applies `mutate` like [`mutate_chat_config`] on the blocking pool, so an async command never
 /// holds the async runtime during the lock and file I/O, and returns the device settings with
 /// the behavior preferences.
 pub(crate) async fn mutate_chat_configuration(
-    app: &tauri::AppHandle,
+    providers: &ProviderSettings,
     mutate: impl FnOnce(&mut ChatDeviceConfig) -> ChatResult<()> + Send + 'static,
 ) -> ChatResult<ChatConfiguration> {
-    let handle = app.clone();
-    let device = on_blocking_pool(move || {
-        let state = handle.state::<ChatSettingsState>();
-        mutate_chat_config(&handle, &state, mutate)
-    })
-    .await?;
-    with_behavior(app, device).await
+    let blocking = providers.clone();
+    let device =
+        on_blocking_pool(move || mutate_chat_config(blocking.store(), blocking.settings(), mutate))
+            .await?;
+    with_behavior(providers.store(), device).await
 }
 
 pub(crate) fn provider_mut<'a>(

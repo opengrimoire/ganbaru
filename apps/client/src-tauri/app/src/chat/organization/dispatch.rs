@@ -15,6 +15,7 @@ use super::provider_agents::{DeviceProviders, read_device_providers};
 use super::{
     chat_pool, identifier_error, local_participant_id, now_timestamp, persistence_error, u64_value,
 };
+use crate::chat::context::AgentRuns;
 use ganbaru_chat::agent_runs::{
     AttemptReason, ContextDelivery, DeliveredSource, DeliveryKind, FullPackage, LaunchSettlement,
     RunAttempt, RunLaunch,
@@ -32,14 +33,14 @@ use sqlx::{Row, SqlitePool};
 /// assignment instead of starting it (a parent that lost its authority, a refused or failed
 /// launch) delivers its delegation outcome to a parent running here.
 pub(super) async fn dispatch_assignment_job(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     assignment_id: ChatWorkAssignmentId,
 ) -> ChatResult<()> {
-    let pool = chat_pool(app.clone(), db_url.clone()).await?;
-    let result = claim_and_dispatch(app.clone(), db_url, &pool, &assignment_id).await;
+    let pool = chat_pool(runs.store(), db_url.clone()).await?;
+    let result = claim_and_dispatch(runs, db_url, &pool, &assignment_id).await;
     super::assignments::deliver_delegation_outcomes_of_assignments(
-        &app,
+        runs,
         &pool,
         std::collections::BTreeSet::from([assignment_id.as_str().to_owned()]),
     );
@@ -47,54 +48,41 @@ pub(super) async fn dispatch_assignment_job(
 }
 
 async fn claim_and_dispatch(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     pool: &SqlitePool,
     assignment_id: &ChatWorkAssignmentId,
 ) -> ChatResult<()> {
-    let device_id = this_device_id(&app)?;
+    let device_id = this_device_id(runs.store())?;
     let now = now_timestamp()?;
     let Some(claim) = claim_dispatch_job(
         pool,
         assignment_id,
         &device_id,
-        &read_device_providers(&app),
+        &read_device_providers(runs.store()),
         &now,
     )
     .await?
     else {
         return Ok(());
     };
-    if !turn_may_start(&app, pool, assignment_id, &device_id, Some(&claim.token)).await? {
+    if !turn_may_start(runs, pool, assignment_id, &device_id, Some(&claim.token)).await? {
         return Ok(());
     }
-    let mut result = dispatch_claimed_assignment(
-        app.clone(),
-        db_url.clone(),
-        pool,
-        assignment_id,
-        &claim,
-        false,
-    )
-    .await;
+    let mut result =
+        dispatch_claimed_assignment(runs, db_url.clone(), pool, assignment_id, &claim, false).await;
     if result
         .as_ref()
         .is_ok_and(|launch| launch.settlement == Some(LaunchSettlement::HandoffRequired))
     {
         // The continued native session was lost, so the next run opens a new session with the
         // full package. That run is a handoff, which never requires another one.
-        if !turn_may_start(&app, pool, assignment_id, &device_id, Some(&claim.token)).await? {
+        if !turn_may_start(runs, pool, assignment_id, &device_id, Some(&claim.token)).await? {
             return Ok(());
         }
-        result = dispatch_claimed_assignment(
-            app.clone(),
-            db_url.clone(),
-            pool,
-            assignment_id,
-            &claim,
-            true,
-        )
-        .await;
+        result =
+            dispatch_claimed_assignment(runs, db_url.clone(), pool, assignment_id, &claim, true)
+                .await;
     }
     let launch = match result {
         Ok(launch) => launch,
@@ -108,7 +96,7 @@ async fn claim_and_dispatch(
     if !mark_initial_assignment_input_delivered(pool, assignment_id, &launch).await? {
         return Ok(());
     }
-    deliver_pending_assignment_inputs(app, db_url, pool, assignment_id).await
+    deliver_pending_assignment_inputs(runs, db_url, pool, assignment_id).await
 }
 
 /// Whether a provider turn of `assignment_id` may start on device `device_id`, judged by
@@ -119,7 +107,7 @@ async fn claim_and_dispatch(
 /// When the provider's account may not serve the person who asked, the dispatch fails with that
 /// reason, and a message for a running turn stays pending.
 async fn turn_may_start(
-    app: &tauri::AppHandle,
+    runs: &AgentRuns,
     pool: &SqlitePool,
     assignment_id: &ChatWorkAssignmentId,
     device_id: &str,
@@ -127,7 +115,7 @@ async fn turn_may_start(
 ) -> ChatResult<bool> {
     use super::shared_revocation::{TurnGate, shared_turn_gate};
     let now = now_timestamp()?;
-    let providers = read_device_providers(app);
+    let providers = read_device_providers(runs.store());
     match shared_turn_gate(
         pool,
         assignment_id.as_str(),
@@ -153,7 +141,7 @@ async fn turn_may_start(
             Ok(false)
         }
         TurnGate::Revoked => {
-            super::access::drain_revocations(app, pool).await;
+            super::access::drain_revocations(runs, pool).await;
             Ok(claim_token.is_some())
         }
         TurnGate::AccountRefused => {
@@ -403,19 +391,13 @@ async fn mark_initial_assignment_input_delivered(
 }
 
 pub(super) async fn deliver_pending_assignment_inputs(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     pool: &SqlitePool,
     assignment_id: &ChatWorkAssignmentId,
 ) -> ChatResult<()> {
     for message_id in pending_live_input_ids(pool, assignment_id).await? {
-        deliver_assignment_input(
-            app.clone(),
-            db_url.clone(),
-            assignment_id.clone(),
-            message_id,
-        )
-        .await?;
+        deliver_assignment_input(runs, db_url.clone(), assignment_id.clone(), message_id).await?;
     }
     Ok(())
 }
@@ -443,7 +425,7 @@ async fn pending_live_input_ids(
 }
 
 async fn dispatch_claimed_assignment(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     pool: &SqlitePool,
     assignment_id: &ChatWorkAssignmentId,
@@ -604,7 +586,7 @@ async fn dispatch_claimed_assignment(
     .fetch_one(pool)
     .await
     .map_err(persistence_error)?;
-    let catalog = crate::chat::device_state::read_active_device_scope(&app)
+    let catalog = crate::chat::device_state::read_active_device_scope(runs.store())
         .ok()
         .and_then(|scope| {
             scope
@@ -623,7 +605,7 @@ async fn dispatch_claimed_assignment(
     // native session that receives it. Talk work reads no files, so it joins none.
     let instructions = if has_native_target {
         instruction_files::with_instruction_files(
-            &app,
+            runs.store(),
             pool,
             &claim.provider_instance_id,
             working_folder_id.as_ref(),
@@ -819,7 +801,7 @@ async fn dispatch_claimed_assignment(
     let run_id = ChatAgentRunId::new(new_id("agent-run")?).map_err(identifier_error)?;
     let for_another_person = asked_by_another_person(pool, &requester_participant_id).await?;
     let sent = super::super::turns::send_turn(
-        app,
+        runs,
         db_url,
         super::super::turns::SendChatTurnInvocation {
             command: request,
@@ -1547,14 +1529,14 @@ async fn record_assignment_input_delivered(
 }
 
 pub(super) async fn deliver_assignment_input(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     assignment_id: ChatWorkAssignmentId,
     message_item_id: ChatConversationItemId,
 ) -> ChatResult<()> {
-    let pool = chat_pool(app.clone(), db_url.clone()).await?;
-    let device_id = this_device_id(&app)?;
-    if !turn_may_start(&app, &pool, &assignment_id, &device_id, None).await? {
+    let pool = chat_pool(runs.store(), db_url.clone()).await?;
+    let device_id = this_device_id(runs.store())?;
+    if !turn_may_start(runs, &pool, &assignment_id, &device_id, None).await? {
         return Ok(());
     }
     let Some(prepared) = prepare_assignment_input(&pool, &assignment_id, &message_item_id).await?
@@ -1562,7 +1544,7 @@ pub(super) async fn deliver_assignment_input(
         return Ok(());
     };
     super::super::turns::steer_turn(
-        app,
+        runs,
         db_url,
         super::super::send_commands::SteerChatTurnCommand {
             command: ChatCommandContext {

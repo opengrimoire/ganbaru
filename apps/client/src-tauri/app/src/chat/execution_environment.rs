@@ -2,7 +2,7 @@
 
 use super::device_state::{read_active_device_scope, update_active_device_scope};
 use super::workspace::{AuthorizedWorkingFolder, WorkingFolderAuthorizationOperation};
-use crate::db;
+use crate::chat::context::{ChatStore, Workspaces};
 use chrono::{SecondsFormat, Utc};
 use ganbaru_chat::git;
 use ganbaru_chat_contracts::models::{
@@ -20,7 +20,6 @@ use std::{
     fs::OpenOptions,
     os::windows::fs::{MetadataExt, OpenOptionsExt},
 };
-use tauri::Manager;
 #[cfg(windows)]
 use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
@@ -65,19 +64,18 @@ pub struct CreateChatWorktreeRequest {
     pub fetch_remote: bool,
 }
 
-#[tauri::command]
 pub async fn chat_list_execution_environments(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
 ) -> ChatResult<Vec<ChatExecutionEnvironmentRead>> {
-    let pool = chat_pool(&app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     crate::chat::channels::ensure_chat_defaults(
         &pool,
         crate::chat::channels::ChatDefaultsScope::WorkingFolder(working_folder_id.as_str()),
     )
     .await?;
-    let paths = read_active_device_scope(&app)
+    let paths = read_active_device_scope(store)
         .map_err(device_state_error)?
         .execution_environment_paths;
     let rows = sqlx::query(
@@ -100,13 +98,12 @@ pub async fn chat_list_execution_environments(
         .collect()
 }
 
-#[tauri::command]
 pub async fn chat_create_worktree_environment(
-    app: tauri::AppHandle,
-    mutations: tauri::State<'_, super::workspace::mutation::ChatWorkspaceMutationRegistry>,
+    workspaces: &Workspaces,
     db_url: String,
     request: CreateChatWorktreeRequest,
 ) -> ChatResult<ChatExecutionEnvironmentRead> {
+    let mutations = workspaces.mutations();
     validate_id(&request.environment_id)?;
     validate_label(&request.display_name, "displayName", 240)?;
     validate_ref(&request.branch_name, "branchName")?;
@@ -115,9 +112,9 @@ pub async fn chat_create_worktree_environment(
     if let Some(remote) = request.remote_name.as_deref() {
         validate_ref(remote, "remoteName")?;
     }
-    let pool = chat_pool(&app, db_url).await?;
+    let pool = chat_pool(workspaces.store(), db_url).await?;
     let root = authorized_workspace(
-        &app,
+        workspaces.store(),
         &pool,
         &request.working_folder_id,
         WorkingFolderAuthorizationOperation::GitUser,
@@ -127,8 +124,8 @@ pub async fn chat_create_worktree_environment(
     if request.fetch_remote {
         git::fetch(root.git_folder(), request.remote_name.as_deref()).await?;
     }
-    let path = worktree_path(&app, &request.environment_id)?;
-    prepare_worktree_parent(&app)?;
+    let path = worktree_path(workspaces.store(), &request.environment_id);
+    prepare_worktree_parent(workspaces.store())?;
     match fs::symlink_metadata(&path) {
         Ok(_) => {
             return Err(ChatError::new(
@@ -177,7 +174,7 @@ pub async fn chat_create_worktree_environment(
     .await
     .map_err(persistence_error)?;
     transaction.commit().await.map_err(persistence_error)?;
-    update_active_device_scope(&app, |scope| {
+    update_active_device_scope(workspaces.store(), |scope| {
         scope
             .execution_environment_paths
             .insert(request.environment_id.clone(), path_text.clone());
@@ -195,7 +192,8 @@ pub async fn chat_create_worktree_environment(
         mark_environment_failure(&pool, &request.environment_id, &error.message).await?;
         return Err(error);
     }
-    if let Err(error) = verify_worktree_ownership(&app, &root, &request.environment_id, &path).await
+    if let Err(error) =
+        verify_worktree_ownership(workspaces.store(), &root, &request.environment_id, &path).await
     {
         mark_environment_failure(&pool, &request.environment_id, &error.message).await?;
         return Err(error);
@@ -220,16 +218,15 @@ pub async fn chat_create_worktree_environment(
     .execute(&pool)
     .await
     .map_err(persistence_error)?;
-    read_environment(&app, &pool, &request.environment_id).await
+    read_environment(workspaces.store(), &pool, &request.environment_id).await
 }
 
-#[tauri::command]
 pub async fn chat_read_thread_execution_environment(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     thread_id: ChatThreadId,
 ) -> ChatResult<Option<String>> {
-    let pool = chat_pool(&app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     sqlx::query_scalar(
         "SELECT execution_environment_id FROM chat_threads WHERE id = ? AND state != 'closed'",
     )
@@ -246,15 +243,14 @@ pub async fn chat_read_thread_execution_environment(
     })
 }
 
-#[tauri::command]
 pub async fn chat_remove_worktree_environment(
-    app: tauri::AppHandle,
-    mutations: tauri::State<'_, super::workspace::mutation::ChatWorkspaceMutationRegistry>,
+    workspaces: &Workspaces,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     environment_id: String,
     confirmed: bool,
 ) -> ChatResult<()> {
+    let mutations = workspaces.mutations();
     if !confirmed {
         return Err(ChatError::new(
             ChatErrorCode::Permission,
@@ -262,16 +258,16 @@ pub async fn chat_remove_worktree_environment(
             true,
         ));
     }
-    let pool = chat_pool(&app, db_url).await?;
+    let pool = chat_pool(workspaces.store(), db_url).await?;
     let root = authorized_workspace(
-        &app,
+        workspaces.store(),
         &pool,
         &working_folder_id,
         WorkingFolderAuthorizationOperation::Git,
     )
     .await?;
     let _mutation = mutations.try_mutation(&root.canonical_path)?;
-    let environment = read_environment(&app, &pool, &environment_id).await?;
+    let environment = read_environment(workspaces.store(), &pool, &environment_id).await?;
     if environment.working_folder_id != working_folder_id
         || environment.kind != ChatExecutionEnvironmentKind::Worktree
     {
@@ -281,8 +277,13 @@ pub async fn chat_remove_worktree_environment(
             true,
         ));
     }
-    let resolved =
-        resolve_environment_workspace(&app, &pool, root.clone(), Some(&environment_id)).await?;
+    let resolved = resolve_environment_workspace(
+        workspaces.store(),
+        &pool,
+        root.clone(),
+        Some(&environment_id),
+    )
+    .await?;
     let _worktree_mutation = mutations.try_mutation(&resolved.canonical_path)?;
     let path_text = resolved
         .canonical_path
@@ -329,7 +330,7 @@ pub async fn chat_remove_worktree_environment(
     .execute(&pool)
     .await
     .map_err(persistence_error)?;
-    update_active_device_scope(&app, |scope| {
+    update_active_device_scope(workspaces.store(), |scope| {
         scope.execution_environment_paths.remove(&environment_id);
         Ok(())
     })
@@ -342,7 +343,7 @@ pub async fn chat_remove_worktree_environment(
 /// in the worktree, so worktree configuration that differs from the trusted
 /// folder runs untrusted instead of inheriting the decision.
 pub async fn resolve_environment_workspace(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     authorized: AuthorizedWorkingFolder,
     environment_id: Option<&str>,
@@ -350,7 +351,7 @@ pub async fn resolve_environment_workspace(
     let Some(environment_id) = environment_id else {
         return Ok(authorized);
     };
-    let environment = read_environment(app, pool, environment_id).await?;
+    let environment = read_environment(store, pool, environment_id).await?;
     if environment.working_folder_id != authorized.working_folder_id
         || environment.lifecycle_state != "available"
     {
@@ -375,7 +376,7 @@ pub async fn resolve_environment_workspace(
             true,
         )
     })?;
-    let expected_path = worktree_path(app, environment_id)?;
+    let expected_path = worktree_path(store, environment_id);
     if Path::new(&stored_path) != expected_path {
         return Err(worktree_ownership_error());
     }
@@ -389,7 +390,7 @@ pub async fn resolve_environment_workspace(
     if persisted_identity != authorized.repository_identity {
         return Err(worktree_ownership_error());
     }
-    verify_worktree_ownership(app, &authorized, environment_id, &expected_path).await?;
+    verify_worktree_ownership(store, &authorized, environment_id, &expected_path).await?;
     Ok(AuthorizedWorkingFolder {
         canonical_path: expected_path,
         ..authorized
@@ -401,7 +402,7 @@ pub async fn resolve_environment_workspace(
 /// The thread owns the environment selection. Callers must not fall back to the
 /// project folder because doing so could read or mutate a different worktree.
 pub async fn authorize_thread_environment(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     thread_id: &ChatThreadId,
     operation: WorkingFolderAuthorizationOperation,
@@ -442,33 +443,33 @@ pub async fn authorize_thread_environment(
     )
     .map_err(|_| persistence_error("invalid thread revision"))?;
     let authorized = super::workspace::commands::authorize_working_folder(
-        app,
+        store,
         pool,
         &working_folder_id,
         operation,
     )
     .await?;
     let resolved =
-        resolve_environment_workspace(app, pool, authorized, Some(&environment_id)).await?;
+        resolve_environment_workspace(store, pool, authorized, Some(&environment_id)).await?;
     Ok((working_folder_id, environment_id, resolved, revision))
 }
 
 async fn authorized_workspace(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     working_folder_id: &ProjectWorkingFolderId,
     operation: WorkingFolderAuthorizationOperation,
 ) -> ChatResult<AuthorizedWorkingFolder> {
-    super::workspace::commands::authorize_working_folder(app, pool, working_folder_id, operation)
+    super::workspace::commands::authorize_working_folder(store, pool, working_folder_id, operation)
         .await
 }
 
 async fn read_environment(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     environment_id: &str,
 ) -> ChatResult<ChatExecutionEnvironmentRead> {
-    let paths = read_active_device_scope(app)
+    let paths = read_active_device_scope(store)
         .map_err(device_state_error)?
         .execution_environment_paths;
     let row = sqlx::query(
@@ -559,12 +560,8 @@ async fn mark_environment_failure(
     Ok(())
 }
 
-fn worktree_path(app: &tauri::AppHandle, environment_id: &str) -> ChatResult<PathBuf> {
-    worktree_root(app).map(|root| deterministic_worktree_path(&root, environment_id))
-}
-
-fn worktree_root(app: &tauri::AppHandle) -> ChatResult<PathBuf> {
-    app.path().app_local_data_dir().map_err(device_state_error)
+fn worktree_path(store: &ChatStore, environment_id: &str) -> PathBuf {
+    deterministic_worktree_path(&store.directories().local_data, environment_id)
 }
 
 fn deterministic_worktree_path(local_data_root: &Path, environment_id: &str) -> PathBuf {
@@ -572,8 +569,8 @@ fn deterministic_worktree_path(local_data_root: &Path, environment_id: &str) -> 
     local_data_root.join(WORKTREE_DIRECTORY).join(&digest[..24])
 }
 
-fn prepare_worktree_parent(app: &tauri::AppHandle) -> ChatResult<()> {
-    prepare_worktree_parent_at(&worktree_root(app)?)
+fn prepare_worktree_parent(store: &ChatStore) -> ChatResult<()> {
+    prepare_worktree_parent_at(&store.directories().local_data)
 }
 
 /// Creates the folder that holds managed worktrees below `root`. Worktrees copy project source,
@@ -610,7 +607,7 @@ fn prepare_worktree_parent_at(root: &Path) -> ChatResult<()> {
 }
 
 async fn verify_worktree_ownership(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     authorized: &AuthorizedWorkingFolder,
     environment_id: &str,
     candidate: &Path,
@@ -620,12 +617,12 @@ async fn verify_worktree_ownership(
     {
         return Err(worktree_ownership_error());
     }
-    let local_data_root = worktree_root(app)?;
-    let expected = deterministic_worktree_path(&local_data_root, environment_id);
+    let local_data_root = &store.directories().local_data;
+    let expected = deterministic_worktree_path(local_data_root, environment_id);
     if candidate != expected {
         return Err(worktree_ownership_error());
     }
-    let identity_before = managed_worktree_identity(&local_data_root, candidate)?;
+    let identity_before = managed_worktree_identity(local_data_root, candidate)?;
     let listed = git::worktrees(authorized.git_folder()).await?;
     if !registered_worktree_matches(&listed, candidate) {
         return Err(worktree_ownership_error());
@@ -641,7 +638,7 @@ async fn verify_worktree_ownership(
     if repository_common != worktree_common {
         return Err(worktree_ownership_error());
     }
-    let identity_after = managed_worktree_identity(&local_data_root, candidate)?;
+    let identity_after = managed_worktree_identity(local_data_root, candidate)?;
     if identity_before != identity_after {
         return Err(worktree_ownership_error());
     }
@@ -860,8 +857,9 @@ fn now_timestamp() -> ChatResult<UtcTimestamp> {
         .map_err(|_| ChatError::new(ChatErrorCode::Internal, "create Chat timestamp", false))
 }
 
-async fn chat_pool(app: &tauri::AppHandle, db_url: String) -> ChatResult<SqlitePool> {
-    db::connect_sqlite(app.clone(), db_url)
+async fn chat_pool(store: &ChatStore, db_url: String) -> ChatResult<SqlitePool> {
+    store
+        .connect(db_url)
         .await
         .map_err(|_| ChatError::new(ChatErrorCode::Persistence, "open Chat database", true))
 }

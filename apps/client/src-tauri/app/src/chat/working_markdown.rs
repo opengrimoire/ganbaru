@@ -8,7 +8,7 @@ use super::workspace::{
     AuthorizedWorkingFolder, ProjectWorkingFolder, WorkingFolderAuthorizationOperation,
     WorkingFolderKind, ensure_managed_working_folder_binding, open_authorized_document,
 };
-use crate::people::connect_with_identity;
+use crate::chat::context::ChatStore;
 use ganbaru_chat::repository::workspaces;
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatResult, ProjectWorkingFolderId,
@@ -19,7 +19,6 @@ use ganbaru_notes::working_markdown::{
 };
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use tauri::Runtime;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -65,14 +64,15 @@ pub struct NotesWorkingMarkdownFileRead {
     pub byte_size: u64,
 }
 
-#[tauri::command]
-pub async fn notes_list_working_markdown<R: Runtime>(
-    app: tauri::AppHandle<R>,
+pub async fn notes_list_working_markdown(
+    store: &ChatStore,
     db_url: String,
     project_id: String,
 ) -> ChatResult<NotesWorkingMarkdownTreeRead> {
     validate_project_id(&project_id)?;
-    let pool = connect_with_identity(app.clone(), db_url)
+    let pool = store
+        .person()
+        .connect(&db_url)
         .await
         .map_err(persistence_error)?;
     let folders = workspaces::list_workspaces(&pool).await?;
@@ -80,14 +80,14 @@ pub async fn notes_list_working_markdown<R: Runtime>(
         .iter()
         .filter(|folder| folder.project_id == project_id && folder.archived_at.is_none())
         .collect();
-    bind_managed_folders_for_listing(&app, &pool, active).await;
+    bind_managed_folders_for_listing(store, &pool, active).await;
     let mut scans = Vec::new();
     for folder in folders
         .into_iter()
         .filter(|folder| folder.project_id == project_id && folder.archived_at.is_none())
     {
         let authorized = match authorize_working_folder(
-            &app,
+            store,
             &pool,
             &folder.id,
             WorkingFolderAuthorizationOperation::FileRead,
@@ -189,9 +189,8 @@ fn markdown_root(
     }
 }
 
-#[tauri::command]
-pub async fn notes_read_working_markdown<R: Runtime>(
-    app: tauri::AppHandle<R>,
+pub async fn notes_read_working_markdown(
+    store: &ChatStore,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     relative_path: String,
@@ -199,7 +198,7 @@ pub async fn notes_read_working_markdown<R: Runtime>(
     let relative_path =
         working_markdown::validate_markdown_path(&relative_path).map_err(working_markdown_error)?;
     let authorized = require_folder(
-        &app,
+        store,
         db_url,
         &working_folder_id,
         WorkingFolderAuthorizationOperation::FileRead,
@@ -212,9 +211,8 @@ pub async fn notes_read_working_markdown<R: Runtime>(
     markdown_file_dto(working_folder_id, preview)
 }
 
-#[tauri::command]
-pub async fn notes_save_working_markdown<R: Runtime>(
-    app: tauri::AppHandle<R>,
+pub async fn notes_save_working_markdown(
+    store: &ChatStore,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     relative_path: String,
@@ -227,7 +225,7 @@ pub async fn notes_save_working_markdown<R: Runtime>(
         return Err(working_markdown_error(WorkingMarkdownError::TooLarge));
     }
     let authorized = require_folder(
-        &app,
+        store,
         db_url,
         &working_folder_id,
         WorkingFolderAuthorizationOperation::FileWrite,
@@ -246,15 +244,14 @@ pub async fn notes_save_working_markdown<R: Runtime>(
     markdown_file_dto(working_folder_id, saved)
 }
 
-#[tauri::command]
-pub async fn notes_open_working_markdown<R: Runtime>(
-    app: tauri::AppHandle<R>,
+pub async fn notes_open_working_markdown(
+    store: &ChatStore,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     relative_path: String,
 ) -> ChatResult<()> {
     let authorized = require_folder(
-        &app,
+        store,
         db_url,
         &working_folder_id,
         WorkingFolderAuthorizationOperation::FileRead,
@@ -286,13 +283,15 @@ where
         })?
 }
 
-async fn require_folder<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+async fn require_folder(
+    store: &ChatStore,
     db_url: String,
     working_folder_id: &ProjectWorkingFolderId,
     operation: WorkingFolderAuthorizationOperation,
 ) -> ChatResult<AuthorizedWorkingFolder> {
-    let pool = connect_with_identity(app.clone(), db_url)
+    let pool = store
+        .person()
+        .connect(&db_url)
         .await
         .map_err(persistence_error)?;
     let folder = workspaces::read_workspace(&pool, working_folder_id).await?;
@@ -302,8 +301,8 @@ async fn require_folder<R: Runtime>(
             "Archived project working folders cannot be edited",
         ));
     }
-    ensure_managed_working_folder_binding(app, &pool, &folder).await?;
-    authorize_working_folder(app, &pool, working_folder_id, operation).await
+    ensure_managed_working_folder_binding(store, &pool, &folder).await?;
+    authorize_working_folder(store, &pool, working_folder_id, operation).await
 }
 
 fn markdown_node_dto(node: WorkingMarkdownNode) -> NotesWorkingMarkdownNode {

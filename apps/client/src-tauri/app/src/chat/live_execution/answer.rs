@@ -3,6 +3,7 @@
 
 use super::follow::remote_executing_device;
 use super::remote::{ChatApprovalRequest, remote_live_work};
+use crate::chat::context::AgentRuns;
 use ganbaru_chat_contracts::models::ChatResult;
 use ganbaru_sync_network::protocol::{
     CHAT_APPROVAL_REFUSED_CODE, CHAT_APPROVAL_STALE_CODE, CHAT_LIVE_NOT_HERE_CODE,
@@ -29,9 +30,8 @@ pub enum ChatRemoteApprovalOutcome {
 
 /// Answers the approval `request_id` of the work `assignment_id` on the device that runs it.
 /// `command_id` names this answer, so sending it again never resolves twice.
-#[tauri::command]
 pub async fn chat_resolve_remote_approval(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     assignment_id: String,
     request_id: String,
@@ -39,7 +39,8 @@ pub async fn chat_resolve_remote_approval(
     provider_option_id: String,
     command_id: String,
 ) -> ChatResult<ChatRemoteApprovalOutcome> {
-    let Some(executing_device_id) = remote_executing_device(&app, db_url, &assignment_id).await?
+    let Some(executing_device_id) =
+        remote_executing_device(runs.store(), db_url, &assignment_id).await?
     else {
         return Ok(ChatRemoteApprovalOutcome::NotServed);
     };
@@ -51,7 +52,7 @@ pub async fn chat_resolve_remote_approval(
         provider_option_id: &provider_option_id,
         command_id: &command_id,
     };
-    let response = match remote_live_work(&app) {
+    let response = match remote_live_work(runs) {
         Ok(work) => work.resolve(request).await,
         Err(error) => Err(error),
     };

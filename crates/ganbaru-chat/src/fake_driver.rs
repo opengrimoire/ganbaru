@@ -25,6 +25,7 @@ pub struct FakeDriverControl {
     native_rollback: AtomicBool,
     rollback_requests: Mutex<Vec<RollbackRequest>>,
     background_work: AtomicBool,
+    finishes_turns: AtomicBool,
 }
 
 impl FakeDriverControl {
@@ -36,6 +37,11 @@ impl FakeDriverControl {
     /// Makes later sessions advertise native rollback and accept rollback requests.
     pub fn enable_native_rollback(&self) {
         self.native_rollback.store(true, Ordering::Release);
+    }
+
+    /// Makes later turns complete after their content instead of waiting for an approval.
+    pub fn finish_turns_without_approval(&self) {
+        self.finishes_turns.store(true, Ordering::Release);
     }
 
     /// Every rollback request the driver accepted, in order.
@@ -154,8 +160,8 @@ impl ProviderEventSink for RecordingEventSink {
 }
 
 pub fn fake_driver(control: Arc<FakeDriverControl>) -> Box<dyn ProviderDriver> {
-    Box::new(FakeProviderDriver {
-        configuration: serde_json::from_value(json!({
+    fake_driver_for(
+        serde_json::from_value(json!({
             "schemaVersion": 1,
             "instanceId": "fake-instance",
             "familyId": "fake",
@@ -170,6 +176,19 @@ pub fn fake_driver(control: Arc<FakeDriverControl>) -> Box<dyn ProviderDriver> {
         }))
         .unwrap(),
         control,
+    )
+}
+
+/// A scripted driver that stands in for the provider of `configuration`, so that a test can run
+/// an agent of a known provider family.
+pub fn fake_driver_for(
+    configuration: ProviderInstanceConfig,
+    control: Arc<FakeDriverControl>,
+) -> Box<dyn ProviderDriver> {
+    Box::new(FakeProviderDriver {
+        configuration,
+        control,
+        thread_id: None,
         active_turn_id: None,
     })
 }
@@ -177,6 +196,7 @@ pub fn fake_driver(control: Arc<FakeDriverControl>) -> Box<dyn ProviderDriver> {
 struct FakeProviderDriver {
     configuration: ProviderInstanceConfig,
     control: Arc<FakeDriverControl>,
+    thread_id: Option<ChatThreadId>,
     active_turn_id: Option<ChatTurnId>,
 }
 
@@ -193,21 +213,28 @@ impl FakeProviderDriver {
         Box::pin(async { Err(ChatError::unsupported("Fake operation is not implemented")) })
     }
 
-    async fn emit(&self, event: CanonicalRuntimeEvent) -> ChatResult<()> {
+    async fn emit(&self, mut event: CanonicalRuntimeEvent) -> ChatResult<()> {
+        event.provider_family_id = self.configuration.family_id.clone();
+        event.provider_instance_id = self.configuration.instance_id.clone();
+        if let Some(thread_id) = &self.thread_id {
+            event.thread_id = thread_id.clone();
+        }
         let sink = self.control.sink.lock().unwrap().clone().unwrap();
         sink.emit(event).await
-    }
-
-    fn enter_send(&self) -> SendGuard<'_> {
-        let current = self.control.sends_in_flight.fetch_add(1, Ordering::AcqRel) + 1;
-        self.control
-            .maximum_sends_in_flight
-            .fetch_max(current, Ordering::AcqRel);
-        SendGuard(&self.control.sends_in_flight)
     }
 }
 
 struct SendGuard<'a>(&'a AtomicUsize);
+
+impl<'a> SendGuard<'a> {
+    fn enter(control: &'a FakeDriverControl) -> Self {
+        let current = control.sends_in_flight.fetch_add(1, Ordering::AcqRel) + 1;
+        control
+            .maximum_sends_in_flight
+            .fetch_max(current, Ordering::AcqRel);
+        Self(&control.sends_in_flight)
+    }
+}
 
 impl Drop for SendGuard<'_> {
     fn drop(&mut self) {
@@ -218,7 +245,7 @@ impl Drop for SendGuard<'_> {
 impl ProviderDriver for FakeProviderDriver {
     fn metadata(&self) -> ProviderFamilyMetadataRead {
         serde_json::from_value(json!({
-            "familyId": "fake",
+            "familyId": self.configuration.family_id,
             "displayName": "Fake provider",
             "configurationSchemaVersion": 1,
             "supportedPlatforms": ["test"],
@@ -239,6 +266,20 @@ impl ProviderDriver for FakeProviderDriver {
         self.control.capabilities()
     }
 
+    fn authority_support(&self) -> ProviderAuthoritySupport {
+        ProviderAuthoritySupport {
+            isolated_conversation: true,
+            internal_host_tools: true,
+            deny_shell: true,
+            read_only_root: true,
+            writable_root: true,
+            confined_commands: true,
+            network_boundary: true,
+            classified_publish: true,
+            person_approved_commands: true,
+        }
+    }
+
     fn background_work_running(&self) -> bool {
         self.control.background_work.load(Ordering::Acquire)
     }
@@ -247,7 +288,20 @@ impl ProviderDriver for FakeProviderDriver {
         &'a mut self,
         _context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, ProviderProbeResult> {
-        self.unavailable()
+        Box::pin(async move {
+            Ok(serde_json::from_value(json!({
+                "instanceId": self.configuration.instance_id,
+                "state": "healthy",
+                "version": null,
+                "negotiatedProtocolVersion": null,
+                "accountLabel": null,
+                "capabilities": self.capabilities(),
+                "authoritySupport": self.authority_support(),
+                "checkedAt": "2026-07-20T00:00:00Z",
+                "detail": null
+            }))
+            .unwrap())
+        })
     }
 
     fn discover_models<'a>(
@@ -262,7 +316,7 @@ impl ProviderDriver for FakeProviderDriver {
         _request: ContinuationGroupRequest,
         _context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, ContinuationGroupId> {
-        self.unavailable()
+        Box::pin(async { Ok(ContinuationGroupId::new("fake-continuation").unwrap()) })
     }
 
     fn start_session<'a>(
@@ -272,6 +326,7 @@ impl ProviderDriver for FakeProviderDriver {
         _context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, ProviderSessionSnapshot> {
         self.record_opened(request.developer_instructions);
+        self.thread_id = Some(request.thread_id);
         Box::pin(async move {
             *self.control.sink.lock().unwrap() = Some(event_sink);
             self.emit(event(
@@ -305,6 +360,7 @@ impl ProviderDriver for FakeProviderDriver {
     ) -> DriverFuture<'a, ProviderSessionSnapshot> {
         self.start_session(
             StartSessionRequest {
+                thread_id: request.thread_id,
                 developer_instructions: request.developer_instructions,
                 ..start_request()
             },
@@ -320,7 +376,8 @@ impl ProviderDriver for FakeProviderDriver {
     ) -> DriverFuture<'a, TurnDispatchReceipt> {
         self.active_turn_id = Some(request.turn_id.clone());
         Box::pin(async move {
-            let _guard = self.enter_send();
+            let control = Arc::clone(&self.control);
+            let _guard = SendGuard::enter(&control);
             let delay = self.control.send_delay_millis.load(Ordering::Acquire);
             if delay > 0 {
                 tokio::time::sleep(Duration::from_millis(delay as u64)).await;
@@ -349,6 +406,17 @@ impl ProviderDriver for FakeProviderDriver {
             .await?;
             if self.control.crash_next_send.swap(false, Ordering::AcqRel) {
                 return Err(ChatError::driver_unavailable("Fake provider crashed"));
+            }
+            if self.control.finishes_turns.load(Ordering::Acquire) {
+                self.active_turn_id = None;
+                self.emit(turn_completed_event(&request.turn_id)).await?;
+                return Ok(serde_json::from_value(json!({
+                    "turnId": request.turn_id,
+                    "state": "active",
+                    "providerTurnId": "fake-provider-turn",
+                    "acceptedAt": "2026-07-20T00:00:01Z"
+                }))
+                .unwrap());
             }
             self.emit(event(
                 &format!("request-{}", request.turn_id),
@@ -419,21 +487,7 @@ impl ProviderDriver for FakeProviderDriver {
                 .unwrap(),
             ))
             .await?;
-            self.emit(event(
-                "turn-completed",
-                Some(turn_id.as_str()),
-                serde_json::from_value(json!({
-                    "type": "turn_completed",
-                    "payload": {
-                        "state": "completed",
-                        "stopReason": "done",
-                        "usage": null,
-                        "changedFiles": []
-                    }
-                }))
-                .unwrap(),
-            ))
-            .await?;
+            self.emit(turn_completed_event(&turn_id)).await?;
             Ok(operation_receipt("fake-approval"))
         })
     }
@@ -607,6 +661,23 @@ fn event(event_id: &str, turn_id: Option<&str>, event: CanonicalEvent) -> Canoni
         "redactedDiagnostic": null
     }))
     .unwrap()
+}
+
+fn turn_completed_event(turn_id: &ChatTurnId) -> CanonicalRuntimeEvent {
+    event(
+        "turn-completed",
+        Some(turn_id.as_str()),
+        serde_json::from_value(json!({
+            "type": "turn_completed",
+            "payload": {
+                "state": "completed",
+                "stopReason": "done",
+                "usage": null,
+                "changedFiles": []
+            }
+        }))
+        .unwrap(),
+    )
 }
 
 fn content_event(event_id: &str, turn_id: &str, delta: &str) -> CanonicalRuntimeEvent {

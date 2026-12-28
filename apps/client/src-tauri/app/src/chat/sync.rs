@@ -19,6 +19,7 @@
 //! the readers of agents read the current rows when they run, and views learn about the changed
 //! tables from the applied tables event.
 
+use crate::chat::context::ChatStore;
 use ganbaru_chat::sync_effects::{self, ChatSyncEffects};
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::manifest::TableSpec;
@@ -258,10 +259,11 @@ pub(crate) fn with_hooks(hooks: Hooks) -> Hooks {
 }
 
 #[cfg(desktop)]
-pub(crate) use waker::{AssignmentWaker, RevocationWaker, SyncedAssignmentWork, on_sync_notices};
+pub(crate) use waker::{SyncedAssignmentWork, on_sync_notices};
 
 #[cfg(desktop)]
 mod waker {
+    use super::RevocationWake;
     use super::{
         CHAT_ACCESS_REVOKED_TOPIC, CHAT_ASSIGNMENT_INPUT_TOPIC, CHAT_ASSIGNMENT_QUEUED_TOPIC,
         CHAT_ASSIGNMENT_REMOVED_TOPIC, CHAT_ASSIGNMENT_STARTED_TOPIC,
@@ -269,9 +271,9 @@ mod waker {
         CHAT_PUBLISHED_AGENT_MENTIONED_TOPIC, CHAT_PUSH_APPROVALS_LAPSED_TOPIC,
         CHAT_REMEMBERED_APPROVALS_LAPSED_TOPIC,
     };
+    use crate::chat::context::AgentRuns;
     use ganbaru_sync::ChangeNotice;
     use std::collections::BTreeSet;
-    use tauri::{AppHandle, Manager, Runtime};
 
     /// Assignment work that sync change notices hand to this device.
     #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -321,21 +323,6 @@ mod waker {
         work
     }
 
-    /// Starts synced assignment work on the running app.
-    ///
-    /// Dispatch needs the concrete desktop runtime while the sync host is generic over it, so
-    /// desktop setup manages this waker with a handle that can start it.
-    pub(crate) struct AssignmentWaker(Box<dyn Fn(SyncedAssignmentWork) + Send + Sync>);
-
-    impl AssignmentWaker {
-        /// A waker that starts the synced assignment work of `app`.
-        pub(crate) fn new(app: tauri::AppHandle) -> Self {
-            Self(Box::new(move |work| {
-                crate::chat::organization::start_synced_assignment_work(&app, work);
-            }))
-        }
-    }
-
     /// Whether sync change `notices` report revoked Chat authorizations, or deleted conversations
     /// or assignments, whose cascade removed the authorizations that targeted them.
     pub(super) fn access_revoked(notices: &[ChangeNotice]) -> bool {
@@ -346,43 +333,19 @@ mod waker {
         })
     }
 
-    /// Starts the access revocation drain of the running app.
-    ///
-    /// The drain needs the concrete desktop runtime while the sync host is generic over it, so
-    /// desktop setup manages this waker with a handle that can start it.
-    pub(crate) struct RevocationWaker(Box<dyn Fn() + Send + Sync>);
-
-    impl RevocationWaker {
-        /// A waker that starts the drain of `app`.
-        pub(crate) fn new(app: tauri::AppHandle) -> Self {
-            Self(Box::new(move || {
-                crate::chat::revocation::start_job_drain(&app);
-            }))
-        }
-    }
-
     /// Wakes the access revocation drain when sync change `notices` report revoked
     /// authorizations, so the runs they granted stop on this device, and hands queued
     /// assignments and pending inputs to dispatch, which acts only on the work this device
     /// executes.
-    pub(crate) fn on_sync_notices<R: Runtime>(app: &AppHandle<R>, notices: &[ChangeNotice]) {
+    pub(crate) fn on_sync_notices(runs: &AgentRuns, notices: &[ChangeNotice]) {
         if access_revoked(notices) {
-            super::RevocationWake::wake_revocation_drain(app);
+            runs.store().wake_revocation_drain();
         }
         let work = assignment_work(notices);
         if work == SyncedAssignmentWork::default() {
             return;
         }
-        if let Some(waker) = app.try_state::<AssignmentWaker>() {
-            (waker.0)(work);
-        }
-    }
-
-    /// Starts the drain through the waker desktop setup manages, if it is running.
-    pub(super) fn wake<R: Runtime>(app: &AppHandle<R>) {
-        if let Some(waker) = app.try_state::<RevocationWaker>() {
-            (waker.0)();
-        }
+        crate::chat::organization::start_synced_assignment_work(runs, work);
     }
 }
 
@@ -396,11 +359,11 @@ pub(crate) trait RevocationWake {
     fn wake_revocation_drain(&self);
 }
 
-impl<R: tauri::Runtime> RevocationWake for tauri::AppHandle<R> {
+impl RevocationWake for ChatStore {
     fn wake_revocation_drain(&self) {
         crate::chat::authority_epoch::bump_authority_epoch(self);
         #[cfg(desktop)]
-        waker::wake(self);
+        self.revocation_wake().wake();
     }
 }
 

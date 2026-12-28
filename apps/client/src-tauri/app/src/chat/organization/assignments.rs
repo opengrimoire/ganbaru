@@ -18,6 +18,7 @@ use super::{
     PostOutcome, ReviewedWork, chat_pool, i64_value, identifier_error, local_participant_id,
     now_timestamp, persistence_error,
 };
+use crate::chat::context::AgentRuns;
 use crate::chat::sync::SyncedAssignmentWork;
 #[cfg(test)]
 pub(super) use adoption::ADOPTION_FAILED_REASON;
@@ -38,12 +39,12 @@ use std::collections::BTreeSet;
 const COMPOSER_DOCUMENT_SCHEMA_VERSION: u32 = 1;
 
 pub(super) async fn recover_assignment_dispatch_jobs(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
 ) -> ChatResult<u32> {
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app.clone(), db_url.clone()).await?;
-    let writers = chat_writers(&app, &pool).await?;
+    let device_id = this_device_id(runs.store())?;
+    let pool = chat_pool(runs.store(), db_url.clone()).await?;
+    let writers = chat_writers(runs.store(), &pool).await?;
     let device = PostingDevice::this_device(&device_id, &writers);
     let now = now_timestamp()?;
     recover_runnable_work(&pool, device, &now).await;
@@ -52,7 +53,7 @@ pub(super) async fn recover_assignment_dispatch_jobs(
         eprintln!("Chat answered work recovery stopped: {error}");
     }
     // Reclaiming fails stale starting runs, which ends their live authority.
-    crate::chat::authority_epoch::bump_authority_epoch(&app);
+    crate::chat::authority_epoch::bump_authority_epoch(runs.store());
     let working_assignment_ids = sqlx::query_scalar::<_, String>(
         "SELECT DISTINCT assignment.id
          FROM chat_work_assignments assignment
@@ -68,12 +69,12 @@ pub(super) async fn recover_assignment_dispatch_jobs(
     .map_err(persistence_error)?;
     for assignment_id in working_assignment_ids {
         let assignment_id = ChatWorkAssignmentId::new(assignment_id).map_err(identifier_error)?;
-        let delivery_app = app.clone();
+        let delivery_runs = runs.clone();
         let delivery_db_url = db_url.clone();
         let delivery_pool = pool.clone();
-        tauri::async_runtime::spawn(async move {
+        delivery_runs.store().clone().spawn(async move {
             let _ = deliver_pending_assignment_inputs(
-                delivery_app,
+                &delivery_runs,
                 delivery_db_url,
                 &delivery_pool,
                 &assignment_id,
@@ -93,10 +94,10 @@ pub(super) async fn recover_assignment_dispatch_jobs(
     let count = u32::try_from(assignment_ids.len()).unwrap_or(32);
     for assignment_id in assignment_ids {
         let assignment_id = ChatWorkAssignmentId::new(assignment_id).map_err(identifier_error)?;
-        let worker_app = app.clone();
+        let worker_runs = runs.clone();
         let worker_db_url = db_url.clone();
-        tauri::async_runtime::spawn(async move {
-            let _ = dispatch_assignment_job(worker_app, worker_db_url, assignment_id).await;
+        worker_runs.store().clone().spawn(async move {
+            let _ = dispatch_assignment_job(&worker_runs, worker_db_url, assignment_id).await;
         });
     }
     Ok(count)
@@ -553,13 +554,13 @@ async fn recover_follow_up(
 /// replies wait on the work, and Request changes when no device can run the agent, so a
 /// review never leaves a reply with no run to reach.
 pub(super) async fn review_assignment(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     assignment_id: ChatWorkAssignmentId,
     expected_revision: u64,
     review: ChatAssignmentReviewRequest,
 ) -> ChatResult<ChatWorkAssignmentRead> {
-    let pool = chat_pool(app.clone(), db_url.clone()).await?;
+    let pool = chat_pool(runs.store(), db_url.clone()).await?;
     let note = match review {
         ChatAssignmentReviewRequest::Accept => {
             return accept_reviewed_assignment(&pool, &assignment_id, expected_revision).await;
@@ -571,7 +572,7 @@ pub(super) async fn review_assignment(
         assignment_id: &assignment_id,
         expected_revision,
     };
-    match super::post_message(app, db_url, &request, None, Some(reviewed)).await? {
+    match super::post_message(runs, db_url, &request, None, Some(reviewed)).await? {
         PostOutcome::Posted(_) => read_assignment(&pool, &assignment_id).await,
         PostOutcome::Refused(refusal) => Err(refusal),
     }
@@ -698,7 +699,7 @@ fn plain_composer_document(text: &str) -> VersionedJson {
 /// the provider session of the latest run held here. `stop_label` prefixes the stop command
 /// id, so repeated stops for one reason share an id.
 pub(super) async fn end_cancelled_work(
-    app: &tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: &str,
     pool: &SqlitePool,
     cancelled: CancelledWork,
@@ -706,11 +707,11 @@ pub(super) async fn end_cancelled_work(
 ) -> ChatResult<()> {
     let assignment_id = &cancelled.assignment.id;
     if !cancelled.descendants.is_empty() {
-        crate::chat::revocation::start_job_drain(app);
+        runs.store().revocation_wake().wake();
     }
     let mut settled = cancelled.descendants;
     settled.insert(assignment_id.as_str().to_owned());
-    deliver_delegation_outcomes_of_assignments(app, pool, settled);
+    deliver_delegation_outcomes_of_assignments(runs, pool, settled);
     let provider_thread_id: Option<String> = sqlx::query_scalar(
         "SELECT provider_thread_id FROM chat_agent_runs
          WHERE assignment_id = ? AND provider_thread_id IS NOT NULL
@@ -726,11 +727,11 @@ pub(super) async fn end_cancelled_work(
         let client_command_id =
             ChatCommandId::new(format!("{stop_label}:{}", assignment_id.as_str()))
                 .map_err(identifier_error)?;
-        let stop_app = app.clone();
+        let stop_runs = runs.clone();
         let stop_db_url = db_url.to_owned();
-        tauri::async_runtime::spawn(async move {
+        stop_runs.store().clone().spawn(async move {
             let _ = super::super::interaction_commands::chat_stop_session(
-                stop_app,
+                &stop_runs,
                 stop_db_url,
                 thread_id,
                 false,
@@ -772,16 +773,16 @@ pub(super) async fn require_executing_device(
 }
 
 pub(super) async fn retry_assignment(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     assignment_id: ChatWorkAssignmentId,
     expected_revision: u64,
 ) -> ChatResult<ChatWorkAssignmentRead> {
-    let dispatch_app = app.clone();
+    let dispatch_runs = runs.clone();
     let dispatch_db_url = db_url.clone();
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app.clone(), db_url).await?;
-    let writers = chat_writers(&app, &pool).await?;
+    let device_id = this_device_id(runs.store())?;
+    let pool = chat_pool(runs.store(), db_url).await?;
+    let writers = chat_writers(runs.store(), &pool).await?;
     let now = now_timestamp()?;
     let retried_id = persist_retry(
         &pool,
@@ -792,8 +793,8 @@ pub(super) async fn retry_assignment(
     )
     .await?;
     let retried = read_assignment(&pool, &retried_id).await?;
-    tauri::async_runtime::spawn(async move {
-        let _ = dispatch_assignment_job(dispatch_app, dispatch_db_url, retried_id).await;
+    dispatch_runs.store().clone().spawn(async move {
+        let _ = dispatch_assignment_job(&dispatch_runs, dispatch_db_url, retried_id).await;
     });
     Ok(retried)
 }
@@ -950,13 +951,13 @@ async fn queue_dispatch_here(
 
 /// Starts the assignment work sync handed to this device: queued assignments it executes
 /// dispatch, and pending inputs reach the runs it holds. Work for other devices is left alone.
-pub(crate) fn start_synced_assignment_work(app: &tauri::AppHandle, work: SyncedAssignmentWork) {
-    if crate::vault::active_vault_path(app).is_err() {
+pub(crate) fn start_synced_assignment_work(runs: &AgentRuns, work: SyncedAssignmentWork) {
+    if runs.store().vault().vault_path().is_err() {
         return;
     }
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        if let Err(error) = run_synced_assignment_work(app, work).await {
+    let runs = runs.clone();
+    runs.store().clone().spawn(async move {
+        if let Err(error) = run_synced_assignment_work(&runs, work).await {
             eprintln!("Synced Chat assignment work did not start: {error}");
         }
     });
@@ -966,19 +967,19 @@ pub(crate) fn start_synced_assignment_work(app: &tauri::AppHandle, work: SyncedA
 /// assignments, so a parent running here receives its child's result without waiting for the
 /// next recovery pass. Delivery skips parents this device does not execute.
 pub(crate) fn deliver_delegation_outcomes_of_thread(
-    app: &tauri::AppHandle,
+    runs: &AgentRuns,
     pool: &SqlitePool,
     thread_id: &ChatThreadId,
 ) {
-    let app = app.clone();
+    let runs = runs.clone();
     let pool = pool.clone();
     let thread_id = thread_id.clone();
-    tauri::async_runtime::spawn(async move {
+    runs.store().clone().spawn(async move {
         let parents = match delegated_assignments_of_thread(&pool, &thread_id).await {
             Ok(children) => parents_with_pending_outcomes(&pool, &children).await,
             Err(error) => Err(error),
         };
-        route_pending_outcomes(&app, parents);
+        route_pending_outcomes(&runs, parents);
     });
 }
 
@@ -987,27 +988,27 @@ pub(crate) fn deliver_delegation_outcomes_of_thread(
 /// person's state change or cancel, a revocation, and a failed or refused dispatch. Ids of work
 /// that is not delegated, or whose outcome queued no input, deliver nothing.
 pub(crate) fn deliver_delegation_outcomes_of_assignments(
-    app: &tauri::AppHandle,
+    runs: &AgentRuns,
     pool: &SqlitePool,
     assignment_ids: BTreeSet<String>,
 ) {
     if assignment_ids.is_empty() {
         return;
     }
-    let app = app.clone();
+    let runs = runs.clone();
     let pool = pool.clone();
-    tauri::async_runtime::spawn(async move {
+    runs.store().clone().spawn(async move {
         let parents = parents_with_pending_outcomes(&pool, &assignment_ids).await;
-        route_pending_outcomes(&app, parents);
+        route_pending_outcomes(&runs, parents);
     });
 }
 
 /// Routes the pending inputs of `parents` to the work this device runs.
-fn route_pending_outcomes(app: &tauri::AppHandle, parents: ChatResult<BTreeSet<String>>) {
+fn route_pending_outcomes(runs: &AgentRuns, parents: ChatResult<BTreeSet<String>>) {
     match parents {
         Ok(routed) if routed.is_empty() => {}
         Ok(routed) => start_synced_assignment_work(
-            app,
+            runs,
             SyncedAssignmentWork {
                 routed,
                 ..SyncedAssignmentWork::default()
@@ -1020,14 +1021,14 @@ fn route_pending_outcomes(app: &tauri::AppHandle, parents: ChatResult<BTreeSet<S
 /// Starts a new run for the work on the provider thread `thread_id` whose asking turn just
 /// ended after a person already answered, since the answer found no working run to reach.
 pub(crate) fn resume_answered_work_of_thread(
-    app: &tauri::AppHandle,
+    runs: &AgentRuns,
     pool: &SqlitePool,
     thread_id: &ChatThreadId,
 ) {
-    let app = app.clone();
+    let runs = runs.clone();
     let pool = pool.clone();
     let thread_id = thread_id.clone();
-    tauri::async_runtime::spawn(async move {
+    runs.store().clone().spawn(async move {
         let waiting = sqlx::query_scalar::<_, String>(
             "SELECT DISTINCT assignment.id
              FROM chat_agent_runs run
@@ -1041,7 +1042,7 @@ pub(crate) fn resume_answered_work_of_thread(
         let result = match waiting {
             Ok(assignment_ids) => {
                 let db_url = format!("sqlite:{}", crate::vault::APP_SQLITE_FILE);
-                resume_answered_assignments(app, db_url, assignment_ids).await
+                resume_answered_assignments(&runs, db_url, assignment_ids).await
             }
             Err(error) => Err(error),
         };
@@ -1055,11 +1056,11 @@ pub(crate) fn resume_answered_work_of_thread(
 /// the replies queued behind that turn: when the settled assignment holds pending replies of its
 /// reply thread and this device runs its follow-up, the follow-up takes them and dispatches.
 /// Call it after the turn's settlement committed.
-pub(crate) fn continue_queued_replies_after_turn(app: &tauri::AppHandle, turn_id: &ChatTurnId) {
-    let app = app.clone();
+pub(crate) fn continue_queued_replies_after_turn(runs: &AgentRuns, turn_id: &ChatTurnId) {
+    let runs = runs.clone();
     let turn_id = turn_id.clone();
-    tauri::async_runtime::spawn(async move {
-        if let Err(error) = continue_queued_replies(app, &turn_id).await {
+    runs.store().clone().spawn(async move {
+        if let Err(error) = continue_queued_replies(&runs, &turn_id).await {
             eprintln!("Chat replies queued behind a turn did not continue: {error}");
         }
     });
@@ -1068,19 +1069,19 @@ pub(crate) fn continue_queued_replies_after_turn(app: &tauri::AppHandle, turn_id
 /// Starts a new run for each of `assignment_ids` that this device runs and that waits for an
 /// answer a person posted after its asking run ended. Other work is left as it is.
 pub(super) async fn resume_answered_assignments(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     assignment_ids: impl IntoIterator<Item = String>,
 ) -> ChatResult<()> {
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app.clone(), db_url.clone()).await?;
+    let device_id = this_device_id(runs.store())?;
+    let pool = chat_pool(runs.store(), db_url.clone()).await?;
     for assignment_id in assignment_ids {
         let assignment_id = ChatWorkAssignmentId::new(assignment_id).map_err(identifier_error)?;
         if !requeue_answered(&pool, &assignment_id, &device_id).await? {
             continue;
         }
         if let Err(error) =
-            dispatch_assignment_job(app.clone(), db_url.clone(), assignment_id.clone()).await
+            dispatch_assignment_job(runs, db_url.clone(), assignment_id.clone()).await
         {
             eprintln!(
                 "Answered Chat assignment {} did not start: {error}",
@@ -1091,9 +1092,9 @@ pub(super) async fn resume_answered_assignments(
     Ok(())
 }
 
-async fn continue_queued_replies(app: tauri::AppHandle, turn_id: &ChatTurnId) -> ChatResult<()> {
+async fn continue_queued_replies(runs: &AgentRuns, turn_id: &ChatTurnId) -> ChatResult<()> {
     let db_url = format!("sqlite:{}", crate::vault::APP_SQLITE_FILE);
-    let pool = chat_pool(app.clone(), db_url.clone()).await?;
+    let pool = chat_pool(runs.store(), db_url.clone()).await?;
     let Some(assignment_id) = sqlx::query_scalar::<_, String>(
         "SELECT assignment_id FROM chat_agent_runs WHERE provider_turn_id = ?",
     )
@@ -1105,12 +1106,12 @@ async fn continue_queued_replies(app: tauri::AppHandle, turn_id: &ChatTurnId) ->
         return Ok(());
     };
     let assignment_id = ChatWorkAssignmentId::new(assignment_id).map_err(identifier_error)?;
-    let device_id = this_device_id(&app)?;
-    let writers = chat_writers(&app, &pool).await?;
+    let device_id = this_device_id(runs.store())?;
+    let writers = chat_writers(runs.store(), &pool).await?;
     let device = PostingDevice::this_device(&device_id, &writers);
     let now = now_timestamp()?;
     if let Some(follow_up) = continue_stranded_replies(&pool, &assignment_id, device, &now).await? {
-        dispatch_assignment_job(app, db_url, follow_up).await?;
+        dispatch_assignment_job(runs, db_url, follow_up).await?;
     }
     Ok(())
 }
@@ -1293,13 +1294,13 @@ pub(super) async fn release_moved_assignment(
 }
 
 async fn run_synced_assignment_work(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     work: SyncedAssignmentWork,
 ) -> ChatResult<()> {
-    let providers = &read_device_providers(&app);
+    let providers = &read_device_providers(runs.store());
     let db_url = format!("sqlite:{}", crate::vault::APP_SQLITE_FILE);
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app.clone(), db_url.clone()).await?;
+    let device_id = this_device_id(runs.store())?;
+    let pool = chat_pool(runs.store(), db_url.clone()).await?;
     if work.push_approvals_lapsed {
         let now = now_timestamp()?;
         let mut connection = pool.acquire().await.map_err(persistence_error)?;
@@ -1322,13 +1323,13 @@ async fn run_synced_assignment_work(
         released |= release_moved_assignment(&pool, &assignment_id, &device_id).await?;
     }
     if released {
-        crate::chat::sync::RevocationWake::wake_revocation_drain(&app);
+        crate::chat::sync::RevocationWake::wake_revocation_drain(runs.store());
     }
     let mut unadopted = BTreeSet::new();
     for assignment_id in work.queued {
         let assignment_id = ChatWorkAssignmentId::new(assignment_id).map_err(identifier_error)?;
         if adopt_synced_assignment(&pool, &assignment_id, providers, &device_id).await? {
-            dispatch_assignment_job(app.clone(), db_url.clone(), assignment_id).await?;
+            dispatch_assignment_job(runs, db_url.clone(), assignment_id).await?;
         } else {
             unadopted.insert(assignment_id.as_str().to_owned());
         }
@@ -1350,13 +1351,13 @@ async fn run_synced_assignment_work(
             ),
         }
     }
-    let writers = chat_writers(&app, &pool).await?;
+    let writers = chat_writers(runs.store(), &pool).await?;
     let device = PostingDevice::this_device(&device_id, &writers);
     for reference_id in &work.mentions {
         match mentions::start_granted_mention(&pool, reference_id, device).await {
             Ok(Some(assignment_id)) => {
                 if let Err(error) =
-                    dispatch_assignment_job(app.clone(), db_url.clone(), assignment_id).await
+                    dispatch_assignment_job(runs, db_url.clone(), assignment_id).await
                 {
                     eprintln!("Work another person asked for did not dispatch: {error}");
                 }
@@ -1373,9 +1374,7 @@ async fn run_synced_assignment_work(
         let now = now_timestamp()?;
         match continue_stranded_replies(&pool, &assignment_id, device, &now).await {
             Ok(Some(follow_up)) => {
-                if let Err(error) =
-                    dispatch_assignment_job(app.clone(), db_url.clone(), follow_up).await
-                {
+                if let Err(error) = dispatch_assignment_job(runs, db_url.clone(), follow_up).await {
                     eprintln!(
                         "Follow-up of synced Chat assignment {} did not dispatch: {error}",
                         assignment_id.as_str()
@@ -1393,8 +1392,7 @@ async fn run_synced_assignment_work(
             }
         }
         if let Err(error) =
-            deliver_pending_assignment_inputs(app.clone(), db_url.clone(), &pool, &assignment_id)
-                .await
+            deliver_pending_assignment_inputs(runs, db_url.clone(), &pool, &assignment_id).await
         {
             eprintln!(
                 "Synced input of Chat assignment {} was not delivered: {error}",
@@ -1403,7 +1401,7 @@ async fn run_synced_assignment_work(
         }
     }
     // An answer posted on another device reaches work whose asking run already ended.
-    resume_answered_assignments(app, db_url, routed).await
+    resume_answered_assignments(runs, db_url, routed).await
 }
 
 /// Reports the outcome of the delegated `child_id` that settled on another device when this
@@ -1444,16 +1442,16 @@ pub(super) async fn report_synced_delegation_outcome(
 /// action for a mention whose post recorded no assignment, since its agent has no home
 /// device and the posting device does not execute assignments.
 pub(super) async fn start_mentioned_assignment(
-    app: tauri::AppHandle,
+    runs: &AgentRuns,
     db_url: String,
     message_item_id: ChatConversationItemId,
     agent_id: ChatParticipantId,
 ) -> ChatResult<ChatWorkAssignmentRead> {
-    let dispatch_app = app.clone();
+    let dispatch_runs = runs.clone();
     let dispatch_db_url = db_url.clone();
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app.clone(), db_url).await?;
-    let writers = chat_writers(&app, &pool).await?;
+    let device_id = this_device_id(runs.store())?;
+    let pool = chat_pool(runs.store(), db_url).await?;
+    let writers = chat_writers(runs.store(), &pool).await?;
     let now = now_timestamp()?;
     let assignment_id = persist_started_assignment(
         &pool,
@@ -1464,8 +1462,8 @@ pub(super) async fn start_mentioned_assignment(
     )
     .await?;
     let started = read_assignment(&pool, &assignment_id).await?;
-    tauri::async_runtime::spawn(async move {
-        let _ = dispatch_assignment_job(dispatch_app, dispatch_db_url, assignment_id).await;
+    dispatch_runs.store().clone().spawn(async move {
+        let _ = dispatch_assignment_job(&dispatch_runs, dispatch_db_url, assignment_id).await;
     });
     Ok(started)
 }

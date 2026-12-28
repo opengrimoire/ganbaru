@@ -12,6 +12,7 @@
 //! sweep that removes files, so a sweep never races a write into the same directory.
 
 use crate::chat::command_support::chat_pool;
+use crate::chat::context::{ChatStore, ProviderSettings};
 use crate::chat::internal_mcp::secure_random_hex;
 use chrono::{DateTime, SecondsFormat, Utc};
 use ganbaru_atomic_files::{FileAccess, remove_file_within, write_file_atomically};
@@ -33,7 +34,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
-use tauri::Manager;
 
 /// Minutes a request stays open for a person to answer.
 pub(crate) const SECRET_REQUEST_TTL_MINUTES: i64 = 30;
@@ -202,17 +202,8 @@ impl SecretRefusal {
 }
 
 /// The folder that holds every run's secret folder.
-pub(crate) fn secret_root(app: &tauri::AppHandle) -> ChatResult<PathBuf> {
-    app.path()
-        .app_config_dir()
-        .map(|directory| directory.join(SECRET_DIRECTORY))
-        .map_err(|_| {
-            ChatError::new(
-                ChatErrorCode::Internal,
-                "Chat could not find the app config folder",
-                false,
-            )
-        })
+pub(crate) fn secret_root(store: &ChatStore) -> PathBuf {
+    store.vault().config_dir().join(SECRET_DIRECTORY)
 }
 
 /// The private folder of `run_id`. Run ids may contain characters that are not valid in a
@@ -633,24 +624,22 @@ fn file_age(metadata: &std::fs::Metadata) -> Option<Duration> {
 }
 
 /// Runs the sweep for the active vault, reporting a failure without its detail.
-pub(crate) async fn sweep(app: &tauri::AppHandle, pool: &SqlitePool) {
-    let Some(registry) = app.try_state::<ChatSecretRegistry>() else {
-        return;
-    };
-    let result = match secret_root(app) {
-        Ok(root) => sweep_secret_files(&registry, pool, &root, Utc::now()).await,
-        Err(error) => Err(error),
-    };
+pub(crate) async fn sweep(providers: &ProviderSettings, pool: &SqlitePool) {
+    let root = secret_root(providers.store());
+    let result = sweep_secret_files(providers.secrets(), pool, &root, Utc::now()).await;
     if let Err(error) = result {
         eprintln!("Chat secret cleanup failed with code {:?}", error.code);
     }
 }
 
 /// Starts [`sweep`] without waiting for it.
-pub(crate) fn spawn_sweep(app: &tauri::AppHandle, pool: &SqlitePool) {
-    let app = app.clone();
+pub(crate) fn spawn_sweep(providers: &ProviderSettings, pool: &SqlitePool) {
+    let providers = providers.clone();
     let pool = pool.clone();
-    tauri::async_runtime::spawn(async move { sweep(&app, &pool).await });
+    providers
+        .store()
+        .clone()
+        .spawn(async move { sweep(&providers, &pool).await });
 }
 
 /// Tells open Chat views that the secret request `request_id` changed, so its reply thread
@@ -658,7 +647,7 @@ pub(crate) fn spawn_sweep(app: &tauri::AppHandle, pool: &SqlitePool) {
 ///
 /// Requests live in device-local rows that no projection covers, so the organizational key
 /// stands for them. A run without a provider thread has no view to tell.
-async fn notify_request_changed(app: &tauri::AppHandle, pool: &SqlitePool, request_id: &str) {
+async fn notify_request_changed(store: &ChatStore, pool: &SqlitePool, request_id: &str) {
     let thread = sqlx::query_scalar::<_, Option<String>>(
         "SELECT run.provider_thread_id
          FROM chat_secret_requests request
@@ -680,7 +669,7 @@ async fn notify_request_changed(app: &tauri::AppHandle, pool: &SqlitePool, reque
         return;
     };
     crate::chat::ingestion::notify_rows_changed(
-        app,
+        store,
         pool,
         &thread_id,
         &[ChatProjectionKey::Organizational],
@@ -846,43 +835,40 @@ fn persistence_error(_error: sqlx::Error) -> ChatError {
 
 /// Provides a value for an open secret request. The value goes to a private file the agent
 /// reads; it is never stored in the vault.
-#[tauri::command]
 pub async fn chat_provide_secret(
-    app: tauri::AppHandle,
+    providers: &ProviderSettings,
     db_url: String,
     request_id: String,
     value: String,
 ) -> ChatResult<()> {
     let value = SecretValue::new(value).map_err(|_| SecretRefusal::TooShort.into_error())?;
-    let pool = chat_pool(app.clone(), db_url).await?;
-    let registry = app.state::<ChatSecretRegistry>();
-    let root = secret_root(&app)?;
-    let result = provide_secret(&registry, &pool, &root, &request_id, value, Utc::now()).await;
-    notify_request_changed(&app, &pool, &request_id).await;
+    let pool = chat_pool(providers.store(), db_url).await?;
+    let registry = providers.secrets();
+    let root = secret_root(providers.store());
+    let result = provide_secret(registry, &pool, &root, &request_id, value, Utc::now()).await;
+    notify_request_changed(providers.store(), &pool, &request_id).await;
     result
 }
 
 /// Declines an open secret request.
-#[tauri::command]
 pub async fn chat_decline_secret(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     request_id: String,
 ) -> ChatResult<()> {
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     let result = decline_secret(&pool, &request_id, Utc::now()).await;
-    notify_request_changed(&app, &pool, &request_id).await;
+    notify_request_changed(store, &pool, &request_id).await;
     result
 }
 
 /// Lists the open secret requests of the work in one reply thread.
-#[tauri::command]
 pub async fn chat_list_secret_requests(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     reply_thread_id: ChatReplyThreadId,
 ) -> ChatResult<Vec<ChatSecretRequestRead>> {
-    let pool = chat_pool(app, db_url).await?;
+    let pool = chat_pool(store, db_url).await?;
     list_open_requests(&pool, reply_thread_id.as_str(), Utc::now()).await
 }
 

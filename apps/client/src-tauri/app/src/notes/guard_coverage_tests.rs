@@ -99,7 +99,7 @@ const COMMAND_SOURCES: [(&str, &str); 15] = [
         "working_markdown.rs",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/src/chat/working_markdown.rs"
+            "/src/chat/commands/working_markdown.rs"
         )),
     ),
     (
@@ -204,7 +204,7 @@ const UNGUARDED: &[&str] = &[
 const GUARD_CALLS: [&str; 6] = [
     "require(",
     "guard_folder_update(",
-    "guard_page_update(",
+    "guarded::",
     "purge_expired_trashed_pages(",
     "require_trash(",
     "require_permanent_delete(",

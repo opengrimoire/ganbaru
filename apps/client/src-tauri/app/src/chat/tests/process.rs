@@ -57,35 +57,37 @@ fn config(script: &Path, working_directory: &Path) -> ProviderProcessConfig {
 
 #[test]
 fn provider_process_fixture_covers_normal_exit_and_malformed_protocol_bytes() {
-    tauri::async_runtime::block_on(async {
-        let fixture = FixtureDirectory::new();
-        let normal = fixture.script("normal", "#!/bin/sh\nprintf '{\"status\":\"ok\"}\\n'\n");
-        let mut process = spawn_provider_process(config(&normal, &fixture.0)).unwrap();
-        let mut stdout = process.take_stdout().unwrap();
-        let mut output = Vec::new();
-        stdout.read_to_end(&mut output).await.unwrap();
-        process
-            .stop(Duration::from_secs(1), Duration::from_secs(1))
-            .await
-            .unwrap();
-        assert_eq!(output, b"{\"status\":\"ok\"}\n");
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let fixture = FixtureDirectory::new();
+            let normal = fixture.script("normal", "#!/bin/sh\nprintf '{\"status\":\"ok\"}\\n'\n");
+            let mut process = spawn_provider_process(config(&normal, &fixture.0)).unwrap();
+            let mut stdout = process.take_stdout().unwrap();
+            let mut output = Vec::new();
+            stdout.read_to_end(&mut output).await.unwrap();
+            process
+                .stop(Duration::from_secs(1), Duration::from_secs(1))
+                .await
+                .unwrap();
+            assert_eq!(output, b"{\"status\":\"ok\"}\n");
 
-        let malformed = fixture.script("malformed", "#!/bin/sh\nprintf '{bad\\377'\n");
-        let mut process = spawn_provider_process(config(&malformed, &fixture.0)).unwrap();
-        let mut stdout = process.take_stdout().unwrap();
-        let mut output = Vec::new();
-        stdout.read_to_end(&mut output).await.unwrap();
-        process
-            .stop(Duration::from_secs(1), Duration::from_secs(1))
-            .await
-            .unwrap();
-        assert_eq!(output, b"{bad\xff");
-    });
+            let malformed = fixture.script("malformed", "#!/bin/sh\nprintf '{bad\\377'\n");
+            let mut process = spawn_provider_process(config(&malformed, &fixture.0)).unwrap();
+            let mut stdout = process.take_stdout().unwrap();
+            let mut output = Vec::new();
+            stdout.read_to_end(&mut output).await.unwrap();
+            process
+                .stop(Duration::from_secs(1), Duration::from_secs(1))
+                .await
+                .unwrap();
+            assert_eq!(output, b"{bad\xff");
+        });
 }
 
 #[test]
 fn provider_process_passes_literal_tokens_and_uses_only_explicit_environment() {
-    tauri::async_runtime::block_on(async {
+    tokio::runtime::Runtime::new().expect("start a runtime").block_on(async {
         let fixture = FixtureDirectory::new();
         let marker = fixture.0.join("must-not-exist");
         let script = fixture.script(
@@ -114,7 +116,7 @@ fn provider_process_passes_literal_tokens_and_uses_only_explicit_environment() {
 
 #[test]
 fn provider_process_bounds_stderr_and_replaces_invalid_utf8() {
-    tauri::async_runtime::block_on(async {
+    tokio::runtime::Runtime::new().expect("start a runtime").block_on(async {
         let fixture = FixtureDirectory::new();
         let script = fixture.script(
             "stderr",
@@ -134,7 +136,7 @@ fn provider_process_bounds_stderr_and_replaces_invalid_utf8() {
 
 #[test]
 fn provider_process_force_stop_terminates_its_process_group_and_is_idempotent() {
-    tauri::async_runtime::block_on(async {
+    tokio::runtime::Runtime::new().expect("start a runtime").block_on(async {
         let fixture = FixtureDirectory::new();
         let script = fixture.script(
             "tree",
@@ -173,42 +175,44 @@ fn provider_process_force_stop_terminates_its_process_group_and_is_idempotent() 
 
 #[test]
 fn provider_process_cleans_descendants_after_the_direct_child_exits_normally() {
-    tauri::async_runtime::block_on(async {
-        let fixture = FixtureDirectory::new();
-        let script = fixture.script(
-            "graceful-tree",
-            "#!/bin/sh\n(trap '' TERM; while :; do sleep 1; done) &\necho $!\n",
-        );
-        let mut process = spawn_provider_process(config(&script, &fixture.0)).unwrap();
-        let mut stdout = process.take_stdout().unwrap();
-        let mut line = Vec::new();
-        loop {
-            let mut byte = [0_u8; 1];
-            stdout.read_exact(&mut byte).await.unwrap();
-            if byte[0] == b'\n' {
-                break;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let fixture = FixtureDirectory::new();
+            let script = fixture.script(
+                "graceful-tree",
+                "#!/bin/sh\n(trap '' TERM; while :; do sleep 1; done) &\necho $!\n",
+            );
+            let mut process = spawn_provider_process(config(&script, &fixture.0)).unwrap();
+            let mut stdout = process.take_stdout().unwrap();
+            let mut line = Vec::new();
+            loop {
+                let mut byte = [0_u8; 1];
+                stdout.read_exact(&mut byte).await.unwrap();
+                if byte[0] == b'\n' {
+                    break;
+                }
+                line.push(byte[0]);
             }
-            line.push(byte[0]);
-        }
-        let descendant: i32 = String::from_utf8(line).unwrap().parse().unwrap();
-        process
-            .stop(Duration::from_secs(1), Duration::from_secs(1))
-            .await
-            .unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(1);
-        while process_is_running(descendant) && std::time::Instant::now() < deadline {
-            std::thread::yield_now();
-        }
-        assert!(
-            !process_is_running(descendant),
-            "owned descendants must not survive normal provider exit"
-        );
-    });
+            let descendant: i32 = String::from_utf8(line).unwrap().parse().unwrap();
+            process
+                .stop(Duration::from_secs(1), Duration::from_secs(1))
+                .await
+                .unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(1);
+            while process_is_running(descendant) && std::time::Instant::now() < deadline {
+                std::thread::yield_now();
+            }
+            assert!(
+                !process_is_running(descendant),
+                "owned descendants must not survive normal provider exit"
+            );
+        });
 }
 
 #[test]
 fn provider_process_drop_force_cleans_a_hung_descendant_tree() {
-    tauri::async_runtime::block_on(async {
+    tokio::runtime::Runtime::new().expect("start a runtime").block_on(async {
         let fixture = FixtureDirectory::new();
         let script = fixture.script(
             "drop-tree",

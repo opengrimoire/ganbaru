@@ -134,273 +134,294 @@ fn the_requested_routing_reaches_only_a_working_turn() {
 
 #[test]
 fn steer_on_working_work_reaches_the_current_turn() {
-    tauri::async_runtime::block_on(async {
-        let pool = review_work_in("working").await;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = review_work_in("working").await;
 
-        let posted = post_reply(&pool, "command:steer", Some(ChatFollowupRouting::Steer)).await;
+            let posted = post_reply(&pool, "command:steer", Some(ChatFollowupRouting::Steer)).await;
 
-        assert_eq!(posted.result.routed_as, Some(ChatFollowupRouting::Steer));
-        assert_eq!(
-            routed_input(&pool, &posted).await,
-            (
-                ROUTED_ASSIGNMENT_ID.to_owned(),
-                "steer".to_owned(),
-                "pending".to_owned()
-            )
-        );
-    });
-}
-
-#[test]
-fn a_reply_from_a_device_that_cannot_execute_reaches_the_working_run() {
-    tauri::async_runtime::block_on(async {
-        let pool = review_work_in("working").await;
-        let writers = chat_writers_of(&["device:desk", "device:phone"]);
-        let phone = PostingDevice {
-            id: "device:phone",
-            can_execute: false,
-            chat_writers: &writers,
-        };
-
-        for (command_id, routing, routing_kind) in [
-            ("command:phone-steer", ChatFollowupRouting::Steer, "steer"),
-            (
-                "command:phone-queue",
-                ChatFollowupRouting::Queue,
-                "queued_continuation",
-            ),
-        ] {
-            let posted = persist_post(
-                &pool,
-                &reply_request(command_id, Some(routing)),
-                None,
-                phone,
-            )
-            .await
-            .unwrap();
-
-            assert_eq!(posted.result.routed_as, Some(routing));
-            assert!(posted.assignment_write.input_queued);
-            assert!(!posted.assignment_write.executes_here);
+            assert_eq!(posted.result.routed_as, Some(ChatFollowupRouting::Steer));
             assert_eq!(
                 routed_input(&pool, &posted).await,
                 (
                     ROUTED_ASSIGNMENT_ID.to_owned(),
-                    routing_kind.to_owned(),
+                    "steer".to_owned(),
                     "pending".to_owned()
                 )
             );
-        }
-    });
+        });
+}
+
+#[test]
+fn a_reply_from_a_device_that_cannot_execute_reaches_the_working_run() {
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = review_work_in("working").await;
+            let writers = chat_writers_of(&["device:desk", "device:phone"]);
+            let phone = PostingDevice {
+                id: "device:phone",
+                can_execute: false,
+                chat_writers: &writers,
+            };
+
+            for (command_id, routing, routing_kind) in [
+                ("command:phone-steer", ChatFollowupRouting::Steer, "steer"),
+                (
+                    "command:phone-queue",
+                    ChatFollowupRouting::Queue,
+                    "queued_continuation",
+                ),
+            ] {
+                let posted = persist_post(
+                    &pool,
+                    &reply_request(command_id, Some(routing)),
+                    None,
+                    phone,
+                )
+                .await
+                .unwrap();
+
+                assert_eq!(posted.result.routed_as, Some(routing));
+                assert!(posted.assignment_write.input_queued);
+                assert!(!posted.assignment_write.executes_here);
+                assert_eq!(
+                    routed_input(&pool, &posted).await,
+                    (
+                        ROUTED_ASSIGNMENT_ID.to_owned(),
+                        routing_kind.to_owned(),
+                        "pending".to_owned()
+                    )
+                );
+            }
+        });
 }
 
 #[test]
 fn steer_requested_while_waiting_routes_as_queued() {
-    tauri::async_runtime::block_on(async {
-        for state in ["queued", "waiting_for_answer", "waiting_for_approval"] {
-            let pool = review_work_in(state).await;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            for state in ["queued", "waiting_for_answer", "waiting_for_approval"] {
+                let pool = review_work_in(state).await;
 
-            let posted = post_reply(
-                &pool,
-                "command:early-steer",
-                Some(ChatFollowupRouting::Steer),
-            )
-            .await;
+                let posted = post_reply(
+                    &pool,
+                    "command:early-steer",
+                    Some(ChatFollowupRouting::Steer),
+                )
+                .await;
 
-            assert_eq!(
-                posted.result.routed_as,
-                Some(ChatFollowupRouting::Queue),
-                "{state} work has no turn to steer"
-            );
-            assert_eq!(routed_input(&pool, &posted).await.1, "queued_continuation");
-        }
-    });
+                assert_eq!(
+                    posted.result.routed_as,
+                    Some(ChatFollowupRouting::Queue),
+                    "{state} work has no turn to steer"
+                );
+                assert_eq!(routed_input(&pool, &posted).await.1, "queued_continuation");
+            }
+        });
 }
 
 #[test]
 fn queued_input_waits_for_turn_end() {
-    tauri::async_runtime::block_on(async {
-        let pool = review_work_in("working").await;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = review_work_in("working").await;
 
-        let posted = post_reply(&pool, "command:queue", Some(ChatFollowupRouting::Queue)).await;
+            let posted = post_reply(&pool, "command:queue", Some(ChatFollowupRouting::Queue)).await;
 
-        assert_eq!(posted.result.routed_as, Some(ChatFollowupRouting::Queue));
-        let (assignment_id, kind, delivery) = routed_input(&pool, &posted).await;
-        assert_eq!(assignment_id, ROUTED_ASSIGNMENT_ID);
-        assert_eq!(
-            kind, "queued_continuation",
-            "the current turn never sees it"
-        );
-        assert_eq!(delivery, "pending");
-        assert_eq!(
-            recover_on_desk(&pool).await,
-            0,
-            "a running turn keeps its queued reply"
-        );
+            assert_eq!(posted.result.routed_as, Some(ChatFollowupRouting::Queue));
+            let (assignment_id, kind, delivery) = routed_input(&pool, &posted).await;
+            assert_eq!(assignment_id, ROUTED_ASSIGNMENT_ID);
+            assert_eq!(
+                kind, "queued_continuation",
+                "the current turn never sees it"
+            );
+            assert_eq!(delivery, "pending");
+            assert_eq!(
+                recover_on_desk(&pool).await,
+                0,
+                "a running turn keeps its queued reply"
+            );
 
-        set_review_state(&pool, "completed").await;
-        assert_eq!(recover_on_desk(&pool).await, 1);
+            set_review_state(&pool, "completed").await;
+            assert_eq!(recover_on_desk(&pool).await, 1);
 
-        let (follow_up_id, kind, delivery) = routed_input(&pool, &posted).await;
-        assert_ne!(follow_up_id, ROUTED_ASSIGNMENT_ID);
-        assert_eq!(kind, "follow_up", "the queued reply starts the next turn");
-        assert_eq!(delivery, "pending");
-        let follow_up = read_assignment(&pool, &ChatWorkAssignmentId::new(follow_up_id).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(follow_up.state, ChatWorkAssignmentState::Queued);
-        assert_eq!(review_follow_ups(&pool).await, 1);
-        assert_eq!(recover_on_desk(&pool).await, 0, "the work continues once");
-    });
+            let (follow_up_id, kind, delivery) = routed_input(&pool, &posted).await;
+            assert_ne!(follow_up_id, ROUTED_ASSIGNMENT_ID);
+            assert_eq!(kind, "follow_up", "the queued reply starts the next turn");
+            assert_eq!(delivery, "pending");
+            let follow_up =
+                read_assignment(&pool, &ChatWorkAssignmentId::new(follow_up_id).unwrap())
+                    .await
+                    .unwrap();
+            assert_eq!(follow_up.state, ChatWorkAssignmentState::Queued);
+            assert_eq!(review_follow_ups(&pool).await, 1);
+            assert_eq!(recover_on_desk(&pool).await, 0, "the work continues once");
+        });
 }
 
 #[test]
 fn a_queued_reply_waits_out_of_the_thread_and_enters_it_after_the_turn_output() {
-    tauri::async_runtime::block_on(async {
-        let pool = review_work_in("working").await;
-        let posted = post_reply(&pool, "command:queue", Some(ChatFollowupRouting::Queue)).await;
-        let (posted_key, posted_at): (String, String) = sqlx::query_as(
-            "SELECT order_key, created_at FROM chat_conversation_items WHERE id = ?",
-        )
-        .bind(posted.item_id.as_str())
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        let waiting = super::super::message_reads::read_message(&pool, &posted.item_id)
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = review_work_in("working").await;
+            let posted = post_reply(&pool, "command:queue", Some(ChatFollowupRouting::Queue)).await;
+            let (posted_key, posted_at): (String, String) = sqlx::query_as(
+                "SELECT order_key, created_at FROM chat_conversation_items WHERE id = ?",
+            )
+            .bind(posted.item_id.as_str())
+            .fetch_one(&pool)
             .await
             .unwrap();
-        assert!(
-            waiting.awaiting_delivery,
-            "a queued reply waits in the queue"
-        );
-        sqlx::query(
-            "INSERT INTO chat_conversation_items
+            let waiting = super::super::message_reads::read_message(&pool, &posted.item_id)
+                .await
+                .unwrap();
+            assert!(
+                waiting.awaiting_delivery,
+                "a queued reply waits in the queue"
+            );
+            sqlx::query(
+                "INSERT INTO chat_conversation_items
                 (id, conversation_id, reply_thread_id, item_kind, order_key, created_at)
              SELECT 'item:turn-output', conversation_id, reply_thread_id, 'work_update',
                     order_key || 'm', created_at
              FROM chat_conversation_items WHERE id = ?",
-        )
-        .bind(posted.item_id.as_str())
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        set_review_state(&pool, "completed").await;
-        assert_eq!(recover_on_desk(&pool).await, 1);
-
-        let (key, created_at): (String, String) = sqlx::query_as(
-            "SELECT order_key, created_at FROM chat_conversation_items WHERE id = ?",
-        )
-        .bind(posted.item_id.as_str())
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        let output_key: String = sqlx::query_scalar(
-            "SELECT order_key FROM chat_conversation_items WHERE id = 'item:turn-output'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert!(key > output_key, "the reply follows the turn it waited for");
-        assert_ne!(key, posted_key);
-        assert_eq!(
-            created_at, ROUTING_TIME,
-            "the thread shows when it continued the work"
-        );
-        assert_ne!(created_at, posted_at);
-        let continued = super::super::message_reads::read_message(&pool, &posted.item_id)
+            )
+            .bind(posted.item_id.as_str())
+            .execute(&pool)
             .await
             .unwrap();
-        assert!(
-            !continued.awaiting_delivery,
-            "the follow-up reply is in the thread"
-        );
-        assert_eq!(
-            continued.normalized_markdown, waiting.normalized_markdown,
-            "the reply text is unchanged"
-        );
-    });
+
+            set_review_state(&pool, "completed").await;
+            assert_eq!(recover_on_desk(&pool).await, 1);
+
+            let (key, created_at): (String, String) = sqlx::query_as(
+                "SELECT order_key, created_at FROM chat_conversation_items WHERE id = ?",
+            )
+            .bind(posted.item_id.as_str())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            let output_key: String = sqlx::query_scalar(
+                "SELECT order_key FROM chat_conversation_items WHERE id = 'item:turn-output'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert!(key > output_key, "the reply follows the turn it waited for");
+            assert_ne!(key, posted_key);
+            assert_eq!(
+                created_at, ROUTING_TIME,
+                "the thread shows when it continued the work"
+            );
+            assert_ne!(created_at, posted_at);
+            let continued = super::super::message_reads::read_message(&pool, &posted.item_id)
+                .await
+                .unwrap();
+            assert!(
+                !continued.awaiting_delivery,
+                "the follow-up reply is in the thread"
+            );
+            assert_eq!(
+                continued.normalized_markdown, waiting.normalized_markdown,
+                "the reply text is unchanged"
+            );
+        });
 }
 
 #[test]
 fn a_queued_reply_synced_after_the_turn_ended_continues_the_work() {
-    tauri::async_runtime::block_on(async {
-        for state in ["ready_for_review", "completed"] {
-            let pool = review_work_in("working").await;
-            let posted = post_reply(&pool, "command:queue", Some(ChatFollowupRouting::Queue)).await;
-            // The turn-end hook ran before sync brought the reply, so only the synced work
-            // continues it.
-            set_review_state(&pool, state).await;
-            let writers = chat_writers_of(&["device:desk"]);
-            let device = PostingDevice::this_device("device:desk", &writers);
-            let assignment_id = ChatWorkAssignmentId::new(ROUTED_ASSIGNMENT_ID).unwrap();
-            let now = UtcTimestamp::new(ROUTING_TIME).unwrap();
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            for state in ["ready_for_review", "completed"] {
+                let pool = review_work_in("working").await;
+                let posted =
+                    post_reply(&pool, "command:queue", Some(ChatFollowupRouting::Queue)).await;
+                // The turn-end hook ran before sync brought the reply, so only the synced work
+                // continues it.
+                set_review_state(&pool, state).await;
+                let writers = chat_writers_of(&["device:desk"]);
+                let device = PostingDevice::this_device("device:desk", &writers);
+                let assignment_id = ChatWorkAssignmentId::new(ROUTED_ASSIGNMENT_ID).unwrap();
+                let now = UtcTimestamp::new(ROUTING_TIME).unwrap();
 
-            let follow_up =
-                assignments::continue_stranded_replies(&pool, &assignment_id, device, &now)
-                    .await
-                    .unwrap()
-                    .expect("the synced reply continues the work");
+                let follow_up =
+                    assignments::continue_stranded_replies(&pool, &assignment_id, device, &now)
+                        .await
+                        .unwrap()
+                        .expect("the synced reply continues the work");
 
-            let (input_assignment, kind, delivery) = routed_input(&pool, &posted).await;
-            assert_eq!(input_assignment, follow_up.as_str(), "{state}");
-            assert_eq!(kind, "follow_up", "{state}");
-            assert_eq!(delivery, "pending", "{state}");
-            assert_eq!(
-                assignments::continue_stranded_replies(&pool, &assignment_id, device, &now)
-                    .await
-                    .unwrap(),
-                None,
-                "{state} work continues once"
-            );
-        }
-    });
+                let (input_assignment, kind, delivery) = routed_input(&pool, &posted).await;
+                assert_eq!(input_assignment, follow_up.as_str(), "{state}");
+                assert_eq!(kind, "follow_up", "{state}");
+                assert_eq!(delivery, "pending", "{state}");
+                assert_eq!(
+                    assignments::continue_stranded_replies(&pool, &assignment_id, device, &now)
+                        .await
+                        .unwrap(),
+                    None,
+                    "{state} work continues once"
+                );
+            }
+        });
 }
 
 #[test]
 fn later_queued_replies_reach_the_next_turn_together() {
-    tauri::async_runtime::block_on(async {
-        let pool = review_work_in("working").await;
-        let first = post_reply(&pool, "command:queue-1", Some(ChatFollowupRouting::Queue)).await;
-        let second = post_reply(&pool, "command:queue-2", Some(ChatFollowupRouting::Queue)).await;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = review_work_in("working").await;
+            let first =
+                post_reply(&pool, "command:queue-1", Some(ChatFollowupRouting::Queue)).await;
+            let second =
+                post_reply(&pool, "command:queue-2", Some(ChatFollowupRouting::Queue)).await;
 
-        set_review_state(&pool, "completed").await;
-        assert_eq!(recover_on_desk(&pool).await, 1);
+            set_review_state(&pool, "completed").await;
+            assert_eq!(recover_on_desk(&pool).await, 1);
 
-        let (first_assignment, first_kind, _) = routed_input(&pool, &first).await;
-        let (second_assignment, second_kind, _) = routed_input(&pool, &second).await;
-        assert_eq!(first_assignment, second_assignment);
-        assert_eq!(first_kind, "follow_up");
-        assert_eq!(
-            second_kind, "steer",
-            "the carried reply joins the first turn of the follow-up"
-        );
-    });
+            let (first_assignment, first_kind, _) = routed_input(&pool, &first).await;
+            let (second_assignment, second_kind, _) = routed_input(&pool, &second).await;
+            assert_eq!(first_assignment, second_assignment);
+            assert_eq!(first_kind, "follow_up");
+            assert_eq!(
+                second_kind, "steer",
+                "the carried reply joins the first turn of the follow-up"
+            );
+        });
 }
 
 #[test]
 fn settled_work_without_a_result_keeps_its_queued_replies() {
-    tauri::async_runtime::block_on(async {
-        for state in ["cancelled", "failed"] {
-            let pool = review_work_in("working").await;
-            let posted = post_reply(&pool, "command:queue", Some(ChatFollowupRouting::Queue)).await;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            for state in ["cancelled", "failed"] {
+                let pool = review_work_in("working").await;
+                let posted =
+                    post_reply(&pool, "command:queue", Some(ChatFollowupRouting::Queue)).await;
 
-            set_review_state(&pool, state).await;
+                set_review_state(&pool, state).await;
 
-            assert_eq!(
-                recover_on_desk(&pool).await,
-                0,
-                "{state} work does not continue"
-            );
-            assert_eq!(review_follow_ups(&pool).await, 0);
-            assert_eq!(routed_input(&pool, &posted).await.0, ROUTED_ASSIGNMENT_ID);
-        }
-    });
+                assert_eq!(
+                    recover_on_desk(&pool).await,
+                    0,
+                    "{state} work does not continue"
+                );
+                assert_eq!(review_follow_ups(&pool).await, 0);
+                assert_eq!(routed_input(&pool, &posted).await.0, ROUTED_ASSIGNMENT_ID);
+            }
+        });
 }
 
 #[test]
 fn reviewed_or_continued_work_does_not_continue_again() {
-    tauri::async_runtime::block_on(async {
+    tokio::runtime::Runtime::new().expect("start a runtime").block_on(async {
         let pool = review_work_in("working").await;
         post_reply(&pool, "command:queue", Some(ChatFollowupRouting::Queue)).await;
         sqlx::query(
@@ -443,57 +464,63 @@ fn reviewed_or_continued_work_does_not_continue_again() {
 
 #[test]
 fn a_replayed_post_reports_its_routing() {
-    tauri::async_runtime::block_on(async {
-        let pool = review_work_in("working").await;
-        let posted = post_reply(&pool, "command:queue", Some(ChatFollowupRouting::Queue)).await;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = review_work_in("working").await;
+            let posted = post_reply(&pool, "command:queue", Some(ChatFollowupRouting::Queue)).await;
 
-        let replayed = post_reply(&pool, "command:queue", Some(ChatFollowupRouting::Queue)).await;
+            let replayed =
+                post_reply(&pool, "command:queue", Some(ChatFollowupRouting::Queue)).await;
 
-        assert_eq!(replayed.item_id, posted.item_id);
-        assert_eq!(replayed.result.routed_as, Some(ChatFollowupRouting::Queue));
-    });
+            assert_eq!(replayed.item_id, posted.item_id);
+            assert_eq!(replayed.result.routed_as, Some(ChatFollowupRouting::Queue));
+        });
 }
 
 #[test]
 fn a_scheduled_message_cannot_choose_its_routing() {
-    tauri::async_runtime::block_on(async {
-        let mut request = message("Later");
-        assert!(super::super::scheduling::refuse_scheduled_post_choices(&request).is_ok());
-        request.followup_routing = Some(ChatFollowupRouting::Queue);
-        let error = super::super::scheduling::refuse_scheduled_post_choices(&request).unwrap_err();
-        assert_eq!(error.code, ChatErrorCode::Validation);
-        assert_eq!(error.field.as_deref(), Some("followupRouting"));
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let mut request = message("Later");
+            assert!(super::super::scheduling::refuse_scheduled_post_choices(&request).is_ok());
+            request.followup_routing = Some(ChatFollowupRouting::Queue);
+            let error =
+                super::super::scheduling::refuse_scheduled_post_choices(&request).unwrap_err();
+            assert_eq!(error.code, ChatErrorCode::Validation);
+            assert_eq!(error.field.as_deref(), Some("followupRouting"));
 
-        let now = UtcTimestamp::new(ROUTING_TIME).unwrap();
-        let (pool, mut request, scheduled_message_id) =
-            claim_scheduled_review_reply("working", &now).await;
-        request.followup_routing = Some(ChatFollowupRouting::Steer);
-        sqlx::query("UPDATE chat_scheduled_messages SET request_data = ? WHERE id = ?")
-            .bind(serde_json::to_string(&request).unwrap())
-            .bind(scheduled_message_id.as_str())
-            .execute(&pool)
+            let now = UtcTimestamp::new(ROUTING_TIME).unwrap();
+            let (pool, mut request, scheduled_message_id) =
+                claim_scheduled_review_reply("working", &now).await;
+            request.followup_routing = Some(ChatFollowupRouting::Steer);
+            sqlx::query("UPDATE chat_scheduled_messages SET request_data = ? WHERE id = ?")
+                .bind(serde_json::to_string(&request).unwrap())
+                .bind(scheduled_message_id.as_str())
+                .execute(&pool)
+                .await
+                .unwrap();
+            let writers = chat_writers_of(&["device:desk"]);
+            let send = ScheduledSend {
+                scheduled_message_id: &scheduled_message_id,
+                claim_token: "claim:a",
+                occurrence: None,
+                unattended: None,
+            };
+            let Err(error) = write_post(
+                &pool,
+                &request,
+                Some(send),
+                None,
+                PostingDevice::this_device("device:desk", &writers),
+            )
             .await
-            .unwrap();
-        let writers = chat_writers_of(&["device:desk"]);
-        let send = ScheduledSend {
-            scheduled_message_id: &scheduled_message_id,
-            claim_token: "claim:a",
-            occurrence: None,
-            unattended: None,
-        };
-        let Err(error) = write_post(
-            &pool,
-            &request,
-            Some(send),
-            None,
-            PostingDevice::this_device("device:desk", &writers),
-        )
-        .await
-        else {
-            panic!("a scheduled send with a routing choice posted");
-        };
-        assert_eq!(error.field.as_deref(), Some("followupRouting"));
-    });
+            else {
+                panic!("a scheduled send with a routing choice posted");
+            };
+            assert_eq!(error.field.as_deref(), Some("followupRouting"));
+        });
 }
 
 /// Stores the enrolled device `device_id` of `kind`, numbered `index` for its unique keys.
@@ -540,125 +567,135 @@ async fn mention_from_phone(pool: &SqlitePool, writers: &[&str]) -> Option<Strin
 
 #[test]
 fn a_phone_mention_runs_on_the_desktop_that_last_ran_the_agent() {
-    tauri::async_runtime::block_on(async {
-        let pool = review_thread_without_assignment().await;
-        seed_assignment_on_old_owner(&pool, "completed").await;
-        insert_enrolled_device(&pool, 1, "device:old", "desktop").await;
-        insert_enrolled_device(&pool, 2, "device:other", "desktop").await;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = review_thread_without_assignment().await;
+            seed_assignment_on_old_owner(&pool, "completed").await;
+            insert_enrolled_device(&pool, 1, "device:old", "desktop").await;
+            insert_enrolled_device(&pool, 2, "device:other", "desktop").await;
 
-        let executor =
-            mention_from_phone(&pool, &["device:phone", "device:old", "device:other"]).await;
+            let executor =
+                mention_from_phone(&pool, &["device:phone", "device:old", "device:other"]).await;
 
-        assert_eq!(executor.as_deref(), Some("device:old"));
-    });
+            assert_eq!(executor.as_deref(), Some("device:old"));
+        });
 }
 
 #[test]
 fn a_phone_mention_skips_a_past_executor_that_no_longer_writes_chat() {
-    tauri::async_runtime::block_on(async {
-        let pool = review_thread_without_assignment().await;
-        seed_assignment_on_old_owner(&pool, "completed").await;
-        insert_enrolled_device(&pool, 1, "device:desk", "desktop").await;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = review_thread_without_assignment().await;
+            seed_assignment_on_old_owner(&pool, "completed").await;
+            insert_enrolled_device(&pool, 1, "device:desk", "desktop").await;
 
-        let executor = mention_from_phone(&pool, &["device:phone", "device:desk"]).await;
+            let executor = mention_from_phone(&pool, &["device:phone", "device:desk"]).await;
 
-        assert_eq!(
-            executor.as_deref(),
-            Some("device:desk"),
-            "the only enrolled desktop runs it"
-        );
-    });
+            assert_eq!(
+                executor.as_deref(),
+                Some("device:desk"),
+                "the only enrolled desktop runs it"
+            );
+        });
 }
 
 #[test]
 fn a_phone_mention_without_history_runs_only_when_one_desktop_is_enrolled() {
-    tauri::async_runtime::block_on(async {
-        let pool = review_thread_without_assignment().await;
-        insert_enrolled_device(&pool, 1, "device:desk", "desktop").await;
-        insert_enrolled_device(&pool, 2, "device:server", "server").await;
-        assert_eq!(
-            mention_from_phone(&pool, &["device:phone", "device:desk", "device:server"])
-                .await
-                .as_deref(),
-            Some("device:desk")
-        );
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = review_thread_without_assignment().await;
+            insert_enrolled_device(&pool, 1, "device:desk", "desktop").await;
+            insert_enrolled_device(&pool, 2, "device:server", "server").await;
+            assert_eq!(
+                mention_from_phone(&pool, &["device:phone", "device:desk", "device:server"])
+                    .await
+                    .as_deref(),
+                Some("device:desk")
+            );
 
-        let pool = review_thread_without_assignment().await;
-        insert_enrolled_device(&pool, 1, "device:desk", "desktop").await;
-        insert_enrolled_device(&pool, 2, "device:laptop", "desktop").await;
-        assert_eq!(
-            mention_from_phone(&pool, &["device:phone", "device:desk", "device:laptop"]).await,
-            None,
-            "with two desktops and no history the post records the mention only"
-        );
-    });
+            let pool = review_thread_without_assignment().await;
+            insert_enrolled_device(&pool, 1, "device:desk", "desktop").await;
+            insert_enrolled_device(&pool, 2, "device:laptop", "desktop").await;
+            assert_eq!(
+                mention_from_phone(&pool, &["device:phone", "device:desk", "device:laptop"]).await,
+                None,
+                "with two desktops and no history the post records the mention only"
+            );
+        });
 }
 
 #[test]
 fn a_phone_mention_ignores_work_that_never_started_on_a_desktop() {
-    tauri::async_runtime::block_on(async {
-        let pool = review_thread_without_assignment().await;
-        seed_assignment_on_old_owner(&pool, "cancelled").await;
-        insert_enrolled_device(&pool, 1, "device:old", "desktop").await;
-        insert_enrolled_device(&pool, 2, "device:other", "desktop").await;
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = review_thread_without_assignment().await;
+            seed_assignment_on_old_owner(&pool, "cancelled").await;
+            insert_enrolled_device(&pool, 1, "device:old", "desktop").await;
+            insert_enrolled_device(&pool, 2, "device:other", "desktop").await;
 
-        assert_eq!(
-            mention_from_phone(&pool, &["device:phone", "device:old", "device:other"]).await,
-            None,
-            "work that never ran does not show the agent runs on that desktop"
-        );
-    });
+            assert_eq!(
+                mention_from_phone(&pool, &["device:phone", "device:old", "device:other"]).await,
+                None,
+                "work that never ran does not show the agent runs on that desktop"
+            );
+        });
 }
 
 #[test]
 fn a_phone_mention_starts_on_the_desktop_it_names() {
-    tauri::async_runtime::block_on(async {
-        let pool = review_thread_without_assignment().await;
-        insert_enrolled_device(&pool, 1, "device:desk", "desktop").await;
-        let writers = chat_writers_of(&["device:phone", "device:desk"]);
-        let phone = PostingDevice {
-            id: "device:phone",
-            can_execute: false,
-            chat_writers: &writers,
-        };
-        let posted = persist_post(&pool, &review_reply_mention("command:phone"), None, phone)
-            .await
-            .unwrap();
-        let assignment_id = posted.assignment_write.assignment_id.unwrap();
-
-        assert!(
-            assignments::adopt_synced_assignment(
-                &pool,
-                &assignment_id,
-                &test_providers(),
-                "device:desk"
-            )
-            .await
-            .unwrap(),
-            "the named desktop queues the work without anything frozen by the phone"
-        );
-        let now = super::now_timestamp().unwrap();
-        assert!(
-            super::dispatch::claim_dispatch_job(
-                &pool,
-                &assignment_id,
-                "device:desk",
-                &test_providers(),
-                &now
-            )
-            .await
-            .unwrap()
-            .is_some(),
-            "the desktop starts the work"
-        );
-        let state: String =
-            sqlx::query_scalar("SELECT state FROM chat_work_assignments WHERE id = ?")
-                .bind(assignment_id.as_str())
-                .fetch_one(&pool)
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = review_thread_without_assignment().await;
+            insert_enrolled_device(&pool, 1, "device:desk", "desktop").await;
+            let writers = chat_writers_of(&["device:phone", "device:desk"]);
+            let phone = PostingDevice {
+                id: "device:phone",
+                can_execute: false,
+                chat_writers: &writers,
+            };
+            let posted = persist_post(&pool, &review_reply_mention("command:phone"), None, phone)
                 .await
                 .unwrap();
-        assert_ne!(state, "failed");
-    });
+            let assignment_id = posted.assignment_write.assignment_id.unwrap();
+
+            assert!(
+                assignments::adopt_synced_assignment(
+                    &pool,
+                    &assignment_id,
+                    &test_providers(),
+                    "device:desk"
+                )
+                .await
+                .unwrap(),
+                "the named desktop queues the work without anything frozen by the phone"
+            );
+            let now = super::now_timestamp().unwrap();
+            assert!(
+                super::dispatch::claim_dispatch_job(
+                    &pool,
+                    &assignment_id,
+                    "device:desk",
+                    &test_providers(),
+                    &now
+                )
+                .await
+                .unwrap()
+                .is_some(),
+                "the desktop starts the work"
+            );
+            let state: String =
+                sqlx::query_scalar("SELECT state FROM chat_work_assignments WHERE id = ?")
+                    .bind(assignment_id.as_str())
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_ne!(state, "failed");
+        });
 }
 
 /// Publishes from `device_id` that it can run the test provider family, with one model.
@@ -695,62 +732,68 @@ async fn publish_desktop_status(pool: &SqlitePool, device_id: &str, available: b
 
 #[test]
 fn a_phone_agent_read_shows_the_status_of_the_desktop_that_would_run_it() {
-    tauri::async_runtime::block_on(async {
-        let pool = review_thread_without_assignment().await;
-        insert_enrolled_device(&pool, 1, "device:desk", "desktop").await;
-        super::takeover::insert_sync_writer(
-            &pool,
-            1,
-            "device:desk",
-            ganbaru_sync::WriterState::Active,
-        )
-        .await;
-        publish_desktop_status(&pool, "device:desk", true).await;
-        let agent_id = ChatParticipantId::new("participant:review-agent".to_string()).unwrap();
-        let phone =
-            super::super::reads::LocalProviderInstances::peer_reader("device:phone".to_string());
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = review_thread_without_assignment().await;
+            insert_enrolled_device(&pool, 1, "device:desk", "desktop").await;
+            super::takeover::insert_sync_writer(
+                &pool,
+                1,
+                "device:desk",
+                ganbaru_sync::WriterState::Active,
+            )
+            .await;
+            publish_desktop_status(&pool, "device:desk", true).await;
+            let agent_id = ChatParticipantId::new("participant:review-agent".to_string()).unwrap();
+            let phone = super::super::reads::LocalProviderInstances::peer_reader(
+                "device:phone".to_string(),
+            );
 
-        let read = super::super::reads::read_agent(&pool, &agent_id, &phone)
-            .await
-            .unwrap();
-        let peer = read
-            .device_provider_status
-            .expect("the desktop shares its status");
-        assert_eq!(peer.device_id, "device:desk");
-        assert!(peer.available);
-        assert_eq!(peer.models[0].display_name, "GPT-5");
+            let read = super::super::reads::read_agent(&pool, &agent_id, &phone)
+                .await
+                .unwrap();
+            let peer = read
+                .device_provider_status
+                .expect("the desktop shares its status");
+            assert_eq!(peer.device_id, "device:desk");
+            assert!(peer.available);
+            assert_eq!(peer.models[0].display_name, "GPT-5");
 
-        let desktop = super::super::reads::LocalProviderInstances::new();
-        let read = super::super::reads::read_agent(&pool, &agent_id, &desktop)
-            .await
-            .unwrap();
-        assert!(
-            read.device_provider_status.is_none(),
-            "a device that runs agents reads no device status"
-        );
-    });
+            let desktop = super::super::reads::LocalProviderInstances::new();
+            let read = super::super::reads::read_agent(&pool, &agent_id, &desktop)
+                .await
+                .unwrap();
+            assert!(
+                read.device_provider_status.is_none(),
+                "a device that runs agents reads no device status"
+            );
+        });
 }
 
 #[test]
 fn a_phone_agent_read_ignores_a_desktop_that_no_longer_writes_chat() {
-    tauri::async_runtime::block_on(async {
-        let pool = review_thread_without_assignment().await;
-        insert_enrolled_device(&pool, 1, "device:desk", "desktop").await;
-        super::takeover::insert_sync_writer(
-            &pool,
-            1,
-            "device:desk",
-            ganbaru_sync::WriterState::Revoked { cutoff: 0 },
-        )
-        .await;
-        publish_desktop_status(&pool, "device:desk", true).await;
-        let agent_id = ChatParticipantId::new("participant:review-agent".to_string()).unwrap();
-        let phone =
-            super::super::reads::LocalProviderInstances::peer_reader("device:phone".to_string());
+    tokio::runtime::Runtime::new()
+        .expect("start a runtime")
+        .block_on(async {
+            let pool = review_thread_without_assignment().await;
+            insert_enrolled_device(&pool, 1, "device:desk", "desktop").await;
+            super::takeover::insert_sync_writer(
+                &pool,
+                1,
+                "device:desk",
+                ganbaru_sync::WriterState::Revoked { cutoff: 0 },
+            )
+            .await;
+            publish_desktop_status(&pool, "device:desk", true).await;
+            let agent_id = ChatParticipantId::new("participant:review-agent".to_string()).unwrap();
+            let phone = super::super::reads::LocalProviderInstances::peer_reader(
+                "device:phone".to_string(),
+            );
 
-        let read = super::super::reads::read_agent(&pool, &agent_id, &phone)
-            .await
-            .unwrap();
-        assert!(read.device_provider_status.is_none());
-    });
+            let read = super::super::reads::read_agent(&pool, &agent_id, &phone)
+                .await
+                .unwrap();
+            assert!(read.device_provider_status.is_none());
+        });
 }

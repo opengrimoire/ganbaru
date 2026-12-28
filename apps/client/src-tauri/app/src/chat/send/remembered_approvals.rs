@@ -6,19 +6,19 @@
 //! sends, so the offer, the recorded rule, and the match agree.
 
 use super::support::{json_error, now_timestamp, persistence_error};
+use crate::chat::context::AgentRuns;
 use crate::chat::send_commands::ResolveChatApprovalCommand;
 use ganbaru_chat::coordination::remembered_approvals::{
     RememberedApprovalScope, approval_is_live, channel_run_scope, remember_approval,
     rememberable_approval,
 };
-use ganbaru_chat::runtime::{ChatRuntimeRegistry, OpenRequestKind};
+use ganbaru_chat::runtime::OpenRequestKind;
 use ganbaru_chat_contracts::events::ApprovalDecisionOption;
 use ganbaru_chat_contracts::models::*;
 use serde_json::Value;
 use sqlx::SqlitePool;
 use std::future::Future;
 use std::time::Duration;
-use tauri::Manager;
 
 /// Prefix of the command ids of answers Ganbaru gives for a remembered approval.
 const REMEMBERED_APPROVAL_COMMAND_PREFIX: &str = "remembered-approval:";
@@ -198,15 +198,15 @@ fn not_rememberable(message: &str) -> ChatError {
 /// with its allow-once choice when a live remembered approval matches it, in the background.
 /// Any failure leaves the request for a person and never denies it.
 pub(super) fn spawn_remembered_resolution(
-    app: &tauri::AppHandle,
+    runs: &AgentRuns,
     pool: &SqlitePool,
     thread_id: ChatThreadId,
     request_id: String,
 ) {
-    let app = app.clone();
+    let runs = runs.clone();
     let pool = pool.clone();
-    tauri::async_runtime::spawn(async move {
-        if let Err(error) = resolve_remembered(&app, &pool, &thread_id, &request_id).await {
+    runs.store().clone().spawn(async move {
+        if let Err(error) = resolve_remembered(&runs, &pool, &thread_id, &request_id).await {
             eprintln!(
                 "A remembered approval was not applied, so the request waits for a person: {:?}",
                 error.code
@@ -246,7 +246,7 @@ fn remembered_command(
 }
 
 async fn resolve_remembered(
-    app: &tauri::AppHandle,
+    runs: &AgentRuns,
     pool: &SqlitePool,
     thread_id: &ChatThreadId,
     request_id: &str,
@@ -254,7 +254,7 @@ async fn resolve_remembered(
     let Some(open) = read_open_approval(pool, thread_id, request_id).await? else {
         return Ok(());
     };
-    if !wait_for_open_approval(app, thread_id, &open.provider_request_id).await {
+    if !wait_for_open_approval(runs, thread_id, &open.provider_request_id).await {
         return Ok(());
     }
     let Some(option_id) = allow_once_option(&open.allowed_decisions) else {
@@ -274,7 +274,7 @@ async fn resolve_remembered(
     let mut attempt = 0;
     loop {
         let command = remembered_command(thread_id, request_id, &open, option_id, attempt)?;
-        match super::interactions::resolve_approval_in(app, pool, command).await {
+        match super::interactions::resolve_approval_in(runs, pool, command).await {
             Err(error) if error.code == ChatErrorCode::Conflict && attempt < CONFLICT_RETRIES => {
                 attempt += 1;
                 tokio::time::sleep(CONFLICT_RETRY_DELAY).await;
@@ -288,14 +288,14 @@ async fn resolve_remembered(
 /// it does only after the event that opened the request is delivered. Returns false when the
 /// request does not open in time or the thread has no runtime.
 async fn wait_for_open_approval(
-    app: &tauri::AppHandle,
+    runs: &AgentRuns,
     thread_id: &ChatThreadId,
     provider_request_id: &str,
 ) -> bool {
     let Ok(provider_request_id) = ProviderRequestId::new(provider_request_id.to_string()) else {
         return false;
     };
-    app.state::<ChatRuntimeRegistry>()
+    runs.runtimes()
         .wait_until(
             thread_id,
             |snapshot| {

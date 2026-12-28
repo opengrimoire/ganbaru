@@ -1,5 +1,6 @@
 //! Durable cleanup service for exact checkpoint refs.
 
+use crate::chat::context::ChatStore;
 use crate::chat::workspace::WorkingFolderAuthorizationOperation;
 use ganbaru_chat::checkpoints::delete_exact_ref;
 use ganbaru_chat::repository::lifecycle::release_stale_cleanup_jobs;
@@ -21,11 +22,11 @@ struct CheckpointCleanupJob {
 /// Deletes due checkpoint refs. Every claimed job ends completed or failed, and
 /// jobs an interrupted run left running are released for retry first.
 pub(crate) async fn run_checkpoint_cleanup(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     now: &UtcTimestamp,
 ) -> ChatResult<u64> {
-    run_checkpoint_cleanup_with(pool, now, |job| delete_checkpoint_ref(app, pool, job)).await
+    run_checkpoint_cleanup_with(pool, now, |job| delete_checkpoint_ref(store, pool, job)).await
 }
 
 /// Runs due checkpoint cleanup jobs with `delete_ref` performing each deletion.
@@ -110,7 +111,7 @@ where
 }
 
 async fn delete_checkpoint_ref(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     job: CheckpointCleanupJob,
 ) -> ChatResult<()> {
@@ -124,7 +125,7 @@ async fn delete_checkpoint_ref(
     let working_folder_id =
         ProjectWorkingFolderId::new(working_folder_id).map_err(|_| corrupt_data_error())?;
     let authorized = super::super::workspace::commands::authorize_working_folder(
-        app,
+        store,
         pool,
         &working_folder_id,
         WorkingFolderAuthorizationOperation::Restore,
@@ -138,7 +139,7 @@ async fn delete_checkpoint_ref(
         ));
     }
     let reference = job.reference;
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         delete_exact_ref(authorized.git_folder(), &reference, &expected_object_id)
     })
     .await
@@ -207,61 +208,63 @@ mod tests {
 
     #[test]
     fn failed_and_interrupted_jobs_never_stay_running() {
-        tauri::async_runtime::block_on(async {
-            let pool = pool_with_thread().await;
-            let now = UtcTimestamp::new(NOW).unwrap();
-            insert_job(&pool, "a-unauthorized", "pending", NOW).await;
-            insert_job(&pool, "b-pending", "pending", NOW).await;
-            insert_job(
-                &pool,
-                "c-interrupted",
-                "running",
-                "2026-07-20T11:30:00.000Z",
-            )
-            .await;
-            insert_job(
-                &pool,
-                "d-in-progress",
-                "running",
-                "2026-07-20T11:59:00.000Z",
-            )
-            .await;
-
-            let mut attempted = Vec::new();
-            let completed = run_checkpoint_cleanup_with(&pool, &now, |job| {
-                attempted.push(job.reference.clone());
-                std::future::ready(if job.reference.ends_with("a-unauthorized") {
-                    Err(ChatError::new(
-                        ChatErrorCode::ConfigurationInvalid,
-                        "This device has no binding for the project working folder",
-                        true,
-                    ))
-                } else {
-                    Ok(())
-                })
-            })
-            .await
-            .unwrap();
-
-            assert_eq!(completed, 2);
-            assert_eq!(
-                attempted,
-                [
-                    "refs/ganbaru/checkpoints/a-unauthorized",
-                    "refs/ganbaru/checkpoints/b-pending",
-                    "refs/ganbaru/checkpoints/c-interrupted",
-                ]
-            );
-            assert_eq!(
-                job_state(&pool, "a-unauthorized").await,
-                (
-                    "failed".to_string(),
-                    Some("configurationinvalid".to_string())
+        tokio::runtime::Runtime::new()
+            .expect("start a runtime")
+            .block_on(async {
+                let pool = pool_with_thread().await;
+                let now = UtcTimestamp::new(NOW).unwrap();
+                insert_job(&pool, "a-unauthorized", "pending", NOW).await;
+                insert_job(&pool, "b-pending", "pending", NOW).await;
+                insert_job(
+                    &pool,
+                    "c-interrupted",
+                    "running",
+                    "2026-07-20T11:30:00.000Z",
                 )
-            );
-            assert_eq!(job_state(&pool, "b-pending").await.0, "completed");
-            assert_eq!(job_state(&pool, "c-interrupted").await.0, "completed");
-            assert_eq!(job_state(&pool, "d-in-progress").await.0, "running");
-        });
+                .await;
+                insert_job(
+                    &pool,
+                    "d-in-progress",
+                    "running",
+                    "2026-07-20T11:59:00.000Z",
+                )
+                .await;
+
+                let mut attempted = Vec::new();
+                let completed = run_checkpoint_cleanup_with(&pool, &now, |job| {
+                    attempted.push(job.reference.clone());
+                    std::future::ready(if job.reference.ends_with("a-unauthorized") {
+                        Err(ChatError::new(
+                            ChatErrorCode::ConfigurationInvalid,
+                            "This device has no binding for the project working folder",
+                            true,
+                        ))
+                    } else {
+                        Ok(())
+                    })
+                })
+                .await
+                .unwrap();
+
+                assert_eq!(completed, 2);
+                assert_eq!(
+                    attempted,
+                    [
+                        "refs/ganbaru/checkpoints/a-unauthorized",
+                        "refs/ganbaru/checkpoints/b-pending",
+                        "refs/ganbaru/checkpoints/c-interrupted",
+                    ]
+                );
+                assert_eq!(
+                    job_state(&pool, "a-unauthorized").await,
+                    (
+                        "failed".to_string(),
+                        Some("configurationinvalid".to_string())
+                    )
+                );
+                assert_eq!(job_state(&pool, "b-pending").await.0, "completed");
+                assert_eq!(job_state(&pool, "c-interrupted").await.0, "completed");
+                assert_eq!(job_state(&pool, "d-in-progress").await.0, "running");
+            });
     }
 }

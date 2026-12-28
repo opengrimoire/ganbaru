@@ -1,3 +1,4 @@
+use crate::chat::context::{AgentRuns, BrowserAction, ChatBrowser};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -31,7 +32,6 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use std::time::Duration;
-use tauri::Manager;
 use tokio::sync::{Mutex, Notify, RwLock, Semaphore, oneshot};
 
 const MAX_MCP_REQUEST_BYTES: usize = 1024 * 1024;
@@ -355,7 +355,7 @@ pub struct InternalMcpRegistry {
 impl InternalMcpRegistry {
     pub async fn ensure_thread_endpoint(
         &self,
-        app: tauri::AppHandle,
+        runs: &AgentRuns,
         pool: SqlitePool,
         vault_root: PathBuf,
         thread_id: ChatThreadId,
@@ -372,7 +372,7 @@ impl InternalMcpRegistry {
         let address = listener.local_addr().map_err(endpoint_error)?;
         let state = Arc::new(EndpointState::new(organizational_pending));
         let handler = ThreadMcpHandler {
-            app,
+            runs: runs.clone(),
             pool,
             vault_root,
             thread_id: thread_id.clone(),
@@ -380,7 +380,7 @@ impl InternalMcpRegistry {
         };
         let router = endpoint_router(handler, Arc::clone(&token_digest));
         let (shutdown, shutdown_receiver) = oneshot::channel();
-        tauri::async_runtime::spawn(serve_endpoint(
+        runs.store().spawn(serve_endpoint(
             listener,
             router,
             EndpointConnectionLimits::default(),
@@ -597,7 +597,7 @@ impl InternalMcpRegistry {
 
 #[derive(Clone)]
 struct ThreadMcpHandler {
-    app: tauri::AppHandle,
+    runs: AgentRuns,
     pool: SqlitePool,
     vault_root: PathBuf,
     thread_id: ChatThreadId,
@@ -743,7 +743,7 @@ impl ServerHandler for ThreadMcpHandler {
                 Ok(Some(scope)) => {
                     super::internal_mcp_tools::call(
                         super::internal_mcp_tools::HostToolContext {
-                            app: &self.app,
+                            runs: &self.runs,
                             pool: &self.pool,
                             thread_id: &self.thread_id,
                             scope: &scope,
@@ -784,6 +784,10 @@ impl ServerHandler for ThreadMcpHandler {
 }
 
 impl ThreadMcpHandler {
+    fn browser(&self) -> &dyn ChatBrowser {
+        self.runs.workspaces().browser()
+    }
+
     /// Runs one preview tool call under its turn's budget and records it. The work and its
     /// audit settlement run as their own task, so the row settles even when the MCP request
     /// is dropped; cancellation and the work deadline still stop the tool itself.
@@ -798,25 +802,28 @@ impl ThreadMcpHandler {
         let handler = self.clone();
         let name = name.to_string();
         let arguments = arguments.clone();
-        tauri::async_runtime::spawn(async move {
-            let result = bounded_work(
-                cancelled,
-                MCP_PREVIEW_WORK_TIMEOUT,
-                handler.call_preview_tool(&name, &arguments),
-            )
-            .await;
-            let (outcome, response_bytes, result) = preview_audit::settle(result);
-            preview_audit::complete(&handler.pool, &invocation, outcome, response_bytes).await?;
-            result
-        })
-        .await
-        .map_err(|_| {
-            ChatError::new(
-                ChatErrorCode::Internal,
-                "The preview tool call stopped unexpectedly",
-                false,
-            )
-        })?
+        self.runs
+            .store()
+            .spawn(async move {
+                let result = bounded_work(
+                    cancelled,
+                    MCP_PREVIEW_WORK_TIMEOUT,
+                    handler.call_preview_tool(&name, &arguments),
+                )
+                .await;
+                let (outcome, response_bytes, result) = preview_audit::settle(result);
+                preview_audit::complete(&handler.pool, &invocation, outcome, response_bytes)
+                    .await?;
+                result
+            })
+            .await
+            .map_err(|_| {
+                ChatError::new(
+                    ChatErrorCode::Internal,
+                    "The preview tool call stopped unexpectedly",
+                    false,
+                )
+            })?
     }
 
     /// Refuses preview tools in a session whose sandbox denies network access until the user
@@ -830,16 +837,7 @@ impl ThreadMcpHandler {
                 true,
             )),
             PreviewNetworkDecision::NeedsApproval => {
-                self.app
-                    .state::<super::preview::ChatBrowserManager>()
-                    .request_approval(
-                        &self.app,
-                        &self.thread_id,
-                        super::preview::approvals::PendingPreviewApproval::Network,
-                    );
-                Err(super::preview::approvals::approval_pending_error(
-                    "Using preview tools while this session's sandbox blocks network access",
-                ))
+                Err(self.browser().request_network_approval(&self.thread_id))
             }
         }
     }
@@ -852,110 +850,74 @@ impl ThreadMcpHandler {
         if name != "preview_status" {
             self.require_preview_network().await?;
         }
-        let tab_id = || super::preview::mcp_model_tab(&self.app, &self.thread_id);
+        let browser = self.browser();
+        let tab_id = || browser.model_tab(&self.thread_id);
         match name {
-            "preview_status" => serde_json::to_value(super::preview::mcp_status_reads(
-                &self.app,
-                &self.thread_id,
-            )?)
-            .map_err(|_| preview_tool_error("encode preview status")),
+            "preview_status" => browser.status(&self.thread_id),
             "preview_open" | "preview_navigate" => {
                 let url = string_argument(arguments, "url")?;
-                serde_json::to_value(
-                    super::preview::mcp_navigate_browser(
-                        &self.app,
-                        &self.pool,
-                        &self.thread_id,
-                        url,
-                    )
-                    .await?,
-                )
-                .map_err(|_| preview_tool_error("encode preview navigation"))
+                browser.navigate(&self.pool, &self.thread_id, url).await
             }
             "preview_resize" => {
                 let width = u32_argument(arguments, "width")?;
                 let height = u32_argument(arguments, "height")?;
-                serde_json::to_value(
-                    super::preview::mcp_resize_browser(
-                        &self.app,
-                        &self.pool,
-                        &self.thread_id,
-                        width,
-                        height,
-                    )
-                    .await?,
-                )
-                .map_err(|_| preview_tool_error("encode preview viewport"))
+                browser
+                    .resize(&self.pool, &self.thread_id, width, height)
+                    .await
             }
             "preview_snapshot" => {
-                let result = super::preview::chat_browser_snapshot(
-                    self.app.clone(),
-                    self.thread_id.clone(),
-                    tab_id()?,
-                )
-                .await?;
+                let result = browser.snapshot(&self.thread_id, tab_id()?).await?;
                 Ok(serde_json::json!({ "snapshot": result }))
             }
             "preview_screenshot" => {
-                let resource = super::preview::mcp_screenshot_browser(
-                    &self.app,
-                    &self.pool,
-                    &self.vault_root,
-                    &self.thread_id,
-                    &tab_id()?,
-                )
-                .await?;
-                Ok(serde_json::to_value(resource)
-                    .map_err(|_| preview_tool_error("encode browser screenshot"))?)
+                browser
+                    .screenshot(&self.pool, &self.vault_root, &self.thread_id, tab_id()?)
+                    .await
             }
-            "preview_click" => super::preview::chat_browser_click(
-                self.app.clone(),
-                self.thread_id.clone(),
-                tab_id()?,
-                string_argument(arguments, "selector")?.to_string(),
-            )
-            .await
-            .map(|dialogs| dialogs.tool_result()),
-            "preview_type" => super::preview::chat_browser_type(
-                self.app.clone(),
-                self.thread_id.clone(),
-                tab_id()?,
-                string_argument(arguments, "selector")?.to_string(),
-                string_argument(arguments, "text")?.to_string(),
-            )
-            .await
-            .map(|dialogs| dialogs.tool_result()),
-            "preview_press" => super::preview::chat_browser_press(
-                self.app.clone(),
-                self.thread_id.clone(),
-                tab_id()?,
-                string_argument(arguments, "key")?.to_string(),
-            )
-            .await
-            .map(|dialogs| dialogs.tool_result()),
-            "preview_scroll" => super::preview::chat_browser_scroll(
-                self.app.clone(),
-                self.thread_id.clone(),
-                tab_id()?,
-                number_argument(arguments, "x")?,
-                number_argument(arguments, "y")?,
-            )
-            .await
-            .map(|dialogs| dialogs.tool_result()),
+            "preview_click" => {
+                let tab_id = tab_id()?;
+                let selector = string_argument(arguments, "selector")?.to_string();
+                browser
+                    .act(&self.thread_id, tab_id, BrowserAction::Click { selector })
+                    .await
+            }
+            "preview_type" => {
+                let tab_id = tab_id()?;
+                let selector = string_argument(arguments, "selector")?.to_string();
+                let text = string_argument(arguments, "text")?.to_string();
+                browser
+                    .act(
+                        &self.thread_id,
+                        tab_id,
+                        BrowserAction::Type { selector, text },
+                    )
+                    .await
+            }
+            "preview_press" => {
+                let tab_id = tab_id()?;
+                let key = string_argument(arguments, "key")?.to_string();
+                browser
+                    .act(&self.thread_id, tab_id, BrowserAction::Press { key })
+                    .await
+            }
+            "preview_scroll" => {
+                let tab_id = tab_id()?;
+                let x = number_argument(arguments, "x")?;
+                let y = number_argument(arguments, "y")?;
+                browser
+                    .act(&self.thread_id, tab_id, BrowserAction::Scroll { x, y })
+                    .await
+            }
             "preview_wait_for" => {
                 let selector = string_argument(arguments, "selector")?;
                 let timeout = u32_argument(arguments, "timeoutMs")?.min(10_000);
                 let tab_id = tab_id()?;
                 let started = tokio::time::Instant::now();
                 loop {
-                    super::preview::mcp_require_tab_access(&self.app, &self.thread_id, &tab_id)?;
-                    if super::preview::browser_selector_matches(
-                        &self.app,
-                        &self.thread_id,
-                        &tab_id,
-                        selector,
-                    )
-                    .await?
+                    browser.require_tab_access(&self.thread_id, &tab_id)?;
+                    if browser
+                        .selector_matches(&self.thread_id, &tab_id, selector)
+                        .await?
                     {
                         return Ok(serde_json::json!({ "matched": true }));
                     }
@@ -1154,14 +1116,6 @@ fn number_argument(
         .and_then(serde_json::Value::as_f64)
         .filter(|value| value.is_finite())
         .ok_or_else(|| ChatError::validation(name, "Preview tool argument is invalid"))
-}
-
-fn preview_tool_error(operation: &str) -> ChatError {
-    ChatError::new(
-        ChatErrorCode::Internal,
-        format!("Could not {operation}"),
-        true,
-    )
 }
 
 /// The protocol revisions the endpoint offers, all of which open with `initialize`. A

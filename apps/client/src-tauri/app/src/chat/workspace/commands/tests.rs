@@ -1,9 +1,9 @@
 use super::{
-    FolderSelectionReceipt, MAX_PENDING_FOLDER_SELECTIONS, MessageDialogResult,
-    ProjectWorkingFolderSelections, TrustAnswer, UndecidedProjectConfiguration,
-    WorkingFolderDeviceScope, WorkingFolderKind, WorkingFolderTrustPrompt,
-    preferred_workspace_picker_directory, resolve_loaded_project_configuration,
-    resolve_project_configuration, trust_answer, validate_archive_change, validate_trust_prompt,
+    FolderSelectionReceipt, MAX_PENDING_FOLDER_SELECTIONS, ProjectWorkingFolderSelections,
+    UndecidedProjectConfiguration, WorkingFolderDeviceScope, WorkingFolderKind,
+    WorkingFolderTrustPrompt, preferred_workspace_picker_directory,
+    resolve_loaded_project_configuration, resolve_project_configuration, validate_archive_change,
+    validate_trust_prompt,
 };
 use ganbaru_chat::git::hardened::{
     ProviderConfigurationEntries, provider_configuration_entries_blocking,
@@ -578,27 +578,6 @@ fn trust_prompts_need_distinct_buttons() {
     let mut duplicate = trust_prompt();
     duplicate.cancel_label = " Trust ".to_string();
     assert!(validate_trust_prompt(&duplicate).is_err());
-}
-
-#[test]
-fn trust_answers_map_labels_and_treat_anything_else_as_cancel() {
-    let answer = |result| trust_answer(&result, "Trust", "Run without hooks");
-    assert_eq!(answer(MessageDialogResult::Yes), TrustAnswer::Trust);
-    assert_eq!(answer(MessageDialogResult::No), TrustAnswer::Untrusted);
-    assert_eq!(
-        answer(MessageDialogResult::Custom("Trust".to_string())),
-        TrustAnswer::Trust
-    );
-    assert_eq!(
-        answer(MessageDialogResult::Custom("Run without hooks".to_string())),
-        TrustAnswer::Untrusted
-    );
-    assert_eq!(
-        answer(MessageDialogResult::Custom("Cancel".to_string())),
-        TrustAnswer::Cancel
-    );
-    assert_eq!(answer(MessageDialogResult::Cancel), TrustAnswer::Cancel);
-    assert_eq!(answer(MessageDialogResult::Ok), TrustAnswer::Cancel);
 }
 
 #[test]

@@ -7,6 +7,7 @@ use crate::chat::channels::{
     PERSON_ATTENTION_STATES_SQL, chat_pool, current_failure_window_start, identifier_error,
     persistence_error, timestamp, u64_value, validate_project_id,
 };
+use crate::chat::context::ChatStore;
 use ganbaru_chat_contracts::models::*;
 use serde::Deserialize;
 use sqlx::{AssertSqlSafe, Row, SqlitePool};
@@ -37,15 +38,15 @@ fn review_queue_from_sql() -> String {
 
 /// Reads the review queue on this device, across every project or within `project_id`.
 pub(super) async fn list_review_queue(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     project_id: Option<String>,
 ) -> ChatResult<ChatReviewQueueRead> {
     if let Some(project_id) = project_id.as_deref() {
         validate_project_id(project_id)?;
     }
-    let device_id = this_device_id(&app)?;
-    let pool = chat_pool(app, db_url).await?;
+    let device_id = this_device_id(store)?;
+    let pool = chat_pool(store, db_url).await?;
     read_review_queue(
         &pool,
         &device_id,

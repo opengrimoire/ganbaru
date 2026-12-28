@@ -11,6 +11,7 @@ mod desktop;
 #[cfg_attr(not(mobile), allow(dead_code))]
 mod mobile;
 
+mod chat_host;
 mod domain_events;
 pub(crate) mod sync_domains;
 mod vault_participants;

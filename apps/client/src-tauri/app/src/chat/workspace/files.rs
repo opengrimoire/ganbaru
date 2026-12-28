@@ -1,31 +1,27 @@
 //! Tauri command adapters for bounded core workspace-file services.
 
 use super::{AuthorizedWorkingFolder, ExternalOpenConfirmation, resolve_workspace_relative_path};
-use crate::db;
+use crate::chat::context::{ChatStore, ConfirmPrompt, Workspaces};
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatResult, ProjectWorkingFolderId,
 };
 use serde::Deserialize;
 use sqlx::SqlitePool;
-use tauri_plugin_dialog::{
-    DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
-};
 
 pub use ganbaru_chat::workspace::files::*;
 
-#[tauri::command]
 pub async fn projects_list_working_folder_directory(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     relative_path: String,
     include_ignored: bool,
     execution_environment_id: Option<String>,
 ) -> ChatResult<ProjectWorkingFolderDirectoryRead> {
-    let pool = chat_pool(app.clone(), db_url).await?;
-    let authorized = require_workspace(&app, &pool, &working_folder_id).await?;
+    let pool = chat_pool(store, db_url).await?;
+    let authorized = require_workspace(store, &pool, &working_folder_id).await?;
     let authorized = crate::chat::execution_environment::resolve_environment_workspace(
-        &app,
+        store,
         &pool,
         authorized,
         execution_environment_id.as_deref(),
@@ -34,18 +30,17 @@ pub async fn projects_list_working_folder_directory(
     list_workspace_directory(&authorized, &relative_path, include_ignored)
 }
 
-#[tauri::command]
 pub async fn projects_preview_working_folder_file(
-    app: tauri::AppHandle,
+    store: &ChatStore,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     relative_path: String,
     execution_environment_id: Option<String>,
 ) -> ChatResult<ProjectWorkingFolderFilePreview> {
-    let pool = chat_pool(app.clone(), db_url).await?;
-    let authorized = require_workspace(&app, &pool, &working_folder_id).await?;
+    let pool = chat_pool(store, db_url).await?;
+    let authorized = require_workspace(store, &pool, &working_folder_id).await?;
     let authorized = crate::chat::execution_environment::resolve_environment_workspace(
-        &app,
+        store,
         &pool,
         authorized,
         execution_environment_id.as_deref(),
@@ -54,24 +49,23 @@ pub async fn projects_preview_working_folder_file(
     preview_workspace_file(&authorized, &relative_path)
 }
 
-#[tauri::command]
 pub async fn projects_save_working_folder_file(
-    app: tauri::AppHandle,
-    observers: tauri::State<'_, super::observer::ChatWorkspaceObserverRegistry>,
-    mutations: tauri::State<'_, super::mutation::ChatWorkspaceMutationRegistry>,
+    workspaces: &Workspaces,
     db_url: String,
     request: SaveProjectWorkingFolderFileRequest,
 ) -> ChatResult<ProjectWorkingFolderFilePreview> {
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let observers = workspaces.observers();
+    let mutations = workspaces.mutations();
+    let pool = chat_pool(workspaces.store(), db_url).await?;
     let authorized = require_workspace_for(
-        &app,
+        workspaces.store(),
         &pool,
         &request.working_folder_id,
         super::WorkingFolderAuthorizationOperation::FileWrite,
     )
     .await?;
     let authorized = crate::chat::execution_environment::resolve_environment_workspace(
-        &app,
+        workspaces.store(),
         &pool,
         authorized,
         request.execution_environment_id.as_deref(),
@@ -93,24 +87,23 @@ pub async fn projects_save_working_folder_file(
     Ok(saved)
 }
 
-#[tauri::command]
 pub async fn projects_save_working_folder_file_copy(
-    app: tauri::AppHandle,
-    observers: tauri::State<'_, super::observer::ChatWorkspaceObserverRegistry>,
-    mutations: tauri::State<'_, super::mutation::ChatWorkspaceMutationRegistry>,
+    workspaces: &Workspaces,
     db_url: String,
     request: SaveProjectWorkingFolderFileCopyRequest,
 ) -> ChatResult<ProjectWorkingFolderFilePreview> {
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let observers = workspaces.observers();
+    let mutations = workspaces.mutations();
+    let pool = chat_pool(workspaces.store(), db_url).await?;
     let authorized = require_workspace_for(
-        &app,
+        workspaces.store(),
         &pool,
         &request.working_folder_id,
         super::WorkingFolderAuthorizationOperation::FileWrite,
     )
     .await?;
     let authorized = crate::chat::execution_environment::resolve_environment_workspace(
-        &app,
+        workspaces.store(),
         &pool,
         authorized,
         request.execution_environment_id.as_deref(),
@@ -132,24 +125,23 @@ pub async fn projects_save_working_folder_file_copy(
     Ok(saved)
 }
 
-#[tauri::command]
 pub async fn projects_recreate_working_folder_file(
-    app: tauri::AppHandle,
-    observers: tauri::State<'_, super::observer::ChatWorkspaceObserverRegistry>,
-    mutations: tauri::State<'_, super::mutation::ChatWorkspaceMutationRegistry>,
+    workspaces: &Workspaces,
     db_url: String,
     request: RecreateProjectWorkingFolderFileRequest,
 ) -> ChatResult<ProjectWorkingFolderFilePreview> {
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let observers = workspaces.observers();
+    let mutations = workspaces.mutations();
+    let pool = chat_pool(workspaces.store(), db_url).await?;
     let authorized = require_workspace_for(
-        &app,
+        workspaces.store(),
         &pool,
         &request.working_folder_id,
         super::WorkingFolderAuthorizationOperation::FileWrite,
     )
     .await?;
     let authorized = crate::chat::execution_environment::resolve_environment_workspace(
-        &app,
+        workspaces.store(),
         &pool,
         authorized,
         request.execution_environment_id.as_deref(),
@@ -188,9 +180,8 @@ const EXTERNAL_OPEN_PROMPT_LIMITS: (usize, usize, usize) = (160, 1_000, 80);
 /// Opens a workspace file with the default handler. Documents open directly; anything that
 /// could run as a program asks first in a native dialog naming the file, and declining returns
 /// a `cancelled` error.
-#[tauri::command]
 pub async fn projects_open_working_folder_file(
-    app: tauri::AppHandle,
+    workspaces: &Workspaces,
     db_url: String,
     working_folder_id: ProjectWorkingFolderId,
     relative_path: String,
@@ -198,10 +189,10 @@ pub async fn projects_open_working_folder_file(
     prompt: ExternalOpenPrompt,
 ) -> ChatResult<()> {
     validate_external_open_prompt(&prompt)?;
-    let pool = chat_pool(app.clone(), db_url).await?;
-    let authorized = require_workspace(&app, &pool, &working_folder_id).await?;
+    let pool = chat_pool(workspaces.store(), db_url).await?;
+    let authorized = require_workspace(workspaces.store(), &pool, &working_folder_id).await?;
     let authorized = crate::chat::execution_environment::resolve_environment_workspace(
-        &app,
+        workspaces.store(),
         &pool,
         authorized,
         execution_environment_id.as_deref(),
@@ -211,7 +202,7 @@ pub async fn projects_open_working_folder_file(
     if super::external_open_kind(&path)? == super::ExternalOpenKind::Document {
         return super::open_authorized_document(&authorized, &path);
     }
-    let confirmation = ask_external_open(&app, &prompt, &relative_path).await?;
+    let confirmation = ask_external_open(workspaces, &prompt, &relative_path).await?;
     super::open_authorized_path_confirmed(&authorized, &path, confirmation)
 }
 
@@ -262,39 +253,30 @@ fn visible_open_path(relative_path: &str) -> String {
 }
 
 async fn ask_external_open(
-    app: &tauri::AppHandle,
+    workspaces: &Workspaces,
     prompt: &ExternalOpenPrompt,
     relative_path: &str,
 ) -> ChatResult<ExternalOpenConfirmation> {
-    let allow_label = prompt.allow_label.trim().to_string();
-    let (sender, mut receiver) = tauri::async_runtime::channel(1);
-    app.dialog()
-        .message(format!(
-            "{}\n\n{}",
-            prompt.message.trim(),
-            visible_open_path(relative_path)
-        ))
-        .title(prompt.title.trim())
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            allow_label.clone(),
-            prompt.cancel_label.trim().to_string(),
-        ))
-        .show_with_result(move |result| {
-            let allowed = match result {
-                MessageDialogResult::Ok | MessageDialogResult::Yes => true,
-                MessageDialogResult::Custom(label) => label == allow_label,
-                _ => false,
-            };
-            let _ = sender.try_send(allowed);
-        });
-    let allowed = receiver.recv().await.ok_or_else(|| {
-        ChatError::new(
-            ChatErrorCode::Internal,
-            "Open confirmation closed without a result",
-            true,
-        )
-    })?;
+    let allowed = workspaces
+        .prompts()
+        .confirm(ConfirmPrompt {
+            title: prompt.title.trim().to_string(),
+            message: format!(
+                "{}\n\n{}",
+                prompt.message.trim(),
+                visible_open_path(relative_path)
+            ),
+            allow_label: prompt.allow_label.trim().to_string(),
+            cancel_label: prompt.cancel_label.trim().to_string(),
+        })
+        .await
+        .ok_or_else(|| {
+            ChatError::new(
+                ChatErrorCode::Internal,
+                "Open confirmation closed without a result",
+                true,
+            )
+        })?;
     if !allowed {
         return Err(ChatError::new(
             ChatErrorCode::Cancelled,
@@ -306,12 +288,12 @@ async fn ask_external_open(
 }
 
 async fn require_workspace(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     working_folder_id: &ProjectWorkingFolderId,
 ) -> ChatResult<AuthorizedWorkingFolder> {
     require_workspace_for(
-        app,
+        store,
         pool,
         working_folder_id,
         super::WorkingFolderAuthorizationOperation::FileRead,
@@ -320,16 +302,17 @@ async fn require_workspace(
 }
 
 pub(crate) async fn require_workspace_for(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     working_folder_id: &ProjectWorkingFolderId,
     operation: super::WorkingFolderAuthorizationOperation,
 ) -> ChatResult<AuthorizedWorkingFolder> {
-    super::commands::authorize_working_folder(app, pool, working_folder_id, operation).await
+    super::commands::authorize_working_folder(store, pool, working_folder_id, operation).await
 }
 
-async fn chat_pool(app: tauri::AppHandle, db_url: String) -> ChatResult<SqlitePool> {
-    db::connect_sqlite(app, db_url)
+async fn chat_pool(store: &ChatStore, db_url: String) -> ChatResult<SqlitePool> {
+    store
+        .connect(db_url)
         .await
         .map_err(|_| ChatError::new(ChatErrorCode::Persistence, "open Chat database", true))
 }

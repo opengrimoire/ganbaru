@@ -1,7 +1,7 @@
 //! Tauri adapters for the core Chat review service.
 
+use crate::chat::context::{ChatStore, Workspaces};
 use crate::chat::workspace::{AuthorizedWorkingFolder, WorkingFolderAuthorizationOperation};
-use crate::db;
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatResult, ProjectWorkingFolderId,
 };
@@ -9,17 +9,19 @@ use sqlx::{Row, SqlitePool};
 
 pub use ganbaru_chat::review_engine::*;
 
-pub(crate) struct TauriReviewAuthorizer {
-    app: tauri::AppHandle,
+pub(crate) struct VaultReviewAuthorizer {
+    store: ChatStore,
 }
 
-impl TauriReviewAuthorizer {
-    pub(crate) fn new(app: tauri::AppHandle) -> Self {
-        Self { app }
+impl VaultReviewAuthorizer {
+    pub(crate) fn new(store: &ChatStore) -> Self {
+        Self {
+            store: store.clone(),
+        }
     }
 }
 
-impl ReviewWorkspaceAuthorizer for TauriReviewAuthorizer {
+impl ReviewWorkspaceAuthorizer for VaultReviewAuthorizer {
     fn authorize<'a>(
         &'a self,
         pool: &'a SqlitePool,
@@ -27,7 +29,10 @@ impl ReviewWorkspaceAuthorizer for TauriReviewAuthorizer {
         operation: WorkingFolderAuthorizationOperation,
     ) -> ReviewAuthorizationFuture<'a> {
         Box::pin(authorize_review_request(
-            &self.app, pool, request, operation,
+            &self.store,
+            pool,
+            request,
+            operation,
         ))
     }
 }
@@ -52,18 +57,17 @@ impl ChatWorkspaceChangeEmitter
     }
 }
 
-#[tauri::command]
 pub async fn chat_open_review(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, ChatReviewRegistry>,
+    workspaces: &Workspaces,
     db_url: String,
     request: OpenChatReviewRequest,
 ) -> ChatResult<ChatReviewOpenRead> {
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let state = workspaces.reviews();
+    let pool = chat_pool(workspaces.store(), db_url).await?;
     let database_identity = database_identity(&pool).await?;
     open_review_service(
-        &TauriReviewAuthorizer::new(app),
-        &state,
+        &VaultReviewAuthorizer::new(workspaces.store()),
+        state,
         &pool,
         &database_identity,
         request,
@@ -71,18 +75,17 @@ pub async fn chat_open_review(
     .await
 }
 
-#[tauri::command]
 pub async fn chat_read_review_patches(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, ChatReviewRegistry>,
+    workspaces: &Workspaces,
     db_url: String,
     request: ReadChatReviewPatchesRequest,
 ) -> ChatResult<ChatReviewPatchesRead> {
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let state = workspaces.reviews();
+    let pool = chat_pool(workspaces.store(), db_url).await?;
     let database_identity = database_identity(&pool).await?;
     read_review_patches_service(
-        &TauriReviewAuthorizer::new(app),
-        &state,
+        &VaultReviewAuthorizer::new(workspaces.store()),
+        state,
         &pool,
         &database_identity,
         request,
@@ -90,22 +93,21 @@ pub async fn chat_read_review_patches(
     .await
 }
 
-#[tauri::command]
 pub async fn chat_apply_review_action(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, ChatReviewRegistry>,
-    mutations: tauri::State<'_, crate::chat::workspace::mutation::ChatWorkspaceMutationRegistry>,
-    observers: tauri::State<'_, crate::chat::workspace::observer::ChatWorkspaceObserverRegistry>,
+    workspaces: &Workspaces,
     db_url: String,
     request: ApplyChatReviewActionRequest,
 ) -> ChatResult<ChatReviewActionResultRead> {
-    let pool = chat_pool(app.clone(), db_url).await?;
+    let state = workspaces.reviews();
+    let mutations = workspaces.mutations();
+    let observers = workspaces.observers();
+    let pool = chat_pool(workspaces.store(), db_url).await?;
     let database_identity = database_identity(&pool).await?;
     apply_review_action_service(
-        &TauriReviewAuthorizer::new(app),
-        &state,
-        &mutations,
-        &*observers,
+        &VaultReviewAuthorizer::new(workspaces.store()),
+        state,
+        mutations,
+        observers,
         &pool,
         &database_identity,
         request,
@@ -114,7 +116,7 @@ pub async fn chat_apply_review_action(
 }
 
 async fn authorize_review_request(
-    app: &tauri::AppHandle,
+    store: &ChatStore,
     pool: &SqlitePool,
     request: &OpenChatReviewRequest,
     operation: WorkingFolderAuthorizationOperation,
@@ -126,7 +128,7 @@ async fn authorize_review_request(
             .ok_or_else(thread_required_error)?;
         let (working_folder_id, environment_id, authorized, _) =
             crate::chat::execution_environment::authorize_thread_environment(
-                app, pool, thread_id, operation,
+                store, pool, thread_id, operation,
             )
             .await?;
         let requested_environment = resolve_requested_environment_id(
@@ -184,14 +186,14 @@ async fn authorize_review_request(
         }
     }
     let authorized = crate::chat::workspace::commands::authorize_working_folder(
-        app,
+        store,
         pool,
         &request.working_folder_id,
         operation,
     )
     .await?;
     let authorized = crate::chat::execution_environment::resolve_environment_workspace(
-        app,
+        store,
         pool,
         authorized,
         Some(&environment_id),
@@ -204,8 +206,9 @@ async fn authorize_review_request(
     ))
 }
 
-async fn chat_pool(app: tauri::AppHandle, db_url: String) -> ChatResult<SqlitePool> {
-    db::connect_sqlite(app, db_url)
+async fn chat_pool(store: &ChatStore, db_url: String) -> ChatResult<SqlitePool> {
+    store
+        .connect(db_url)
         .await
         .map_err(|_| ChatError::new(ChatErrorCode::Persistence, "open Chat database", true))
 }

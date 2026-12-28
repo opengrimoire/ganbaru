@@ -4,6 +4,8 @@
 //! the user's launch environment without multiplexer, port, and packaging variables, and every replay starts by
 //! resetting the terminal modes a client may hold from earlier output.
 
+use crate::chat::context::{ChatEvent, ChatStore, Workspaces};
+use crate::vault::participants::TransitionParticipant;
 use base64::{Engine as _, engine::general_purpose};
 use ganbaru_chat_contracts::models::{
     ChatChannelId, ChatError, ChatErrorCode, ChatReplyThreadId, ChatResult, ProjectWorkingFolderId,
@@ -20,7 +22,6 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use std::time::{Duration, Instant};
-use tauri::Emitter;
 
 pub const CHAT_TERMINAL_STATE_EVENT: &str = "chat://terminal-state";
 const MAX_TERMINALS_PER_CHANNEL: usize = 8;
@@ -41,16 +42,50 @@ const MAX_TERMINAL_OUTPUT_SUBSCRIBERS: usize = 8;
 const TERMINAL_OUTPUT_STALL_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_TERMINAL_SUBSCRIPTION_ID_BYTES: usize = 128;
 
+/// How terminals take part in a vault transition. Running shells hold files of the vault open, so
+/// they refuse a move or replacement. `workspaces` returns `None` until the host composed Chat.
+pub fn transition_participant(
+    workspaces: impl Fn() -> Option<Workspaces> + Clone + Send + Sync + 'static,
+) -> TransitionParticipant {
+    let (checking, pausing, resuming) = (workspaces.clone(), workspaces.clone(), workspaces);
+    TransitionParticipant::default()
+        .allow_replacement(move || {
+            let Some(workspaces) = checking() else {
+                return Ok(());
+            };
+            let running = workspaces
+                .terminals()
+                .live_count()
+                .map_err(|error| format!("check running Chat terminals: {}", error.message))?;
+            if running > 0 {
+                Err(
+                    "Close running Chat terminals before moving or replacing this vault"
+                        .to_string(),
+                )
+            } else {
+                Ok(())
+            }
+        })
+        .on_pause(move || {
+            std::future::ready(pausing().map_or(Ok(()), |workspaces| {
+                workspaces
+                    .terminals()
+                    .suspend_creation()
+                    .map_err(|error| format!("pause Chat terminals: {}", error.message))
+            }))
+        })
+        .on_resume(move || {
+            if let Some(workspaces) = resuming() {
+                workspaces.terminals().resume_creation();
+            }
+            Ok(())
+        })
+}
+
 /// Receives live output for one attached view.
 pub(crate) trait TerminalOutputSink: Send {
     /// Returns false once the view can no longer receive output.
     fn deliver(&self, chunk: &ChatTerminalOutputChunk) -> bool;
-}
-
-impl TerminalOutputSink for tauri::ipc::Channel<ChatTerminalOutputChunk> {
-    fn deliver(&self, chunk: &ChatTerminalOutputChunk) -> bool {
-        self.send(chunk.clone()).is_ok()
-    }
 }
 
 struct OutputSubscriber {
@@ -597,7 +632,7 @@ impl ChatTerminalRegistry {
 
     pub fn create(
         &self,
-        app: tauri::AppHandle,
+        store: &ChatStore,
         input: ChatTerminalCreateInput,
     ) -> ChatResult<ChatTerminalSnapshotRead> {
         validate_dimensions(input.columns, input.rows)?;
@@ -626,7 +661,7 @@ impl ChatTerminalRegistry {
         let terminal_id = input.terminal_id.clone();
         let terminal_name = default_terminal_name(&input.workspace_path);
         let session = spawn_session(
-            app,
+            store,
             TerminalSpawnSpec {
                 terminal_id: input.terminal_id,
                 channel_id: input.channel_id,
@@ -864,10 +899,7 @@ impl ChatTerminalRegistry {
     }
 }
 
-fn spawn_session(
-    app: tauri::AppHandle,
-    spec: TerminalSpawnSpec,
-) -> ChatResult<Arc<TerminalSession>> {
+fn spawn_session(store: &ChatStore, spec: TerminalSpawnSpec) -> ChatResult<Arc<TerminalSession>> {
     let pair = native_pty_system()
         .openpty(PtySize {
             rows: spec.rows,
@@ -917,6 +949,7 @@ fn spawn_session(
     });
     spawn_reader(Arc::clone(&session), reader)?;
     let wait_session = Arc::clone(&session);
+    let store = store.clone();
     if let Err(error) = std::thread::Builder::new()
         .name("chat-terminal-wait".to_string())
         .spawn(move || {
@@ -927,7 +960,7 @@ fn spawn_session(
             drop(registration);
             if wait_session.mark_exited(exit_code).unwrap_or(false) {
                 if let Ok(read) = wait_session.read() {
-                    let _ = app.emit(CHAT_TERMINAL_STATE_EVENT, read);
+                    let _ = store.emit(ChatEvent::TerminalState(&read));
                 }
             }
         })

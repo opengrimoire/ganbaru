@@ -709,7 +709,7 @@ fn tag_filtering_returns_only_matching_notes() {
 fn tags_append_in_order_and_enforce_the_local_create_rules() {
     block_on(async {
         let pool = pool().await;
-        for index in 0..9 {
+        for index in 0..tags::MAX_TAGS {
             create_tag(&pool, &format!("tag-{index}"), &format!("Tag {index}"))
                 .await
                 .unwrap();
@@ -717,7 +717,7 @@ fn tags_append_in_order_and_enforce_the_local_create_rules() {
         let tags = tags::list_from_pool(&pool).await.unwrap();
         assert_eq!(
             tags.iter().map(|tag| tag.id.as_str()).collect::<Vec<_>>(),
-            (0..9)
+            (0..tags::MAX_TAGS)
                 .map(|index| format!("tag-{index}"))
                 .collect::<Vec<_>>()
         );
@@ -726,13 +726,13 @@ fn tags_append_in_order_and_enforce_the_local_create_rules() {
                 .all(|pair| pair[0].order_key < pair[1].order_key)
         );
 
-        let limit = create_tag(&pool, "tag-9", "Tag 9").await.unwrap_err();
+        let limit = create_tag(&pool, "extra", "Extra").await.unwrap_err();
         assert_eq!(error_code(limit), "limit_reached");
 
         tags::delete_from_pool(&pool, "tag-8").await.unwrap();
-        let duplicate = create_tag(&pool, "tag-9", " tag 0 ").await.unwrap_err();
+        let duplicate = create_tag(&pool, "extra", " tag 0 ").await.unwrap_err();
         assert_eq!(error_code(duplicate), "duplicate_name");
-        let invalid = create_tag(&pool, "tag-9", "   ").await.unwrap_err();
+        let invalid = create_tag(&pool, "extra", "   ").await.unwrap_err();
         assert_eq!(error_code(invalid), "failed");
     });
 }

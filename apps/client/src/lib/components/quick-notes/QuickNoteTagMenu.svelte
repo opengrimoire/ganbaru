@@ -5,7 +5,6 @@
   import type { EventColor } from "$lib/calendar/types";
   import { EVENT_COLOR_OPTIONS } from "$lib/calendar/utils";
   import { SWATCH_GRID_POINTER, SWATCH_GRID_TOUCH, swatchGridMaxColumns, swatchGridWidthRem } from "$lib/color/swatch-grid";
-  import MoveStepMenuItems from "$lib/components/ui/MoveStepMenuItems.svelte";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
@@ -14,26 +13,18 @@
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import type { Theme } from "$lib/themes";
   import { portal } from "$lib/utils/portal";
+  import { pickMenuPosition } from "$lib/utils/select-popover-position";
   import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
   import QuickNoteBackgroundGrid from "./QuickNoteBackgroundGrid.svelte";
 
-  const EDGE_PX = 8;
-  const GAP_PX = 4;
-
-  /** One place back or forward in the tag order, with the direction the tags run in where the menu opened. */
-  interface TagMenuMove {
-    orientation: "vertical" | "horizontal";
-    canMoveBack: boolean;
-    canMoveForward: boolean;
-    onMove: (step: -1 | 1) => void;
-  }
-
   /**
-   * The menu of a Quick notes view: rename, move, and delete actions when they apply, and a palette for its color, and the
-   * background designs when `onBackground` is given. It opens beside `anchor`, or as a bottom sheet on phones.
+   * The menu of a Quick notes view: rename and delete actions when they apply, and a palette for its color, and the
+   * background designs when `onBackground` is given. It opens against `anchor` without covering it, or as a bottom sheet
+   * on phones.
    */
   let {
     anchor,
+    host = null,
     label,
     colorLabel,
     color,
@@ -43,12 +34,13 @@
     backgroundLabel,
     onBackground,
     onRename,
-    move,
     onDelete,
     onClose,
     mobileLayout = false,
   }: {
     anchor: HTMLElement | null;
+    /** The floating list `anchor` sits in, which the menu then opens beside. */
+    host?: HTMLElement | null;
     /** Names the menu. */
     label: string;
     /** Titles the palette group. */
@@ -62,7 +54,6 @@
     /** Offers background designs below the colors; the menu then stays open after a pick, so both can change. */
     onBackground?: (background: QuickNoteBackground | null) => void;
     onRename?: () => void;
-    move?: TagMenuMove;
     onDelete?: () => void;
     /** Closes the menu; `restoreFocus` is false when the chosen action places focus itself. */
     onClose: (restoreFocus: boolean) => void;
@@ -72,9 +63,7 @@
   const { t } = getLocalization();
   const mobileBackStack = getMobileBackStack();
   let menu = $state<HTMLDivElement | null>(null);
-  let left = $state(EDGE_PX);
-  let top = $state(EDGE_PX);
-  let placed = $state(false);
+  let position = $state.raw<{ left: number; top: number; maxHeight: number } | null>(null);
   const swatchWidthRem = $derived(swatchGridWidthRem(
     swatchGridMaxColumns(EVENT_COLOR_OPTIONS.length),
     mobileLayout ? SWATCH_GRID_TOUCH : SWATCH_GRID_POINTER,
@@ -82,14 +71,12 @@
 
   function place(): void {
     if (!anchor || !menu) return;
-    const rect = anchor.getBoundingClientRect();
-    // Placement uses the rendered height, so a menu opened above its anchor sits right against it.
-    const height = menu.getBoundingClientRect().height;
-    left = Math.min(Math.max(EDGE_PX, rect.left), Math.max(EDGE_PX, window.innerWidth - FLOATING_WIDTH.sm - EDGE_PX));
-    top = rect.bottom + GAP_PX + height + EDGE_PX <= window.innerHeight
-      ? rect.bottom + GAP_PX
-      : Math.max(EDGE_PX, rect.top - height - GAP_PX);
-    placed = true;
+    position = pickMenuPosition(
+      anchor.getBoundingClientRect(),
+      { width: FLOATING_WIDTH.sm, height: menu.scrollHeight + menu.offsetHeight - menu.clientHeight },
+      { width: window.innerWidth, height: window.innerHeight },
+      host?.getBoundingClientRect() ?? null,
+    );
   }
 
   /** The first action, or the current color when the menu has only the palette. */
@@ -122,7 +109,9 @@
 
   const menuStyle = $derived(mobileLayout
     ? "left: calc(var(--visual-viewport-offset-left) + var(--safe-area-left) + 0.5rem); right: calc(var(--safe-area-right) + 0.5rem); bottom: calc(var(--keyboard-inset) + var(--safe-area-bottom) + 0.5rem); max-width: 32rem; max-height: calc(var(--visual-viewport-height) - var(--safe-area-top) - var(--safe-area-bottom) - 1rem); margin-inline: auto;"
-    : `left: ${left}px; top: ${top}px;${placed ? "" : " visibility: hidden;"}`);
+    : position
+      ? `left: ${position.left}px; top: ${position.top}px; max-height: ${position.maxHeight}px;`
+      : "left: 0; top: 0; visibility: hidden;");
 
   onMount(() => {
     void tick().then(place);
@@ -145,7 +134,7 @@
 <div
   bind:this={menu}
   use:portal
-  class={mobileLayout ? "surface-floating fixed z-100 flex flex-col overflow-y-auto overscroll-contain" : "surface-floating fixed z-100 flex w-floating-sm flex-col"}
+  class="surface-floating fixed z-100 flex flex-col overflow-y-auto overscroll-contain {mobileLayout ? "" : "w-floating-sm"}"
   style={menuStyle}
   role="menu"
   tabindex="-1"
@@ -157,17 +146,8 @@
         <Pencil strokeWidth={1.5} aria-hidden="true" />
         <span class="min-w-0 flex-1 truncate">{t("quickNotes.tag.rename")}</span>
       </button>
+      <hr class="menu-separator" />
     {/if}
-    {#if move}
-      <MoveStepMenuItems
-        canMoveUp={move.canMoveBack}
-        canMoveDown={move.canMoveForward}
-        orientation={move.orientation}
-        onMove={move.onMove}
-        onClose={() => onClose(true)}
-      />
-    {/if}
-    {#if onRename || move}<hr class="menu-separator" />{/if}
     <div class="menu-label">{colorLabel}</div>
     <div class="px-2 pt-1 pb-2">
       <ColorSwatchGrid

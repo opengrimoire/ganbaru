@@ -3,8 +3,6 @@ import type { SyncDeviceRef } from "$lib/api/sync";
 
 export const QUICK_NOTE_TITLE_MAX_CHARS = 200;
 export const QUICK_NOTE_BODY_MAX_CHARS = 65_536;
-/** Local create limit; synchronized devices can hold more tags. */
-export const QUICK_NOTE_TAG_LIMIT = 9;
 export const QUICK_NOTE_TAG_NAME_MAX_CHARS = 40;
 export const QUICK_NOTE_ORDER_KEY_MAX_CHARS = 128;
 export const QUICK_NOTE_IMAGE_LIMIT = 24;

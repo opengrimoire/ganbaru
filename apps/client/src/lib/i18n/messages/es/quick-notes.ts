@@ -48,6 +48,7 @@ export const quickNotes = {
     delete: "Eliminar etiqueta",
     manage: (name: string) => `Gestionar la etiqueta ${name}`,
     duplicateName: "Ya existe una etiqueta con ese nombre",
+    limitReached: "Has alcanzado el número máximo de etiquetas",
     notFound: "Esta etiqueta ya no existe",
     updateFailed: "No se pudo guardar la etiqueta",
     moveFailed: "No se pudo mover la etiqueta",

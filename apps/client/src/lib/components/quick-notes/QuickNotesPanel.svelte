@@ -1083,7 +1083,6 @@
         {/if}
         {#if mobileLayout && !searching}
           <QuickNoteTagManager
-            tagCount={tags.length}
             usedColors={tags.map((tag) => tag.color)}
             defaultColor={preferences.quickNotesDefaultColor}
             theme={theme.current}

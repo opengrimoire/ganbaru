@@ -37,12 +37,12 @@ describe("QuickNoteTagBar", () => {
     vi.unstubAllGlobals();
   });
 
-  async function mountBar(width: number): Promise<void> {
+  async function mountBar(width: number, tags = [tag("a", "Ideas"), tag("b", "Quotes"), tag("c", "Journal")]): Promise<void> {
     rowWidth = width;
     component = mount(QuickNoteTagBar, {
       target: document.body,
       props: {
-        tags: [tag("a", "Ideas"), tag("b", "Quotes"), tag("c", "Journal")],
+        tags,
         selectedTagId: null,
         allSelected: true,
         theme: lightTheme,
@@ -96,9 +96,21 @@ describe("QuickNoteTagBar", () => {
     await vi.waitFor(() => expect(button("Add tag")).not.toBeNull());
   });
 
+  it("keeps the add button after the list button however many tags do not fit", async () => {
+    await mountBar(CHIP_WIDTH * 4, Array.from({ length: 30 }, (_, index) => tag(`t${index}`, `Tag ${index}`)));
+    const more = document.querySelector<HTMLButtonElement>("button[aria-haspopup='dialog']");
+    const add = button("Add tag");
+    if (!more || !add) throw new Error("The row is missing a button");
+    expect(more.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+
+    add.click();
+    await nameTag("Trips");
+
+    await vi.waitFor(() => expect(onCreate).toHaveBeenCalledWith("Trips", expect.any(Number), null));
+  });
+
   it("adds a tag from the list of tags when some do not fit the row", async () => {
     await mountBar(CHIP_WIDTH * 3);
-    expect(button("Add tag")).toBeNull();
     document.querySelector<HTMLButtonElement>("button[aria-haspopup='dialog']")?.click();
     await vi.waitFor(() => expect(button("New tag")).not.toBeNull());
 

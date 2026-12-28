@@ -8,7 +8,7 @@
   import { userErrorMessage } from "$lib/i18n/user-errors";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import { pickQuickNoteTagColor } from "$lib/quick-notes/tags";
-  import { QUICK_NOTE_TAG_LIMIT, type QuickNoteBackground, type QuickNoteTag } from "$lib/quick-notes/types";
+  import { type QuickNoteBackground, type QuickNoteTag } from "$lib/quick-notes/types";
   import type { Theme } from "$lib/themes";
   import QuickNoteColorPicker from "./QuickNoteColorPicker.svelte";
   import QuickNoteTagNameInput from "./QuickNoteTagNameInput.svelte";
@@ -19,7 +19,6 @@
    * under a list of tags. On phones the button opens a dialog.
    */
   let {
-    tagCount,
     usedColors,
     defaultColor,
     theme,
@@ -29,7 +28,6 @@
     buttonClass = "",
     creating = $bindable(false),
   }: {
-    tagCount: number;
     /** Colors existing tags use, which a new tag avoids while others are free. */
     usedColors: readonly EventColor[];
     /** Color of untagged notes, which a new tag avoids. */
@@ -60,7 +58,6 @@
   const colors = $derived(getQuickNoteColor(color, theme));
 
   async function begin(): Promise<void> {
-    if (tagCount >= QUICK_NOTE_TAG_LIMIT) return;
     if (mobileLayout) {
       createDialogOpen = true;
       return;
@@ -76,7 +73,7 @@
 
   async function create(): Promise<void> {
     const value = name.trim();
-    if (!value || busy || tagCount >= QUICK_NOTE_TAG_LIMIT) return;
+    if (!value || busy) return;
     busy = true;
     error = "";
     try {
@@ -137,12 +134,12 @@
         </QuickNoteColorPicker>
       {/snippet}
     </QuickNoteTagNameInput>
-  {:else if tagCount < QUICK_NOTE_TAG_LIMIT && presentation === "row"}
+  {:else if presentation === "row"}
     <button bind:this={createButton} type="button" class="menu-item justify-center" onclick={() => void begin()}>
       <Plus class="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
       <span class="truncate">{t("quickNotes.tag.new")}</span>
     </button>
-  {:else if tagCount < QUICK_NOTE_TAG_LIMIT}
+  {:else}
     <button
       bind:this={createButton}
       type="button"

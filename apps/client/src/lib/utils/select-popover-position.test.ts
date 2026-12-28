@@ -5,6 +5,7 @@ import {
   measureNaturalWidth,
   pickBesidePanelPosition,
   pickFixedPopoverTop,
+  pickMenuPosition,
   pickRoomierHorizontalAlign,
   pickSelectPopoverGeometry,
   type SelectPopoverRect,
@@ -30,6 +31,41 @@ describe("pickBesidePanelPosition", () => {
       .toEqual({ left: 30, top: 204 });
     expect(pickBesidePanelPosition({ top: 300, right: 290, bottom: 590, left: 150 }, 560, panel, narrow))
       .toEqual({ left: 92, top: 46 });
+  });
+});
+
+describe("pickMenuPosition", () => {
+  const rect = (left: number, top: number, width: number, height: number): SelectPopoverRect =>
+    ({ left, top, width, height, right: left + width, bottom: top + height });
+  const menu = { width: 220, height: 400 };
+
+  it("opens beside the list its control sits in, moved up to stay on screen", () => {
+    expect(pickMenuPosition(rect(350, 500, 28, 28), menu, { width: 1000, height: 700 }, { left: 160, right: 380 }))
+      .toEqual({ left: 384, top: 292, maxHeight: 684 });
+    expect(pickMenuPosition(rect(950, 100, 28, 28), menu, { width: 1000, height: 700 }, { left: 760, right: 980 }))
+      .toEqual({ left: 536, top: 100, maxHeight: 684 });
+  });
+
+  it("opens below its control when there is no list, or above when only that side fits", () => {
+    expect(pickMenuPosition(rect(100, 40, 60, 28), menu, { width: 1000, height: 700 }))
+      .toMatchObject({ left: 100, top: 72 });
+    expect(pickMenuPosition(rect(100, 600, 60, 28), menu, { width: 1000, height: 700 }))
+      .toMatchObject({ left: 100, top: 196 });
+  });
+
+  it("never covers its control in short or narrow windows", () => {
+    for (const viewport of [{ width: 280, height: 180 }, { width: 400, height: 300 }, { width: 700, height: 420 }]) {
+      for (let y = 8; y + 28 <= viewport.height - 8; y += 10) {
+        for (const host of [null, { left: 20, right: 240 }]) {
+          const control = rect(200, y, 28, 28);
+          const { left, top, maxHeight } = pickMenuPosition(control, menu, viewport, host);
+          const bottom = top + Math.min(menu.height, maxHeight);
+          expect(bottom).toBeLessThanOrEqual(viewport.height - 8);
+          const apart = left >= control.right || left + menu.width <= control.left || top >= control.bottom || bottom <= control.top;
+          expect(apart).toBe(true);
+        }
+      }
+    }
   });
 });
 

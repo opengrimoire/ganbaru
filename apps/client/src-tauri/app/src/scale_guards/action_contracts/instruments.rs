@@ -9,7 +9,7 @@
 //! reports when it finishes a statement, on the worker thread that owns the connection. Bytes read
 //! come from what the kernel reports for that thread, after the page cache was emptied.
 
-use crate::first_use_contracts::SqlTrace;
+use ganbaru_db::test_support::sql_trace::SqlTrace;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::fmt::Debug;
@@ -211,7 +211,7 @@ impl Recording {
             handle.set_commit_hook(move || {
                 counted.fetch_add(1, Ordering::SeqCst);
                 // The vault pools signal every commit through this hook; keep doing so.
-                crate::db::vault_commits().notify_one();
+                ganbaru_vault::db::vault_commits().notify_one();
                 true
             });
             let counted = Arc::clone(&steps);
@@ -247,7 +247,7 @@ impl Recording {
             let mut handle = connection.lock_handle().await.expect("lock SQLite handle");
             handle.remove_progress_handler();
             handle.set_commit_hook(|| {
-                crate::db::vault_commits().notify_one();
+                ganbaru_vault::db::vault_commits().notify_one();
                 true
             });
         }

@@ -27,14 +27,13 @@ mod navigation;
 mod navigation_guard;
 mod notes;
 mod notifications;
+mod people;
 mod pomodoro;
 mod profile_images;
 mod projects;
 mod quick_notes;
 #[cfg(all(test, desktop))]
 mod scale_guards;
-#[cfg(desktop)]
-mod sound_effects;
 mod sync;
 #[cfg(desktop)]
 mod system_command;

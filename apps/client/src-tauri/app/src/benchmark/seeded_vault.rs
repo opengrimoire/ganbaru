@@ -76,6 +76,8 @@ mod cache;
 mod calendar;
 mod chat;
 mod chat_readers;
+#[cfg(test)]
+mod chat_reference_tests;
 mod distractions;
 mod focus;
 mod notes;

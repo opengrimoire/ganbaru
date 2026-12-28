@@ -2,6 +2,7 @@ import {
   detectDefaultMusicFolder,
   pickMediaFile,
   pickMediaFolder,
+  readMusicLink,
   type MediaFolderSelection,
   type MusicTabReadProgress,
 } from "$lib/api/music";
@@ -55,8 +56,8 @@ import {
   type MusicSourceRefreshTarget,
 } from "./refresh";
 import {
-  parseMusicSourceInput,
   spotifyPlaylistSourceFromId,
+  type MusicLinkReading,
   type OnlineMusicSource,
   type YouTubePlaylistSource,
   type YouTubeVideoSource,
@@ -119,6 +120,7 @@ export interface MusicSourcesControllerApi {
   previewItemRepair(itemId: string, filePath: string): ReturnType<typeof previewMusicItemRepair>;
   applyItemRepair(request: Parameters<typeof applyMusicItemRepair>[0]): ReturnType<typeof applyMusicItemRepair>;
   undoItemRepair(locationId: string, rootId: string): ReturnType<typeof undoMusicItemRepair>;
+  readLink(input: string): Promise<MusicLinkReading>;
   resolveYouTube(
     source: YouTubeVideoSource | YouTubePlaylistSource,
     signal: AbortSignal,
@@ -157,6 +159,7 @@ const defaultApi: MusicSourcesControllerApi = {
   previewItemRepair: previewMusicItemRepair,
   applyItemRepair: applyMusicItemRepair,
   undoItemRepair: undoMusicItemRepair,
+  readLink: readMusicLink,
   resolveYouTube: resolveMusicYouTubeSource,
   youtubeDuplicateCount: getMusicYouTubeDuplicateCount,
   saveYouTubeVideo: upsertMusicYouTubeVideo,
@@ -512,14 +515,16 @@ export class MusicSourcesController {
   }
 
   /** Reads a YouTube or Spotify link; anything else explains what the library takes. */
-  parseOnlineInput(input: string):
+  async parseOnlineInput(input: string): Promise<
     | { source: OnlineMusicSource; error: null }
-    | { source: null; error: string } {
-    const { source, error } = parseMusicSourceInput(input);
-    if (error) return { source: null, error: musicSourceInputErrorMessage(error) };
-    return source && source.kind !== "local-file"
-      ? { source, error: null }
-      : { source: null, error: translate("music.errors.onlineLinkRequired") };
+    | { source: null; error: string }
+  > {
+    try {
+      const reading = await this.api.readLink(input);
+      return reading.source ? reading : { source: null, error: musicSourceInputErrorMessage(reading.error) };
+    } catch (error) {
+      return { source: null, error: musicErrorMessage(error, translate("music.errors.linkReadFailed")) };
+    }
   }
 
   /** Resolves a link into a preview, or null when it fails or a newer link replaces it. */

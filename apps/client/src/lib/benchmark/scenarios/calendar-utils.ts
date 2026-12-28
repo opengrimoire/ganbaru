@@ -8,7 +8,7 @@ import { computeViewWindow } from "$lib/calendar/utils";
 import {
   buildBulkImportPayload,
   type CalendarBulkImportResult,
-} from "$lib/stores/calendar/bulk-import";
+} from "../bulk-import";
 import { countDenseCalendarEvents, generateDenseCalendarEvents } from "../dense";
 import {
   buildDensePomodoroHistoryPayload,

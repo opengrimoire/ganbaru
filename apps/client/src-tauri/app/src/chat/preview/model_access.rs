@@ -4,7 +4,7 @@
 
 use super::navigation::is_loopback;
 use super::*;
-use crate::chat::device_state::{read_active_device_scope, update_active_device_scope};
+use ganbaru_chat_services::device_state::{read_active_device_scope, update_active_device_scope};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Most origins one thread may hold, external and loopback together.
@@ -57,7 +57,7 @@ pub(super) fn grant_storage_error() -> ChatError {
 }
 
 pub(super) fn thread_grants(app: &tauri::AppHandle, thread_id: &ChatThreadId) -> BTreeSet<String> {
-    read_active_device_scope(app)
+    read_active_device_scope(crate::chat::handles::store(app))
         .ok()
         .and_then(|mut scope| scope.preview_model_origins.remove(thread_id.as_str()))
         .unwrap_or_default()
@@ -191,7 +191,8 @@ pub(super) fn remove_grant(
 pub async fn chat_browser_model_origins(
     app: tauri::AppHandle,
 ) -> ChatResult<Vec<PreviewModelOriginGrant>> {
-    let scope = read_active_device_scope(&app).map_err(|_| grant_storage_error())?;
+    let scope = read_active_device_scope(crate::chat::handles::store(&app))
+        .map_err(|_| grant_storage_error())?;
     Ok(scope
         .preview_model_origins
         .into_iter()
@@ -232,7 +233,7 @@ pub async fn chat_browser_allow_model_origin(
         .ok_or_else(|| ChatError::validation("url", "Browser preview URL is invalid"))?;
     let stored = origin.clone();
     let mut outcome = Ok(());
-    update_active_device_scope(&app, |scope| {
+    update_active_device_scope(crate::chat::handles::store(&app), |scope| {
         outcome = insert_grant(&mut scope.preview_model_origins, thread_id.as_str(), stored);
         Ok(())
     })
@@ -247,7 +248,7 @@ pub async fn chat_browser_revoke_model_origin(
     thread_id: ChatThreadId,
     origin: String,
 ) -> ChatResult<()> {
-    update_active_device_scope(&app, |scope| {
+    update_active_device_scope(crate::chat::handles::store(&app), |scope| {
         remove_grant(
             &mut scope.preview_model_origins,
             thread_id.as_str(),

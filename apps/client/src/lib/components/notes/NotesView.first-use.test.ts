@@ -96,10 +96,6 @@ vi.mock("$lib/api/notes/project-history", async (importOriginal) => {
   const actual = await importOriginal<typeof import("$lib/api/notes/project-history")>();
   return {
     ...actual,
-    flushDueNotesProjectHistory: () => {
-      backend.recordHistoryCall();
-      return Promise.resolve();
-    },
     initializeNotesProjectHistory: () => {
       backend.recordHistoryCall();
       return Promise.resolve();

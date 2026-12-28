@@ -153,7 +153,8 @@ pub fn withstands(program: &Path, arguments: &[&str]) -> Result<(), Failure> {
         let killed = rustix::process::Pid::from_raw(i32::try_from(pid)?).ok_or("no process id")?;
         rustix::process::kill_process(killed, rustix::process::Signal::KILL)?;
         tokio::time::timeout(PATIENCE, async {
-            while is_running(pid) {
+            // Until the supervisor collects it, it still answers for the companion that ended.
+            while only_child().is_ok_and(|child| child == pid) {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         })

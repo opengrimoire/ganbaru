@@ -81,11 +81,6 @@ export interface CalendarFullEventRows {
   overrides: DbFullOverride[];
 }
 
-export interface CalendarIcalendarExportMetadata {
-  method: string | null;
-  mixed_methods: boolean;
-}
-
 function applyFullEventFields(row: DbFullEvent, event: CalendarEvent) {
   if (row.description) event.description = sanitizeCalendarDescriptionHtml(row.description);
   if (row.url) event.url = row.url;

@@ -6,6 +6,7 @@
 
 #[cfg(desktop)]
 pub mod artwork;
+pub mod document_tree_refresh;
 #[cfg(desktop)]
 pub mod fixtures;
 pub mod identity;
@@ -37,6 +38,7 @@ pub mod soundscape_presets;
 #[cfg(not(target_os = "ios"))]
 pub mod soundscapes;
 pub mod source_lifecycle;
+pub mod source_link;
 pub mod spotify;
 pub mod sync_apply;
 pub mod transfer;

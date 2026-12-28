@@ -22,8 +22,8 @@ Mostly, below the interface. In December 2026 the repository has:
 
 | Part | Lines, approximate | In a desktop rewrite |
 | --- | --- | --- |
-| Rust crates that do not depend on Tauri, tests included | 740,000 | Stay |
-| Rust in the Tauri package, tests included | 270,000 | Adapted in part |
+| Rust crates that do not depend on Tauri, tests included | 985,000 | Stay |
+| Rust in the Tauri package, tests included | 51,000 | Adapted in part |
 | Svelte and TypeScript interface | 450,000 | Rewritten for desktop |
 | Interface tests | 180,000 | Rewritten for desktop |
 

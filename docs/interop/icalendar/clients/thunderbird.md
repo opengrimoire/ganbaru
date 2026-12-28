@@ -5,7 +5,7 @@ Thunderbird is both a practical compatibility target and a useful reference, bec
 ## Source notes
 
 - Thunderbird's calendar item model leans heavily on iCalendar. It implements `VEVENT` events and `VTODO` tasks, but not `VJOURNAL`.
-- Thunderbird uses `ical.js`, the same library Ganbaru uses for parsing.
+- Thunderbird uses `ical.js` for parsing.
 - Thunderbird exports calendars as `.ics`.
 
 Sources:

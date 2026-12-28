@@ -15,7 +15,7 @@ function readRepositoryFile(relativePath: string): string {
 }
 
 const contractsConfig = readRepositoryFile("../../../../../../crates/ganbaru-chat-contracts/src/config.rs");
-const deviceState = readRepositoryFile("../../../../src-tauri/app/src/chat/device_state.rs");
+const deviceState = readRepositoryFile("../../../../../../crates/ganbaru-vault/src/chat_device_state.rs");
 
 /** The body of one Rust function, so assertions read only its literals. */
 function rustFunctionBody(source: string, signature: string): string {

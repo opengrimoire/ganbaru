@@ -135,6 +135,15 @@ fn block_frontier_reads_accept_the_parent_cap_and_refuse_one_more() {
         )
         .await
         .unwrap();
+        let shared: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../apps/client/src/lib/api/notes/read-limits.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            shared["maxBlockFrontierParentIds"],
+            reads::MAX_BLOCK_FRONTIER_PARENT_IDS,
+            "the frontend sends levels of the same size"
+        );
         let mut parent_ids = (1..reads::MAX_BLOCK_FRONTIER_PARENT_IDS)
             .map(|index| format!("00000000-0000-4000-8000-{index:012x}"))
             .collect::<Vec<_>>();

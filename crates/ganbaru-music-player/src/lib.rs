@@ -1,6 +1,6 @@
 //! Desktop playback of local media files independent of Tauri: file inspection, decoding on a
 //! dedicated worker thread, and execution of committed Music session effects under the
-//! delivery authority supplied by the caller.
+//! delivery authority supplied by the caller. [`app_sounds`] plays the bundled app sounds.
 
 use std::{
     fs::File,
@@ -14,6 +14,7 @@ use ganbaru_music_library::session::models::SessionEffect;
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, SampleRate, Source};
 use serde::{Deserialize, Serialize};
 
+pub mod app_sounds;
 mod worker;
 use worker::{DeliveryAuthority, PlaybackController};
 

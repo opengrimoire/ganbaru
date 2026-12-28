@@ -8,12 +8,15 @@ members = [
   "crates/ganbaru-chat",
   "crates/ganbaru-chat-contracts",
   "crates/ganbaru-chat-providers",
+  "crates/ganbaru-chat-services",
+  "crates/ganbaru-peers",
   "crates/ganbaru-civil-time",
   "crates/ganbaru-collaboration",
   "crates/ganbaru-db",
   "crates/ganbaru-distractions",
   "crates/ganbaru-distractions-authority",
   "crates/ganbaru-sync-network",
+  "crates/ganbaru-host",
   "crates/ganbaru-image-metadata",
   "crates/ganbaru-sync-firewall",
   "crates/ganbaru-mobile-documents",
@@ -25,11 +28,16 @@ members = [
   "crates/ganbaru-music",
   "crates/ganbaru-music-library",
   "crates/ganbaru-music-player",
+  "crates/ganbaru-music-services",
   "crates/ganbaru-native-messaging",
   "crates/ganbaru-navigation",
+  "crates/ganbaru-notifications",
   "crates/ganbaru-notes",
   "crates/ganbaru-package-update",
   "crates/ganbaru-contacts",
+  "crates/ganbaru-distractions-services",
+  "crates/ganbaru-focus-services",
+  "crates/ganbaru-people",
   "crates/ganbaru-pomodoro",
   "crates/ganbaru-projects",
   "crates/ganbaru-quick-notes",
@@ -39,6 +47,8 @@ members = [
   "crates/ganbaru-sync-replica",
   "crates/ganbaru-server",
   "crates/ganbaru-themes",
+  "crates/ganbaru-vault",
+  "crates/ganbaru-vault-backup",
   "crates/ganbaru-voice-capture",
   "crates/ganbaru-working-folders",
   "crates/ganbaru-youtube-tab",
@@ -73,6 +83,8 @@ ganbaru-atomic-files = { path = "crates/ganbaru-atomic-files" }
 ganbaru-calendar = { path = "crates/ganbaru-calendar" }
 ganbaru-chat = { path = "crates/ganbaru-chat", default-features = false }
 ganbaru-chat-contracts = { path = "crates/ganbaru-chat-contracts" }
+ganbaru-peers = { path = "crates/ganbaru-peers" }
+ganbaru-chat-services = { path = "crates/ganbaru-chat-services" }
 ganbaru-chat-providers = { path = "crates/ganbaru-chat-providers" }
 ganbaru-civil-time = { path = "crates/ganbaru-civil-time" }
 ganbaru-db = { path = "crates/ganbaru-db" }
@@ -89,12 +101,18 @@ ganbaru-mobile-updates = { path = "crates/ganbaru-mobile-updates" }
 ganbaru-music = { path = "crates/ganbaru-music" }
 ganbaru-music-library = { path = "crates/ganbaru-music-library" }
 ganbaru-music-player = { path = "crates/ganbaru-music-player" }
+ganbaru-music-services = { path = "crates/ganbaru-music-services" }
 ganbaru-notes = { path = "crates/ganbaru-notes" }
+ganbaru-notifications = { path = "crates/ganbaru-notifications" }
 ganbaru-package-update = { path = "crates/ganbaru-package-update" }
-# The app depends on ganbaru-collaboration without features: `test-shareable-scopes` is for
+# Every crate depends on ganbaru-collaboration without features: `test-shareable-scopes` is for
 # dev-dependencies only, and the crate refuses to compile it in a release build.
 ganbaru-collaboration = { path = "crates/ganbaru-collaboration" }
 ganbaru-contacts = { path = "crates/ganbaru-contacts" }
+ganbaru-distractions-services = { path = "crates/ganbaru-distractions-services" }
+ganbaru-focus-services = { path = "crates/ganbaru-focus-services" }
+ganbaru-host = { path = "crates/ganbaru-host" }
+ganbaru-people = { path = "crates/ganbaru-people" }
 ganbaru-pomodoro = { path = "crates/ganbaru-pomodoro" }
 ganbaru-projects = { path = "crates/ganbaru-projects" }
 ganbaru-quick-notes = { path = "crates/ganbaru-quick-notes" }
@@ -104,6 +122,8 @@ ganbaru-sync-contracts = { path = "crates/ganbaru-sync-contracts" }
 ganbaru-sync-replica = { path = "crates/ganbaru-sync-replica" }
 ganbaru-server = { path = "crates/ganbaru-server" }
 ganbaru-themes = { path = "crates/ganbaru-themes" }
+ganbaru-vault = { path = "crates/ganbaru-vault" }
+ganbaru-vault-backup = { path = "crates/ganbaru-vault-backup" }
 ganbaru-voice-capture = { path = "crates/ganbaru-voice-capture" }
 ganbaru-navigation = { path = "crates/ganbaru-navigation" }
 ganbaru-working-folders = { path = "crates/ganbaru-working-folders" }

@@ -27,7 +27,8 @@ use super::{
     MAX_LIMIT_ENTRIES, MAX_MATCH_NAMES, MAX_MINUTES_PER_DAY, MAX_MINUTES_PER_WEEK,
     MAX_MOBILE_APP_RULES, MAX_NAME_CHARS, MAX_USAGE_LIMITS, MobileAppRule, built_in_categories,
     is_built_in_category, is_rule_host, is_rule_id, normalize_app_name, normalize_host,
-    normalize_hosts, normalize_match_names, normalize_name, normalize_package,
+    normalize_hosts, normalize_match_names, normalize_name, normalize_package, parse_host,
+    parse_hosts,
 };
 use crate::rules::{app_name_key, is_protected_desktop_app_name};
 
@@ -329,9 +330,10 @@ async fn apply_edit(
         RuleEdit::SetMode(mode) => set_mode(conn, *mode).await,
         RuleEdit::SetEnabled { target, enabled } => set_enabled(conn, target, *enabled).await,
         RuleEdit::AddHosts { list, hosts } => {
-            let hosts = normalize_hosts(hosts)
-                .filter(|hosts| !hosts.is_empty())
-                .ok_or(RuleRefusal::InvalidHosts)?;
+            let hosts = parse_hosts(hosts);
+            if hosts.is_empty() {
+                return Err(RuleRefusal::InvalidHosts.into());
+            }
             insert_hosts(conn, list.kind(), "", None, &hosts, now_ms).await
         }
         RuleEdit::AddDesktopApp { name, match_names } => {
@@ -342,7 +344,7 @@ async fn apply_edit(
         }
         RuleEdit::Remove(target) => remove(conn, target).await,
         RuleEdit::SaveCustomCategory { id, name, hosts } => {
-            save_custom_category(conn, id.as_deref(), name, hosts, now_ms)
+            save_custom_category(conn, id.as_deref(), name, &parse_hosts(hosts), now_ms)
                 .await
                 .map(drop)
         }
@@ -738,16 +740,17 @@ pub(super) async fn save_custom_category(
     let hosts = normalize_hosts(hosts)
         .filter(|hosts| !hosts.is_empty())
         .ok_or(RuleRefusal::InvalidHosts)?;
-    let duplicate: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM distractions_custom_categories
-         WHERE lower(name) = lower(?) AND id IS NOT ?",
-    )
-    .bind(&name)
-    .bind(id)
-    .fetch_one(&mut *conn)
-    .await
-    .map_err(storage("find custom distraction category name"))?;
-    if duplicate > 0 {
+    let other_names: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM distractions_custom_categories WHERE id IS NOT ?")
+            .bind(id)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(storage("find custom distraction category name"))?;
+    let name_key = name.to_lowercase();
+    if other_names
+        .iter()
+        .any(|other| other.to_lowercase() == name_key)
+    {
         return Err(RuleRefusal::DuplicateName.into());
     }
     let id = match id {
@@ -878,7 +881,7 @@ fn normalize_entry(draft: &LimitEntryDraft) -> Result<NormalizedEntry, RuleRefus
     if !is_rule_id(id) {
         return Err(RuleRefusal::InvalidSources);
     }
-    let website_host = optional_source(&draft.website_host, normalize_host);
+    let website_host = optional_source(&draft.website_host, parse_host);
     let mobile_app_name = optional_source(&draft.mobile_app_name, |name| {
         normalize_name(name, MAX_NAME_CHARS)
     });
@@ -1301,6 +1304,7 @@ async fn load_apps(
     .fetch_all(&mut *conn)
     .await
     .map_err(storage("read distraction apps"))?;
+    let mut packages = HashSet::new();
     for row in &rows {
         let name = text(row, "display_name")?;
         let enabled = flag(row, "enabled")?;
@@ -1315,11 +1319,19 @@ async fn load_apps(
                     enabled,
                 });
             }
-            MOBILE_PLATFORM => config.mobile.blocked_apps.push(MobileAppRule {
-                name,
-                package_name: text(row, "identity")?,
-                enabled,
-            }),
+            // A row another device wrote with a package outside the grammar, or one that differs
+            // only in letter case, cannot be enforced as its own rule.
+            MOBILE_PLATFORM => {
+                if let Some(package_name) = normalize_package(&text(row, "identity")?)
+                    && packages.insert(package_name.to_ascii_lowercase())
+                {
+                    config.mobile.blocked_apps.push(MobileAppRule {
+                        name,
+                        package_name,
+                        enabled,
+                    });
+                }
+            }
             _ => {}
         }
     }

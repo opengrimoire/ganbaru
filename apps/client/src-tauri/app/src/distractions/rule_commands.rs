@@ -1,42 +1,15 @@
 //! Settings commands that read and edit the vault's distraction rules, one rule change each.
 
-use super::rule_store;
-use ganbaru_distractions::config::store::{
-    self, HostList, LimitDraft, RuleEdit, RuleRefusal, RuleTarget, RulesError,
-};
+use super::handles;
+use ganbaru_distractions::config::store::{self, HostList, LimitDraft, RuleEdit, RuleTarget};
 use ganbaru_distractions::config::{DistractionsConfig, DistractionsMode};
+use ganbaru_distractions_services::rule_store::{self, RulesEditOutcome};
 use ganbaru_sync::domains::distractions::DeviceApp;
-use serde::Serialize;
 use tauri::{AppHandle, Runtime};
 
-/// Result of a rule edit: the rules after it, or why it was refused without a change.
-#[derive(Debug, Serialize)]
-#[serde(tag = "status", rename_all = "camelCase")]
-pub enum RulesEditOutcome {
-    Saved { config: Box<DistractionsConfig> },
-    Refused { reason: RuleRefusal },
-}
-
-fn now_epoch_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| i64::try_from(duration.as_millis()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
-}
-
-/// Applies `edit` and publishes the change to the blockers when it was saved.
+/// Applies `edit` to the active vault for the composed blockers.
 async fn edit<R: Runtime>(app: &AppHandle<R>, edit: RuleEdit) -> Result<RulesEditOutcome, String> {
-    let pool = crate::db::connect_vault(app).await?;
-    match store::apply(&pool, &edit, now_epoch_ms()).await {
-        Ok(config) => {
-            rule_store::after_rules_changed(app);
-            Ok(RulesEditOutcome::Saved {
-                config: Box::new(config),
-            })
-        }
-        Err(RulesError::Refused(reason)) => Ok(RulesEditOutcome::Refused { reason }),
-        Err(error @ RulesError::Storage(_)) => Err(error.to_string()),
-    }
+    rule_store::edit(&crate::vault::access(app)?, handles::try_service(app), edit).await
 }
 
 /// Reads the rules of the active vault.
@@ -67,7 +40,13 @@ pub async fn distractions_rules_set_enabled<R: Runtime>(
     edit(&app, RuleEdit::SetEnabled { target, enabled }).await
 }
 
-/// Adds hosts to the blocked, exception, or allowed list.
+/// Lists the hosts that typed or pasted text names, for a form that shows them before it saves.
+#[tauri::command]
+pub async fn distractions_hosts_parse(text: String) -> Vec<String> {
+    ganbaru_distractions::config::parse_hosts(&[text])
+}
+
+/// Adds the hosts that each typed or pasted text names to the blocked, exception, or allowed list.
 #[tauri::command]
 pub async fn distractions_rules_add_hosts<R: Runtime>(
     app: AppHandle<R>,

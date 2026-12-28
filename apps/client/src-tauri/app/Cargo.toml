@@ -21,21 +21,24 @@ direct-apk-updates = ["dep:ganbaru-mobile-updates"]
 [dependencies]
 base64 = { workspace = true }
 chrono = { workspace = true }
-flate2 = { workspace = true }
 ganbaru-atomic-files = { workspace = true }
 ganbaru-calendar = { workspace = true }
 ganbaru-chat-contracts = { workspace = true }
-ganbaru-collaboration = { workspace = true }
 ganbaru-chat = { workspace = true }
-ganbaru-civil-time = { workspace = true }
-ganbaru-db = { workspace = true }
+ganbaru-chat-services = { workspace = true }
 ganbaru-distractions = { workspace = true }
+ganbaru-distractions-services = { workspace = true }
 ganbaru-sync-network = { workspace = true }
 ganbaru-music = { workspace = true }
 ganbaru-music-library = { workspace = true }
+ganbaru-music-services = { workspace = true }
 ganbaru-navigation = { workspace = true }
 ganbaru-notes = { workspace = true }
-ganbaru-contacts = { workspace = true }
+ganbaru-notifications = { workspace = true }
+ganbaru-focus-services = { workspace = true }
+ganbaru-host = { workspace = true }
+ganbaru-people = { workspace = true }
+ganbaru-peers = { workspace = true }
 ganbaru-pomodoro = { workspace = true }
 ganbaru-projects = { workspace = true }
 ganbaru-quick-notes = { workspace = true }
@@ -43,10 +46,8 @@ ganbaru-sync = { workspace = true }
 ganbaru-sync-contracts = { workspace = true }
 ganbaru-sync-replica = { workspace = true }
 ganbaru-themes = { workspace = true }
-ganbaru-working-folders = { workspace = true }
-icu_normalizer = { workspace = true }
-icu_properties = { workspace = true }
-jiff = { workspace = true }
+ganbaru-vault = { workspace = true }
+ganbaru-vault-backup = { workspace = true }
 reqwest = { workspace = true }
 rustls = { workspace = true }
 serde = { workspace = true }
@@ -56,35 +57,19 @@ sqlx = { workspace = true }
 tauri = { workspace = true }
 tauri-plugin-opener = { workspace = true }
 tokio = { workspace = true }
-tokio-rustls = { workspace = true }
 zip = { workspace = true }
 
-[target.'cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))'.dependencies]
-libc = { workspace = true }
-
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-axum = { workspace = true }
 ganbaru-chat = { workspace = true, features = ["native-runtime"] }
 ganbaru-chat-providers = { workspace = true }
 ganbaru-music-player = { workspace = true }
 ganbaru-package-update = { workspace = true }
-ganbaru-youtube-tab = { workspace = true }
-hyper = { workspace = true }
-hyper-util = { workspace = true }
-if-addrs = { workspace = true }
 keyring = { workspace = true }
-mdns-sd = { workspace = true }
-notify = { workspace = true }
 notify-rust = { workspace = true }
-portable-pty = { workspace = true }
-rmcp = { workspace = true }
 tauri = { workspace = true, features = ["tray-icon", "image-png", "unstable"] }
 tauri-plugin-dialog = { workspace = true }
 tauri-plugin-single-instance = { workspace = true }
 tauri-plugin-updater = { workspace = true }
-
-[target.'cfg(not(target_os = "ios"))'.dependencies]
-rodio = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 ganbaru-mobile-documents = { workspace = true }
@@ -93,7 +78,6 @@ ganbaru-mobile-media = { workspace = true }
 ganbaru-mobile-notifications = { workspace = true }
 ganbaru-mobile-sync = { workspace = true }
 ganbaru-mobile-updates = { workspace = true, optional = true }
-rustix = { workspace = true }
 tauri-plugin-notification = { workspace = true }
 
 [target.'cfg(target_os = "ios")'.dependencies]
@@ -101,14 +85,11 @@ tauri-plugin-dialog = { workspace = true }
 tauri-plugin-fs = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Its `png` feature encodes the snapshots of the browser preview.
 cairo-rs = { workspace = true }
 ganbaru-voice-capture = { workspace = true }
 gtk = { workspace = true }
-rustix = { workspace = true }
 webkit2gtk = { workspace = true }
-wayland-client = { workspace = true }
-wayland-protocols-wlr = { workspace = true }
-x11rb = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 webview2-com = { workspace = true }
@@ -124,11 +105,20 @@ objc2-web-kit = { workspace = true }
 
 [dev-dependencies]
 ganbaru-chat = { workspace = true, features = ["test-support"] }
-ganbaru-collaboration = { workspace = true, features = ["test-shareable-scopes"] }
+ganbaru-chat-services = { workspace = true, features = ["test-support"] }
+ganbaru-civil-time = { workspace = true }
+ganbaru-contacts = { workspace = true }
 ganbaru-db = { workspace = true, features = ["test-support"] }
+ganbaru-music-services = { workspace = true, features = ["test-support"] }
 ganbaru-pomodoro = { workspace = true, features = ["test-support"] }
+ganbaru-peers = { workspace = true, features = ["test-support"] }
+ganbaru-distractions-services = { workspace = true, features = ["test-support"] }
+ganbaru-focus-services = { workspace = true, features = ["test-support"] }
+ganbaru-host = { workspace = true, features = ["test-support"] }
+ganbaru-people = { workspace = true, features = ["test-support"] }
 ganbaru-sync-network = { workspace = true, features = ["test-support"] }
 ganbaru-sync-replica = { workspace = true, features = ["test-support"] }
-rcgen = { workspace = true }
+ganbaru-vault = { workspace = true, features = ["test-support"] }
+jiff = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tracing = { workspace = true }

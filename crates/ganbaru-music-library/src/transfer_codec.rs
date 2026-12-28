@@ -1,7 +1,7 @@
 //! Bounded Music JSON and M3U codecs used by native preview, commit, and export.
 
 use super::*;
-use ganbaru_sync::domains::music::is_spotify_id;
+use crate::source_link::{LinkedMedia, linked_media};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -18,18 +18,11 @@ pub(super) const MAX_DIAGNOSTICS: usize = 200;
 pub(super) const MAX_DIAGNOSTIC_CHARS: usize = 1_024;
 pub(super) const M3U_WARNING: &str = "M3U8 does not preserve weights, snoozes, assignments, logical-root identity, signals, or focus guidance.";
 
-/// Online media that a playlist line links to.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) enum M3uLink {
-    YouTubeVideo(String),
-    SpotifyTrack(String),
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct M3uEntry {
     pub value: String,
     pub title: Option<String>,
-    pub link: Option<M3uLink>,
+    pub link: Option<LinkedMedia>,
     pub unsupported: bool,
 }
 
@@ -245,44 +238,6 @@ pub(super) fn local_identity(root_id: &str, relative_path: &str) -> String {
     )
 }
 
-fn online_link(value: &str) -> Option<M3uLink> {
-    let value = if value.starts_with("http://") || value.starts_with("https://") {
-        value.to_string()
-    } else {
-        format!("https://{value}")
-    };
-    let url = url::Url::parse(&value).ok()?;
-    let candidate = match url.host_str()? {
-        "open.spotify.com" => return spotify_track(&url).map(M3uLink::SpotifyTrack),
-        "youtu.be" | "www.youtu.be" => url.path_segments()?.next()?.to_string(),
-        "youtube.com" | "www.youtube.com" if url.path() == "/watch" => url
-            .query_pairs()
-            .find(|(key, _)| key == "v")?
-            .1
-            .into_owned(),
-        _ => return None,
-    };
-    (candidate.len() >= 6
-        && candidate.len() <= 64
-        && candidate
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')))
-    .then_some(M3uLink::YouTubeVideo(candidate))
-}
-
-/// The song of a `/track/{id}` address, which can start with a language segment.
-fn spotify_track(url: &url::Url) -> Option<String> {
-    let mut segments = url.path_segments()?;
-    let first = segments.next()?;
-    let kind = if first.starts_with("intl-") {
-        segments.next()?
-    } else {
-        first
-    };
-    let id = segments.next()?;
-    (kind == "track" && is_spotify_id(id)).then(|| id.to_string())
-}
-
 pub(super) fn parse_m3u(contents: &str) -> MusicLibraryResult<Vec<M3uEntry>> {
     check_contents(contents)?;
     let mut entries = Vec::new();
@@ -308,7 +263,7 @@ pub(super) fn parse_m3u(contents: &str) -> MusicLibraryResult<Vec<M3uEntry>> {
         if line.starts_with('#') {
             continue;
         }
-        let link = online_link(line);
+        let link = linked_media(line);
         entries.push(M3uEntry {
             value: line.to_string(),
             title: title.take(),

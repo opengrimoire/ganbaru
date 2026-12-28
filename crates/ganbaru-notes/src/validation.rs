@@ -8,6 +8,7 @@ use serde_json::Value;
 mod assets;
 mod block;
 mod catalog;
+mod external_url;
 mod media;
 mod plain_text;
 mod primitives;
@@ -28,6 +29,7 @@ pub use catalog::{
     NOTE_BLOCK_TYPES, block_payload_supports_children, block_type_supports_children,
     validate_block_type,
 };
+pub use external_url::validated_external_notes_url;
 pub use plain_text::{plain_text_from_payload, rich_text_items_plain_text};
 pub use primitives::{
     validate_children_count, validate_duplicate_block_count, validate_order_key,

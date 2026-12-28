@@ -9,8 +9,11 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use crate::block_storage::{BLOCK_TEXT_KEYS, MAX_BLOCK_TEXT_BYTES};
+use crate::blocking::run_blocking;
 use crate::validation::validate_rich_text_item;
 
+#[cfg(test)]
+mod bounded_tests;
 mod canonical;
 mod diff;
 mod parse;
@@ -227,4 +230,24 @@ fn parse_runs(value: &Value, table: &mut TokenTable) -> Result<Sequence, Abstain
         canonical_json(item)?;
     }
     table.tokenize(items)
+}
+
+/// Merges two edits of one encoded block text group on a blocking worker, or returns none when
+/// they need the user's choice.
+pub async fn merge_bounded_block_text(
+    base: String,
+    left: String,
+    right: String,
+) -> Result<Option<String>, String> {
+    let bounded = |text: &String| text.len() <= MAX_BLOCK_TEXT_BYTES;
+    if ![&base, &left, &right].into_iter().all(bounded) {
+        return Ok(None);
+    }
+    run_blocking(move || {
+        Ok(match merge_block_text(&base, &left, &right) {
+            MergeOutcome::Merged(merged) => Some(merged),
+            MergeOutcome::Abstained(_) => None,
+        })
+    })
+    .await
 }

@@ -50,7 +50,9 @@ function shellHandlers(): Record<string, IpcHandler> {
     focus_notification_copy: () => null,
     quick_notes_upcoming_reminders: () => [],
     distractions_rules_load: () => DEFAULT_DISTRACTIONS_CONFIG,
-    quick_notes_purge_expired_trash: () => ({ purged: 0, nextPurgeAt: null }),
+    start_job_timers: () => null,
+    focus_device_activity: () => [],
+    collaboration_shared_scopes: () => [],
     calendar_conflicts: () => ({ conflicts: [] }),
     sync_suggested_device_name: () => "Bench phone",
     sync_pairing_status: () => ({
@@ -134,6 +136,9 @@ async function waitForCommand(ipc: CountingIpc, command: string, limitMs: number
  * @returns The mounted shell with its IPC mock.
  */
 export async function mountMobileShell(extraHandlers: Record<string, IpcHandler> = {}): Promise<MobileShell> {
+  // The Vite build injects these; the updates module reads them when it loads.
+  vi.stubGlobal("__GANBARU_BUILD_REF__", "0.0.0+bench");
+  vi.stubGlobal("__GANBARU_GITHUB_REPOSITORY__", "bench/bench");
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0));
   vi.stubGlobal("cancelAnimationFrame", (handle: number) => clearTimeout(handle));
   vi.stubGlobal("ResizeObserver", class {

@@ -5,7 +5,10 @@
 //! behaves as if the user canceled it, so repeated presses on a picker button never stack
 //! several file managers.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::{AppHandle, Manager, Runtime};
+use tauri_plugin_dialog::DialogExt;
 
 /// Whether a native file dialog is open anywhere in this process.
 static FILE_DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
@@ -67,6 +70,30 @@ pub(crate) async fn on_dialog_thread<T: Send + 'static>(
     tauri::async_runtime::spawn_blocking(dialog)
         .await
         .map_err(|error| format!("native dialog failed: {error}"))
+}
+
+/// Asks for one image file with one of `extensions`, starting in the user's pictures folder.
+/// `None` when the user canceled.
+pub(crate) async fn pick_image_file<R: Runtime>(
+    app: &AppHandle<R>,
+    title: impl Into<String>,
+    extensions: &[&str],
+) -> Result<Option<PathBuf>, String> {
+    let mut picker = app
+        .dialog()
+        .file()
+        .set_title(title)
+        .add_filter("Image", extensions);
+    if let Some(directory) = app.path().picture_dir().ok().filter(|path| path.is_dir()) {
+        picker = picker.set_directory(directory);
+    }
+    let picked = on_file_dialog_thread(move || picker.blocking_pick_file()).await?;
+    picked
+        .map(|path| {
+            path.into_path()
+                .map_err(|error| format!("selected path is not a local file: {error}"))
+        })
+        .transpose()
 }
 
 #[cfg(test)]

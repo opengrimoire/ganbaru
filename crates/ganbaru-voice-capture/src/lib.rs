@@ -15,9 +15,13 @@ use serde::Serialize;
 mod cleanup;
 #[cfg(target_os = "linux")]
 mod pipeline;
+#[cfg(target_os = "linux")]
+mod sessions;
 
 #[cfg(target_os = "linux")]
 pub use pipeline::{EventSink, VoiceCapture, list_inputs};
+#[cfg(target_os = "linux")]
+pub use sessions::VoiceCaptures;
 
 /// Sample rate of the encoded recording.
 pub const CAPTURE_SAMPLE_RATE: i32 = 48_000;

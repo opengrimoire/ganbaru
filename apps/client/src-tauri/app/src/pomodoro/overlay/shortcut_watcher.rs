@@ -13,7 +13,9 @@ use std::process::{Child, Command, Stdio};
 
 use ganbaru_chat_providers::process::systemd_scope::scope_launcher;
 
-use super::shortcuts::{SHORTCUT_RESTORE_FILE, restore_recorded_shortcuts};
+use ganbaru_focus_services::overlay::shortcuts::{
+    SHORTCUT_RESTORE_FILE, restore_recorded_shortcuts,
+};
 
 /// Selects the helper mode and carries the absolute path of the restore record.
 const WATCHED_RECORD_ENV: &str = "GANBARU_SHORTCUT_RESTORE_WATCH";
@@ -57,7 +59,7 @@ impl ShortcutWatcher {
 /// because a memory-pressure kill ends every process in the app's cgroup.
 fn watcher_command() -> Command {
     let target = std::env::current_exe()
-        .map(|executable| crate::runtime::relaunch_target_path(&executable))
+        .map(|executable| crate::system_command::relaunch_target_path(&executable))
         .ok()
         .filter(|target| target.is_file());
     match (target, scope_launcher()) {

@@ -9,9 +9,11 @@
 //! Calendar links, and history stay with the original, and reminders stay behind when the
 //! destination is shared, as they are personal choices a shared project holds only empty.
 
+use ganbaru_sync::manifest::vault::projects::{PROJECTS_TABLE, TASKS_TABLE};
 use serde::{Deserialize, Serialize};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
+use super::guard;
 use super::history::{current_timestamp, insert_task_change_event, status_is_terminal};
 use super::keys::{new_row_id, task_tag_key};
 use super::models::ProjectTaskRow;
@@ -21,12 +23,32 @@ use super::mutations::{
     task_status_order,
 };
 use super::order::{OrderGroup, OrderPlacement};
+use super::shared_writes::SharedWrite;
 use super::space::project_is_shared;
 use super::task_people::TaskPersonRole;
 use super::validation::require_non_empty;
 
 /// Priority a copied task takes when the destination has no priority of the same id.
 const DEFAULT_PRIORITY: &str = "normal";
+
+/// Refuses unless this person may change the original, which the copy replaces, and add tasks
+/// to the destination, then copies it keeping only the assignees and reviewers the destination
+/// allows.
+pub async fn copy_task(
+    pool: &SqlitePool,
+    request: &ProjectTaskCopyRequest,
+) -> Result<ProjectTaskCopy, String> {
+    guard::require(
+        pool,
+        &[
+            SharedWrite::row(TASKS_TABLE, request.task_id.trim()),
+            SharedWrite::under(TASKS_TABLE, PROJECTS_TABLE, request.project_id.trim()),
+        ],
+    )
+    .await?;
+    let assignable = guard::assignable_in_project(pool, &request.project_id).await?;
+    copy_task_to_project(pool, request, &assignable).await
+}
 
 /// A request to copy task `task_id` and its subtasks into project `project_id`.
 #[derive(Debug, Clone, Deserialize)]

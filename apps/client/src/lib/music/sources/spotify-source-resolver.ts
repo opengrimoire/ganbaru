@@ -1,5 +1,6 @@
 import {
   getSpotifyShortLinkTarget,
+  readMusicLink,
   readMusicTabPlaylist,
   readMusicTabSong,
   type MusicTabPage,
@@ -7,12 +8,7 @@ import {
   type MusicTabReadEnd,
   type MusicTabReadProgress,
 } from "$lib/api/music";
-import {
-  parseMusicSourceInput,
-  type SpotifyPlaylistSource,
-  type SpotifyShortLink,
-  type SpotifyTrackSource,
-} from "$lib/music/sources";
+import type { MusicLinkReading, SpotifyPlaylistSource, SpotifyShortLink, SpotifyTrackSource } from "$lib/music/sources";
 import { localizedMusicError, musicSourceInputErrorMessage } from "$lib/music/user-errors";
 import { LocalizedError } from "$lib/i18n/user-errors";
 import { translate } from "$lib/i18n/translator.svelte";
@@ -50,6 +46,8 @@ export interface MusicSpotifySourcePreview {
 export interface MusicSpotifyResolverDependencies {
   /** The page that a short link leads to, or null when Spotify names none. */
   readShortLink(code: string): Promise<string | null>;
+  /** What the address of that page leads to. */
+  readLink(address: string): Promise<MusicLinkReading>;
   readSong(trackId: string, signal: AbortSignal): Promise<MusicTabPageItem>;
   readPlaylist(
     playlistId: string,
@@ -60,6 +58,7 @@ export interface MusicSpotifyResolverDependencies {
 
 const defaultDependencies: MusicSpotifyResolverDependencies = {
   readShortLink: getSpotifyShortLinkTarget,
+  readLink: readMusicLink,
   readSong: (trackId, signal) => readMusicTabSong("spotify", trackId, signal),
   readPlaylist: (playlistId, signal, onProgress) => readMusicTabPlaylist("spotify", playlistId, signal, onProgress),
 };
@@ -88,7 +87,11 @@ async function followShortLink(
       throw localizedMusicError(error, "music.errors.spotifyResolveFailed");
     });
   if (address === null) throw new LocalizedError(translate("musicPlaylistRead.shortLinkFailed"));
-  const { source } = parseMusicSourceInput(address);
+  const { source } = await untilAborted(dependencies.readLink(address), signal)
+    .catch((error: unknown) => {
+      if (signal.aborted) throw error;
+      throw localizedMusicError(error, "music.errors.spotifyResolveFailed");
+    });
   if (source?.kind === "spotify-track" || source?.kind === "spotify-playlist") return source;
   throw new LocalizedError(musicSourceInputErrorMessage("unsupported-spotify-link"));
 }

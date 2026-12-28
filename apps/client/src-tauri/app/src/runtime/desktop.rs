@@ -1,5 +1,6 @@
+use crate::system_command::{is_valid_relaunch_target, relaunch_target_path};
 use crate::*;
-use std::path::PathBuf;
+use ganbaru_host::Host;
 use std::process::Stdio;
 use tauri::Manager;
 
@@ -45,8 +46,19 @@ fn raise_window_for_second_launch(app: &tauri::AppHandle) {
 /// longer than the reveal fallback, finds it on screen already, and showing it again would hide a
 /// WebView that is painting, which can leave the window on its last frame. A window the user closed
 /// to the tray also stays there.
+///
+/// The page calls this once its first content is ready, so the timed work of the vault starts here.
 #[tauri::command]
 fn reveal_main_window(app: tauri::AppHandle, background: Option<[u8; 3]>) -> Result<(), String> {
+    let revealed = show_revealed_main_window(&app, background);
+    super::host(&app)?.start_timers();
+    revealed
+}
+
+fn show_revealed_main_window(
+    app: &tauri::AppHandle,
+    background: Option<[u8; 3]>,
+) -> Result<(), String> {
     use std::sync::atomic::Ordering;
 
     let window = app
@@ -62,7 +74,7 @@ fn reveal_main_window(app: tauri::AppHandle, background: Option<[u8; 3]>) -> Res
         MAIN_WINDOW_FRONTEND_READY.store(true, Ordering::Release);
         return Ok(());
     }
-    show_initialized_main_window(&app, &window)?;
+    show_initialized_main_window(app, &window)?;
     MAIN_WINDOW_FRONTEND_READY.store(true, Ordering::Release);
     window.set_focus().map_err(|error| error.to_string())
 }
@@ -114,7 +126,7 @@ fn startup_elapsed_ms() -> u64 {
 }
 
 fn clear_distractions_enforcement_state_best_effort(app: &tauri::AppHandle, context: &str) {
-    if let Err(error) = distractions::clear_distractions_enforcement_state(app) {
+    if let Err(error) = super::host(app).and_then(Host::clear_distraction_enforcement) {
         eprintln!("failed to clear distraction enforcement state {context}: {error}");
     }
 }
@@ -155,12 +167,15 @@ fn force_quit(
 /// quit the app. Resets structured data without deleting the vault.
 #[tauri::command]
 async fn reset_database(app: tauri::AppHandle) -> Result<(), String> {
-    let _transition = vault::quiescence::reserve_vault_transition()?;
+    let _transition = ganbaru_vault::quiescence::reserve_vault_transition()?;
     let writable_vault = vault::active_writable_vault_path(&app)?;
-    distractions::runtime::stop_for_vault_replacement(&app).await?;
-    distractions::clear_distractions_enforcement_state(&app)?;
-    db::close_all_sqlite_pools(&app).await?;
-    vault::database_rollback::move_database_to_rollback(
+    let host = super::host(&app)?;
+    if let Some(distractions) = host.distractions() {
+        distractions.stop_for_vault_replacement().await?;
+    }
+    host.clear_distraction_enforcement()?;
+    db::close_all_sqlite_pools().await?;
+    ganbaru_vault::rollbacks::move_database_to_rollback(
         writable_vault.as_ref(),
         chrono::Utc::now(),
     )?;
@@ -204,23 +219,6 @@ fn spawn_delayed_relaunch_helper(delay_ms: u64) -> Result<(), String> {
         .spawn()
         .map_err(|e| e.to_string())?;
     Ok(())
-}
-
-/// Executable that starts the app again: the AppImage file when the app runs from one, because its
-/// mounted contents go away with the app, and `fallback` otherwise.
-pub(crate) fn relaunch_target_path(fallback: &std::path::Path) -> PathBuf {
-    #[cfg(target_os = "linux")]
-    if let Ok(appimage) = std::env::var("APPIMAGE") {
-        let candidate = PathBuf::from(appimage);
-        if is_valid_relaunch_target(&candidate) {
-            return candidate;
-        }
-    }
-    fallback.to_path_buf()
-}
-
-fn is_valid_relaunch_target(path: &std::path::Path) -> bool {
-    path.is_absolute() && path.file_name().is_some() && path.exists()
 }
 
 fn parse_delayed_relaunch_ms(raw: &str) -> Option<u64> {
@@ -268,7 +266,7 @@ const CREDENTIAL_STORE_SERVICE: &str = "com.ganbaru";
 const CREDENTIAL_STORE_PROBE: &str = "store-selection";
 
 pub fn run(context: tauri::Context<tauri::Wry>) {
-    crate::chat::terminal::capture_launch_environment();
+    ganbaru_chat_services::terminal::capture_launch_environment();
     crate::install_default_tls_crypto_provider();
 
     if run_delayed_relaunch_helper_if_needed() {
@@ -287,38 +285,16 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(navigation_guard::init())
-        .manage(db::vault_pools().clone())
         .manage(updates::PendingUpdate::default())
-        .manage(vault::write_fence::VaultWriteFence::default())
-        .manage(vault::preferences::PreferencesState::default())
-        .manage(sync::lan::pairing::PairingManager::default())
-        .manage(sync::lan::CoordinatorLifecycle::default())
-        .manage(sync::lan::MemberListenerLifecycle::default())
-        .manage(sync::lan::enrollment_approval::EnrollmentApprovals::default())
-        .manage(sync::lan::receiver::ReceiverLifecycle::default())
-        .manage(crate::sync::SyncRuntime::default())
-        .manage(crate::sync::SyncSubscribers::default())
-        .manage(crate::collaboration::CollaborationPass::default())
-        .manage(notes::notion_api_import::NotionApiImportCancellations::default())
+        .manage(super::peers_host::events::SyncSubscribers::default())
+        .manage(
+            ganbaru_notes::transfers::notion_api_import::NotionApiImportCancellations::default(),
+        )
         .manage(ganbaru_navigation::NavigationSessions::default())
-        .manage(sound_effects::AppSoundState::default())
+        .manage(ganbaru_calendar::ics::PickedIcsFiles::default())
+        .manage(ganbaru_music_player::app_sounds::AppSoundState::default())
         .manage(pomodoro::overlay::PomodoroOverlayState::default())
-        .manage(music::player::MediaPlayerState::default())
-        .manage(music::soundscape::SoundscapeEngineState::default())
-        .manage(music::sync::RootRefreshScheduler::default())
-        .manage(chat::settings_commands::ChatSettingsState::default())
-        .manage(chat::provider_files::ProviderFileState::default())
-        .manage(chat::internal_mcp::InternalMcpRegistry::default())
-        .manage(chat::authority_epoch::ChatAuthorityEpoch::default())
-        .manage(chat::live_execution::ChatLiveChanges::default())
-        .manage(chat::secrets::ChatSecretRegistry::default())
         .manage(chat::preview::ChatBrowserManager::default())
-        .manage(ganbaru_chat::runtime::ChatRuntimeRegistry::default())
-        .manage(chat::review::engine::ChatReviewRegistry::default())
-        .manage(chat::terminal::ChatTerminalRegistry::default())
-        .manage(chat::workspace::mutation::ChatWorkspaceMutationRegistry::default())
-        .manage(chat::workspace::commands::ProjectWorkingFolderSelections::default())
-        .manage(chat::workspace::observer::ChatWorkspaceObserverRegistry::default())
         .plugin(tauri_plugin_dialog::init())
         .manage(file_drops::FileDrops::default())
         .on_window_event(|window, event| match event {
@@ -329,10 +305,14 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                     overlays.focus(window);
                 }
             }
+            tauri::WindowEvent::Focused(true) if window.label() == "main" => {
+                if let Some(host) = super::try_host(window.app_handle()) {
+                    host.wake_timers();
+                }
+            }
             tauri::WindowEvent::Destroyed => {
-                music::media_server::release_window_media(window);
-                music::session::release_window_subscription(window.app_handle(), window.label());
-                pomodoro::native_runtime::release_window_subscriptions(
+                music::handles::release_window(window);
+                pomodoro::handles::release_window_subscriptions(
                     window.app_handle(),
                     window.label(),
                 );
@@ -351,215 +331,214 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            chat::workspace::commands::projects_list_working_folders,
-            chat::workspace::commands::projects_list_working_folders_cached,
-            chat::workspace::commands::projects_add_external_working_folder,
-            chat::workspace::commands::projects_pick_working_folder,
-            chat::workspace::commands::projects_add_selected_working_folder,
-            chat::workspace::commands::projects_bind_selected_working_folder,
-            chat::workspace::commands::projects_rename_working_folder,
-            chat::workspace::commands::projects_locate_working_folder,
-            chat::workspace::commands::projects_decide_working_folder_trust,
-            chat::workspace::commands::projects_revoke_working_folder_trust,
-            chat::workspace::commands::projects_rebind_working_folder,
-            chat::workspace::commands::projects_unbind_working_folder,
-            chat::workspace::commands::projects_archive_working_folder,
-            chat::workspace::commands::projects_restore_working_folder,
-            chat::workspace::commands::projects_open_working_folder,
-            chat::workspace::commands::projects_remove_working_folder,
-            chat::workspace::commands::projects_recreate_managed_working_folder,
-            chat::workspace::commands::projects_remember_working_folder,
-            chat::workspace::commands::projects_last_working_folder,
-            chat::workspace::files::projects_list_working_folder_directory,
-            chat::workspace::files::projects_preview_working_folder_file,
-            chat::workspace::files::projects_save_working_folder_file,
-            chat::workspace::files::projects_save_working_folder_file_copy,
-            chat::workspace::files::projects_recreate_working_folder_file,
-            chat::workspace::files::projects_open_working_folder_file,
-            chat::workspace::observer::chat_watch_workspace,
-            chat::workspace::observer::chat_unwatch_workspace,
-            chat::execution_environment::chat_list_execution_environments,
-            chat::execution_environment::chat_create_worktree_environment,
-            chat::execution_environment::chat_read_thread_execution_environment,
-            chat::execution_environment::chat_remove_worktree_environment,
-            chat::review::chat_list_review_comments,
-            chat::review::chat_create_review_comment,
-            chat::review::chat_set_review_comment_resolved,
-            chat::review::chat_attach_review_comment,
-            chat::review::engine::chat_open_review,
-            chat::review::engine::chat_read_review_patches,
-            chat::review::engine::chat_apply_review_action,
-            chat::terminal_commands::chat_list_terminals,
-            chat::terminal_commands::chat_read_terminal_layout,
-            chat::terminal_commands::chat_save_terminal_panel_layout,
-            chat::terminal_commands::chat_terminal_acknowledge,
-            chat::terminal_commands::chat_terminal_attach,
-            chat::terminal_commands::chat_terminal_create,
-            chat::terminal_commands::chat_terminal_detach,
-            chat::terminal_commands::chat_terminal_snapshot,
-            chat::terminal_commands::chat_terminal_input,
-            chat::terminal_commands::chat_terminal_resize,
-            chat::terminal_commands::chat_terminal_close,
-            chat::checkpoint_commands::chat_run_checkpoint_cleanup,
-            chat::diagnostics_commands::chat_read_diagnostics,
-            chat::diagnostics_commands::chat_update_diagnostic_preferences,
-            chat::diagnostics_commands::chat_delete_diagnostics,
-            chat::diagnostics_commands::chat_export_redacted_diagnostics,
-            chat::diagnostics_commands::chat_stop_all_processes,
-            chat::diagnostics_commands::chat_list_processes,
-            chat::diagnostics_commands::chat_stop_process,
-            chat::diagnostics_commands::chat_rebuild_projections,
-            chat::restore_commands::chat_preview_checkpoint_restore,
-            chat::restore_commands::chat_execute_checkpoint_restore,
-            chat::settings_commands::chat_read_settings,
-            chat::settings_commands::chat_discover_default_providers,
-            chat::settings_commands::chat_set_last_selected_thread,
-            chat::settings_commands::chat_save_provider,
-            chat::settings_commands::chat_set_provider_enabled,
-            chat::settings_commands::chat_remove_provider,
-            chat::settings_commands::chat_test_provider,
-            chat::settings_commands::chat_confirm_provider_runtime,
-            chat::settings_commands::chat_probe_provider,
-            chat::acp_registry::chat_read_acp_registry,
-            chat::acp_registry::chat_read_acp_registry_icons,
-            chat::provider_updates::chat_check_provider_updates,
-            chat::provider_updates::chat_run_provider_update,
-            chat::settings_commands::chat_refresh_all_providers,
-            chat::settings_commands::chat_refresh_provider_models,
-            chat::settings_commands::chat_update_behavior,
-            chat::settings_commands::chat_update_panels,
-            chat::settings_commands::chat_set_working_folder_provider_preference,
-            chat::settings_commands::chat_remember_composer_selection,
-            chat::settings_commands::chat_replace_credential,
-            chat::settings_commands::chat_remove_credential,
-            chat::settings_commands::chat_pick_provider_executable,
-            chat::settings_commands::chat_pick_provider_home,
-            chat::provider_files::chat_read_provider_files,
-            chat::provider_files::chat_save_provider_file,
-            chat::channels::chat_list_channels,
-            chat::conflicts::chat_conflicts,
-            chat::conflicts::chat_resolve_conflict,
-            chat::provenance::chat_message_provenance,
-            chat::channels::chat_list_navigation_channels,
-            chat::channels::chat_search_reference_items,
-            chat::channels::chat_read_channel,
-            chat::channels::chat_read_local_participant_id,
-            chat::channels::chat_create_channel,
-            chat::channels::chat_update_channel_details,
-            chat::channels::chat_archive_channel,
-            chat::channels::chat_restore_channel,
-            chat::channels::chat_delete_channel,
-            chat::channels::chat_set_channel_read,
-            chat::organization::chat_list_agents,
-            chat::organization::chat_read_agent,
-            chat::usage_summaries::chat_read_agent_usage,
-            chat::organization::chat_create_agent,
-            chat::organization::chat_set_agent_policy,
-            chat::organization::chat_archive_agent,
-            chat::organization::chat_remove_custom_agent,
-            chat::organization::chat_restore_custom_agent,
-            chat::organization::access::chat_read_app_agent_settings,
-            chat::organization::access::chat_update_app_agent_settings,
-            chat::organization::access::chat_read_project_agent_settings,
-            chat::organization::access::chat_update_project_agent_settings,
-            chat::organization::access::chat_read_channel_agent_settings,
-            chat::organization::access::chat_update_channel_agent_settings,
-            chat::organization::access::chat_add_channel_agent,
-            chat::organization::access::chat_remove_channel_agent,
-            chat::organization::access::chat_read_channel_roster,
-            chat::organization::access::chat_list_assignment_targets,
-            chat::organization::access::chat_preview_channel_membership_removal,
-            chat::scratch::commands::chat_list_scratch_scopes,
-            chat::scratch::commands::chat_browse_scratch_generation,
-            chat::scratch::commands::chat_promote_scratch_file,
-            chat::scratch::commands::chat_preview_scratch_cleanup,
-            chat::scratch::commands::chat_cleanup_scratch,
-            chat::scratch::commands::chat_read_scratch_reclaim_report,
-            chat::organization::chat_read_project_primary_working_folder,
-            chat::organization::chat_set_project_primary_working_folder,
-            chat::organization::chat_post_message,
-            chat::organization::chat_schedule_message,
-            chat::organization::chat_confirm_schedule_proposal,
-            chat::organization::chat_dismiss_schedule_proposal,
-            chat::organization::chat_read_schedule_proposal_states,
-            chat::organization::chat_confirm_push_request,
-            chat::organization::chat_read_push_request_states,
-            chat::organization::chat_list_push_approvals,
-            chat::organization::chat_revoke_push_approval,
-            chat::organization::chat_list_remembered_approvals,
-            chat::organization::chat_revoke_remembered_approval,
-            chat::organization::chat_list_channel_notes,
-            chat::organization::chat_create_channel_note,
-            chat::organization::chat_update_channel_note,
-            chat::organization::chat_delete_channel_note,
-            chat::organization::chat_accept_note_proposal,
-            chat::organization::chat_dismiss_note_proposal,
-            chat::organization::chat_read_note_proposal_states,
-            chat::organization::chat_list_scheduled_messages,
-            chat::organization::chat_cancel_scheduled_message,
-            chat::organization::chat_retry_scheduled_message,
-            chat::organization::chat_update_scheduled_message,
-            chat::organization::chat_send_scheduled_message_now,
-            chat::organization::chat_dispatch_due_scheduled_messages,
-            chat::quiet_periods::chat_read_quiet_periods,
-            chat::quiet_periods::chat_save_quiet_periods,
-            chat::quiet_periods::chat_read_quiet_state,
-            chat::organization::chat_read_channel_page,
-            chat::organization::direct::chat_read_direct_conversation_page,
-            chat::organization::direct::chat_post_direct_message,
-            chat::organization::direct::chat_schedule_direct_message,
-            chat::organization::direct::chat_list_scheduled_direct_messages,
-            chat::organization::direct::chat_set_direct_conversation_read,
-            chat::organization::message_edits::chat_edit_message,
-            chat::organization::message_edits::chat_delete_message,
-            chat::organization::reactions::chat_toggle_message_reaction,
-            chat::organization::people::chat_list_conversation_people,
-            chat::organization::notices::chat_list_personal_notices,
-            chat::organization::chat_read_reply_thread_page,
-            chat::organization::chat_search_messages,
-            chat::organization::chat_cancel_assignment,
-            chat::organization::chat_list_assignment_inputs,
-            chat::organization::chat_list_review_queue,
-            chat::organization::chat_edit_assignment_input,
-            chat::organization::chat_cancel_assignment_input,
-            chat::organization::chat_set_assignment_input_held,
-            chat::organization::chat_steer_assignment_input,
-            chat::organization::chat_reorder_assignment_inputs,
-            chat::organization::chat_review_assignment,
-            chat::organization::chat_retry_assignment,
-            chat::organization::chat_start_mentioned_assignment,
-            chat::organization::chat_recover_assignment_dispatch_jobs,
-            chat::threads::chat_list_thread_window,
-            chat::threads::chat_read_thread_shell,
-            chat::threads::chat_read_timeline_page,
-            chat::threads::chat_read_timeline_turn,
-            chat::threads::chat_read_timeline_since,
-            chat::threads::chat_read_activity_detail,
-            chat::threads::chat_fork_thread,
-            chat::threads::chat_open_external_url,
-            chat::threads::chat_rename_thread,
-            chat::threads::chat_set_thread_read,
-            chat::threads::chat_archive_thread,
-            chat::threads::chat_restore_thread,
-            chat::threads::chat_delete_thread_permanently,
-            chat::git::chat_git_status,
-            chat::git::chat_read_commit_draft_context,
-            chat::git::chat_read_change_request_draft_context,
-            chat::git::chat_git_stage,
-            chat::git::chat_git_unstage,
-            chat::git::chat_git_commit,
-            chat::git::chat_git_fetch,
-            chat::git::chat_git_pull,
-            chat::git::chat_git_push,
-            chat::git::chat_git_initialize,
-            chat::git::chat_git_clone,
-            chat::git::chat_git_discard,
-            chat::source_control::chat_discover_source_control,
-            chat::source_control::chat_list_hosted_change_requests,
-            chat::source_control::chat_create_hosted_change_request,
-            chat::source_control::chat_checkout_hosted_change_request,
-            chat::source_control::chat_configure_bitbucket_credential,
-            chat::source_control::chat_remove_bitbucket_credential,
+            chat::commands::workspace::commands::projects_list_working_folders,
+            chat::commands::workspace::commands::projects_list_working_folders_cached,
+            chat::commands::workspace::commands::projects_add_external_working_folder,
+            chat::commands::workspace::commands::projects_pick_working_folder,
+            chat::commands::workspace::commands::projects_add_selected_working_folder,
+            chat::commands::workspace::commands::projects_bind_selected_working_folder,
+            chat::commands::workspace::commands::projects_rename_working_folder,
+            chat::commands::workspace::commands::projects_locate_working_folder,
+            chat::commands::workspace::commands::projects_decide_working_folder_trust,
+            chat::commands::workspace::commands::projects_revoke_working_folder_trust,
+            chat::commands::workspace::commands::projects_rebind_working_folder,
+            chat::commands::workspace::commands::projects_unbind_working_folder,
+            chat::commands::workspace::commands::projects_archive_working_folder,
+            chat::commands::workspace::commands::projects_restore_working_folder,
+            chat::commands::workspace::commands::projects_open_working_folder,
+            chat::commands::workspace::commands::projects_remove_working_folder,
+            chat::commands::workspace::commands::projects_recreate_managed_working_folder,
+            chat::commands::workspace::commands::projects_remember_working_folder,
+            chat::commands::workspace::commands::projects_last_working_folder,
+            chat::commands::workspace::files::projects_list_working_folder_directory,
+            chat::commands::workspace::files::projects_preview_working_folder_file,
+            chat::commands::workspace::files::projects_save_working_folder_file,
+            chat::commands::workspace::files::projects_save_working_folder_file_copy,
+            chat::commands::workspace::files::projects_recreate_working_folder_file,
+            chat::commands::workspace::files::projects_open_working_folder_file,
+            chat::commands::workspace::observer::chat_watch_workspace,
+            chat::commands::workspace::observer::chat_unwatch_workspace,
+            chat::commands::execution_environment::chat_list_execution_environments,
+            chat::commands::execution_environment::chat_create_worktree_environment,
+            chat::commands::execution_environment::chat_read_thread_execution_environment,
+            chat::commands::execution_environment::chat_remove_worktree_environment,
+            chat::commands::review::chat_list_review_comments,
+            chat::commands::review::chat_create_review_comment,
+            chat::commands::review::chat_set_review_comment_resolved,
+            chat::commands::review::chat_attach_review_comment,
+            chat::commands::review::engine::chat_open_review,
+            chat::commands::review::engine::chat_read_review_patches,
+            chat::commands::review::engine::chat_apply_review_action,
+            chat::commands::terminal_commands::chat_list_terminals,
+            chat::commands::terminal_commands::chat_read_terminal_layout,
+            chat::commands::terminal_commands::chat_save_terminal_panel_layout,
+            chat::commands::terminal_commands::chat_terminal_acknowledge,
+            chat::commands::terminal_commands::chat_terminal_attach,
+            chat::commands::terminal_commands::chat_terminal_create,
+            chat::commands::terminal_commands::chat_terminal_detach,
+            chat::commands::terminal_commands::chat_terminal_snapshot,
+            chat::commands::terminal_commands::chat_terminal_input,
+            chat::commands::terminal_commands::chat_terminal_resize,
+            chat::commands::terminal_commands::chat_terminal_close,
+            chat::commands::checkpoint_commands::chat_run_checkpoint_cleanup,
+            chat::commands::diagnostics_commands::chat_read_diagnostics,
+            chat::commands::diagnostics_commands::chat_update_diagnostic_preferences,
+            chat::commands::diagnostics_commands::chat_delete_diagnostics,
+            chat::commands::diagnostics_commands::chat_export_redacted_diagnostics,
+            chat::commands::diagnostics_commands::chat_stop_all_processes,
+            chat::commands::diagnostics_commands::chat_list_processes,
+            chat::commands::diagnostics_commands::chat_stop_process,
+            chat::commands::diagnostics_commands::chat_rebuild_projections,
+            chat::commands::restore_commands::chat_preview_checkpoint_restore,
+            chat::commands::restore_commands::chat_execute_checkpoint_restore,
+            chat::commands::settings_commands::chat_read_settings,
+            chat::commands::settings_commands::chat_discover_default_providers,
+            chat::commands::settings_commands::chat_set_last_selected_thread,
+            chat::commands::settings_commands::chat_save_provider,
+            chat::commands::settings_commands::chat_set_provider_enabled,
+            chat::commands::settings_commands::chat_remove_provider,
+            chat::commands::settings_commands::chat_test_provider,
+            chat::commands::settings_commands::chat_confirm_provider_runtime,
+            chat::commands::settings_commands::chat_probe_provider,
+            chat::commands::acp_registry::chat_read_acp_registry,
+            chat::commands::acp_registry::chat_read_acp_registry_icons,
+            chat::commands::provider_updates::chat_check_provider_updates,
+            chat::commands::provider_updates::chat_run_provider_update,
+            chat::commands::settings_commands::chat_refresh_all_providers,
+            chat::commands::settings_commands::chat_refresh_provider_models,
+            chat::commands::settings_commands::chat_update_behavior,
+            chat::commands::settings_commands::chat_update_panels,
+            chat::commands::settings_commands::chat_set_working_folder_provider_preference,
+            chat::commands::settings_commands::chat_remember_composer_selection,
+            chat::commands::settings_commands::chat_replace_credential,
+            chat::commands::settings_commands::chat_remove_credential,
+            chat::commands::settings_commands::chat_pick_provider_executable,
+            chat::commands::settings_commands::chat_pick_provider_home,
+            chat::commands::provider_files::chat_read_provider_files,
+            chat::commands::provider_files::chat_save_provider_file,
+            chat::commands::channels::chat_list_channels,
+            chat::commands::conflicts::chat_conflicts,
+            chat::commands::conflicts::chat_resolve_conflict,
+            chat::commands::provenance::chat_message_provenance,
+            chat::commands::channels::chat_list_navigation_channels,
+            chat::commands::channels::chat_search_reference_items,
+            chat::commands::channels::chat_read_channel,
+            chat::commands::channels::chat_read_local_participant_id,
+            chat::commands::channels::chat_create_channel,
+            chat::commands::channels::chat_update_channel_details,
+            chat::commands::channels::chat_archive_channel,
+            chat::commands::channels::chat_restore_channel,
+            chat::commands::channels::chat_delete_channel,
+            chat::commands::channels::chat_set_channel_read,
+            chat::commands::organization::chat_list_agents,
+            chat::commands::organization::chat_read_agent,
+            chat::commands::usage_summaries::chat_read_agent_usage,
+            chat::commands::organization::chat_create_agent,
+            chat::commands::organization::chat_set_agent_policy,
+            chat::commands::organization::chat_archive_agent,
+            chat::commands::organization::chat_remove_custom_agent,
+            chat::commands::organization::chat_restore_custom_agent,
+            chat::commands::organization::access::chat_read_app_agent_settings,
+            chat::commands::organization::access::chat_update_app_agent_settings,
+            chat::commands::organization::access::chat_read_project_agent_settings,
+            chat::commands::organization::access::chat_update_project_agent_settings,
+            chat::commands::organization::access::chat_read_channel_agent_settings,
+            chat::commands::organization::access::chat_update_channel_agent_settings,
+            chat::commands::organization::access::chat_add_channel_agent,
+            chat::commands::organization::access::chat_remove_channel_agent,
+            chat::commands::organization::access::chat_read_channel_roster,
+            chat::commands::organization::access::chat_list_assignment_targets,
+            chat::commands::organization::access::chat_preview_channel_membership_removal,
+            chat::commands::scratch::commands::chat_list_scratch_scopes,
+            chat::commands::scratch::commands::chat_browse_scratch_generation,
+            chat::commands::scratch::commands::chat_promote_scratch_file,
+            chat::commands::scratch::commands::chat_preview_scratch_cleanup,
+            chat::commands::scratch::commands::chat_cleanup_scratch,
+            chat::commands::scratch::commands::chat_read_scratch_reclaim_report,
+            chat::commands::organization::chat_read_project_primary_working_folder,
+            chat::commands::organization::chat_set_project_primary_working_folder,
+            chat::commands::organization::chat_post_message,
+            chat::commands::organization::chat_schedule_message,
+            chat::commands::organization::chat_confirm_schedule_proposal,
+            chat::commands::organization::chat_dismiss_schedule_proposal,
+            chat::commands::organization::chat_read_schedule_proposal_states,
+            chat::commands::organization::chat_confirm_push_request,
+            chat::commands::organization::chat_read_push_request_states,
+            chat::commands::organization::chat_list_push_approvals,
+            chat::commands::organization::chat_revoke_push_approval,
+            chat::commands::organization::chat_list_remembered_approvals,
+            chat::commands::organization::chat_revoke_remembered_approval,
+            chat::commands::organization::chat_list_channel_notes,
+            chat::commands::organization::chat_create_channel_note,
+            chat::commands::organization::chat_update_channel_note,
+            chat::commands::organization::chat_delete_channel_note,
+            chat::commands::organization::chat_accept_note_proposal,
+            chat::commands::organization::chat_dismiss_note_proposal,
+            chat::commands::organization::chat_read_note_proposal_states,
+            chat::commands::organization::chat_list_scheduled_messages,
+            chat::commands::organization::chat_cancel_scheduled_message,
+            chat::commands::organization::chat_retry_scheduled_message,
+            chat::commands::organization::chat_update_scheduled_message,
+            chat::commands::organization::chat_send_scheduled_message_now,
+            chat::commands::quiet_periods::chat_read_quiet_periods,
+            chat::commands::quiet_periods::chat_save_quiet_periods,
+            chat::commands::quiet_periods::chat_read_quiet_state,
+            chat::commands::organization::chat_read_channel_page,
+            chat::commands::organization::direct::chat_read_direct_conversation_page,
+            chat::commands::organization::direct::chat_post_direct_message,
+            chat::commands::organization::direct::chat_schedule_direct_message,
+            chat::commands::organization::direct::chat_list_scheduled_direct_messages,
+            chat::commands::organization::direct::chat_set_direct_conversation_read,
+            chat::commands::organization::message_edits::chat_edit_message,
+            chat::commands::organization::message_edits::chat_delete_message,
+            chat::commands::organization::reactions::chat_toggle_message_reaction,
+            chat::commands::organization::people::chat_list_conversation_people,
+            chat::commands::organization::notices::chat_list_personal_notices,
+            chat::commands::organization::chat_read_reply_thread_page,
+            chat::commands::organization::chat_search_messages,
+            chat::commands::organization::chat_cancel_assignment,
+            chat::commands::organization::chat_list_assignment_inputs,
+            chat::commands::organization::chat_list_review_queue,
+            chat::commands::organization::chat_edit_assignment_input,
+            chat::commands::organization::chat_cancel_assignment_input,
+            chat::commands::organization::chat_set_assignment_input_held,
+            chat::commands::organization::chat_steer_assignment_input,
+            chat::commands::organization::chat_reorder_assignment_inputs,
+            chat::commands::organization::chat_review_assignment,
+            chat::commands::organization::chat_retry_assignment,
+            chat::commands::organization::chat_start_mentioned_assignment,
+            chat::commands::organization::chat_recover_assignment_dispatch_jobs,
+            chat::commands::threads::chat_list_thread_window,
+            chat::commands::threads::chat_read_thread_shell,
+            chat::commands::threads::chat_read_timeline_page,
+            chat::commands::threads::chat_read_timeline_turn,
+            chat::commands::threads::chat_read_timeline_since,
+            chat::commands::threads::chat_read_activity_detail,
+            chat::commands::threads::chat_fork_thread,
+            chat::commands::threads::chat_open_external_url,
+            chat::commands::threads::chat_rename_thread,
+            chat::commands::threads::chat_set_thread_read,
+            chat::commands::threads::chat_archive_thread,
+            chat::commands::threads::chat_restore_thread,
+            chat::commands::threads::chat_delete_thread_permanently,
+            chat::commands::git::chat_git_status,
+            chat::commands::git::chat_read_commit_draft_context,
+            chat::commands::git::chat_read_change_request_draft_context,
+            chat::commands::git::chat_git_stage,
+            chat::commands::git::chat_git_unstage,
+            chat::commands::git::chat_git_commit,
+            chat::commands::git::chat_git_fetch,
+            chat::commands::git::chat_git_pull,
+            chat::commands::git::chat_git_push,
+            chat::commands::git::chat_git_initialize,
+            chat::commands::git::chat_git_clone,
+            chat::commands::git::chat_git_discard,
+            chat::commands::source_control::chat_discover_source_control,
+            chat::commands::source_control::chat_list_hosted_change_requests,
+            chat::commands::source_control::chat_create_hosted_change_request,
+            chat::commands::source_control::chat_checkout_hosted_change_request,
+            chat::commands::source_control::chat_configure_bitbucket_credential,
+            chat::commands::source_control::chat_remove_bitbucket_credential,
             chat::preview::chat_browser_status,
             chat::preview::chat_browser_discover_servers,
             chat::preview::chat_browser_open,
@@ -579,36 +558,36 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::preview::approvals::chat_browser_pending_approval,
             chat::preview::approvals::chat_browser_resolve_approval,
             chat::preview::data_store::chat_browser_clear_data,
-            chat::drafts::chat_save_draft,
-            chat::drafts::chat_read_draft,
-            chat::drafts::chat_delete_draft,
-            chat::secrets::chat_provide_secret,
-            chat::secrets::chat_decline_secret,
-            chat::secrets::chat_list_secret_requests,
-            chat::attachment_commands::chat_import_image,
-            chat::interaction_commands::chat_pick_images,
-            chat::attachment_commands::chat_attachment_data_url,
-            chat::attachment_commands::chat_read_attachments,
-            chat::attachment_commands::chat_import_text_snippet,
-            chat::interaction_commands::chat_search_working_folder_paths,
-            chat::interaction_commands::chat_validate_working_folder_mentions,
-            chat::interaction_commands::chat_list_prompt_catalog,
-            chat::interaction_commands::chat_recover_interrupted_turns,
-            chat::interaction_commands::chat_read_interaction_state,
-            chat::interaction_commands::chat_compact_context,
-            chat::interaction_commands::chat_read_mcp_status,
-            chat::interaction_commands::chat_set_full_access_trust,
-            chat::interaction_commands::chat_has_full_access_trust,
-            chat::interaction_commands::chat_save_queued_followup,
-            chat::interaction_commands::chat_cancel_queued_followup,
-            chat::interaction_commands::chat_mark_queued_followup_dispatched,
-            chat::interaction_commands::chat_read_user_input_draft,
-            chat::interaction_commands::chat_save_user_input_draft,
-            chat::interaction_commands::chat_stop_session,
-            chat::send_commands::chat_send_turn,
-            chat::send_commands::chat_steer_turn,
-            chat::send_commands::chat_resolve_approval,
-            chat::send_commands::chat_resolve_user_input,
+            chat::commands::drafts::chat_save_draft,
+            chat::commands::drafts::chat_read_draft,
+            chat::commands::drafts::chat_delete_draft,
+            chat::commands::secrets::chat_provide_secret,
+            chat::commands::secrets::chat_decline_secret,
+            chat::commands::secrets::chat_list_secret_requests,
+            chat::commands::attachment_commands::chat_import_image,
+            chat::commands::interaction_commands::chat_pick_images,
+            chat::commands::attachment_commands::chat_attachment_data_url,
+            chat::commands::attachment_commands::chat_read_attachments,
+            chat::commands::attachment_commands::chat_import_text_snippet,
+            chat::commands::interaction_commands::chat_search_working_folder_paths,
+            chat::commands::interaction_commands::chat_validate_working_folder_mentions,
+            chat::commands::interaction_commands::chat_list_prompt_catalog,
+            chat::commands::interaction_commands::chat_recover_interrupted_turns,
+            chat::commands::interaction_commands::chat_read_interaction_state,
+            chat::commands::interaction_commands::chat_compact_context,
+            chat::commands::interaction_commands::chat_read_mcp_status,
+            chat::commands::interaction_commands::chat_set_full_access_trust,
+            chat::commands::interaction_commands::chat_has_full_access_trust,
+            chat::commands::interaction_commands::chat_save_queued_followup,
+            chat::commands::interaction_commands::chat_cancel_queued_followup,
+            chat::commands::interaction_commands::chat_mark_queued_followup_dispatched,
+            chat::commands::interaction_commands::chat_read_user_input_draft,
+            chat::commands::interaction_commands::chat_save_user_input_draft,
+            chat::commands::interaction_commands::chat_stop_session,
+            chat::commands::send_commands::chat_send_turn,
+            chat::commands::send_commands::chat_steer_turn,
+            chat::commands::send_commands::chat_resolve_approval,
+            chat::commands::send_commands::chat_resolve_user_input,
             notifications::desktop::show_event_notification,
             notifications::desktop::show_notes_notification,
             notifications::desktop::show_chat_notification,
@@ -627,6 +606,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::library::commands::music_library_start_local_refresh,
             music::library::commands::music_library_refresh_progress,
             music::library::commands::music_library_cancel_refresh,
+            music::library::commands::music_link_read,
             music::library::commands::music_library_upsert_youtube_video,
             music::library::commands::music_library_youtube_duplicate_count,
             music::library::commands::music_library_apply_youtube_playlist_snapshot,
@@ -684,45 +664,45 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::library::commands::music_library_remove_soundscape,
             music::library::commands::music_library_soundscape_state,
             music::library::commands::music_library_update_soundscape_state,
-            music::root_bindings::music_local_root_bindings,
-            music::root_bindings::music_local_root_devices,
-            music::root_bindings::music_set_local_root_binding,
-            music::root_bindings::music_clear_local_root_binding,
+            music::commands::music_local_root_bindings,
+            music::commands::music_local_root_devices,
+            music::commands::music_set_local_root_binding,
+            music::commands::music_clear_local_root_binding,
             music::music_pick_media_folder,
             music::music_detect_default_folder,
             music::music_pick_root_binding_folder,
             music::music_pick_media_file,
             music::music_pick_soundscape_file,
-            music::media_server::music_register_track_artwork,
-            music::media_server::music_register_media_file,
-            music::media_server::music_retain_hosted_media,
+            music::commands::music_register_track_artwork,
+            music::commands::music_register_media_file,
+            music::commands::music_retain_hosted_media,
             music::music_reveal_local_file,
-            music::session::runtime::music_session_start,
-            music::session::runtime::music_session_command,
-            music::session::runtime::music_session_snapshot,
-            music::session::runtime::music_session_observe,
-            music::session::runtime::music_session_host,
-            music::session::runtime::music_session_subscribe,
-            music::session::runtime::music_session_read_frame,
-            music::session::runtime::music_session_acknowledge,
-            music::session::runtime::music_session_unsubscribe,
+            music::commands::music_session_start,
+            music::commands::music_session_command,
+            music::commands::music_session_snapshot,
+            music::commands::music_session_observe,
+            music::commands::music_session_host,
+            music::commands::music_session_subscribe,
+            music::commands::music_session_read_frame,
+            music::commands::music_session_acknowledge,
+            music::commands::music_session_unsubscribe,
             music::youtube::metadata::music_youtube_metadata,
             music::youtube::thumbnail::music_youtube_thumbnail,
             music::spotify::music_spotify_cover,
             music::spotify::short_link::music_spotify_short_link,
-            music::youtube_tab::music_tab_read_playlist,
-            music::youtube_tab::music_tab_read_song,
-            music::youtube_tab::music_tab_cancel_read,
-            music::youtube_tab::music_tab_show,
+            music::commands::music_tab_read_playlist,
+            music::commands::music_tab_read_song,
+            music::commands::music_tab_cancel_read,
+            music::commands::music_tab_show,
             music::player::media_player_probe,
-            music::soundscape::music_soundscape_start,
-            music::soundscape::music_soundscape_pause,
-            music::soundscape::music_soundscape_resume,
-            music::soundscape::music_soundscape_stop,
-            music::soundscape::music_soundscape_set_preset_level,
-            music::soundscape::music_soundscape_set_levels,
-            music::soundscape::music_soundscape_recover,
-            music::soundscape::music_soundscape_snapshot,
+            music::commands::music_soundscape_start,
+            music::commands::music_soundscape_pause,
+            music::commands::music_soundscape_resume,
+            music::commands::music_soundscape_stop,
+            music::commands::music_soundscape_set_preset_level,
+            music::commands::music_soundscape_set_levels,
+            music::commands::music_soundscape_recover,
+            music::commands::music_soundscape_snapshot,
             force_quit,
             reset_database,
             benchmark::read_benchmark_state,
@@ -752,57 +732,57 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             vault::vault_use_default,
             vault::vault_release_starter,
             vault::vault_active_info,
-            vault::database_rollback::vault_database_rollbacks,
-            vault::database_rollback::vault_restore_database_rollback,
-            vault::database_rollback::vault_dismiss_database_rollback,
-            vault::vault_lock::vault_lock_status,
-            sync::lan::sync_create_pairing_invitation,
+            vault::commands::vault_database_rollbacks,
+            vault::commands::vault_restore_database_rollback,
+            vault::commands::vault_dismiss_database_rollback,
+            vault::vault_lock_status,
+            sync::commands::lan::sync_create_pairing_invitation,
             #[cfg(target_os = "linux")]
-            sync::lan::sync_grant_network_access,
+            sync::commands::lan::sync_grant_network_access,
             #[cfg(target_os = "linux")]
-            sync::lan::sync_revoke_network_access,
-            sync::lan::sync_decode_pairing_qr,
-            sync::lan::sync_enroll,
-            sync::lan::sync_enrollment_code,
-            sync::lan::sync_suggested_device_name,
-            sync::lan::sync_pairing_status,
-            sync::lan::sync_leave,
-            sync::lan::sync_respond_enrollment,
-            sync::lan::receiver::sync_request_snapshot,
-            sync::lan::sync_recover_local_copy,
-            sync::lan::receiver::sync_device_status,
-            sync::lan::receiver::sync_cancel_join,
-            sync::lan::receiver::sync_pick_join_folder,
-            sync::lan::receiver::sync_reset_join_folder,
+            sync::commands::lan::sync_revoke_network_access,
+            sync::commands::lan::sync_decode_pairing_qr,
+            sync::commands::lan::sync_enroll,
+            sync::commands::lan::sync_enrollment_code,
+            sync::commands::lan::sync_suggested_device_name,
+            sync::commands::lan::sync_pairing_status,
+            sync::commands::lan::sync_leave,
+            sync::commands::lan::sync_respond_enrollment,
+            sync::commands::receiver::sync_request_snapshot,
+            sync::commands::lan::sync_recover_local_copy,
+            sync::commands::receiver::sync_device_status,
+            sync::commands::receiver::sync_cancel_join,
+            sync::commands::receiver::sync_pick_join_folder,
+            sync::commands::receiver::sync_reset_join_folder,
             vault::vault_pick_create,
             vault::vault_pick_open,
             vault::vault_reveal_active,
             vault::vault_read_config,
             vault::vault_patch_config,
             vault::vault_pick_and_read_ics_import,
-            vault::vault_pick_and_write_ics_export,
             vault::vault_pick_and_read_theme_json,
             vault::vault_pick_and_write_theme_json,
             vault::vault_pick_and_write_recovery_kit,
-            vault::encrypted_backup::vault_backup_to_file,
-            vault::automatic_backup::vault_automatic_backup_status,
-            vault::automatic_backup::vault_automatic_backup_configure,
-            vault::automatic_backup::vault_automatic_backup_choose_folder,
-            vault::automatic_backup::vault_automatic_backup_reset_folder,
-            vault::automatic_backup::vault_automatic_backup_run_now,
-            vault::encrypted_backup::vault_inspect_backup,
-            vault::encrypted_backup::vault_restore_backup,
+            vault::commands::vault_backup_to_file,
+            vault::commands::vault_automatic_backup_status,
+            vault::commands::vault_automatic_backup_configure,
+            vault::commands::vault_automatic_backup_choose_folder,
+            vault::commands::vault_automatic_backup_reset_folder,
+            vault::commands::vault_automatic_backup_run_now,
+            vault::commands::vault_inspect_backup,
+            vault::commands::vault_restore_backup,
             calendar::reads::calendar_load_window,
             calendar::reads::calendar_load_native_window,
             calendar::reads::calendar_load_native_focus_window,
             calendar::reads::calendar_load_native_notification_window,
             calendar::reads::calendar_load_panel_event,
             calendar::reads::calendar_load_full_event,
-            calendar::reads::calendar_load_export_snapshot,
+            calendar::export::calendar_export_ics,
             calendar::events::preview::calendar_preview_edit,
             calendar::events::commit::calendar_commit_edit,
-            pomodoro::native_runtime::calendar_edit::calendar_dismiss_delete_undo,
+            pomodoro::commands::calendar_dismiss_delete_undo,
             calendar::import::calendar_bulk_import,
+            calendar::import::calendar_import_picked_ics,
             calendar::calendars::calendar_list_calendars,
             calendar::calendars::calendar_find_imported_calendar,
             calendar::calendars::calendar_count_events,
@@ -814,13 +794,13 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             themes::themes_load_all,
             pomodoro::pomodoro_load_segments_for_events,
             pomodoro::focus_device_activity,
-            pomodoro::native_runtime::focus_snapshot,
-            pomodoro::native_runtime::focus_command,
-            pomodoro::native_runtime::focus_idle_overlay_visible,
-            pomodoro::native_runtime::focus_subscribe,
-            pomodoro::native_runtime::focus_renew_subscription,
-            pomodoro::native_runtime::focus_unsubscribe,
-            pomodoro::native_runtime::focus_notification_copy,
+            pomodoro::commands::focus_snapshot,
+            pomodoro::commands::focus_command,
+            pomodoro::commands::focus_idle_overlay_visible,
+            pomodoro::commands::focus_subscribe,
+            pomodoro::commands::focus_renew_subscription,
+            pomodoro::commands::focus_unsubscribe,
+            pomodoro::commands::focus_notification_copy,
             projects::workspace::projects_load_workspace,
             projects::workspace::projects_refresh_workspace,
             projects::workspace::projects_load_task_view,
@@ -910,10 +890,10 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             notes::notes_list_archived_pages,
             notes::notes_list_sidebar_pages,
             notes::notes_list_folders,
-            notes::working_markdown::notes_list_working_markdown,
-            notes::working_markdown::notes_read_working_markdown,
-            notes::working_markdown::notes_save_working_markdown,
-            notes::working_markdown::notes_open_working_markdown,
+            chat::commands::working_markdown::notes_list_working_markdown,
+            chat::commands::working_markdown::notes_read_working_markdown,
+            chat::commands::working_markdown::notes_save_working_markdown,
+            chat::commands::working_markdown::notes_open_working_markdown,
             notes::notes_create_folder,
             notes::notes_update_folder,
             notes::notes_delete_folder,
@@ -953,7 +933,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             notes::notes_restore_page_history_snapshot,
             notes::notes_copy_page_history_blocks,
             notes::project_history::schedule::notes_initialize_project_history,
-            notes::project_history::schedule::notes_flush_due_project_history,
             notes::project_history::reads::notes_list_project_history_versions,
             notes::project_history::reads::notes_load_project_history_tree,
             notes::project_history::reads::notes_load_project_history_page,
@@ -1069,7 +1048,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             quick_notes::quick_notes_restore,
             quick_notes::quick_notes_delete_permanently,
             quick_notes::quick_notes_empty_trash,
-            quick_notes::quick_notes_purge_expired_trash,
             quick_notes::quick_notes_list_tags,
             quick_notes::quick_notes_create_tag,
             quick_notes::quick_notes_update_tag,
@@ -1105,9 +1083,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::sync::commands::sync_quarantine_list,
             crate::sync::commands::sync_quarantine_device,
             crate::sync::commands::sync_quarantine_lift,
-            crate::sync::server_join::sync_recover_through_server,
-            crate::sync::server_join::sync_decode_server_qr,
-            crate::sync::server_join::sync_join_through_server,
+            crate::sync::commands::server_join::sync_recover_through_server,
+            crate::sync::commands::server_join::sync_decode_server_qr,
+            crate::sync::commands::server_join::sync_join_through_server,
             crate::sync::commands::sync_take_anchor,
             crate::sync::commands::sync_promote_device,
             crate::sync::commands::sync_regenerate_recovery_kit,
@@ -1126,83 +1104,83 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::sync::commands::sync_late_changes,
             crate::sync::commands::sync_late_change_restore,
             crate::sync::commands::sync_late_change_discard,
-            crate::sync::server::sync_add_server,
-            crate::sync::server::sync_remove_server,
-            crate::sync::server::sync_server_delivers,
-            crate::sync::server::sync_server_status,
-            crate::sync::companion::sync_companion_available,
-            crate::sync::companion::sync_turn_off_companion,
-            crate::sync::companion::sync_turn_on_companion,
+            crate::sync::commands::server::sync_add_server,
+            crate::sync::commands::server::sync_remove_server,
+            crate::sync::commands::server::sync_server_delivers,
+            crate::sync::commands::server::sync_server_status,
+            crate::sync::commands::companion::sync_companion_available,
+            crate::sync::commands::companion::sync_turn_off_companion,
+            crate::sync::commands::companion::sync_turn_on_companion,
             crate::sync::commands::sync_remove_device,
-            crate::collaboration::collaboration_create_mailbox,
-            crate::collaboration::collaboration_create_mailbox_on_vault_relay,
-            crate::collaboration::collaboration_vault_relay,
+            crate::collaboration::commands::collaboration_create_mailbox,
+            crate::collaboration::commands::collaboration_create_mailbox_on_vault_relay,
+            crate::collaboration::commands::collaboration_vault_relay,
             crate::collaboration::commands::collaboration_mailbox,
             crate::collaboration::commands::collaboration_invitations,
             crate::collaboration::commands::collaboration_accept,
             crate::collaboration::commands::collaboration_decline,
             crate::collaboration::commands::collaboration_leave,
-            crate::collaboration::scoped::collaboration_scope_access,
-            crate::collaboration::scoped::collaboration_set_access,
-            crate::collaboration::scoped::delivery::collaboration_send_lapsed_again,
-            crate::collaboration::scoped::collaboration_set_restricted,
-            crate::collaboration::scoped::collaboration_remove_person,
-            crate::collaboration::channel_admins::collaboration_set_channel_admin,
-            crate::collaboration::channel_admins::collaboration_leave_private_channel,
-            crate::collaboration::channel_admins::collaboration_leave_blockers,
-            crate::collaboration::scoped::collaboration_withdraw_invitation,
-            crate::collaboration::scoped::collaboration_share,
-            crate::collaboration::scoped::collaboration_adopt_earlier_share,
-            crate::collaboration::private_chat::collaboration_private_conversations,
-            crate::collaboration::private_chat::starts::collaboration_start_direct_conversation,
-            crate::collaboration::private_chat::starts::collaboration_start_private_channel,
-            crate::collaboration::private_chat::starts::collaboration_retry_private_start,
-            crate::collaboration::private_chat::starts::collaboration_discard_private_start,
-            crate::collaboration::agent_grants::collaboration_agent_access,
-            crate::collaboration::agent_grants::collaboration_agent_grants,
-            crate::collaboration::agent_grants::collaboration_publish_agent,
-            crate::collaboration::agent_grants::collaboration_set_agent_grant,
-            crate::collaboration::agent_grants::collaboration_revoke_agent_grant,
-            crate::collaboration::private_chat::collaboration_create_private_channel,
-            crate::collaboration::private_chat::collaboration_open_direct_conversation,
-            crate::collaboration::private_chat::collaboration_finish_private_conversation,
-            crate::collaboration::private_chat::collaboration_discard_private_conversation,
-            crate::collaboration::shared::collaboration_shared_scopes,
-            crate::collaboration::shared::collaboration_delivered_scopes,
-            crate::collaboration::scoped::collaboration_issue_invitation,
-            crate::collaboration::scoped::collaboration_stop_sharing,
-            crate::collaboration::transfer::collaboration_transfer_ownership,
-            crate::collaboration::transfer::collaboration_transfer_offers,
-            crate::collaboration::transfer::collaboration_answer_transfer,
-            crate::collaboration::transfer::collaboration_withdraw_transfer,
-            crate::collaboration::codes::collaboration_create_code,
-            crate::collaboration::codes::collaboration_redeem_code,
-            crate::collaboration::codes::collaboration_pending_approvals,
-            crate::collaboration::codes::collaboration_approve,
-            crate::collaboration::codes::collaboration_scope_codes,
-            crate::collaboration::codes::collaboration_revoke_code,
-            crate::collaboration::codes::collaboration_set_code_access,
-            crate::collaboration::codes::collaboration_set_code_expiry,
-            crate::collaboration::hidden::collaboration_hide_invitations,
-            crate::collaboration::waiting::collaboration_waiting_codes,
-            crate::collaboration::waiting::collaboration_forget_waiting_code,
-            crate::collaboration::notices::collaboration_claim_invitation_notices,
-            contacts::contacts_list,
-            contacts::contacts_local_card,
-            contacts::contacts_regenerate_card,
-            contacts::contacts_parse_card,
-            contacts::contacts_decode_card_qr,
-            contacts::contacts_send_request,
-            contacts::contacts_send_member_request,
-            contacts::contacts_accept_request,
-            contacts::contacts_decline_request,
-            contacts::contacts_cancel_request,
-            contacts::contacts_block,
-            contacts::contacts_unblock,
-            contacts::contacts_remove,
-            contacts::contacts_update_trust,
-            contacts::contacts_sync_requests,
-            contacts::contacts_save_card_image,
+            crate::collaboration::commands::scoped::collaboration_scope_access,
+            crate::collaboration::commands::scoped::collaboration_set_access,
+            crate::collaboration::commands::delivery::collaboration_send_lapsed_again,
+            crate::collaboration::commands::scoped::collaboration_set_restricted,
+            crate::collaboration::commands::scoped::collaboration_remove_person,
+            crate::collaboration::commands::channel_admins::collaboration_set_channel_admin,
+            crate::collaboration::commands::channel_admins::collaboration_leave_private_channel,
+            crate::collaboration::commands::channel_admins::collaboration_leave_blockers,
+            crate::collaboration::commands::scoped::collaboration_withdraw_invitation,
+            crate::collaboration::commands::scoped::collaboration_share,
+            crate::collaboration::commands::scoped::collaboration_adopt_earlier_share,
+            crate::collaboration::commands::private_chat::collaboration_private_conversations,
+            crate::collaboration::commands::starts::collaboration_start_direct_conversation,
+            crate::collaboration::commands::starts::collaboration_start_private_channel,
+            crate::collaboration::commands::starts::collaboration_retry_private_start,
+            crate::collaboration::commands::starts::collaboration_discard_private_start,
+            crate::collaboration::commands::agent_grants::collaboration_agent_access,
+            crate::collaboration::commands::agent_grants::collaboration_agent_grants,
+            crate::collaboration::commands::agent_grants::collaboration_publish_agent,
+            crate::collaboration::commands::agent_grants::collaboration_set_agent_grant,
+            crate::collaboration::commands::agent_grants::collaboration_revoke_agent_grant,
+            crate::collaboration::commands::private_chat::collaboration_create_private_channel,
+            crate::collaboration::commands::private_chat::collaboration_open_direct_conversation,
+            crate::collaboration::commands::private_chat::collaboration_finish_private_conversation,
+            crate::collaboration::commands::private_chat::collaboration_discard_private_conversation,
+            crate::collaboration::commands::shared::collaboration_shared_scopes,
+            crate::collaboration::commands::shared::collaboration_delivered_scopes,
+            crate::collaboration::commands::scoped::collaboration_issue_invitation,
+            crate::collaboration::commands::scoped::collaboration_stop_sharing,
+            crate::collaboration::commands::transfer::collaboration_transfer_ownership,
+            crate::collaboration::commands::transfer::collaboration_transfer_offers,
+            crate::collaboration::commands::transfer::collaboration_answer_transfer,
+            crate::collaboration::commands::transfer::collaboration_withdraw_transfer,
+            crate::collaboration::commands::codes::collaboration_create_code,
+            crate::collaboration::commands::codes::collaboration_redeem_code,
+            crate::collaboration::commands::codes::collaboration_pending_approvals,
+            crate::collaboration::commands::codes::collaboration_approve,
+            crate::collaboration::commands::codes::collaboration_scope_codes,
+            crate::collaboration::commands::codes::collaboration_revoke_code,
+            crate::collaboration::commands::codes::collaboration_set_code_access,
+            crate::collaboration::commands::codes::collaboration_set_code_expiry,
+            crate::collaboration::commands::hidden::collaboration_hide_invitations,
+            crate::collaboration::commands::waiting::collaboration_waiting_codes,
+            crate::collaboration::commands::waiting::collaboration_forget_waiting_code,
+            crate::collaboration::commands::notices::collaboration_claim_invitation_notices,
+            contacts::commands::contacts_list,
+            contacts::commands::contacts_local_card,
+            contacts::commands::contacts_regenerate_card,
+            contacts::commands::contacts_parse_card,
+            contacts::commands::contacts_decode_card_qr,
+            contacts::commands::contacts_send_request,
+            contacts::commands::contacts_send_member_request,
+            contacts::commands::contacts_accept_request,
+            contacts::commands::contacts_decline_request,
+            contacts::commands::contacts_cancel_request,
+            contacts::commands::contacts_block,
+            contacts::commands::contacts_unblock,
+            contacts::commands::contacts_remove,
+            contacts::commands::contacts_update_trust,
+            contacts::commands::contacts_sync_requests,
+            contacts::commands::contacts_save_card_image,
             profile_images::profile_image_pick_file,
             profile_images::profile_image_save_data_url,
             profile_images::profile_image_asset_data_url,
@@ -1213,14 +1191,15 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             projects::icons::projects_icon_asset_path,
             projects::icons::projects_icon_asset_data_url,
             projects::icons::projects_icon_delete_assets_if_unreferenced,
-            distractions::state_files::distractions_extension_status,
-            distractions::limits_read::distractions_load_usage_projection,
-            distractions::catalog::distractions_list_desktop_apps,
+            distractions::commands::distractions_extension_status,
+            distractions::commands::distractions_load_usage_projection,
+            distractions::commands::distractions_list_desktop_apps,
             distractions::extension_install::distractions_install_browser_extension,
             distractions::extension_install::distractions_reveal_browser_extension,
             distractions::rule_commands::distractions_rules_load,
             distractions::rule_commands::distractions_rules_set_mode,
             distractions::rule_commands::distractions_rules_set_enabled,
+            distractions::rule_commands::distractions_hosts_parse,
             distractions::rule_commands::distractions_rules_add_hosts,
             distractions::rule_commands::distractions_rules_add_desktop_app,
             distractions::rule_commands::distractions_rules_add_mobile_app,
@@ -1243,47 +1222,26 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             if let Err(error) = vault::secure_app_config_dir(app.handle()) {
                 eprintln!("app config directory permissions are unchanged: {error}");
             }
-            app.manage(chat::live_execution::RemoteApprovals::new(
-                app.handle().clone(),
-            ));
-            sync::lan::initialize(app.handle());
-            if let Err(error) =
-                vault::backup::recover_interrupted_replacements_for_app(app.handle())
-            {
-                eprintln!("interrupted vault replacement is not recovered: {error}");
-            }
-            if let Err(error) = vault::encrypted_backup::sweep_interrupted_backups(app.handle()) {
-                eprintln!("interrupted backup staging is not swept: {error}");
-            }
-            crate::sync::setup(app.handle());
-            crate::collaboration::setup(app.handle());
-            if let Err(error) = sync::lan::start_desktop(app.handle()) {
-                eprintln!("sync coordinator is unavailable: {error}");
-            }
+            // Every service exists before anything opens the vault, and an interrupted replacement
+            // of the vault is finished before any of them starts.
+            let host = super::platform::compose(app.handle())?;
+            host.recover()?;
             clear_distractions_enforcement_state_best_effort(app.handle(), "during startup");
             schedule_main_window_reveal_fallback(app.handle());
-            app.manage(chat::sync::RevocationWaker::new(app.handle().clone()));
-            app.manage(chat::sync::AssignmentWaker::new(app.handle().clone()));
             #[cfg(target_os = "linux")]
-            app.manage(quick_notes::VoiceCaptureState::default());
-            chat::revocation::start_job_drain(app.handle());
-            chat::cleanup_service::start(app.handle());
-            vault::automatic_backup::start(app.handle());
-            chat::usage_summaries::start(app.handle());
-            chat::provider_status::start(app.handle());
-            #[cfg(target_os = "linux")]
-            tauri::async_runtime::spawn(ganbaru_chat_providers::process::probe_resource_scope());
-            music::media_server::setup_media_host(app.handle())?;
-            music::session::setup(app.handle());
-            distractions::runtime::setup(app.handle());
-            distractions::extension_install::refresh_installed(app.handle());
+            app.manage(ganbaru_voice_capture::VoiceCaptures::default());
+            // The services show their state here as soon as they start.
+            app.manage(ganbaru_music_services::media_server::spawn_music_host()?);
             music::media_controls::setup_media_controls(app.handle())?;
             if let Err(err) = pomodoro::overlay::shortcuts::restore_stale_shortcuts(app.handle()) {
                 eprintln!("failed to restore stale Linux shortcuts: {err}");
             }
             tray::setup_tray(app.handle())?;
-            pomodoro::setup(app.handle());
-            contacts::requests::start_request_polling(app.handle().clone());
+            host.start();
+            ganbaru_vault_backup::automatic_backup::start(host.backups());
+            #[cfg(target_os = "linux")]
+            tauri::async_runtime::spawn(ganbaru_chat_providers::process::probe_resource_scope());
+            distractions::extension_install::refresh_installed(app.handle());
             Ok(())
         })
         .build(context)
@@ -1293,9 +1251,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         std::sync::Arc::new(std::sync::atomic::AtomicU8::new(EXIT_CLEANUP_IDLE));
     app.run(move |app_handle, event| {
         if matches!(event, tauri::RunEvent::Exit) {
-            crate::sync::release_runtime_handle();
-            // A restart spawns the next process before this one ends, so it must find the vault free.
-            vault::vault_lock::process_vault_lock().release();
+            if let Some(host) = super::try_host(app_handle) {
+                host.release();
+            }
         }
         if let tauri::RunEvent::ExitRequested { code, api, .. } = event {
             let cleanup_state = exit_cleanup_state.load(std::sync::atomic::Ordering::Acquire);
@@ -1333,36 +1291,12 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                     "Pomodoro overlay remained active during an exit request that cannot be delayed"
                 );
             }
-            let terminals = app_handle.state::<chat::terminal::ChatTerminalRegistry>();
-            if let Err(error) = terminals.shutdown_all() {
-                eprintln!("Chat terminal shutdown failed with code {:?}", error.code);
-            }
-            let runtime = app_handle.state::<ganbaru_chat::runtime::ChatRuntimeRegistry>();
-            let mutations =
-                app_handle.state::<chat::workspace::mutation::ChatWorkspaceMutationRegistry>();
-            if let Err(error) = tauri::async_runtime::block_on(
-                runtime.shutdown_and_wait(std::time::Duration::from_secs(4), &mutations),
-            ) {
-                eprintln!("Chat runtime shutdown failed with code {:?}", error.code);
-            }
-            app_handle
-                .state::<chat::preview::ChatBrowserManager>()
-                .close_all(app_handle);
-            tauri::async_runtime::block_on(music::youtube_tab::finish(app_handle));
-            app_handle.state::<sync::lan::CoordinatorLifecycle>().stop();
-            app_handle
-                .state::<sync::lan::MemberListenerLifecycle>()
-                .stop_now();
-            clear_distractions_enforcement_state_best_effort(app_handle, "before app exit");
-            if let Err(error) = tauri::async_runtime::block_on(
-                distractions::runtime::stop_for_vault_replacement(app_handle),
-            ) {
-                eprintln!("Distractions shutdown flush failed: {error}");
-            }
-            if let Err(error) = tauri::async_runtime::block_on(
-                distractions::usage_totals::flush_active_vault(app_handle),
-            ) {
-                eprintln!("Distractions usage totals exit flush failed: {error}");
+            if let Some(host) = super::try_host(app_handle) {
+                tauri::async_runtime::block_on(host.finish_before_exit(|| {
+                    app_handle
+                        .state::<chat::preview::ChatBrowserManager>()
+                        .close_all(app_handle);
+                }));
             }
         }
     });
@@ -1402,7 +1336,6 @@ mod tests {
         ));
         for command in [
             "notes::project_history::schedule::notes_initialize_project_history",
-            "notes::project_history::schedule::notes_flush_due_project_history",
             "notes::project_history::reads::notes_list_project_history_versions",
             "notes::project_history::reads::notes_load_project_history_tree",
             "notes::project_history::reads::notes_load_project_history_page",

@@ -1,0 +1,59 @@
+use super::*;
+use crate::FocusModeState;
+
+fn snapshot() -> FocusExecutionSnapshot {
+    serde_json::from_value(serde_json::json!({
+        "revision": 10, "observedAtMs": 1000, "mode": "running",
+        "run": {"id": "run", "occurrenceId": "event::2026-10-03", "eventDate": "2026-10-03",
+            "startedAtMs": 1000, "plannedStartMs": 1000, "plannedEndMs": 100000,
+            "inheritedFocusMs": 0, "inheritedPhaseMs": 0,
+            "configuration": {"rhythm": {"kind": "count", "focusDurationMinutes": 25,
+                "shortBreakMinutes": 5, "longBreakMinutes": 15, "longBreakAfterFocusCount": 4},
+                "rhythmSource": "custom"}},
+        "segment": {"id": "segment", "runId": "run", "eventDate": "2026-10-03",
+            "phase": "focus", "rhythmPosition": 1, "plannedStartMs": 1000,
+            "plannedEndMs": 100000, "actualStartMs": 1000, "chosenDurationMs": 99000,
+            "status": "active", "pauses": []},
+        "changedSegments": [], "remainingMs": 99000, "elapsedMs": 0,
+        "completedFocusCount": 0, "skipNextBreak": false, "focusExtensionUsed": false,
+        "breakExtensionMs": 0, "automaticAdmissionSuppressed": false,
+        "pausedPromptsDismissed": false, "activitySourceUnavailable": false
+    }))
+    .unwrap()
+}
+
+#[test]
+fn quiet_focus_activity_counts_only_a_focus_phase_in_progress() {
+    let mut running = snapshot();
+    running.phase_deadline_ms = Some(100_000);
+    assert_eq!(
+        focus_phase_activity_of(Some(&running)),
+        Some(FocusPhaseActivity {
+            deadline_ms: Some(100_000)
+        })
+    );
+
+    let mut paused = running.clone();
+    paused.mode = FocusModeState::ManualPause {
+        paused_prompts_dismissed: false,
+    };
+    assert_eq!(
+        focus_phase_activity_of(Some(&paused)),
+        Some(FocusPhaseActivity { deadline_ms: None })
+    );
+
+    let mut on_break = running.clone();
+    if let Some(segment) = on_break.segment.as_mut() {
+        segment.phase = FocusPhase::ShortBreak;
+    }
+    assert_eq!(focus_phase_activity_of(Some(&on_break)), None);
+
+    let mut stopped = running.clone();
+    stopped.mode = FocusModeState::Stopped;
+    assert_eq!(focus_phase_activity_of(Some(&stopped)), None);
+
+    let mut without_segment = running;
+    without_segment.segment = None;
+    assert_eq!(focus_phase_activity_of(Some(&without_segment)), None);
+    assert_eq!(focus_phase_activity_of(None), None);
+}

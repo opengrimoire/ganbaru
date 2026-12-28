@@ -54,7 +54,16 @@ export function setDistractionsRuleEnabled(
   return editRules("distractions_rules_set_enabled", { target, enabled });
 }
 
-/** Add hosts to a global list; hosts already listed keep their state. */
+/** List the hosts that typed or pasted text names, in order and without repeats. */
+export async function parseDistractionsHostsText(text: string): Promise<string[]> {
+  const hosts = await invoke<unknown>("distractions_hosts_parse", { text });
+  if (!Array.isArray(hosts) || !hosts.every((host) => typeof host === "string")) {
+    throw new Error("Invalid native Distractions hosts");
+  }
+  return hosts;
+}
+
+/** Add the hosts that each text names to a global list; hosts already listed keep their state. */
 export function addDistractionsHosts(
   list: DistractionsHostList,
   hosts: readonly string[],

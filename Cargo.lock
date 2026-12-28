@@ -1846,6 +1846,7 @@ version = "0.1.0"
 dependencies = [
  "ammonia",
  "chrono",
+ "ganbaru-atomic-files",
  "ganbaru-civil-time",
  "ganbaru-db",
  "ganbaru-music",
@@ -1859,6 +1860,7 @@ dependencies = [
  "sha2 0.10.9",
  "sqlx",
  "tokio",
+ "zip",
 ]
 
 [[package]]
@@ -1890,6 +1892,7 @@ dependencies = [
 name = "ganbaru-chat-contracts"
 version = "0.1.5"
 dependencies = [
+ "chrono",
  "ganbaru-working-folders",
  "serde",
  "serde_json",
@@ -1914,6 +1917,52 @@ dependencies = [
  "tokio",
  "windows",
  "windows-registry",
+]
+
+[[package]]
+name = "ganbaru-chat-services"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "ganbaru-atomic-files",
+ "ganbaru-chat",
+ "ganbaru-chat-contracts",
+ "ganbaru-chat-providers",
+ "ganbaru-civil-time",
+ "ganbaru-collaboration",
+ "ganbaru-contacts",
+ "ganbaru-db",
+ "ganbaru-notes",
+ "ganbaru-people",
+ "ganbaru-pomodoro",
+ "ganbaru-projects",
+ "ganbaru-sync",
+ "ganbaru-sync-contracts",
+ "ganbaru-sync-network",
+ "ganbaru-sync-replica",
+ "ganbaru-vault",
+ "ganbaru-working-folders",
+ "hyper",
+ "hyper-util",
+ "icu_normalizer",
+ "icu_properties",
+ "jiff",
+ "keyring",
+ "libc",
+ "notify",
+ "portable-pty",
+ "reqwest",
+ "rmcp",
+ "rustix",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tokio",
+ "windows",
 ]
 
 [[package]]
@@ -1979,6 +2028,7 @@ dependencies = [
  "sha2 0.10.9",
  "sqlx",
  "tokio",
+ "url",
 ]
 
 [[package]]
@@ -1987,6 +2037,88 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "ganbaru-distractions-services"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "ganbaru-atomic-files",
+ "ganbaru-civil-time",
+ "ganbaru-db",
+ "ganbaru-distractions",
+ "ganbaru-pomodoro",
+ "ganbaru-sync",
+ "ganbaru-vault",
+ "jiff",
+ "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "rustix",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tokio",
+ "wayland-client",
+ "wayland-protocols-wlr",
+ "windows",
+ "x11rb",
+]
+
+[[package]]
+name = "ganbaru-focus-services"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "ganbaru-calendar",
+ "ganbaru-civil-time",
+ "ganbaru-db",
+ "ganbaru-pomodoro",
+ "ganbaru-sync",
+ "ganbaru-vault",
+ "jiff",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "windows",
+]
+
+[[package]]
+name = "ganbaru-host"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "ganbaru-calendar",
+ "ganbaru-chat",
+ "ganbaru-chat-contracts",
+ "ganbaru-chat-providers",
+ "ganbaru-chat-services",
+ "ganbaru-distractions-services",
+ "ganbaru-focus-services",
+ "ganbaru-music-library",
+ "ganbaru-music-services",
+ "ganbaru-notes",
+ "ganbaru-notifications",
+ "ganbaru-peers",
+ "ganbaru-people",
+ "ganbaru-pomodoro",
+ "ganbaru-projects",
+ "ganbaru-quick-notes",
+ "ganbaru-sync",
+ "ganbaru-sync-network",
+ "ganbaru-sync-replica",
+ "ganbaru-vault",
+ "ganbaru-vault-backup",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
 ]
 
 [[package]]
@@ -2092,6 +2224,34 @@ dependencies = [
  "ganbaru-music-library",
  "rodio",
  "serde",
+ "tokio",
+]
+
+[[package]]
+name = "ganbaru-music-services"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "ganbaru-calendar",
+ "ganbaru-civil-time",
+ "ganbaru-db",
+ "ganbaru-music",
+ "ganbaru-music-library",
+ "ganbaru-music-player",
+ "ganbaru-pomodoro",
+ "ganbaru-sync",
+ "ganbaru-sync-replica",
+ "ganbaru-vault",
+ "ganbaru-youtube-tab",
+ "reqwest",
+ "rodio",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tokio",
 ]
 
 [[package]]
@@ -2126,9 +2286,12 @@ dependencies = [
  "chrono",
  "flate2",
  "ganbaru-atomic-files",
+ "ganbaru-collaboration",
  "ganbaru-contacts",
  "ganbaru-db",
  "ganbaru-image-metadata",
+ "ganbaru-navigation",
+ "ganbaru-projects",
  "ganbaru-sync",
  "ganbaru-sync-contracts",
  "reqwest",
@@ -2142,8 +2305,81 @@ dependencies = [
 ]
 
 [[package]]
+name = "ganbaru-notifications"
+version = "0.1.0"
+dependencies = [
+ "ganbaru-atomic-files",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ganbaru-package-update"
 version = "0.1.0"
+
+[[package]]
+name = "ganbaru-peers"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "ganbaru-atomic-files",
+ "ganbaru-calendar",
+ "ganbaru-chat",
+ "ganbaru-chat-contracts",
+ "ganbaru-chat-services",
+ "ganbaru-collaboration",
+ "ganbaru-contacts",
+ "ganbaru-db",
+ "ganbaru-distractions",
+ "ganbaru-music-library",
+ "ganbaru-notes",
+ "ganbaru-people",
+ "ganbaru-pomodoro",
+ "ganbaru-projects",
+ "ganbaru-quick-notes",
+ "ganbaru-sync",
+ "ganbaru-sync-contracts",
+ "ganbaru-sync-network",
+ "ganbaru-sync-replica",
+ "ganbaru-themes",
+ "ganbaru-vault",
+ "if-addrs",
+ "keyring",
+ "mdns-sd",
+ "rcgen",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
+name = "ganbaru-people"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "ganbaru-atomic-files",
+ "ganbaru-collaboration",
+ "ganbaru-contacts",
+ "ganbaru-db",
+ "ganbaru-image-metadata",
+ "ganbaru-notes",
+ "ganbaru-sync",
+ "ganbaru-sync-contracts",
+ "ganbaru-sync-network",
+ "ganbaru-vault",
+ "keyring",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tokio",
+]
 
 [[package]]
 name = "ganbaru-pomodoro"
@@ -2161,14 +2397,20 @@ dependencies = [
 name = "ganbaru-projects"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
+ "ganbaru-atomic-files",
+ "ganbaru-collaboration",
  "ganbaru-contacts",
  "ganbaru-db",
+ "ganbaru-image-metadata",
  "ganbaru-music",
  "ganbaru-sync",
  "ganbaru-sync-contracts",
  "ganbaru-working-folders",
+ "reqwest",
  "ring",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2324,22 +2566,23 @@ dependencies = [
 name = "ganbaru-tauri-app"
 version = "0.1.5"
 dependencies = [
- "axum",
  "base64 0.22.1",
  "block2",
  "cairo-rs",
  "chrono",
- "flate2",
  "ganbaru-atomic-files",
  "ganbaru-calendar",
  "ganbaru-chat",
  "ganbaru-chat-contracts",
  "ganbaru-chat-providers",
+ "ganbaru-chat-services",
  "ganbaru-civil-time",
- "ganbaru-collaboration",
  "ganbaru-contacts",
  "ganbaru-db",
  "ganbaru-distractions",
+ "ganbaru-distractions-services",
+ "ganbaru-focus-services",
+ "ganbaru-host",
  "ganbaru-mobile-distractions",
  "ganbaru-mobile-documents",
  "ganbaru-mobile-media",
@@ -2349,9 +2592,13 @@ dependencies = [
  "ganbaru-music",
  "ganbaru-music-library",
  "ganbaru-music-player",
+ "ganbaru-music-services",
  "ganbaru-navigation",
  "ganbaru-notes",
+ "ganbaru-notifications",
  "ganbaru-package-update",
+ "ganbaru-peers",
+ "ganbaru-people",
  "ganbaru-pomodoro",
  "ganbaru-projects",
  "ganbaru-quick-notes",
@@ -2360,32 +2607,19 @@ dependencies = [
  "ganbaru-sync-network",
  "ganbaru-sync-replica",
  "ganbaru-themes",
+ "ganbaru-vault",
+ "ganbaru-vault-backup",
  "ganbaru-voice-capture",
- "ganbaru-working-folders",
- "ganbaru-youtube-tab",
  "gtk",
- "hyper",
- "hyper-util",
- "icu_normalizer",
- "icu_properties",
- "if-addrs",
  "jiff",
  "keyring",
- "libc",
- "mdns-sd",
- "notify",
  "notify-rust",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",
  "objc2-foundation",
  "objc2-web-kit",
- "portable-pty",
- "rcgen",
  "reqwest",
- "rmcp",
- "rodio",
- "rustix",
  "rustls",
  "serde",
  "serde_json",
@@ -2399,14 +2633,10 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tokio",
- "tokio-rustls",
  "tracing",
- "wayland-client",
- "wayland-protocols-wlr",
  "webkit2gtk",
  "webview2-com",
  "windows",
- "x11rb",
  "zip",
 ]
 
@@ -2421,6 +2651,51 @@ dependencies = [
  "serde",
  "sqlx",
  "tokio",
+]
+
+[[package]]
+name = "ganbaru-vault"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "ganbaru-atomic-files",
+ "ganbaru-chat-contracts",
+ "ganbaru-contacts",
+ "ganbaru-db",
+ "ganbaru-notes",
+ "ganbaru-sync",
+ "ganbaru-sync-contracts",
+ "ganbaru-sync-network",
+ "ganbaru-sync-replica",
+ "ganbaru-working-folders",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+]
+
+[[package]]
+name = "ganbaru-vault-backup"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "ganbaru-atomic-files",
+ "ganbaru-chat",
+ "ganbaru-contacts",
+ "ganbaru-db",
+ "ganbaru-peers",
+ "ganbaru-pomodoro",
+ "ganbaru-sync",
+ "ganbaru-sync-contracts",
+ "ganbaru-sync-network",
+ "ganbaru-sync-replica",
+ "ganbaru-vault",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tokio",
+ "zip",
 ]
 
 [[package]]

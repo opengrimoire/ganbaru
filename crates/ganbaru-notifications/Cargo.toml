@@ -1,0 +1,19 @@
+[package]
+name = "ganbaru-notifications"
+version = "0.1.0"
+description = "Window-free rules of Ganbaru system notifications: phone announcements, text bounds, and open targets"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+ganbaru-atomic-files = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

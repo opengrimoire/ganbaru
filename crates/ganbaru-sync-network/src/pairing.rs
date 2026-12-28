@@ -797,6 +797,26 @@ impl PairingManager {
         Ok(state.role.coordinator().is_some() || !state.enrolled_peers.is_empty())
     }
 
+    /// The coordinator of this device's current enrollment: the pinned coordinator, or this device
+    /// when it coordinates enrolled peers. `None` when it is not enrolled now, whatever devices a
+    /// sync log once enrolled, and when pairing state is not loaded.
+    pub fn current_coordinator(&self) -> Result<Option<String>, String> {
+        if !self.is_loaded()? {
+            return Ok(None);
+        }
+        Ok(match self.coordinator_pin()? {
+            Some(pin) => Some(pin.device_id),
+            None if !self.enrolled_peers()?.is_empty() => Some(self.device_id()?),
+            None => None,
+        })
+    }
+
+    /// Whether this device is enrolled now: it pins a coordinator or coordinates enrolled peers.
+    /// Pairing state that is not loaded counts as not enrolled.
+    pub fn is_enrolled(&self) -> Result<bool, String> {
+        Ok(self.current_coordinator()?.is_some())
+    }
+
     /// Clears the cached TLS key, so the next [`Self::identity`] reads the key store again.
     pub fn forget_cached_identity_key(&self) -> Result<(), String> {
         self.lock()?.private_key = None;

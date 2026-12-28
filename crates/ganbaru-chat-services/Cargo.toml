@@ -1,0 +1,85 @@
+[package]
+name = "ganbaru-chat-services"
+version = "0.1.0"
+description = "Chat services of a Ganbaru host: providers, workspaces, agent runs, channels, and their background work"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+
+[lib]
+doctest = false
+
+[features]
+# Seeded Chat databases and reference reads for the tests of dependent crates.
+test-support = [
+    "ganbaru-chat/test-support",
+    "ganbaru-db/test-support",
+    "ganbaru-people/test-support",
+    "ganbaru-vault/test-support",
+]
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = { workspace = true }
+chrono = { workspace = true, features = ["now"] }
+ganbaru-atomic-files = { workspace = true }
+ganbaru-chat = { workspace = true }
+ganbaru-chat-contracts = { workspace = true }
+ganbaru-civil-time = { workspace = true }
+ganbaru-collaboration = { workspace = true }
+ganbaru-contacts = { workspace = true }
+ganbaru-db = { workspace = true }
+ganbaru-notes = { workspace = true }
+ganbaru-people = { workspace = true }
+ganbaru-pomodoro = { workspace = true }
+ganbaru-projects = { workspace = true }
+ganbaru-sync = { workspace = true }
+ganbaru-sync-contracts = { workspace = true }
+ganbaru-sync-network = { workspace = true }
+ganbaru-sync-replica = { workspace = true }
+ganbaru-vault = { workspace = true }
+ganbaru-working-folders = { workspace = true }
+icu_normalizer = { workspace = true }
+icu_properties = { workspace = true }
+jiff = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+axum = { workspace = true }
+ganbaru-chat = { workspace = true, features = ["native-runtime"] }
+ganbaru-chat-providers = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+keyring = { workspace = true }
+notify = { workspace = true }
+portable-pty = { workspace = true }
+reqwest = { workspace = true }
+rmcp = { workspace = true }
+rustls = { workspace = true }
+
+[target.'cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { workspace = true }
+
+[dev-dependencies]
+ganbaru-chat = { workspace = true, features = ["test-support"] }
+ganbaru-db = { workspace = true, features = ["test-support"] }
+ganbaru-people = { workspace = true, features = ["test-support"] }
+ganbaru-pomodoro = { workspace = true, features = ["test-support"] }
+ganbaru-sync-network = { workspace = true, features = ["test-support"] }
+ganbaru-sync-replica = { workspace = true, features = ["test-support"] }
+ganbaru-vault = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

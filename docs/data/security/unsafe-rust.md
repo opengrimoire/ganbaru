@@ -79,9 +79,9 @@ New unsafe code therefore needs an inventory entry in the same reviewed change.
 
 ### Android background sync entry
 
-**Owned module:** `apps/client/src-tauri/app/src/sync/headless.rs`.
+**Owned module:** `apps/client/src-tauri/app/src/runtime/android_sync.rs`.
 
-**Contract:** Two JNI symbols serve the WorkManager sync worker. The boundary lives in the app crate because it calls the sync service. Tauri's asynchronous plugin bridge cannot reach Rust from a worker whose process has no webview.
+**Contract:** Two JNI symbols serve the WorkManager sync worker. The boundary lives in the app composition root because it calls the sync service and the phone notifications. Tauri's asynchronous plugin bridge cannot reach Rust from a worker whose process has no webview.
 
 - One symbol matches Kotlin's static `SyncNative.runPass(String, String?): String?`. The worker calls it to run a headless sync pass for the app config directory, optionally with discovered coordinator records. It gets a small JSON outcome.
 - The second symbol, exported as `Java_org_opengrimoire_ganbaru_mobile_sync_SyncNative_registerKeystore`, matches Kotlin's static `SyncNative.registerKeystore(SyncKeystore)`. The plugin and the worker call it once per process after they load the library. Rust then seals key files with the Android Keystore through that object.
@@ -102,7 +102,7 @@ New unsafe code therefore needs an inventory entry in the same reviewed change.
 
 ### Descriptor-relative Unix filesystem operations
 
-**Owned modules:** `crates/ganbaru-chat/src/workspace/files/platform/unix.rs` and `apps/client/src-tauri/app/src/chat/execution_environment.rs`.
+**Owned modules:** `crates/ganbaru-chat/src/workspace/files/platform/unix.rs` and `crates/ganbaru-chat-services/src/execution_environment.rs`.
 
 **Contract:** These modules use the POSIX [`openat`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/open.html), directory-stream, metadata, unlink, and rename families, plus the Linux, Android, and Apple atomic no-replace and exchange extensions, so authorization stays relative to already-open directory descriptors. Stable `std` lacks descriptor-relative traversal, no-follow inspection, and atomic replacement, and path prechecks would bring back symlink and rename races. Android calls the `renameat2` system call directly, because the bionic symbol is newer than the minimum API level. On an unsupported kernel the change fails closed and never falls back to a weaker path sequence.
 
@@ -131,7 +131,7 @@ Closing these gaps needs an opened-root capability, plus an exact-object deletio
 
 ### Windows filesystem identity and atomic replacement
 
-**Owned modules:** `crates/ganbaru-chat/src/workspace.rs`, `crates/ganbaru-chat/src/workspace/files/platform/windows.rs`, and `apps/client/src-tauri/app/src/chat/execution_environment.rs`.
+**Owned modules:** `crates/ganbaru-chat/src/workspace.rs`, `crates/ganbaru-chat/src/workspace/files/platform/windows.rs`, and `crates/ganbaru-chat-services/src/execution_environment.rs`.
 
 **Contract:** These Win32 calls have no safe equivalent. Safe by-handle metadata is still [unstable](https://github.com/rust-lang/rust/issues/63010), and no safe operation keeps the replacement contract.
 
@@ -163,7 +163,7 @@ Temporary, backup, and recovery names carry a 256-bit token from the safe system
 
 ### Provider process trees and native process probes
 
-**Owned modules:** `crates/ganbaru-chat-providers/src/process.rs`, `crates/ganbaru-chat-providers/src/opencode/tests.rs`, `apps/client/src-tauri/app/src/chat/tests/process.rs`, and `apps/client/src-tauri/app/src/chat/tests/process_windows.rs`.
+**Owned modules:** `crates/ganbaru-chat-providers/src/process.rs`, `crates/ganbaru-chat-providers/src/opencode/tests.rs`, `crates/ganbaru-chat-services/src/tests/process.rs`, and `crates/ganbaru-chat-services/src/tests/process_windows.rs`.
 
 **Contract:** Unix process-group methods are [unstable](https://github.com/rust-lang/rust/issues/141975), and stable Windows `Child` does not expose the [main-thread handle](https://github.com/rust-lang/rust/issues/96723).
 
@@ -197,7 +197,7 @@ Temporary, backup, and recovery names carry a 256-bit token from the safe system
 
 ### Windows desktop integration
 
-**Owned modules:** `apps/client/src-tauri/app/src/benchmark/memory.rs`, `apps/client/src-tauri/app/src/distractions/foreground/windows.rs`, `apps/client/src-tauri/app/src/music/media_controls/windows.rs`, `apps/client/src-tauri/app/src/pomodoro/idle.rs`, and the Windows portion of `apps/client/src-tauri/app/src/pomodoro/overlay/enforcement.rs`.
+**Owned modules:** `apps/client/src-tauri/app/src/benchmark/memory.rs`, `crates/ganbaru-distractions-services/src/foreground/windows.rs`, `apps/client/src-tauri/app/src/music/media_controls/windows.rs`, `crates/ganbaru-focus-services/src/idle.rs`, and the Windows portion of `apps/client/src-tauri/app/src/pomodoro/overlay/enforcement.rs`.
 
 **Contract:** Win32 process enumeration and memory queries, foreground window and process inspection, close messages, low-level keyboard hooks, execution-state and idle APIs, and system media transport controls interop. Primary contracts: [Tool Help snapshots](https://learn.microsoft.com/en-us/windows/win32/api/tlhelp32/nf-tlhelp32-createtoolhelp32snapshot), [`LowLevelKeyboardProc`](https://learn.microsoft.com/en-us/windows/win32/winmsg/lowlevelkeyboardproc), [`SetWindowsHookExW`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowshookexw), [`GetLastInputInfo`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getlastinputinfo), and [SMTC `GetForWindow`](https://learn.microsoft.com/en-us/windows/win32/api/systemmediatransportcontrolsinterop/nf-systemmediatransportcontrolsinterop-isystemmediatransportcontrolsinterop-getforwindow). Tauri and stable Rust do not expose these capabilities with the same semantics.
 
@@ -257,7 +257,7 @@ Temporary, backup, and recovery names carry a 256-bit token from the safe system
 
 ### Unix hostname
 
-**Owned module:** `apps/client/src-tauri/app/src/chat/terminal.rs`.
+**Owned module:** `crates/ganbaru-chat-services/src/terminal.rs`.
 
 **Contract:** Terminal labels call POSIX [`gethostname`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/gethostname.html) through libc while the standard-library hostname API is [unstable](https://github.com/rust-lang/rust/issues/135142).
 
@@ -269,14 +269,14 @@ Temporary, backup, and recovery names carry a 256-bit token from the safe system
 
 ### Test-only SQLite statement tracing
 
-**Owned module:** `apps/client/src-tauri/app/src/first_use_contracts.rs`, compiled only for tests.
+**Owned module:** `crates/ganbaru-db/src/test_support/sql_trace.rs`, compiled only for tests and the `test-support` feature.
 
-**Contract:** First-use contract tests and the query plan guard install [`sqlite3_trace_v2`](https://www.sqlite.org/c3ref/trace_v2.html), because SQLx exposes no safe statement-trace hook. The plan guard calls the same wrapper from a sibling test module and adds no unsafe code. This boundary must never enter production behavior.
+**Contract:** First-use contract tests, the scale guards, and the Chat read tests install [`sqlite3_trace_v2`](https://www.sqlite.org/c3ref/trace_v2.html), because SQLx exposes no safe statement-trace hook. They call one wrapper and add no unsafe code. This boundary must never enter production behavior.
 
 **Safety invariants:**
 
 - SQLx holds the connection lock while the hook changes.
-- Every traced pool holds at most one connection and installs and removes the hook through it. The traced pools are the in-memory first-use fixture and the seeded vault of the plan guard. This is not a general pool-safe abstraction.
+- Every traced pool holds at most one connection and installs and removes the hook through it. The traced pools are in-memory fixtures and the seeded vault of the plan guard. This is not a general pool-safe abstraction.
 - On normal completion, the context outlives unregistration, and the raw `Arc` reference is balanced once. Cancellation leaks that reference on purpose, because SQLite can still hold the pointer.
 - The callback checks every pointer before borrowing and copies SQL before the native lifetime ends. It synchronizes shared state, ignores a poisoned counter instead of unwinding, and contains every panic.
 

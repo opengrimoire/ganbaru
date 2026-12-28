@@ -49,7 +49,7 @@ apps/
         components/: Svelte components grouped by feature (calendar, chat, collections, contacts, diagnostics, icon-picker, invitations, mobile, music, notes, notifications, pomodoro, projects, quick-notes, settings, sharing, sync, themes, title-bar, vault, and others), with subfolders that mirror lib/ domains (for example calendar/grid/, chat/timeline/, notes/blocks/, projects/list/); ui/ holds handwritten shared primitives
         benchmark/: benchmark runner, samplers, output, and scenarios, plus the app run driver, stability probe, frontend idle hour, and the count and hot path tests with their bench kit
         build/: build-time CSS transforms used by the Vite config
-        calendar/: shared Calendar logic, types, recurrence rules, navigation helpers, and iCalendar parser/serializer
+        calendar/: shared Calendar logic, types, recurrence rules, and navigation helpers
         chat/: Chat contracts, runtime validation of untrusted responses, and interaction models and controllers
         color/: color math and display helpers
         contacts/: contact trust mapping and presentation helpers
@@ -77,21 +77,22 @@ apps/
       src/main.rs, src/lib.rs: thin desktop entry and mobile library entry
       app/: ganbaru-tauri-app library with Tauri commands, managed state, and platform integrations
         build.rs: emits the `desktop` and `mobile` cfg aliases used for platform gating
-        src/runtime.rs, runtime/: desktop and mobile composition roots and handler registration tests
-        src/db.rs, db/, vault.rs, vault/: active-folder authorization with the resolved vault cache, SQLite adapter boundary, command receipt retention scheduling, vault config, portable and device preferences, document transfer, encrypted backup and restore
+        src/runtime.rs, runtime/: desktop and mobile roots, the platform abilities that they give to ganbaru-host, and handler registration tests
+        src/db.rs, vault.rs, vault/: SQLite and vault command adapters, folder pickers, preference commands, document transfer, and the platform parts of backup and restore
+        src/people.rs, people/: shorthands that resolve the local person of the running app
         src/calendar.rs, calendar/: Calendar command adapters and the platform device-date source
-        src/chat.rs, chat/: Chat command adapters, coordination, channel access, internal MCP tools, checkpoints, previews, and provider settings
-        src/notes.rs, notes/: Notes command adapters, working-Markdown composition, and asset authorization
-        src/pomodoro.rs, pomodoro/: Focus command adapters, native execution runtime, idle probes, and timer overlays with enforcement
-        src/projects.rs, projects/: Projects command adapters, icon assets, and working-folder device state
-        src/distractions.rs, distractions/: browser, desktop, and Android blocking, observation, close authorization, the usage and block event spool ingestion, and replicated usage totals and block history
-        src/music.rs, music/: Music library command adapters, Android media inspection, native Music session, media controls, YouTube metadata, Spotify covers, and the music tab endpoint, soundscapes, and post-apply sync hooks
+        src/chat.rs, chat/: Chat command adapters over ganbaru-chat-services, and the browser preview tabs
+        src/notes.rs, notes/: Notes command adapters and asset authorization
+        src/pomodoro.rs, pomodoro/: Focus command adapters, and timer overlays with enforcement
+        src/projects.rs, projects/: Projects command adapters
+        src/distractions.rs, distractions/: distraction command adapters, installation of the bundled browser extension, and Android plugin calls
+        src/music.rs, music/: Music command adapters, Android media inspection and playback services, and media controls
         src/notifications.rs, notifications/: desktop native notifications and Android notification capabilities
-        src/sound_effects.rs, system_command.rs: app sound effects and bounded fixed-command execution
-        src/contacts.rs, contacts/: person identity storage, contact card assembly, contact and request persistence, and LAN request delivery
-        src/collaboration.rs, collaboration/: person relay mailbox, the desktop pass that polls it and resends acceptances, collaboration commands, and the shared items read behind badges and "Shared with me"
-        src/sync.rs, sync/: sync service host on the Tauri app, dialers, vault assets, recovery listing, status, and sync commands; lan/ holds LAN pairing, enrollment, and snapshot copy
-        src/quick_notes.rs, quick_notes/: Quick notes command adapters, image and recording file commands, and native Linux voice capture
+        src/system_command.rs: the executable that starts the app again
+        src/contacts.rs, contacts/: Contacts command adapters
+        src/collaboration.rs, collaboration/: Collaboration command adapters
+        src/sync.rs, sync/: sync, pairing, and server command adapters
+        src/quick_notes.rs, quick_notes/: Quick notes command adapters and native Linux voice capture
         src/navigation.rs: search tab session commands over the place index
         src/view_snapshot.rs: Android window copies that preview tabs in the tab switcher
         src/tray.rs, app_windows.rs, themes.rs, updates.rs, profile_images.rs: tray, window raising, theme command adapters, updates, and profile images
@@ -106,23 +107,33 @@ apps/
 crates/
   ganbaru-db/: Tauri-free SQLite pool registry, connection configuration, migrations, command receipt retention, schema tests, and the query plan guard
     migrations/: embedded SQLx SQLite migrations
+  ganbaru-vault/: Tauri-free vault services: active-folder authorization with the resolved vault cache, pool access, vault transitions and their participants, the process lock and write fence, database rollbacks, portable and device preferences, and the device keys
+  ganbaru-people/: Tauri-free local person: identity, device-local signing key storage, shared profile and profile images, the people index of Notes views, and contact and request persistence
+  ganbaru-focus-services/: Tauri-free Focus owner over one vault: effect delivery, close attention, phase notices, blocker proof, overlay decisions, idle probes, bounded fixed-command execution, and the surroundings that the app supplies
+  ganbaru-distractions-services/: Tauri-free distraction owner over one vault: foreground observation, process control, close authorization, enforcement state files, the usage and block event spool, usage totals, the installed copy of the browser extension, and the Android rule projection and journal
+  ganbaru-music-services/: Tauri-free Music owner over one vault: the native session runtime behind a playback backend, the soundscape engine, granted files and root bindings, the loopback media host, the browser tab endpoint, folder scans, library file work, library transfers, and YouTube and Spotify lookups
+  ganbaru-notifications/: Tauri-free notification rules: text bounds and markup escaping, targets that a click opens, notifications that replace each other, and the message notices of a phone
   ganbaru-civil-time/: Tauri-free conversion between instants and zoned wall times, with explicit gap and fold rules
-  ganbaru-atomic-files/: Tauri-free atomic file replacement through exclusive random temporary files and symlink-refusing managed folder creation, and bounded regular-file reads
+  ganbaru-atomic-files/: Tauri-free atomic file replacement through exclusive random temporary files and symlink-refusing managed folder creation, bounded regular-file reads, and checks of picked text files
+  ganbaru-peers/: Tauri-free sync, contacts, and collaboration services of a host: the sync service hosts, dialers, LAN pairing, enrollment, and snapshot copy, contact cards and requests, the person relay mailbox and the pass that polls it, and shared items
+  ganbaru-vault-backup/: Tauri-free backup and restore of the active vault: encrypted and automatic backups, the swap journal with its recovery, kept folders, replaced vaults, and the staging and activation of received copies
+  ganbaru-host/: Tauri-free composition of every application service from the abilities of a platform: startup, vault transition, and exit order, reactions between domains, timed jobs, and the synced domain table, with the headless tests that run them
   ganbaru-image-metadata/: Tauri-free bounded image header parsing, type detection, and dimension limits shared by Notes and Quick notes
   ganbaru-pomodoro/: Tauri-free Focus persistence, validation, recovery, activity admission, transactional execution, and adaptive policy
-  ganbaru-quick-notes/: Tauri-free Quick notes persistence, search, lifecycle and trash retention, ordering, tags, images, recordings, and conflict resolution
+  ganbaru-quick-notes/: Tauri-free Quick notes persistence, search, lifecycle and trash retention, ordering, tags, images, recordings, their vault files, and conflict resolution
   ganbaru-music/: Tauri-free Music context assignments per Focus phase and the Music library error shape
   ganbaru-music-library/: Tauri-free Music library persistence, queries, playlists, review, transfer, soundscapes, local media refresh and artwork, and session policy
-  ganbaru-music-player/: Tauri-free desktop local media inspection and decoding worker that executes committed Music session effects
+  ganbaru-music-player/: Tauri-free desktop local media inspection and decoding worker that executes committed Music session effects, and the app sounds
   ganbaru-youtube-tab/: Tauri-free protocol, private endpoint file, and player state machine of the browser tabs that play YouTube and Spotify for Music
   ganbaru-navigation/: Tauri-free place search for the search tab: Unicode folding, fuzzy matching, the place index with frecency ranking, and bounded search sessions
-  ganbaru-projects/: Tauri-free Projects persistence, structure, tasks, history, custom fields, dependency cascades, reordering, Calendar scheduling rows, and validation
-  ganbaru-calendar/: Tauri-free Calendar persistence, iCalendar import and export, native reads, scoped edits, deletion and Undo, and recurrence expansion
+  ganbaru-projects/: Tauri-free Projects persistence, structure, tasks, history, custom fields, dependency cascades, reordering, Calendar scheduling rows, icon files and their download, the agent roster, authorized writes, and validation
+  ganbaru-calendar/: Tauri-free Calendar persistence, iCalendar import and export with bounded reads of picked files, native reads, scoped edits, deletion and Undo, and recurrence expansion
   ganbaru-distractions/: Tauri-free distraction blocker contracts, rule persistence, application rules, usage limits, usage normalization, elapsed accounting, daily usage totals, and block history
   ganbaru-distractions-authority/: Tauri-free distraction phase snapshot state and the shared phase blocking rule used by desktop close authorization and the native messaging host
-  ganbaru-notes/: Notes domain, persistence, transfers, history, assets, and bounded filesystem operations
+  ganbaru-notes/: Notes domain, persistence, authorized writes, transfers, history, assets, and bounded filesystem operations
   ganbaru-chat-contracts/: provider-neutral Chat IDs, commands, events, DTOs, errors, model line and recommendation rules, and protected workspace path rules
   ganbaru-chat-providers/: provider processes, transports, drivers, cancellation, and registry
+  ganbaru-chat-services/: Tauri-free Chat services of a host: provider settings and secrets, workspaces and terminals, agent runs, internal MCP tools, channels and organization, and background work
   ganbaru-chat/: Chat persistence, runtime, Git workspaces, checkpoints, review, and application services
   ganbaru-voice-capture/: Tauri-free Linux microphone listing and Ogg Opus voice capture through GStreamer with low-cut filtering and RNNoise noise suppression, used because WebKitGTK cannot record audio reliably
   ganbaru-working-folders/: Tauri-free working-folder IDs, bindings, and device-state operations
@@ -212,12 +223,12 @@ Read `docs/testing/README.md` when changing tests, validation scripts, task orde
 
 **Commands (always use `-w` for root scripts):**
 
-- `pnpm -w run check`: Rust formatting, license notices, and clippy, then the workflow signing-isolation, unsafe inventory, native confirmation, and npm license notice checks, provider protocol snapshot checks, and Svelte and TypeScript checks through Turbo.
+- `pnpm -w run check`: Rust formatting, the Tauri dependency boundary, license notices, and clippy, then the workflow signing-isolation, unsafe inventory, native confirmation, and npm license notice checks, provider protocol snapshot checks, and Svelte and TypeScript checks through Turbo.
 - `pnpm --dir apps/client run check`: client-only Svelte and TypeScript checks.
 - `pnpm -w run editor-check`: editor diagnostics, including Tailwind canonical class checks.
 - `pnpm -w run test`: Rust tests followed by sequential Vitest shards.
 - `pnpm --dir apps/client exec vitest run path/to/file.test.ts --maxWorkers=1`: focused frontend test file.
-- `cargo test -p ganbaru-chat --lib -j 4 test_name -- --test-threads=4`: focused core crate test (substitute `ganbaru-notes`, `ganbaru-collaboration`, `ganbaru-atomic-files`, `ganbaru-db`, `ganbaru-civil-time`, `ganbaru-distractions`, `ganbaru-distractions-authority`, `ganbaru-chat-contracts`, `ganbaru-chat-providers`, `ganbaru-pomodoro`, `ganbaru-quick-notes`, `ganbaru-music`, `ganbaru-music-library`, `ganbaru-music-player`, `ganbaru-youtube-tab`, `ganbaru-navigation`, `ganbaru-projects`, `ganbaru-calendar`, `ganbaru-working-folders`, `ganbaru-contacts`, `ganbaru-sync-network`, `ganbaru-sync-contracts`, `ganbaru-sync`, `ganbaru-sync-replica`, `ganbaru-sandbox`, `ganbaru-package-update`, or `ganbaru-themes`).
+- `cargo test -p ganbaru-chat --lib -j 4 test_name -- --test-threads=4`: focused core crate test (substitute `ganbaru-notes`, `ganbaru-collaboration`, `ganbaru-atomic-files`, `ganbaru-db`, `ganbaru-civil-time`, `ganbaru-distractions`, `ganbaru-distractions-authority`, `ganbaru-distractions-services`, `ganbaru-chat-contracts`, `ganbaru-chat-providers`, `ganbaru-chat-services`, `ganbaru-pomodoro`, `ganbaru-focus-services`, `ganbaru-quick-notes`, `ganbaru-music`, `ganbaru-music-library`, `ganbaru-music-player`, `ganbaru-music-services`, `ganbaru-notifications`, `ganbaru-youtube-tab`, `ganbaru-navigation`, `ganbaru-projects`, `ganbaru-calendar`, `ganbaru-working-folders`, `ganbaru-contacts`, `ganbaru-sync-network`, `ganbaru-sync-contracts`, `ganbaru-sync`, `ganbaru-sync-replica`, `ganbaru-sandbox`, `ganbaru-package-update`, `ganbaru-vault`, `ganbaru-vault-backup`, `ganbaru-people`, `ganbaru-peers`, `ganbaru-host` without `--lib`, or `ganbaru-themes`).
 - `cargo test -p ganbaru-tauri-app --lib -j 4 test_name -- --test-threads=4`: focused Tauri composition or command-adapter test.
 - `cargo test -p ganbaru-native-messaging --bin ganbaru-native-messaging -j 4 test_name -- --test-threads=4`: focused native messaging host test. Use `-p ganbaru-sync-firewall --bin ganbaru-sync-firewall` for the firewall helper.
 - `cargo check -p ganbaru --bin ganbaru -j 4`: focused desktop composition check.
@@ -241,7 +252,7 @@ Read `docs/testing/README.md` when changing tests, validation scripts, task orde
 - Migrations live in `crates/ganbaru-db/migrations/` and are embedded by `ganbaru-db` through `sqlx::migrate!` (no manual registration). Name them `YYYYMMDDHHMMSS_description.sql` with a UTC timestamp.
 - `20261218193604_baseline_schema.sql` is the consolidated pre-user baseline, approved by the maintainer on 2026-12-18, which superseded the 2026-11-11 baseline. Earlier development databases are unsupported and must be recreated. Once a user-capable release can apply it, never edit it; add new timestamped migrations instead. Future baseline squashes require explicit maintainer approval.
 - SQLx validates applied migration checksums, so never rewrite an applied migration to fix a live install. Keep migrations idempotent and narrowly scoped when practical. Preserve user-authored values that still have meaning; only delete data that is obsolete or derivable from canonical data.
-- Keep `crates/ganbaru-db/src/lib.rs` focused on pool and migration services, schema and migration invariant tests in `crates/ganbaru-db/src/tests/`, and active-folder path authorization in `apps/client/src-tauri/app/src/db.rs`.
+- Keep `crates/ganbaru-db/src/lib.rs` focused on pool and migration services, schema and migration invariant tests in `crates/ganbaru-db/src/tests/`, and active-folder path authorization in `crates/ganbaru-vault/src/db/`.
 - Never hardcode Ganbaru folder paths; read them from user configuration.
 - Sync manifest compatibility is the exception to the no-compatibility rule above, because it has to be exercised before users exist: retire synced tables and groups, never delete or renumber them, and never raise `VAULT_MINIMUM_MANIFEST_VERSION` or rewrite a recorded manifest fixture to get a change through. Dropping the SQLite table or column in a migration is fine and leaves only a retirement entry in code; a dropped table also takes the sync bookkeeping rows of its id. See the manifest versioning rule in `docs/algorithms/sync/README.md`.
 - Device-local SQLite or JSON stores without migrations (spools, runtime snapshots, caches) carry a schema version and replace or reject a store of another version explicitly; `CREATE TABLE IF NOT EXISTS` alone silently keeps an old shape.

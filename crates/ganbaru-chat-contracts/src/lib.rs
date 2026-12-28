@@ -1,5 +1,6 @@
 //! Provider-neutral Chat commands, events, configuration, and wire models.
 
+pub mod attachment_limits;
 pub mod config;
 pub mod events;
 pub mod model_lines;
@@ -7,6 +8,7 @@ pub mod model_recommendation;
 pub mod models;
 pub mod protected_paths;
 pub mod provider_names;
+pub mod quiet_periods;
 pub mod secret_names;
 pub mod unattended_starts;
 pub mod web_fetch;

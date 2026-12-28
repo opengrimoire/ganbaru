@@ -6,9 +6,10 @@
 //! their names.
 
 use ganbaru_quick_notes::images::{self, MAX_IMAGE_BYTES};
-use ganbaru_quick_notes::{QuickNoteImage, QuickNoteImageError, QuickNoteImageFile};
+use ganbaru_quick_notes::vault_files;
 #[cfg(desktop)]
-use serde::Serialize;
+use ganbaru_quick_notes::vault_files::{QuickNoteImagePick, QuickNoteImageRejection};
+use ganbaru_quick_notes::{QuickNoteImage, QuickNoteImageError, QuickNoteImageFile};
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Runtime};
 
@@ -28,8 +29,8 @@ pub async fn quick_notes_import_image<R: Runtime>(
     request: Request<'_>,
 ) -> Result<QuickNoteImage, QuickNoteImageError> {
     let bytes = request_bytes(request.body())?;
-    let vault_root = vault::active_writable_vault_path(&app)?;
-    blocking(move || images::import_image(&vault_root, &bytes)).await
+    let vault = vault::access(&app)?;
+    vault_files::store_image(vault.runtime(), vault.writable_vault_path()?, bytes).await
 }
 
 /// Reads a verified image file of the active vault as raw bytes.
@@ -38,28 +39,9 @@ pub async fn quick_notes_read_image<R: Runtime>(
     app: AppHandle<R>,
     file: QuickNoteImageFile,
 ) -> Result<Response, QuickNoteImageError> {
-    let vault_root = vault::active_vault_path(&app)?;
-    let bytes = blocking(move || images::read_image(&vault_root, &file)).await?;
+    let vault = vault::access(&app)?;
+    let bytes = vault_files::read_image(vault.runtime(), vault.vault_path()?, file).await?;
     Ok(Response::new(bytes))
-}
-
-/// Images a picker imported, and how many picked files were left out.
-#[cfg(desktop)]
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct QuickNoteImagePick {
-    images: Vec<QuickNoteImage>,
-    rejected: Vec<QuickNoteImageRejection>,
-    skipped: usize,
-}
-
-/// A picked file that could not be imported.
-#[cfg(desktop)]
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct QuickNoteImageRejection {
-    file_name: String,
-    error: QuickNoteImageError,
 }
 
 /// Lets the user pick image files and imports up to `limit` of them, in picking order.
@@ -91,7 +73,14 @@ pub async fn quick_notes_pick_images<R: Runtime>(
                 .map_err(|error| format!("selected path is not a local file: {error}"))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    import_paths(&app, paths, limit).await
+    let vault = vault::access(&app)?;
+    vault_files::import_image_files(
+        vault.runtime(),
+        || vault.writable_vault_path(),
+        paths,
+        limit,
+    )
+    .await
 }
 
 /// Imports up to `limit` of the files last dropped on the calling webview, in drop order. The
@@ -106,46 +95,13 @@ pub async fn quick_notes_import_dropped_images<R: Runtime>(
     limit: usize,
 ) -> Result<QuickNoteImagePick, QuickNoteImageError> {
     let paths = drops.take(webview.label(), std::time::Instant::now());
-    import_paths(&app, paths, limit).await
-}
-
-/// Imports up to `limit` local image files, reporting the rest as skipped.
-#[cfg(desktop)]
-async fn import_paths<R: Runtime>(
-    app: &AppHandle<R>,
-    paths: Vec<std::path::PathBuf>,
-    limit: usize,
-) -> Result<QuickNoteImagePick, QuickNoteImageError> {
-    let limit = limit.min(images::MAX_IMAGES);
-    let skipped = paths.len().saturating_sub(limit);
-    let mut pick = QuickNoteImagePick {
-        images: Vec::new(),
-        rejected: Vec::new(),
-        skipped,
-    };
-    if paths.is_empty() {
-        return Ok(pick);
-    }
-    let vault_root = vault::active_writable_vault_path(app)?;
-    blocking(move || {
-        for path in paths.iter().take(limit) {
-            // A file that cannot be read is reported like any other refused file; only a failed
-            // vault write stops the import.
-            let imported = images::read_image_source(path)
-                .map(|bytes| images::import_image(&vault_root, &bytes));
-            match imported {
-                Ok(Ok(image)) => pick.images.push(image),
-                Ok(Err(QuickNoteImageError::Failed(message))) => {
-                    return Err(QuickNoteImageError::Failed(message));
-                }
-                Ok(Err(error)) | Err(error) => pick.rejected.push(QuickNoteImageRejection {
-                    file_name: display_name(path),
-                    error,
-                }),
-            }
-        }
-        Ok(pick)
-    })
+    let vault = vault::access(&app)?;
+    vault_files::import_image_files(
+        vault.runtime(),
+        || vault.writable_vault_path(),
+        paths,
+        limit,
+    )
     .await
 }
 
@@ -157,15 +113,14 @@ async fn import_paths<R: Runtime>(
 pub async fn quick_notes_paste_clipboard_image<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<QuickNoteImagePick, QuickNoteImageError> {
-    let mut pick = QuickNoteImagePick {
-        images: Vec::new(),
-        rejected: Vec::new(),
-        skipped: 0,
-    };
-    let vault_root = vault::active_writable_vault_path(&app)?;
+    let mut pick = QuickNoteImagePick::default();
+    let vault = vault::access(&app)?;
+    // Held until the image is stored: a vault that cannot take it fails before the clipboard is
+    // read, and the vault cannot be replaced in between.
+    let vault_root = vault.writable_vault_path()?;
     let imported = match read_clipboard_png(&app).await {
         Ok(None) => return Ok(pick),
-        Ok(Some(png)) => blocking(move || images::import_image(&vault_root, &png)).await,
+        Ok(Some(png)) => vault_files::store_image(vault.runtime(), vault_root, png).await,
         Err(error) => Err(error),
     };
     match imported {
@@ -190,7 +145,10 @@ async fn read_clipboard_png<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<Option<Vec<u8>>, QuickNoteImageError> {
     let app = app.clone();
-    blocking(move || clipboard::read_png(&app)).await
+    vault_files::blocking(tauri::async_runtime::handle().inner(), move || {
+        clipboard::read_png(&app)
+    })
+    .await
 }
 
 #[cfg(all(desktop, not(target_os = "linux")))]
@@ -210,8 +168,9 @@ pub async fn quick_notes_download_image<R: Runtime>(
     use tauri::Manager;
     use tauri_plugin_dialog::DialogExt;
 
-    let vault_root = vault::active_vault_path(&app)?;
-    let (name, extension) = download_name(&file)?;
+    let vault = vault::access(&app)?;
+    let vault_root = vault.vault_path()?;
+    let (name, extension) = file.download_name()?;
     let mut dialog = app
         .dialog()
         .file()
@@ -229,13 +188,8 @@ pub async fn quick_notes_download_image<R: Runtime>(
     let target = target
         .into_path()
         .map_err(|error| format!("selected path is not a local file: {error}"))?;
-    blocking(move || {
-        let bytes = images::read_image(&vault_root, &file)?;
-        std::fs::write(&target, bytes)
-            .map_err(|error| QuickNoteImageError::Failed(format!("save image: {error}")))?;
-        Ok(true)
-    })
-    .await
+    vault_files::save_image_copy(vault.runtime(), vault_root, file, target).await?;
+    Ok(true)
 }
 
 /// Saves a copy of an image to Downloads. Returns `true` once saved.
@@ -247,12 +201,13 @@ pub async fn quick_notes_download_image(
 ) -> Result<bool, QuickNoteImageError> {
     use ganbaru_mobile_documents::MobileDocumentsExt;
 
-    let vault_root = vault::active_vault_path(&app)?;
-    let (name, extension) = download_name(&file)?;
+    let vault = vault::access(&app)?;
+    let (name, extension) = file.download_name()?;
+    let vault_root = vault.vault_path()?;
     let path = images::image_path(&vault_root, &file)?;
     let content_type = file.content_type().to_string();
     // The plugin streams the file; reading it first proves it matches its name.
-    blocking(move || images::read_image(&vault_root, &file).map(drop)).await?;
+    vault_files::read_image(vault.runtime(), vault_root, file).await?;
     let source = path
         .to_str()
         .ok_or_else(|| "image path is not valid UTF-8".to_string())?;
@@ -267,23 +222,6 @@ pub async fn quick_notes_download_image(
     Ok(true)
 }
 
-/// The suggested download name, `image-{12 digest digits}.{ext}`, and its extension.
-fn download_name(file: &QuickNoteImageFile) -> Result<(String, String), QuickNoteImageError> {
-    let file_name = file.file_name()?;
-    let (digest, extension) = file_name
-        .split_once('.')
-        .ok_or_else(|| "image file name has no extension".to_string())?;
-    let short = digest.get(..12).unwrap_or(digest);
-    Ok((format!("image-{short}.{extension}"), extension.to_string()))
-}
-
-#[cfg(desktop)]
-fn display_name(path: &std::path::Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
 /// The image bytes of an import request, refusing oversized bodies before decoding.
 fn request_bytes(body: &InvokeBody) -> Result<Vec<u8>, QuickNoteImageError> {
     request_body::request_bytes(body, MAX_IMAGE_BYTES).map_err(|error| match error {
@@ -293,24 +231,11 @@ fn request_bytes(body: &InvokeBody) -> Result<Vec<u8>, QuickNoteImageError> {
     })
 }
 
-/// Runs file work off the async executor.
-async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, QuickNoteImageError> + Send + 'static,
-) -> Result<T, QuickNoteImageError> {
-    tauri::async_runtime::spawn_blocking(work)
-        .await
-        .map_err(|error| QuickNoteImageError::Failed(format!("image task failed: {error}")))?
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use base64::{Engine as _, engine::general_purpose};
     use serde_json::json;
-
-    fn digest() -> String {
-        "ab".repeat(32)
-    }
 
     #[test]
     fn raw_and_base64_bodies_carry_the_same_bytes() {
@@ -341,16 +266,5 @@ mod tests {
             request_bytes(&InvokeBody::Json(json!({ "bytes": [1, 2] }))),
             Err(QuickNoteImageError::Failed(_))
         ));
-    }
-
-    #[test]
-    fn download_names_keep_the_type_extension() {
-        let file = QuickNoteImageFile::new(digest(), "image/jpeg".into());
-        assert_eq!(
-            download_name(&file).unwrap(),
-            ("image-abababababab.jpg".to_string(), "jpg".to_string())
-        );
-        let unsafe_name = QuickNoteImageFile::new("../escape".into(), "image/png".into());
-        assert!(download_name(&unsafe_name).is_err());
     }
 }

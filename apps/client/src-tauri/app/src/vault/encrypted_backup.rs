@@ -805,7 +805,8 @@ pub(super) fn stamped_file_name(stem: &str) -> String {
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn vault_backup_to_file(app: tauri::AppHandle) -> Result<BackupSaveOutcome, String> {
-    use super::documents::{existing_downloads_directory, pick_save_path, require_extension};
+    use super::documents::{existing_downloads_directory, pick_save_path};
+    use ganbaru_atomic_files::picked_files::require_extension;
     let transition = quiescence::reserve_vault_transition()?;
     let vault_root = super::active_vault_path(&app)?;
     let vault_id = super::active_vault_id(&app)?;

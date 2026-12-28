@@ -2,11 +2,9 @@
 //! shared project, with former entries kept and new ones checked.
 
 use super::*;
+use crate::models::{NoteDataSourceSchemaUpdate, NoteDatabaseCreate, NotePageCreate, NoteParent};
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
 use ganbaru_db::test_support::migrated_memory_pool;
-use ganbaru_notes::models::{
-    NoteDataSourceSchemaUpdate, NoteDatabaseCreate, NotePageCreate, NoteParent,
-};
 use serde_json::json;
 
 const CREATED: &str = "2027-01-01T00:00:00.000Z";
@@ -140,7 +138,7 @@ async fn insert_local_agent(pool: &SqlitePool, seed: u8, archived: bool) {
 /// The page [`PAGE`] holding a database with data source [`DS`], a People property `owner`, and
 /// the row [`ROW`].
 async fn people_database(pool: &SqlitePool, project_id: Option<&str>) {
-    ganbaru_notes::writes::create_page(
+    crate::writes::create_page(
         pool,
         NotePageCreate {
             id: PAGE.to_string(),
@@ -155,7 +153,7 @@ async fn people_database(pool: &SqlitePool, project_id: Option<&str>) {
     )
     .await
     .unwrap();
-    ganbaru_notes::databases::create_database(
+    crate::databases::create_database(
         pool,
         NoteDatabaseCreate {
             id: DATABASE.to_string(),
@@ -173,7 +171,7 @@ async fn people_database(pool: &SqlitePool, project_id: Option<&str>) {
     )
     .await
     .unwrap();
-    ganbaru_notes::data_sources::schema::update_data_source_schema(
+    crate::data_sources::schema::update_data_source_schema(
         pool,
         DS,
         None,
@@ -187,10 +185,10 @@ async fn people_database(pool: &SqlitePool, project_id: Option<&str>) {
     )
     .await
     .unwrap();
-    ganbaru_notes::data_sources::rows::create_data_source_row_page(
+    crate::data_sources::rows::create_data_source_row_page(
         pool,
         DS,
-        ganbaru_notes::models::NoteDataSourceRowPageCreate {
+        crate::models::NoteDataSourceRowPageCreate {
             id: ROW.to_string(),
             title: "Row".to_string(),
             first_block_id: ROW_BLOCK.to_string(),
@@ -202,11 +200,11 @@ async fn people_database(pool: &SqlitePool, project_id: Option<&str>) {
 }
 
 async fn store_owner(pool: &SqlitePool, ds: &str, value: Value) {
-    ganbaru_notes::data_sources::layouts::table::update_data_source_row_property(
+    crate::data_sources::layouts::table::update_data_source_row_property(
         pool,
         ds,
         ROW,
-        ganbaru_notes::models::NoteDataSourceRowPropertyUpdate {
+        crate::models::NoteDataSourceRowPropertyUpdate {
             property_id: "owner".to_string(),
             value,
         },

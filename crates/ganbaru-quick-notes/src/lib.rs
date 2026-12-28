@@ -22,6 +22,7 @@ mod order;
 pub mod recordings;
 mod reminders;
 pub mod tags;
+pub mod vault_files;
 
 use checklist::{Checklist, load_checklists};
 pub use checklist::{

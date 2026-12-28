@@ -13,6 +13,7 @@ use super::{chat_device_state, music_path_grants, vault_lock, write_fence};
 use crate::db::resolved_vault::{ResolvedVault, resolved_vault};
 use chrono::{DateTime, SecondsFormat, Utc};
 use ganbaru_atomic_files::FileAccess;
+use ganbaru_atomic_files::picked_files::require_absolute_path;
 use ganbaru_sync_replica::backup::{
     MAX_VAULT_MANIFEST_BYTES, VAULT_APP_MARKER, VAULT_SCHEMA_VERSION, VaultManifest,
     parse_vault_manifest,
@@ -716,14 +717,6 @@ pub fn active_vault_id_in(config_dir: &Path) -> Result<String, String> {
 /// The active vault database of the app config directory `config_dir`.
 pub fn active_database_path_in(config_dir: &Path) -> Result<PathBuf, String> {
     Ok(database_path(&active_vault_path_in(config_dir)?))
-}
-
-pub fn require_absolute_path(path: &Path) -> Result<(), String> {
-    if path.is_absolute() {
-        Ok(())
-    } else {
-        Err("path must be absolute".to_string())
-    }
 }
 
 /// Replace a UTF-8 text file through a synced, exclusively created temporary

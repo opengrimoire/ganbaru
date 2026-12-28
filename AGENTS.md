@@ -84,7 +84,7 @@ apps/
         src/chat.rs, chat/: Chat command adapters over ganbaru-chat-services, and the browser preview tabs
         src/notes.rs, notes/: Notes command adapters and asset authorization
         src/pomodoro.rs, pomodoro/: Focus command adapters, native execution runtime, idle probes, and timer overlays with enforcement
-        src/projects.rs, projects/: Projects command adapters and icon assets
+        src/projects.rs, projects/: Projects command adapters
         src/distractions.rs, distractions/: browser, desktop, and Android blocking, observation, close authorization, the usage and block event spool ingestion, and replicated usage totals and block history
         src/music.rs, music/: Music library command adapters, Android media inspection, native Music session, media controls, YouTube metadata, Spotify covers, and the music tab endpoint, soundscapes, and post-apply sync hooks
         src/notifications.rs, notifications/: desktop native notifications and Android notification capabilities
@@ -92,7 +92,7 @@ apps/
         src/contacts.rs, contacts/: contact card assembly, contact commands, and LAN request delivery
         src/collaboration.rs, collaboration/: person relay mailbox, the desktop pass that polls it and resends acceptances, collaboration commands, and the shared items read behind badges and "Shared with me"
         src/sync.rs, sync/: sync service host on the Tauri app, dialers, vault assets, recovery listing, status, and sync commands; lan/ holds LAN pairing, enrollment, and snapshot copy
-        src/quick_notes.rs, quick_notes/: Quick notes command adapters, image and recording file commands, and native Linux voice capture
+        src/quick_notes.rs, quick_notes/: Quick notes command adapters and native Linux voice capture
         src/navigation.rs: search tab session commands over the place index
         src/view_snapshot.rs: Android window copies that preview tabs in the tab switcher
         src/tray.rs, app_windows.rs, themes.rs, updates.rs, profile_images.rs: tray, window raising, theme command adapters, updates, and profile images
@@ -108,23 +108,23 @@ crates/
   ganbaru-db/: Tauri-free SQLite pool registry, connection configuration, migrations, command receipt retention, schema tests, and the query plan guard
     migrations/: embedded SQLx SQLite migrations
   ganbaru-vault/: Tauri-free vault services: active-folder authorization with the resolved vault cache, pool access, vault transitions and their participants, the process lock and write fence, database rollbacks, portable and device preferences, and the device keys
-  ganbaru-people/: Tauri-free local person: identity, device-local signing key storage, shared profile, and contact and request persistence
+  ganbaru-people/: Tauri-free local person: identity, device-local signing key storage, shared profile and profile images, the people index of Notes views, and contact and request persistence
   ganbaru-civil-time/: Tauri-free conversion between instants and zoned wall times, with explicit gap and fold rules
-  ganbaru-atomic-files/: Tauri-free atomic file replacement through exclusive random temporary files and symlink-refusing managed folder creation, and bounded regular-file reads
+  ganbaru-atomic-files/: Tauri-free atomic file replacement through exclusive random temporary files and symlink-refusing managed folder creation, bounded regular-file reads, and checks of picked text files
   ganbaru-host/: Tauri-free composition of services without a user interface runtime; it currently holds the headless vault test
   ganbaru-image-metadata/: Tauri-free bounded image header parsing, type detection, and dimension limits shared by Notes and Quick notes
   ganbaru-pomodoro/: Tauri-free Focus persistence, validation, recovery, activity admission, transactional execution, and adaptive policy
-  ganbaru-quick-notes/: Tauri-free Quick notes persistence, search, lifecycle and trash retention, ordering, tags, images, recordings, and conflict resolution
+  ganbaru-quick-notes/: Tauri-free Quick notes persistence, search, lifecycle and trash retention, ordering, tags, images, recordings, their vault files, and conflict resolution
   ganbaru-music/: Tauri-free Music context assignments per Focus phase and the Music library error shape
   ganbaru-music-library/: Tauri-free Music library persistence, queries, playlists, review, transfer, soundscapes, local media refresh and artwork, and session policy
   ganbaru-music-player/: Tauri-free desktop local media inspection and decoding worker that executes committed Music session effects
   ganbaru-youtube-tab/: Tauri-free protocol, private endpoint file, and player state machine of the browser tabs that play YouTube and Spotify for Music
   ganbaru-navigation/: Tauri-free place search for the search tab: Unicode folding, fuzzy matching, the place index with frecency ranking, and bounded search sessions
-  ganbaru-projects/: Tauri-free Projects persistence, structure, tasks, history, custom fields, dependency cascades, reordering, Calendar scheduling rows, and validation
-  ganbaru-calendar/: Tauri-free Calendar persistence, iCalendar import and export, native reads, scoped edits, deletion and Undo, and recurrence expansion
+  ganbaru-projects/: Tauri-free Projects persistence, structure, tasks, history, custom fields, dependency cascades, reordering, Calendar scheduling rows, icon files and their download, the agent roster, authorized writes, and validation
+  ganbaru-calendar/: Tauri-free Calendar persistence, iCalendar import and export with bounded reads of picked files, native reads, scoped edits, deletion and Undo, and recurrence expansion
   ganbaru-distractions/: Tauri-free distraction blocker contracts, rule persistence, application rules, usage limits, usage normalization, elapsed accounting, daily usage totals, and block history
   ganbaru-distractions-authority/: Tauri-free distraction phase snapshot state and the shared phase blocking rule used by desktop close authorization and the native messaging host
-  ganbaru-notes/: Notes domain, persistence, transfers, history, assets, and bounded filesystem operations
+  ganbaru-notes/: Notes domain, persistence, authorized writes, transfers, history, assets, and bounded filesystem operations
   ganbaru-chat-contracts/: provider-neutral Chat IDs, commands, events, DTOs, errors, model line and recommendation rules, and protected workspace path rules
   ganbaru-chat-providers/: provider processes, transports, drivers, cancellation, and registry
   ganbaru-chat-services/: Tauri-free Chat services of a host: provider settings and secrets, workspaces and terminals, agent runs, internal MCP tools, channels and organization, and background work

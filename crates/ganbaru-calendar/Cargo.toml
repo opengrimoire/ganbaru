@@ -16,6 +16,7 @@ workspace = true
 [dependencies]
 ammonia = { workspace = true }
 chrono = { workspace = true }
+ganbaru-atomic-files = { workspace = true }
 ganbaru-civil-time = { workspace = true }
 ganbaru-db = { workspace = true }
 ganbaru-music = { workspace = true }
@@ -29,6 +30,7 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 sqlx = { workspace = true }
 tokio = { workspace = true }
+zip = { workspace = true }
 
 [dev-dependencies]
 chrono = { workspace = true, features = ["clock"] }

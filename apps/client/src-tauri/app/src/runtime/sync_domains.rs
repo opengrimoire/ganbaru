@@ -32,11 +32,11 @@ pub(crate) static SYNC_DOMAINS: SyncDomains = SyncDomains {
         ),
         (
             &ICON_CLASS,
-            crate::projects::icons::check_synced_project_icon,
+            ganbaru_projects::icon_files::check_synced_project_icon,
         ),
         (
             &PROFILE_CLASS,
-            crate::profile_images::check_synced_profile_image,
+            ganbaru_people::profile_images::check_synced_profile_image,
         ),
         (
             &PAGE_ICONS_CLASS,

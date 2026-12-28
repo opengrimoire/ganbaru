@@ -1,6 +1,6 @@
 //! Quick notes command adapters. Persistence, images, recordings, ordering, tags, and conflicts
 //! live in `ganbaru-quick-notes`; these commands authorize the database a webview names before
-//! calling it, and the `service` module does the work that needs more than one pool.
+//! calling it.
 
 use ganbaru_quick_notes::{
     QuickNoteChecklistItem, QuickNoteChecklistSave, QuickNoteConflictError, QuickNoteConflictRead,
@@ -18,9 +18,11 @@ use crate::db::connect_sqlite;
 mod images;
 mod recordings;
 mod request_body;
-mod service;
 #[cfg(target_os = "linux")]
 mod voice_capture;
+
+#[cfg(test)]
+mod vault_replacement_tests;
 
 pub use images::*;
 pub use recordings::*;
@@ -258,7 +260,11 @@ pub async fn quick_notes_conflict<R: Runtime>(
 ) -> Result<QuickNoteConflictRead, QuickNoteConflictError> {
     let vault = crate::vault::access(&app)?;
     let database = vault.authorize(&db_url)?;
-    service::conflict(&vault, &app.state::<PairingManager>(), database, &id).await
+    let vault_id = vault.vault_id()?;
+    let devices =
+        crate::vault::devices::read_with(vault.device_id()?, &app.state::<PairingManager>());
+    let pool = vault.open(database).await?;
+    ganbaru_quick_notes::conflict_from_pool(&pool, &vault_id, &devices, &id).await
 }
 
 /// Resolves a title or body conflict by keeping the displayed version, using another one, or
@@ -271,5 +277,8 @@ pub async fn quick_notes_resolve_conflict<R: Runtime>(
 ) -> Result<QuickNoteConflictResolved, QuickNoteConflictError> {
     let vault = crate::vault::access(&app)?;
     let database = vault.authorize(&db_url)?;
-    service::resolve_conflict(&vault, database, resolution).await
+    let vault_id = vault.vault_id()?;
+    let now_ms = ganbaru_sync_replica::now_ms()?;
+    let pool = vault.open(database).await?;
+    ganbaru_quick_notes::resolve_from_pool(&pool, &vault_id, resolution, now_ms).await
 }

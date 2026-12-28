@@ -1,9 +1,22 @@
-//! The page and block writes every host calls: each checks what the local person may change in
-//! the spaces the rows live in, commits, and reports the project history the change marked.
+//! The writes every host calls: each checks what the local person may change in the spaces the
+//! rows live in, commits, and reports the project history the change marked. Page and block
+//! writes are here, and each other area has its own module.
 //!
 //! The pool must come from a connection that ensured the identity of the local person. The
 //! functions of [`crate::writes`] check nothing, so only code that holds an answer of
 //! [`crate::guard`] calls them.
+
+pub mod comments;
+pub mod conflicts;
+pub mod databases;
+pub mod folders;
+pub mod history;
+pub mod imports;
+pub mod layouts;
+pub mod links;
+pub mod lists;
+pub mod rows;
+pub mod templates;
 
 use crate::guard::{self, Item, NoteWrite, purge_expired_trashed_pages};
 use crate::models::*;
@@ -283,33 +296,80 @@ pub async fn move_block(
 
 #[cfg(test)]
 mod tests {
+    /// The sources of the guarded writes, with how many each has, so a scan that finds none fails.
+    const SOURCES: [(&str, &str, usize); 12] = [
+        ("guarded", include_str!("guarded.rs"), 14),
+        ("comments", include_str!("guarded/comments.rs"), 8),
+        ("conflicts", include_str!("guarded/conflicts.rs"), 4),
+        ("databases", include_str!("guarded/databases.rs"), 13),
+        ("folders", include_str!("guarded/folders.rs"), 3),
+        ("history", include_str!("guarded/history.rs"), 3),
+        ("imports", include_str!("guarded/imports.rs"), 3),
+        ("layouts", include_str!("guarded/layouts.rs"), 7),
+        ("links", include_str!("guarded/links.rs"), 3),
+        ("lists", include_str!("guarded/lists.rs"), 3),
+        ("rows", include_str!("guarded/rows.rs"), 7),
+        ("templates", include_str!("guarded/templates.rs"), 8),
+    ];
+
     /// Calls that check a write.
-    const GUARD_CALLS: [&str; 4] = [
+    const GUARD_CALLS: [&str; 5] = [
         "guard::require(",
         "guard::require_trash(",
         "guard::require_permanent_delete(",
         "guard_page_update(",
+        "guard_folder_update(",
     ];
+
+    /// The call that deletes trashed pages whose time ended. It checks the rights of each page
+    /// itself, so a list needs no other guard.
+    const PURGE: &str = "purge_expired_trashed_pages(";
+
+    /// Reads that find the rows a guard checks. These writes run one before their guard.
+    const GUARDED_ROW_READS: [(&str, &str); 4] = [
+        ("apply_compound_edit", "compound_edit_rows(pool, &request)"),
+        ("duplicate_page", "guard::page_container("),
+        (
+            "create_linked_database_view",
+            "guard::linked_database_rows(pool, &request)",
+        ),
+        (
+            "resolve_unresolved_link",
+            "links::unresolved_link_source_page(pool, link_id)",
+        ),
+    ];
+
+    /// Where the first call after the read that finds the guarded rows ends, or the first call of
+    /// a write that needs no such read.
+    fn first_await(name: &str, body: &str) -> Option<usize> {
+        let Some((_, read)) = GUARDED_ROW_READS.iter().find(|(write, _)| *write == name) else {
+            return body.find(".await");
+        };
+        let start = body.find(".await")?;
+        assert!(body[..start].contains(read), "{name} starts with {read}");
+        let after = start + ".await".len();
+        body[after..].find(".await").map(|offset| after + offset)
+    }
 
     #[test]
     fn every_write_checks_the_guard_before_it_changes_a_row() {
-        let source = include_str!("guarded.rs");
-        let functions: Vec<&str> = source.split("\npub async fn ").skip(1).collect();
-        assert_eq!(functions.len(), 14);
-        for function in functions {
-            let name = function.split('(').next().unwrap_or_default();
-            let body = function.split("\n}\n").next().unwrap_or(function);
-            let checked = GUARD_CALLS
-                .iter()
-                .filter_map(|call| body.find(call))
-                .min()
-                .unwrap_or_else(|| panic!("{name} runs no guard"));
-            let written = ["let value =", "purge_expired_trashed_pages("]
-                .iter()
-                .filter_map(|call| body.find(call))
-                .min()
-                .unwrap_or_else(|| panic!("{name} names no write"));
-            assert!(checked < written, "{name} writes before its guard");
+        for (file, source, count) in SOURCES {
+            let functions: Vec<&str> = source.split("\npub async fn ").skip(1).collect();
+            assert_eq!(functions.len(), count, "{file}");
+            for function in functions {
+                let name = function.split('(').next().unwrap_or_default();
+                let body = function.split("\n}\n").next().unwrap_or(function);
+                let checked = GUARD_CALLS
+                    .iter()
+                    .chain((file == "lists").then_some(&PURGE))
+                    .filter_map(|call| body.find(call))
+                    .min()
+                    .unwrap_or_else(|| panic!("{file}: {name} runs no guard"));
+                assert!(
+                    first_await(name, body).is_some_and(|reached| checked < reached),
+                    "{file}: {name} reaches the vault before its guard"
+                );
+            }
         }
     }
 }

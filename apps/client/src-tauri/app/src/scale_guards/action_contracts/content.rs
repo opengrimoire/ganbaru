@@ -588,7 +588,7 @@ pub(super) async fn search_tab_open(run: &mut Run) -> u64 {
             NavigationSessions::default()
                 .open(
                     "action-contracts",
-                    crate::navigation::notes_places(rows, String::new()),
+                    ganbaru_notes::navigation_places::notes_places(rows, String::new()),
                     Vec::new(),
                     Vec::new(),
                 )

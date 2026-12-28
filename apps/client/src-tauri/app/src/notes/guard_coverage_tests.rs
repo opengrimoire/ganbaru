@@ -6,7 +6,7 @@ use ganbaru_notes::guard::{
 };
 
 /// Every Notes command source, by file, for the guard coverage check.
-const COMMAND_SOURCES: [(&str, &str); 15] = [
+const COMMAND_SOURCES: [(&str, &str); 14] = [
     (
         "notes.rs",
         include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/notes.rs")),
@@ -58,13 +58,6 @@ const COMMAND_SOURCES: [(&str, &str); 15] = [
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/src/notes/file_assets.rs"
-        )),
-    ),
-    (
-        "notion_api_import.rs",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/notes/notion_api_import.rs"
         )),
     ),
     (
@@ -278,7 +271,7 @@ fn every_refusal_carries_a_code_the_interface_reads() {
         NO_IDENTITY,
         ACROSS_SPACES,
         SHARED_SUBPAGES,
-        crate::notes::people_property::NOT_NAMEABLE,
+        ganbaru_notes::data_sources::people_property::NOT_NAMEABLE,
     ] {
         let code = refusal
             .strip_prefix("Notes refused (")

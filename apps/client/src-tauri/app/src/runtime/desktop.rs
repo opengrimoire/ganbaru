@@ -280,9 +280,11 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .manage(crate::sync::SyncRuntime::default())
         .manage(crate::sync::SyncSubscribers::default())
         .manage(crate::collaboration::CollaborationPass::default())
-        .manage(notes::notion_api_import::NotionApiImportCancellations::default())
+        .manage(
+            ganbaru_notes::transfers::notion_api_import::NotionApiImportCancellations::default(),
+        )
         .manage(ganbaru_navigation::NavigationSessions::default())
-        .manage(calendar::import::PickedIcsFiles::default())
+        .manage(ganbaru_calendar::ics::PickedIcsFiles::default())
         .manage(sound_effects::AppSoundState::default())
         .manage(pomodoro::overlay::PomodoroOverlayState::default())
         .manage(music::player::MediaPlayerState::default())

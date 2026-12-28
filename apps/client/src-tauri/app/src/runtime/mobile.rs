@@ -43,9 +43,11 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .manage(crate::sync::lan::receiver::ReceiverLifecycle::default())
         .manage(crate::sync::SyncRuntime::default())
         .manage(crate::sync::SyncSubscribers::default())
-        .manage(notes::notion_api_import::NotionApiImportCancellations::default())
+        .manage(
+            ganbaru_notes::transfers::notion_api_import::NotionApiImportCancellations::default(),
+        )
         .manage(ganbaru_navigation::NavigationSessions::default())
-        .manage(calendar::import::PickedIcsFiles::default())
+        .manage(ganbaru_calendar::ics::PickedIcsFiles::default())
         .invoke_handler(tauri::generate_handler![
             vault::vault_default_location,
             vault::vault_use_default,

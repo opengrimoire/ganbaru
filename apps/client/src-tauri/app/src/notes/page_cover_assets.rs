@@ -1,12 +1,6 @@
 use super::connect_notes;
 use crate::vault;
-#[cfg(desktop)]
-use std::path::PathBuf;
-#[cfg(desktop)]
-use tauri::Manager;
 use tauri::{AppHandle, Runtime};
-#[cfg(desktop)]
-use tauri_plugin_dialog::{DialogExt, FilePath};
 
 pub use ganbaru_notes::assets::page_covers::NotePageCoverAssetDto;
 
@@ -16,19 +10,13 @@ pub async fn notes_pick_page_cover_file<R: Runtime>(
     app: AppHandle<R>,
     db_url: String,
 ) -> Result<Option<NotePageCoverAssetDto>, String> {
-    let mut picker = app
-        .dialog()
-        .file()
-        .set_title("Upload page cover")
-        .add_filter(
-            "Image",
-            ganbaru_notes::assets::page_covers::PAGE_COVER_ALLOWED_EXTENSIONS,
-        );
-    if let Some(directory) = app.path().picture_dir().ok().filter(|path| path.is_dir()) {
-        picker = picker.set_directory(directory);
-    }
-    let picked = super::on_file_dialog_thread(move || picker.blocking_pick_file()).await?;
-    let Some(path) = picked.map(dialog_path).transpose()? else {
+    let picked = crate::native_dialogs::pick_image_file(
+        &app,
+        "Upload page cover",
+        ganbaru_notes::assets::page_covers::PAGE_COVER_ALLOWED_EXTENSIONS,
+    )
+    .await?;
+    let Some(path) = picked else {
         return Ok(None);
     };
     let original_name = path
@@ -80,10 +68,4 @@ pub async fn notes_page_cover_asset_data_url<R: Runtime>(
     let vault_root = vault::active_vault_path(&app)?;
     ganbaru_notes::assets::page_covers::page_cover_asset_data_url(&pool, &vault_root, relative_path)
         .await
-}
-
-#[cfg(desktop)]
-fn dialog_path(path: FilePath) -> Result<PathBuf, String> {
-    path.into_path()
-        .map_err(|error| format!("selected path is not a local file: {error}"))
 }

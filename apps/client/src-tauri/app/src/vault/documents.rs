@@ -1,19 +1,26 @@
 //! Native Calendar and theme document transfer, independent of vault selection.
 
 #[cfg(desktop)]
-use super::{dialog_path, require_absolute_path, write_text_file_atomically};
-use crate::calendar::import::PickedIcsFile;
-#[cfg(any(desktop, target_os = "android"))]
-use crate::calendar::import::{IcsFile, PickedIcsFiles};
+use super::{dialog_path, write_text_file_atomically};
 #[cfg(desktop)]
 use crate::native_dialogs::{on_dialog_thread, with_file_dialog};
+#[cfg(desktop)]
 use ganbaru_atomic_files::FileAccess;
+#[cfg(target_os = "ios")]
+use ganbaru_atomic_files::picked_files::read_utf8_capped;
+#[cfg(desktop)]
+use ganbaru_atomic_files::picked_files::{read_text_file_capped, require_extension};
+#[cfg(any(desktop, target_os = "android"))]
+use ganbaru_calendar::ics::ICS_PLAIN_MAX_BYTES;
+#[cfg(target_os = "android")]
+use ganbaru_calendar::ics::IcsFile;
+use ganbaru_calendar::ics::PickedIcsFile;
+#[cfg(any(desktop, target_os = "android"))]
+use ganbaru_calendar::ics::PickedIcsFiles;
+#[cfg(desktop)]
+use ganbaru_calendar::ics::read_ics_import;
 #[cfg(target_os = "android")]
 use ganbaru_mobile_documents::MobileDocumentsExt;
-#[cfg(desktop)]
-use std::fs;
-#[cfg(not(target_os = "android"))]
-use std::io::Read;
 #[cfg(target_os = "ios")]
 use std::io::Write;
 use std::path::Path;
@@ -29,26 +36,6 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_dialog::FilePath;
 #[cfg(target_os = "ios")]
 use tauri_plugin_fs::{FsExt, OpenOptions};
-
-#[cfg(desktop)]
-pub(crate) fn require_extension(path: &Path, allowed: &[&str], label: &str) -> Result<(), String> {
-    require_absolute_path(path)?;
-    let ext = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or_default();
-    if allowed
-        .iter()
-        .any(|allowed_ext| ext.eq_ignore_ascii_case(allowed_ext))
-    {
-        Ok(())
-    } else {
-        Err(format!(
-            "{label} file must use one of: {}",
-            allowed.join(", ")
-        ))
-    }
-}
 
 fn default_file_name(input: &str, fallback_stem: &str, extension: &str) -> String {
     let trimmed = input.trim();
@@ -68,19 +55,6 @@ fn default_file_name(input: &str, fallback_stem: &str, extension: &str) -> Strin
     }
 }
 
-#[cfg(not(target_os = "android"))]
-fn read_utf8_capped(reader: &mut impl Read, max_bytes: u64, label: &str) -> Result<String, String> {
-    let mut contents = String::new();
-    let mut limited = reader.take(max_bytes + 1);
-    limited
-        .read_to_string(&mut contents)
-        .map_err(|e| format!("failed to read {label} as UTF-8: {e}"))?;
-    if contents.len() as u64 > max_bytes {
-        return Err(format!("{label} exceeds the limit of {max_bytes} bytes"));
-    }
-    Ok(contents)
-}
-
 fn require_text_within_limit(contents: &str, max_bytes: u64, label: &str) -> Result<(), String> {
     let byte_count = contents.len() as u64;
     if byte_count > max_bytes {
@@ -89,21 +63,6 @@ fn require_text_within_limit(contents: &str, max_bytes: u64, label: &str) -> Res
         ));
     }
     Ok(())
-}
-
-#[cfg(desktop)]
-fn read_text_file_capped(path: &Path, max_bytes: u64, label: &str) -> Result<String, String> {
-    require_absolute_path(path)?;
-    let metadata = fs::metadata(path).map_err(|e| format!("failed to inspect {label}: {e}"))?;
-    if metadata.len() > max_bytes {
-        return Err(format!(
-            "{label} is {} bytes, exceeding the limit of {max_bytes} bytes",
-            metadata.len()
-        ));
-    }
-
-    let mut file = fs::File::open(path).map_err(|e| format!("failed to open {label}: {e}"))?;
-    read_utf8_capped(&mut file, max_bytes, label)
 }
 
 #[cfg(desktop)]
@@ -155,32 +114,6 @@ pub(crate) fn existing_downloads_directory(app: &tauri::AppHandle) -> Option<Pat
     app.path().download_dir().ok().filter(|path| path.is_dir())
 }
 
-/// Size and count limits for one ICS zip import.
-#[cfg(desktop)]
-#[derive(Clone, Copy, Debug)]
-struct IcsZipLimits {
-    /// Entries inspected inside one zip, far above the one `.ics` per calendar
-    /// that Google and Apple exports contain.
-    max_entries: usize,
-    /// Decompressed bytes of one entry, enough for a multi-decade calendar with
-    /// thousands of events (text-only iCalendar averages about 1 KiB per event).
-    max_entry_bytes: u64,
-    /// Decompressed bytes across all entries, counted from bytes actually read,
-    /// and sized for what the import comfortably holds in memory.
-    max_total_bytes: u64,
-}
-
-#[cfg(desktop)]
-const ICS_ZIP_LIMITS: IcsZipLimits = IcsZipLimits {
-    max_entries: 1024,
-    max_entry_bytes: 25 * 1024 * 1024,
-    max_total_bytes: 64 * 1024 * 1024,
-};
-
-/// Plain `.ics` imports share the zip per-entry cap so the import flow has
-/// one clear maximum payload size regardless of container.
-const ICS_PLAIN_MAX_BYTES: u64 = 25 * 1024 * 1024;
-
 /// Theme JSON is small configuration data. One MiB leaves room for custom
 /// comments and future tokens while rejecting accidental large-file picks.
 const THEME_JSON_MAX_BYTES: u64 = 1024 * 1024;
@@ -229,159 +162,6 @@ impl ThemeJsonWriteOutcome {
     }
 }
 
-/// Read every `.ics` entry inside the zip at `path` and return their decoded
-/// contents. Used by the calendar import flow so a Google or Apple export
-/// (which always arrives as a `.ics.zip` bundle) can be imported in one
-/// step instead of forcing the user to unzip first.
-///
-/// Safety contract:
-///
-/// - `path` comes from a native picker, never from IPC, and must have a
-///   `.zip` extension.
-/// - Entry paths are validated through `enclosed_name`, which rejects any
-///   entry that tries to escape (zip-slip via `..` or absolute paths).
-/// - Encrypted entries are refused; only the deflate feature is enabled.
-/// - Declared sizes are an early reject only. The zip reader does not enforce
-///   them, so every read goes through a `Take` adapter bounded by the per-entry
-///   cap and the bytes left in the aggregate budget, counted from real bytes.
-/// - Only entries whose extension matches `.ics` are returned. Anything
-///   else (`__MACOSX/`, `.DS_Store`, signature files, archived metadata)
-///   is silently skipped so the importer never sees them.
-#[cfg(desktop)]
-fn read_ics_zip_entries_from_path(path: &Path) -> Result<Vec<IcsFile>, String> {
-    read_ics_zip_entries_with_limits(path, ICS_ZIP_LIMITS)
-}
-
-#[cfg(desktop)]
-fn read_ics_zip_entries_with_limits(
-    path: &Path,
-    limits: IcsZipLimits,
-) -> Result<Vec<IcsFile>, String> {
-    require_extension(path, &["zip"], "ICS zip import")?;
-
-    let file = fs::File::open(path).map_err(|e| format!("failed to open zip: {e}"))?;
-    let mut archive =
-        zip::ZipArchive::new(file).map_err(|e| format!("not a valid zip archive: {e}"))?;
-
-    if archive.len() > limits.max_entries {
-        return Err(format!(
-            "zip has {} entries, exceeding the limit of {}",
-            archive.len(),
-            limits.max_entries
-        ));
-    }
-
-    let mut entries: Vec<IcsFile> = Vec::new();
-    let mut total_declared: u64 = 0;
-    let mut total_read: u64 = 0;
-
-    for i in 0..archive.len() {
-        let mut entry = archive
-            .by_index(i)
-            .map_err(|e| format!("failed to read zip entry {i}: {e}"))?;
-
-        if entry.is_dir() {
-            continue;
-        }
-
-        // `enclosed_name` returns `None` for any entry whose path escapes
-        // the archive root (zip-slip protection). Treat that as fatal so a
-        // tampered bundle is never silently imported.
-        let enclosed = match entry.enclosed_name() {
-            Some(name) => name,
-            None => {
-                return Err("zip contains an entry with an unsafe path".to_string());
-            }
-        };
-
-        let ext_is_ics = enclosed
-            .extension()
-            .map(|e| e.eq_ignore_ascii_case("ics"))
-            .unwrap_or(false);
-        if !ext_is_ics {
-            continue;
-        }
-
-        if entry.encrypted() {
-            return Err(format!(
-                "zip entry '{}' is encrypted; encrypted .ics imports are not supported",
-                enclosed.display()
-            ));
-        }
-
-        let reported_size = entry.size();
-        if reported_size > limits.max_entry_bytes {
-            return Err(format!(
-                "zip entry '{}' uncompressed size ({reported_size} bytes) exceeds the per-entry limit of {} bytes",
-                enclosed.display(),
-                limits.max_entry_bytes
-            ));
-        }
-        total_declared = total_declared.saturating_add(reported_size);
-        if total_declared > limits.max_total_bytes || total_read >= limits.max_total_bytes {
-            return Err(aggregate_limit_error(limits));
-        }
-
-        let display_name = enclosed
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| format!("entry-{i}.ics"));
-
-        // Capture only the basename for the frontend before borrowing the
-        // entry mutably for the read.
-        drop(enclosed);
-
-        // Header sizes can lie, so the read stops one byte past whichever
-        // budget is smaller and real byte counts decide which limit failed.
-        let remaining_total = limits.max_total_bytes - total_read;
-        let read_limit = limits.max_entry_bytes.min(remaining_total);
-        let mut bytes = Vec::new();
-        entry
-            .by_ref()
-            .take(read_limit + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| format!("failed to read zip entry '{display_name}': {e}"))?;
-        let read = bytes.len() as u64;
-        if read > limits.max_entry_bytes {
-            return Err(format!(
-                "zip entry '{display_name}' exceeds the per-entry size limit during decompression"
-            ));
-        }
-        if read > remaining_total {
-            return Err(aggregate_limit_error(limits));
-        }
-        total_read += read;
-        let contents = String::from_utf8(bytes)
-            .map_err(|e| format!("failed to read zip entry '{display_name}' as UTF-8: {e}"))?;
-
-        entries.push(IcsFile {
-            name: display_name,
-            contents,
-        });
-    }
-
-    Ok(entries)
-}
-
-#[cfg(desktop)]
-fn aggregate_limit_error(limits: IcsZipLimits) -> String {
-    format!(
-        "zip total uncompressed size exceeds the limit of {} bytes",
-        limits.max_total_bytes
-    )
-}
-
-#[cfg(desktop)]
-fn read_plain_ics_entry_from_path(path: &Path) -> Result<IcsFile, String> {
-    require_extension(path, &["ics"], "ICS import")?;
-    let contents = read_text_file_capped(path, ICS_PLAIN_MAX_BYTES, "ICS import")?;
-    let name = path
-        .file_name()
-        .map(|value| value.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "calendar.ics".to_string());
-    Ok(IcsFile { name, contents })
-}
-
 /// Open a native file picker and read one `.ics` file or every `.ics` entry
 /// inside one `.zip` bundle, which then wait for import. The selected path
 /// and the contents never cross the IPC boundary, and Rust re-validates the
@@ -407,17 +187,7 @@ pub async fn vault_pick_and_read_ics_import(
         return Ok(None);
     };
 
-    require_extension(&path, &["ics", "zip"], "ICS import")?;
-    let is_zip = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"));
-    let files = if is_zip {
-        read_ics_zip_entries_from_path(&path)?
-    } else {
-        vec![read_plain_ics_entry_from_path(&path)?]
-    };
-    Ok(Some(picked.replace(files)))
+    Ok(Some(picked.replace(read_ics_import(&path)?)))
 }
 
 /// Open a native save dialog and write a calendar `.ics` export. The
@@ -750,29 +520,7 @@ pub async fn vault_pick_and_write_theme_json(
 mod tests {
     use super::*;
     use crate::vault::test_support::unique_path;
-    use std::io::Write;
-
-    #[test]
-    fn read_text_file_capped_rejects_relative_paths() {
-        let err = read_text_file_capped(Path::new("relative/path.txt"), 1024, "test").unwrap_err();
-        assert_eq!(err, "path must be absolute");
-    }
-
-    #[test]
-    fn read_text_file_capped_returns_file_contents_for_absolute_path() {
-        let path = unique_path("read.txt");
-        fs::write(&path, "hello vault").expect("seed file");
-        let result = read_text_file_capped(&path, 1024, "test");
-        let _ = fs::remove_file(&path);
-        assert_eq!(result.unwrap(), "hello vault");
-    }
-
-    #[test]
-    fn read_utf8_capped_enforces_the_limit_while_streaming() {
-        let mut reader = std::io::Cursor::new(b"12345");
-        let error = read_utf8_capped(&mut reader, 4, "theme import").unwrap_err();
-        assert_eq!(error, "theme import exceeds the limit of 4 bytes");
-    }
+    use std::fs;
 
     #[test]
     fn theme_export_rejects_oversized_text_before_opening_a_document() {
@@ -808,34 +556,6 @@ mod tests {
     }
 
     #[test]
-    fn read_plain_ics_entry_rejects_wrong_extensions() {
-        let path = unique_path("calendar.txt");
-        fs::write(&path, "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n").expect("seed file");
-        let result = read_plain_ics_entry_from_path(&path);
-        let _ = fs::remove_file(&path);
-        let err = result.unwrap_err();
-        assert!(
-            err.contains("ICS import file must use one of: ics"),
-            "unexpected error: {err}"
-        );
-    }
-
-    #[test]
-    fn read_plain_ics_entry_rejects_oversized_files() {
-        let path = unique_path("oversized.ics");
-        let file = fs::File::create(&path).expect("create file");
-        file.set_len(ICS_PLAIN_MAX_BYTES + 1)
-            .expect("set oversized length");
-        let result = read_plain_ics_entry_from_path(&path);
-        let _ = fs::remove_file(&path);
-        let err = result.unwrap_err();
-        assert!(
-            err.contains("exceeding the limit"),
-            "unexpected error: {err}"
-        );
-    }
-
-    #[test]
     fn read_theme_json_rejects_oversized_files() {
         let path = unique_path("oversized.json");
         let file = fs::File::create(&path).expect("create file");
@@ -848,173 +568,5 @@ mod tests {
             err.contains("exceeding the limit"),
             "unexpected error: {err}"
         );
-    }
-
-    /// Build a zip file at `path` containing the given `(name, contents)`
-    /// pairs. Uses the Stored compression method so the test does not depend
-    /// on the deflate path being exercised correctly.
-    fn write_zip(path: &PathBuf, entries: &[(&str, &[u8])]) {
-        use zip::CompressionMethod;
-        use zip::write::SimpleFileOptions;
-        use zip::write::ZipWriter;
-
-        let file = fs::File::create(path).expect("create zip file");
-        let mut writer = ZipWriter::new(file);
-        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-        for (name, data) in entries {
-            writer.start_file(*name, options).expect("start_file");
-            writer.write_all(data).expect("write entry");
-        }
-        writer.finish().expect("finish zip");
-    }
-
-    #[test]
-    fn read_ics_zip_entries_rejects_relative_paths() {
-        let err = read_ics_zip_entries_from_path(Path::new("relative/path.zip")).unwrap_err();
-        assert_eq!(err, "path must be absolute");
-    }
-
-    #[test]
-    fn read_ics_zip_entries_rejects_wrong_extensions() {
-        let path = unique_path("archive.txt");
-        fs::write(&path, b"this is not a zip archive").expect("seed file");
-        let result = read_ics_zip_entries_from_path(&path);
-        let _ = fs::remove_file(&path);
-        let err = result.unwrap_err();
-        assert!(
-            err.contains("ICS zip import file must use one of: zip"),
-            "unexpected error: {err}"
-        );
-    }
-
-    #[test]
-    fn read_ics_zip_entries_rejects_non_zip_files() {
-        let path = unique_path("not-a-zip.zip");
-        fs::write(&path, b"this is not a zip archive").expect("seed file");
-        let result = read_ics_zip_entries_from_path(&path);
-        let _ = fs::remove_file(&path);
-        let err = result.unwrap_err();
-        assert!(
-            err.starts_with("not a valid zip archive"),
-            "expected not-a-zip error, got: {err}"
-        );
-    }
-
-    #[test]
-    fn read_ics_zip_entries_returns_only_ics_entries() {
-        let path = unique_path("mixed.zip");
-        let ics_a = b"BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n";
-        let ics_b = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n";
-        write_zip(
-            &path,
-            &[
-                ("calendar.ics", ics_a),
-                ("readme.txt", b"ignore me"),
-                ("nested/holidays.ICS", ics_b),
-                ("__MACOSX/.DS_Store", b"junk"),
-            ],
-        );
-
-        let result = read_ics_zip_entries_from_path(&path);
-        let _ = fs::remove_file(&path);
-        let entries = result.expect("should succeed");
-        assert_eq!(entries.len(), 2, "should keep only the .ics entries");
-
-        // Names are basenames, not full archive paths.
-        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
-        assert!(names.contains(&"calendar.ics"), "got names: {names:?}");
-        assert!(names.contains(&"holidays.ICS"), "got names: {names:?}");
-
-        let calendar = entries.iter().find(|e| e.name == "calendar.ics").unwrap();
-        assert_eq!(calendar.contents.as_bytes(), ics_a);
-    }
-
-    #[test]
-    fn read_ics_zip_entries_returns_empty_when_no_ics_present() {
-        let path = unique_path("no-ics.zip");
-        write_zip(&path, &[("readme.txt", b"hello"), ("notes.md", b"# title")]);
-        let result = read_ics_zip_entries_from_path(&path);
-        let _ = fs::remove_file(&path);
-        assert!(result.unwrap().is_empty());
-    }
-
-    /// Rewrites every local and central directory uncompressed size to zero so
-    /// declared sizes stop matching the decompressed bytes.
-    fn zero_declared_sizes(path: &Path) {
-        const LOCAL_HEADER: [u8; 4] = [0x50, 0x4b, 0x03, 0x04];
-        const CENTRAL_HEADER: [u8; 4] = [0x50, 0x4b, 0x01, 0x02];
-        const LOCAL_SIZE_OFFSET: usize = 22;
-        const CENTRAL_SIZE_OFFSET: usize = 24;
-        let mut bytes = fs::read(path).expect("read zip");
-        let mut patched = 0;
-        for index in 0..bytes.len().saturating_sub(4) {
-            let header = &bytes[index..index + 4];
-            let offset = if header == LOCAL_HEADER {
-                LOCAL_SIZE_OFFSET
-            } else if header == CENTRAL_HEADER {
-                CENTRAL_SIZE_OFFSET
-            } else {
-                continue;
-            };
-            bytes[index + offset..index + offset + 4].fill(0);
-            patched += 1;
-        }
-        assert!(patched >= 2, "expected zip headers to patch");
-        fs::write(path, bytes).expect("write patched zip");
-    }
-
-    #[test]
-    fn read_ics_zip_entries_rejects_archives_over_the_aggregate_limit() {
-        let path = unique_path("aggregate.zip");
-        let calendar = vec![b'A'; 800];
-        write_zip(
-            &path,
-            &[
-                ("one.ics", calendar.as_slice()),
-                ("two.ics", calendar.as_slice()),
-                ("three.ics", calendar.as_slice()),
-            ],
-        );
-        let limits = IcsZipLimits {
-            max_entries: 16,
-            max_entry_bytes: 1_000,
-            max_total_bytes: 1_500,
-        };
-        let result = read_ics_zip_entries_with_limits(&path, limits);
-        let generous = read_ics_zip_entries_with_limits(
-            &path,
-            IcsZipLimits {
-                max_total_bytes: 10_000,
-                ..limits
-            },
-        );
-        let _ = fs::remove_file(&path);
-        let err = result.unwrap_err();
-        assert!(
-            err.contains("total uncompressed size exceeds the limit of 1500 bytes"),
-            "unexpected error: {err}"
-        );
-        let entries = generous.expect("sizes within the limits must import");
-        assert_eq!(entries.len(), 3);
-        assert!(entries.iter().all(|entry| entry.contents.len() == 800));
-    }
-
-    #[test]
-    fn read_ics_zip_entries_rejects_entries_larger_than_their_declared_size() {
-        let path = unique_path("lying-entry.zip");
-        let big = vec![b'A'; 2_000];
-        write_zip(&path, &[("big.ics", big.as_slice())]);
-        zero_declared_sizes(&path);
-        let result = read_ics_zip_entries_with_limits(
-            &path,
-            IcsZipLimits {
-                max_entries: 16,
-                max_entry_bytes: 1_000,
-                max_total_bytes: 10_000,
-            },
-        );
-        let _ = fs::remove_file(&path);
-        let err = result.unwrap_err();
-        assert!(err.contains("big.ics"), "unexpected error: {err}");
     }
 }

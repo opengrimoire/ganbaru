@@ -11,6 +11,7 @@ mod import_payload;
 mod jcal;
 mod merge;
 mod number;
+mod picked_files;
 mod preserve;
 mod project;
 mod reader;
@@ -24,6 +25,9 @@ mod zones;
 
 pub use export::{IcsExport, export_ics};
 pub use import_file::{IcsFileImport, IcsSourceKind, ImportedCalendar, import_ics};
+pub use picked_files::{
+    ICS_PLAIN_MAX_BYTES, IcsFile, PickedIcsFile, PickedIcsFiles, read_ics_import,
+};
 pub use warnings::IcsWarning;
 
 #[cfg(test)]

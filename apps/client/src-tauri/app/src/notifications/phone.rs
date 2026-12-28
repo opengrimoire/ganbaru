@@ -507,7 +507,7 @@ async fn read_candidates(config_dir: &Path) -> Result<(String, Candidates, bool)
     let chat = crate::chat::organization::notices::personal_notices_now(&pool)
         .await
         .map_err(|error| format!("read Chat notices: {}", error.message))?;
-    let notes = crate::notes::recent_mentions(&pool)
+    let notes = ganbaru_people::notes::recent_mentions(&pool)
         .await?
         .into_iter()
         .map(|mention| NoteCandidate {

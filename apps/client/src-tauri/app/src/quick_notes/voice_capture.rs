@@ -174,7 +174,7 @@ pub async fn quick_notes_recording_cancel(
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, VoiceCaptureError> + Send + 'static,
 ) -> Result<T, VoiceCaptureError> {
-    super::service::blocking(tauri::async_runtime::handle().inner(), work).await
+    ganbaru_quick_notes::vault_files::blocking(tauri::async_runtime::handle().inner(), work).await
 }
 
 #[cfg(test)]

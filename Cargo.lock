@@ -1846,6 +1846,7 @@ version = "0.1.0"
 dependencies = [
  "ammonia",
  "chrono",
+ "ganbaru-atomic-files",
  "ganbaru-civil-time",
  "ganbaru-db",
  "ganbaru-music",
@@ -1859,6 +1860,7 @@ dependencies = [
  "sha2 0.10.9",
  "sqlx",
  "tokio",
+ "zip",
 ]
 
 [[package]]
@@ -2198,6 +2200,8 @@ dependencies = [
  "ganbaru-contacts",
  "ganbaru-db",
  "ganbaru-image-metadata",
+ "ganbaru-navigation",
+ "ganbaru-projects",
  "ganbaru-sync",
  "ganbaru-sync-contracts",
  "reqwest",
@@ -2220,9 +2224,12 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
+ "ganbaru-atomic-files",
  "ganbaru-collaboration",
  "ganbaru-contacts",
  "ganbaru-db",
+ "ganbaru-image-metadata",
+ "ganbaru-notes",
  "ganbaru-sync",
  "ganbaru-sync-contracts",
  "ganbaru-sync-network",
@@ -2230,6 +2237,7 @@ dependencies = [
  "keyring",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "sqlx",
  "tokio",
 ]
@@ -2250,15 +2258,20 @@ dependencies = [
 name = "ganbaru-projects"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
+ "ganbaru-atomic-files",
  "ganbaru-collaboration",
  "ganbaru-contacts",
  "ganbaru-db",
+ "ganbaru-image-metadata",
  "ganbaru-music",
  "ganbaru-sync",
  "ganbaru-sync-contracts",
  "ganbaru-working-folders",
+ "reqwest",
  "ring",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",

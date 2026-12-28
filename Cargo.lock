@@ -1918,6 +1918,52 @@ dependencies = [
 ]
 
 [[package]]
+name = "ganbaru-chat-services"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "ganbaru-atomic-files",
+ "ganbaru-chat",
+ "ganbaru-chat-contracts",
+ "ganbaru-chat-providers",
+ "ganbaru-civil-time",
+ "ganbaru-collaboration",
+ "ganbaru-contacts",
+ "ganbaru-db",
+ "ganbaru-notes",
+ "ganbaru-people",
+ "ganbaru-pomodoro",
+ "ganbaru-projects",
+ "ganbaru-sync",
+ "ganbaru-sync-contracts",
+ "ganbaru-sync-network",
+ "ganbaru-sync-replica",
+ "ganbaru-vault",
+ "ganbaru-working-folders",
+ "hyper",
+ "hyper-util",
+ "icu_normalizer",
+ "icu_properties",
+ "jiff",
+ "keyring",
+ "libc",
+ "notify",
+ "portable-pty",
+ "reqwest",
+ "rmcp",
+ "rustix",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tokio",
+ "windows",
+]
+
+[[package]]
 name = "ganbaru-civil-time"
 version = "0.1.0"
 dependencies = [
@@ -2359,7 +2405,6 @@ dependencies = [
 name = "ganbaru-tauri-app"
 version = "0.1.5"
 dependencies = [
- "axum",
  "base64 0.22.1",
  "block2",
  "cairo-rs",
@@ -2370,6 +2415,7 @@ dependencies = [
  "ganbaru-chat",
  "ganbaru-chat-contracts",
  "ganbaru-chat-providers",
+ "ganbaru-chat-services",
  "ganbaru-civil-time",
  "ganbaru-collaboration",
  "ganbaru-contacts",
@@ -2398,29 +2444,21 @@ dependencies = [
  "ganbaru-themes",
  "ganbaru-vault",
  "ganbaru-voice-capture",
- "ganbaru-working-folders",
  "ganbaru-youtube-tab",
  "gtk",
- "hyper",
- "hyper-util",
- "icu_normalizer",
- "icu_properties",
  "if-addrs",
  "jiff",
  "keyring",
  "libc",
  "mdns-sd",
- "notify",
  "notify-rust",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",
  "objc2-foundation",
  "objc2-web-kit",
- "portable-pty",
  "rcgen",
  "reqwest",
- "rmcp",
  "rodio",
  "rustix",
  "rustls",

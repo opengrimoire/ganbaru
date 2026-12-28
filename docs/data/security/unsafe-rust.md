@@ -102,7 +102,7 @@ New unsafe code therefore needs an inventory entry in the same reviewed change.
 
 ### Descriptor-relative Unix filesystem operations
 
-**Owned modules:** `crates/ganbaru-chat/src/workspace/files/platform/unix.rs` and `apps/client/src-tauri/app/src/chat/execution_environment.rs`.
+**Owned modules:** `crates/ganbaru-chat/src/workspace/files/platform/unix.rs` and `crates/ganbaru-chat-services/src/execution_environment.rs`.
 
 **Contract:** These modules use the POSIX [`openat`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/open.html), directory-stream, metadata, unlink, and rename families, plus the Linux, Android, and Apple atomic no-replace and exchange extensions, so authorization stays relative to already-open directory descriptors. Stable `std` lacks descriptor-relative traversal, no-follow inspection, and atomic replacement, and path prechecks would bring back symlink and rename races. Android calls the `renameat2` system call directly, because the bionic symbol is newer than the minimum API level. On an unsupported kernel the change fails closed and never falls back to a weaker path sequence.
 
@@ -131,7 +131,7 @@ Closing these gaps needs an opened-root capability, plus an exact-object deletio
 
 ### Windows filesystem identity and atomic replacement
 
-**Owned modules:** `crates/ganbaru-chat/src/workspace.rs`, `crates/ganbaru-chat/src/workspace/files/platform/windows.rs`, and `apps/client/src-tauri/app/src/chat/execution_environment.rs`.
+**Owned modules:** `crates/ganbaru-chat/src/workspace.rs`, `crates/ganbaru-chat/src/workspace/files/platform/windows.rs`, and `crates/ganbaru-chat-services/src/execution_environment.rs`.
 
 **Contract:** These Win32 calls have no safe equivalent. Safe by-handle metadata is still [unstable](https://github.com/rust-lang/rust/issues/63010), and no safe operation keeps the replacement contract.
 
@@ -163,7 +163,7 @@ Temporary, backup, and recovery names carry a 256-bit token from the safe system
 
 ### Provider process trees and native process probes
 
-**Owned modules:** `crates/ganbaru-chat-providers/src/process.rs`, `crates/ganbaru-chat-providers/src/opencode/tests.rs`, `apps/client/src-tauri/app/src/chat/tests/process.rs`, and `apps/client/src-tauri/app/src/chat/tests/process_windows.rs`.
+**Owned modules:** `crates/ganbaru-chat-providers/src/process.rs`, `crates/ganbaru-chat-providers/src/opencode/tests.rs`, `crates/ganbaru-chat-services/src/tests/process.rs`, and `crates/ganbaru-chat-services/src/tests/process_windows.rs`.
 
 **Contract:** Unix process-group methods are [unstable](https://github.com/rust-lang/rust/issues/141975), and stable Windows `Child` does not expose the [main-thread handle](https://github.com/rust-lang/rust/issues/96723).
 
@@ -257,7 +257,7 @@ Temporary, backup, and recovery names carry a 256-bit token from the safe system
 
 ### Unix hostname
 
-**Owned module:** `apps/client/src-tauri/app/src/chat/terminal.rs`.
+**Owned module:** `crates/ganbaru-chat-services/src/terminal.rs`.
 
 **Contract:** Terminal labels call POSIX [`gethostname`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/gethostname.html) through libc while the standard-library hostname API is [unstable](https://github.com/rust-lang/rust/issues/135142).
 

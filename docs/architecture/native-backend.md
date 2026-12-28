@@ -1,29 +1,74 @@
 # Native backend architecture
 
-Rust owns every operation that needs durable storage, native authority, bounded filesystem access, provider processes, media playback, or operating-system integration. This document owns the split between the Tauri application crate and the Tauri-free domain crates, and the rules for SQLite, filesystem authority, blocking work, and native runtime owners. The [workspace map in `AGENTS.md`](../../AGENTS.md#workspace-structure) owns the full crate and directory list.
+Rust owns every operation that needs durable storage, native authority, bounded filesystem access, provider processes, media playback, or operating-system integration. This document owns the split between the Tauri application crate and the Tauri-free crates, the path of a command through them, and the rules for SQLite, filesystem authority, blocking work, and native runtime owners. The [workspace map in `AGENTS.md`](../../AGENTS.md#workspace-structure) owns the full crate and directory list.
 
 ## Tauri composition
 
 `apps/client/src-tauri/` is the Tauri package. Its desktop `main.rs` and mobile `lib.rs` delegate to the library in `apps/client/src-tauri/app/` (`ganbaru-tauri-app`).
 
-The library has separate desktop and mobile composition roots. Target-scoped dependencies keep desktop-only services out of mobile builds. Tauri commands are adapters: they validate transport values, resolve managed state, enforce vault or platform authority, and call focused services.
+The library has separate desktop and mobile roots. They create windows, the tray, and plugins, and they hand the platform abilities of the app to `ganbaru-host`. Target-scoped dependencies keep desktop-only services out of mobile builds.
 
-## Domain crates
+Code stays in the application crate only for one of these reasons:
 
-Code stays in the application crate when it is composition, Tauri adaptation, or bound to Tauri-managed platform services. Tauri-free domain logic belongs in a core crate, so its tests stay independent and the application crate compiles with a lower peak.
+- It is a command adapter.
+- It needs a window, webview, tray, monitor, or overlay.
+- It opens a dialog or a file with the system, or it updates the app.
+- It is the bridge to an Android plugin or to JNI.
+- It connects the platform to the services.
+- It is benchmark or guard code.
+
+Everything else belongs in a Tauri-free crate. Its tests stay independent there, the application crate compiles with a lower peak, and another interface can use it.
+
+## Application services
+
+### Layers
+
+Dependencies point down only:
+
+1. The application crate: commands, windows, and platform calls.
+2. `ganbaru-host`: the shared composition. Only this crate knows all services.
+3. Service crates, such as `ganbaru-chat-services` and `ganbaru-focus-services`: one native owner or one feature, with the contexts that it needs.
+4. `ganbaru-people` and `ganbaru-vault`: the local person and the active vault.
+5. Domain crates, such as `ganbaru-notes` and `ganbaru-calendar`: rules and persistence over a SQLite pool. A domain crate never depends on `ganbaru-vault`.
+
+### Shared composition
+
+`Host` in `ganbaru-host` builds every service from one `HostPlatform`, owns the order of startup, vault transitions, and exit, and gives access to each service. The desktop app, the Android app, and the integration tests use the same composition.
+
+- `HostPlatform` holds the platform abilities: the config directory, the Tokio handle, key stores, event sinks, prompts, the playback backend, and overlay surfaces.
+- Focus surfaces, the player, the blocker, and the sync port are optional. Without one, the service is absent, and the other services treat its events as nothing to do.
+- `Host::new` starts nothing. `recover` finishes an interrupted vault replacement before any service opens the vault, then `start` runs the services.
+- The timers start later, after the first content is visible.
+- A vault transition pauses the services in one fixed order and resumes them in another. All of them resume, also after a failure.
+- An exit waits at most 4 seconds for running agents. The process lock of the vault is released last.
+
+A process has one host, because sync and vault transitions are registered for the whole process.
+
+### Path of a command
+
+A command has four parts: it maps its arguments, calls one service function, maps the error, and returns. Dialogs, clipboard access, and platform calls stay in the command.
+
+A service receives a narrow context, never the app handle. The context holds only what the service uses, such as `VaultAccess` or `AgentRuns`. The app manages these contexts as command state, and the host creates them.
+
+A service reports changes through the typed event sink of its domain, such as `ChatEvents` or `PeersEvents`. The app implements the sink and maps each event to its Tauri event name and payload. A sink never decides behavior.
+
+A trait exists only where two implementations are real: a platform and a test, or two platforms.
+
+## Crate responsibilities
 
 A core crate never depends on Tauri, a Tauri plugin, or a window library, directly or through another package. `pnpm -w run check:tauri-boundary` fails when one does and names the dependency path.
 
-Each core crate owns its domain logic and persistence. The app keeps the device, platform, and Tauri parts. These splits are boundary rules:
+Each crate owns its logic and persistence. The app keeps the device, platform, and Tauri parts. These splits are boundary rules:
 
 | Crate | The crate owns | The app keeps |
 | --- | --- | --- |
 | `ganbaru-db` | The SQLite pool registry, connection configuration, embedded migrations, and schema tests | Nothing. `ganbaru-vault` authorizes the active folder. |
-| `ganbaru-vault` | Active-folder authorization, pool access, vault transitions, the timer of deadline-driven jobs, the process lock and write fence, database rollbacks, preferences, and device keys | Vault commands, folder pickers, document transfer, the system document answers that a backup needs, and the Android key wrapping call |
+| `ganbaru-vault` | Active-folder authorization, pool access, vault transitions, the timer that deadline-driven jobs share, the process lock and write fence, database rollbacks, preferences, and device keys | Vault commands, folder pickers, document transfer, the system document answers that a backup needs, and the Android key wrapping call |
+| `ganbaru-host` | The composition of all services, startup, vault transition, and exit order, the reactions between domains, the timed jobs, and the table of synced domains | The platform abilities, windows, the tray, and the Android foreground events |
 | `ganbaru-people` | The local person, the device-local copy of its signing key, the profile it shares, profile images, the people index of Notes views, and stored contacts and requests | Nothing. `ganbaru-peers` signs cards and delivers requests. |
 | `ganbaru-focus-services` | The single Focus owner: vault pause and resume, committed effect delivery, close attention, phase notices, blocker proof, the Android delivery path, overlay timing decisions, idle and camera probes, the screensaver inhibition, and the GNOME shortcut record | Focus commands, overlay windows, monitors, input enforcement, the shortcut watcher process, sounds, and native notifications. The app supplies them through the Focus surroundings. |
 | `ganbaru-chat-services` | Provider settings and secrets, workspaces, terminals, agent runs, internal MCP tools, channels, organization, and their background work | Chat commands, browser preview tabs, native prompts, and the events that views receive |
-| `ganbaru-peers` | The sync service and its hosts, LAN pairing, enrollment, and snapshot copy, contact cards and request delivery, and the collaboration mailbox, spaces, and shared items | Commands, the events that views receive, the Android background worker entry, and the hooks and reactions of each domain |
+| `ganbaru-peers` | The sync service and its hosts, LAN pairing, enrollment, and snapshot copy, contact cards and request delivery, and the collaboration mailbox, spaces, and shared items | Commands, the events that views receive, and the Android background worker entry |
 | `ganbaru-vault-backup` | Encrypted and automatic backups, restore, the swap journal and its recovery, kept folders, replaced vaults, database rollback commands, and the staging and activation of received vault copies | Backup commands and the pickers and shared folders that receive a backup |
 | `ganbaru-music-library` | Music library persistence, the reading of typed and imported links, desktop local media refresh and artwork, and the deterministic Music session policy | Nothing. `ganbaru-music-services` runs the session. |
 | `ganbaru-music-services` | The native Music session runtime, playback on desktop, the soundscape engine, device-local file grants and root bindings, the loopback media host, the endpoint of the browser tabs, picked folder scans, and playlist file reads and writes | Music commands, file pickers, media controls, the Android playback and soundscape services, Android storage refresh, and YouTube and Spotify metadata |
@@ -41,7 +86,7 @@ Other boundary rules for crates:
 - `ganbaru-music-player` is a desktop-only dependency for media inspection and decoding. It executes committed Music session effects under the delivery authority that the app supplies.
 - `ganbaru-youtube-tab` is the shared contract between the app and the messaging host for the browser tabs that play YouTube and Spotify. It holds the closed message types, the private endpoint file, and the pure player state machine of each tab. `ganbaru-music-services` owns the listener.
 - `ganbaru-themes` owns user theme persistence and validates rows on write and read. The frontend pins built-in themes in code.
-- `ganbaru-host` composes the Chat, sync, contacts, collaboration, and backup services without Tauri. Its integration tests open a vault, write and read Notes, run agent turns, sync, change the vault, and stop. They prove that the services run without the app.
+- The integration tests of `ganbaru-host` open a vault, write and read Notes, run agent turns, sync, run a Focus phase, change the vault, and stop. They prove that the services run without the app.
 - `ganbaru-atomic-files` replaces vault and export files atomically and creates managed folders without traversing symlinks. It also reads bounded regular files and checks picked text files.
 - `ganbaru-distractions-authority` owns the device-local phase snapshot and the single rule that decides whether it enforces phase blocking. Desktop close authorization and the native messaging host share this rule. It depends only on serde, so the host binary stays free of sync and crypto dependencies.
 - `ganbaru-sync-contracts` has no database or Tauri dependency, and `ganbaru-sync-replica`, which composes the engine with one vault replica, has no Tauri dependency.
@@ -54,9 +99,9 @@ Other boundary rules for crates:
 
 The sync engine (`ganbaru-sync`) never touches Tauri state, key stores, or the network, so its merge behavior is testable with in-memory databases.
 
-A sync pass reaches device state, pools, key stores, and views only through a host abstraction. The Tauri app is one host, and a headless host built from the app config directory is the other. A background pass without a Tauri runtime therefore runs the same code. Both hosts share the pool registry and one pass gate. The hub stays desktop-only.
+A sync pass reaches device state, pools, key stores, and views only through a host abstraction. The app composition is one host, and the background pass of Android, which starts from the app config directory without a Tauri runtime, is the other. Both run the same code. Both hosts share the pool registry and one pass gate. The hub stays desktop-only.
 
-Sync, contacts, and collaboration share the contexts of `ganbaru-peers`. `runtime/peers_host.rs` in the app composes them once at startup and supplies the views, platform calls, and vault copies that need Tauri. Services of these domains name no Tauri type.
+Sync, contacts, and collaboration share the contexts of `ganbaru-peers`. `ganbaru-host` composes them once at startup, and the app supplies the views and platform calls.
 
 Domain modules keep their own sync-facing commands, such as Quick notes conflict resolution. See the [sync engine decision](decisions/sync-engine.md) and [Sync](../data/sync.md).
 
@@ -77,7 +122,7 @@ Services reach the active vault through one handle, `VaultAccess` from `ganbaru-
 - Take the writable vault path for managed files. It carries a permit, and the handle refuses it while the vault is being replaced.
 - Start background and blocking work on the runtime of the handle, because a service can run on a thread outside a runtime.
 
-A Tauri command has four parts: it maps its arguments, calls one service function, maps the error, and returns. Dialogs, clipboard access, and platform calls stay in the command. Quick notes shows the pattern: `quick_notes/service.rs` takes the handle, and its commands build the handle from the app. A command that only needs one pool may open it with `connect_sqlite`, which goes through the same handle.
+A command that needs only one pool may open it with `connect_sqlite`, which goes through the same handle.
 
 ## Filesystem authority
 

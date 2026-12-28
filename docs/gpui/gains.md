@@ -30,7 +30,7 @@ While a browser preview is open, a web engine runs again and part of the saving 
 
 We expect these improvements but have not measured them:
 
-- Interface code calls the domain crates directly. Large lists do not cross a JSON boundary between Rust and JavaScript.
+- Interface code calls the Rust services directly. Large lists do not cross a JSON boundary between Rust and JavaScript.
 - The app draws with the GPU and has no HTML layout or CSS cascade to compute.
 - Startup does not wait for a web engine and a JavaScript bundle.
 

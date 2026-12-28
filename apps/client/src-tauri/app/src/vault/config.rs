@@ -7,9 +7,6 @@
 
 use super::preferences::VaultConfigPatch;
 
-const MAX_CONFIG_PATCH_COUNT: usize = 256;
-const MAX_CONFIG_PATCH_BATCH_BYTES: usize = 1024 * 1024;
-
 /// Read the active vault's effective preference view as one JSON object. Missing stores read
 /// as defaults. A busy database fails as `{ "kind": "databaseBusy", "message" }` so launch can
 /// retry it; every other failure is its message.
@@ -52,17 +49,6 @@ pub async fn vault_patch_config(
     app: tauri::AppHandle,
     patches: Vec<VaultConfigPatch>,
 ) -> Result<(), String> {
-    if patches.is_empty() {
-        return Ok(());
-    }
-    if patches.len() > MAX_CONFIG_PATCH_COUNT
-        || serde_json::to_vec(&patches)
-            .map_err(|error| error.to_string())?
-            .len()
-            > MAX_CONFIG_PATCH_BATCH_BYTES
-    {
-        return Err("vault config patch batch is too large".to_string());
-    }
     super::preference_service(&app)?
         .apply_patches(patches)
         .await

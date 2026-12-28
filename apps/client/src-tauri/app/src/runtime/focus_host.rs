@@ -2,8 +2,6 @@
 
 #[cfg(desktop)]
 use crate::pomodoro::overlay;
-#[cfg(desktop)]
-use crate::sound_effects::{AppSound, AppSoundState};
 use ganbaru_calendar::events::scope::DeviceDate;
 #[cfg(desktop)]
 use ganbaru_focus_services::{
@@ -13,6 +11,8 @@ use ganbaru_focus_services::{
 use ganbaru_focus_services::{
     FocusClock, FocusHost, FocusNeighbors, FocusService, FocusSurroundings,
 };
+#[cfg(desktop)]
+use ganbaru_music_player::app_sounds::{AppSound, AppSoundState};
 use ganbaru_pomodoro::CommittedFocusEffect;
 use std::sync::Arc;
 use tauri::{AppHandle, Manager};
@@ -311,10 +311,10 @@ impl FocusSurroundings for AppSurroundings {
         scope: (u64, i64),
         expires_at: std::time::Instant,
     ) -> Result<SoundEnd, String> {
+        let app = self.app.clone();
         self.app.state::<AppSoundState>().play_focus_completion(
             app_sound(sound),
-            self.app.clone(),
-            scope,
+            move || crate::pomodoro::handles::presentation_is_current(&app, scope.0, scope.1),
             expires_at,
         )
     }

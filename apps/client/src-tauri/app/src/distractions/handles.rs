@@ -23,11 +23,6 @@ pub(crate) fn service<R: Runtime>(app: &AppHandle<R>) -> Result<&DistractionsSer
     try_service(app).ok_or_else(|| unavailable.to_owned())
 }
 
-/// Drops and republishes what enforcement read from the rules after a local edit.
-pub(crate) fn after_rules_changed<R: Runtime>(app: &AppHandle<R>) {
-    rule_store::after_rules_changed(try_service(app));
-}
-
 /// Applies synced changes of the rule tables to enforcement.
 pub(crate) fn on_sync_changes<R: Runtime>(app: &AppHandle<R>, changed: &[String]) {
     rule_store::on_sync_changes(try_service(app), changed);

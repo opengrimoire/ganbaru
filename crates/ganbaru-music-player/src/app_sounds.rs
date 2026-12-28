@@ -23,8 +23,9 @@ const APP_SOUND_MAX_LENGTH: Duration = Duration::from_secs(15);
 const APP_SOUND_OUTPUT_SAMPLE_RATE_HZ: u32 = 48_000;
 const APP_SOUND_OUTPUT_CHANNELS: u16 = 2;
 
+/// A sound that ships with the app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AppSound {
+pub enum AppSound {
     EventNotification,
     IdleAlert,
     FocusSessionFailedLongIdle,
@@ -55,45 +56,46 @@ impl AppSound {
         match self {
             Self::EventNotification => include_bytes!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../static/sfx/event-notification.wav"
+                "/../../apps/client/static/sfx/event-notification.wav"
             )),
             Self::IdleAlert => include_bytes!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../static/sfx/idle-alert.wav"
+                "/../../apps/client/static/sfx/idle-alert.wav"
             )),
             Self::FocusSessionFailedLongIdle => include_bytes!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../static/sfx/focus-session-failed-long-idle.wav"
+                "/../../apps/client/static/sfx/focus-session-failed-long-idle.wav"
             )),
             Self::FocusEndingWarning => include_bytes!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../static/sfx/focus-ending-warning.wav"
+                "/../../apps/client/static/sfx/focus-ending-warning.wav"
             )),
             Self::BreakStart => include_bytes!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../static/sfx/break-start.wav"
+                "/../../apps/client/static/sfx/break-start.wav"
             )),
             Self::BreakFinished => include_bytes!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../static/sfx/break-finished.wav"
+                "/../../apps/client/static/sfx/break-finished.wav"
             )),
             Self::EventFinished => include_bytes!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../static/sfx/event-finished.wav"
+                "/../../apps/client/static/sfx/event-finished.wav"
             )),
             Self::PomodoroDayComplete => include_bytes!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../static/sfx/pomodoro-day-complete.wav"
+                "/../../apps/client/static/sfx/pomodoro-day-complete.wav"
             )),
             Self::PomodoroWorkweekComplete => include_bytes!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../static/sfx/pomodoro-workweek-complete.wav"
+                "/../../apps/client/static/sfx/pomodoro-workweek-complete.wav"
             )),
         }
     }
 }
 
-pub(crate) struct AppSoundState {
+/// Plays app sounds on a worker that starts with the first sound.
+pub struct AppSoundState {
     controller: Mutex<Option<AppSoundController>>,
 }
 
@@ -106,16 +108,18 @@ impl Default for AppSoundState {
 }
 
 impl AppSoundState {
-    pub(crate) fn play(&self, sound: AppSound) {
+    /// Queues `sound`. A full queue or a stopped worker drops it with a log line.
+    pub fn play(&self, sound: AppSound) {
         self.handle().play(sound);
     }
 
     /// Reports actual source completion without sleeping on the audio worker or guessing asset lengths.
-    pub(crate) fn play_focus_completion(
+    /// The sound is refused when `is_current` no longer holds or `expires_at` passed once the
+    /// worker reaches it.
+    pub fn play_focus_completion(
         &self,
         sound: AppSound,
-        app: tauri::AppHandle,
-        scope: (u64, i64),
+        is_current: impl Fn() -> bool + Send + 'static,
         expires_at: Instant,
     ) -> Result<oneshot::Receiver<Result<(), String>>, String> {
         let (reply, response) = oneshot::channel();
@@ -123,8 +127,7 @@ impl AppSoundState {
             .sender
             .try_send(AppSoundMessage::FocusCompletion {
                 sound,
-                app,
-                scope,
+                is_current: Box::new(is_current),
                 expires_at,
                 reply,
             })
@@ -234,8 +237,7 @@ enum AppSoundMessage {
     Play(AppSound),
     FocusCompletion {
         sound: AppSound,
-        app: tauri::AppHandle,
-        scope: (u64, i64),
+        is_current: Box<dyn Fn() -> bool + Send>,
         expires_at: Instant,
         reply: oneshot::Sender<Result<(), String>>,
     },
@@ -394,14 +396,12 @@ fn app_sound_worker(receiver: Receiver<AppSoundMessage>) {
             }
             AppSoundMessage::FocusCompletion {
                 sound,
-                app,
-                scope,
+                is_current,
                 expires_at,
                 reply,
             } => {
                 let now = Instant::now();
-                let is_current = now < expires_at
-                    && crate::pomodoro::handles::presentation_is_current(&app, scope.0, scope.1);
+                let is_current = now < expires_at && is_current();
                 let prepared = if is_current {
                     decode_app_sound(sound)
                         .and_then(|source| Ok((source, ready_output(&mut output, now)?)))

@@ -5,15 +5,51 @@
 //! revokes decisions made from older rules.
 
 use super::service::DistractionsService;
-use ganbaru_distractions::config::store;
+use ganbaru_distractions::config::DistractionsConfig;
+use ganbaru_distractions::config::store::{self, RuleEdit, RuleRefusal, RulesError};
 use ganbaru_sync::domains::distractions::{RULES_TOPIC, is_rule_table};
 use ganbaru_sync::manifest::vault::distractions::DOMAIN;
 use ganbaru_vault::access::VaultAccess;
+use serde::Serialize;
 use serde_json::Value;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Counts rule changes in this process. Readers capture it before reading the rules.
 static REVISION: AtomicU64 = AtomicU64::new(0);
+
+/// Result of a rule edit: the rules after it, or why it was refused without a change.
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum RulesEditOutcome {
+    Saved { config: Box<DistractionsConfig> },
+    Refused { reason: RuleRefusal },
+}
+
+/// Applies `edit` to the vault and publishes the change to the blockers when it was saved.
+pub async fn edit(
+    vault: &VaultAccess,
+    service: Option<&DistractionsService>,
+    edit: RuleEdit,
+) -> Result<RulesEditOutcome, String> {
+    let pool = vault.connect().await?;
+    match store::apply(&pool, &edit, now_epoch_ms()).await {
+        Ok(config) => {
+            after_rules_changed(service);
+            Ok(RulesEditOutcome::Saved {
+                config: Box::new(config),
+            })
+        }
+        Err(RulesError::Refused(reason)) => Ok(RulesEditOutcome::Refused { reason }),
+        Err(error @ RulesError::Storage(_)) => Err(error.to_string()),
+    }
+}
+
+fn now_epoch_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| i64::try_from(duration.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
 
 /// Assembled rules of one vault at one revision.
 #[derive(Clone)]

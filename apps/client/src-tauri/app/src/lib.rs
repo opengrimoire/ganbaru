@@ -36,8 +36,6 @@ mod projects;
 mod quick_notes;
 #[cfg(all(test, desktop))]
 mod scale_guards;
-#[cfg(desktop)]
-mod sound_effects;
 mod sync;
 #[cfg(desktop)]
 mod system_command;

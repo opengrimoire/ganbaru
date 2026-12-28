@@ -6,6 +6,7 @@
 //! [`FocusSurroundings`] with every window, sound, and platform call, and the [`FocusNeighbors`]
 //! that follow the phase, so this crate has no window toolkit. A host pauses the owner before it replaces the vault and resumes it afterwards.
 
+pub mod device_activity;
 #[cfg(desktop)]
 pub mod idle;
 #[cfg(desktop)]

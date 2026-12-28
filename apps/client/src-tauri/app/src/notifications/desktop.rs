@@ -16,8 +16,8 @@ use notify_rust::Notification;
 use serde::Serialize;
 use tauri::{Emitter, Manager, State};
 
-use crate::sound_effects::{AppSound, AppSoundState};
 use ganbaru_focus_services::NativeFocusAlert;
+use ganbaru_music_player::app_sounds::{AppSound, AppSoundState};
 
 #[derive(Clone, Serialize)]
 struct NotesNotificationOpenPayload {

@@ -3,14 +3,19 @@
 //! [`session::MusicService`] is the handle to one serialized session. It plays through a
 //! supplied [`session::backend::PlaybackBackend`], follows committed Focus effects and Calendar
 //! soundtracks, and pauses before the host replaces the vault. Around it are the soundscape
-//! engine, the device-local grants of music files and root bindings, the loopback host of local
-//! media, and the endpoint of the browser tabs. The host supplies windows, media controls, and
+//! engine, library work on local files, the device-local grants of music files and root bindings,
+//! the loopback host of local media, YouTube and Spotify lookups, and the endpoint of the browser
+//! tabs. The host supplies windows, media controls, and
 //! platform players, so this crate has no window toolkit.
 
 #[cfg(not(target_os = "ios"))]
 pub mod artwork_files;
 #[cfg(not(target_os = "ios"))]
 pub mod interchange_files;
+#[cfg(desktop)]
+pub mod library_files;
+pub mod library_transfer;
+mod library_work;
 #[cfg(not(target_os = "ios"))]
 pub mod media_folder;
 #[cfg(desktop)]
@@ -27,11 +32,17 @@ pub mod session;
 #[cfg(not(target_os = "ios"))]
 pub mod soundscape;
 #[cfg(not(target_os = "ios"))]
+pub mod soundscape_library;
+#[cfg(not(target_os = "ios"))]
 pub mod soundscape_paths;
+#[cfg(not(target_os = "ios"))]
+pub mod spotify;
 #[cfg(desktop)]
 pub mod surroundings;
 pub mod sync;
 #[cfg(all(desktop, any(test, feature = "test-support")))]
 pub mod test_support;
+#[cfg(not(target_os = "ios"))]
+pub mod youtube;
 #[cfg(desktop)]
 pub mod youtube_tab;

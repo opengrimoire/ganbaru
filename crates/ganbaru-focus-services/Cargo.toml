@@ -23,6 +23,7 @@ chrono = { workspace = true }
 ganbaru-calendar = { workspace = true }
 ganbaru-civil-time = { workspace = true }
 ganbaru-pomodoro = { workspace = true }
+ganbaru-sync = { workspace = true }
 ganbaru-vault = { workspace = true }
 jiff = { workspace = true }
 serde = { workspace = true }

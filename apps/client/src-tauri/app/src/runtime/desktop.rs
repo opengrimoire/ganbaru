@@ -290,7 +290,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         )
         .manage(ganbaru_navigation::NavigationSessions::default())
         .manage(ganbaru_calendar::ics::PickedIcsFiles::default())
-        .manage(sound_effects::AppSoundState::default())
+        .manage(ganbaru_music_player::app_sounds::AppSoundState::default())
         .manage(pomodoro::overlay::PomodoroOverlayState::default())
         .manage(chat::preview::ChatBrowserManager::default())
         .plugin(tauri_plugin_dialog::init())

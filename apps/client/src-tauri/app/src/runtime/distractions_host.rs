@@ -32,7 +32,7 @@ fn deliver_closed_app(app: &AppHandle, notice: ClosedAppNotice) {
     use crate::notifications::desktop::{
         show_distractions_desktop_block_notification, show_distractions_desktop_limit_notification,
     };
-    let sounds = app.state::<crate::sound_effects::AppSoundState>();
+    let sounds = app.state::<ganbaru_music_player::app_sounds::AppSoundState>();
     match notice.limit_name {
         Some(limit) => {
             show_distractions_desktop_limit_notification(

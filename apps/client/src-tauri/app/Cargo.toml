@@ -77,9 +77,6 @@ tauri-plugin-dialog = { workspace = true }
 tauri-plugin-single-instance = { workspace = true }
 tauri-plugin-updater = { workspace = true }
 
-[target.'cfg(not(target_os = "ios"))'.dependencies]
-rodio = { workspace = true }
-
 [target.'cfg(target_os = "android")'.dependencies]
 ganbaru-mobile-documents = { workspace = true }
 ganbaru-mobile-distractions = { workspace = true }

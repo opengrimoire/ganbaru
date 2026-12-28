@@ -30,7 +30,7 @@ use super::now_utc;
 use chrono::SecondsFormat;
 use ganbaru_sync::ChangeNotice;
 use ganbaru_sync::domains::preferences::PREFERENCE_TOPIC;
-use patch::validate_config_patch_path;
+use patch::{validate_config_patch_batch, validate_config_patch_path};
 use registry::{PATH_SEPARATOR, PreferenceSpec, Scope, Shape, Target};
 use serde_json::{Map, Value};
 use sqlx::SqlitePool;
@@ -218,10 +218,14 @@ impl Preferences {
         Ok(composed)
     }
 
-    /// Applies a validated patch batch: portable values in one transaction and device values in
+    /// Applies a bounded, validated patch batch: portable values in one transaction and device values in
     /// one file write. The view is composed again afterwards and the side effects of the changed
     /// paths run, also when a later store failed after an earlier one committed.
     pub async fn apply_patches(&self, patches: Vec<VaultConfigPatch>) -> Result<(), String> {
+        if patches.is_empty() {
+            return Ok(());
+        }
+        validate_config_patch_batch(&patches)?;
         let plan = plan_patches(patches)?;
         let vault_id = self.vault.vault_id()?;
         let load = self.state.load.lock().await;

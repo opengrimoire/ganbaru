@@ -2043,7 +2043,9 @@ dependencies = [
 name = "ganbaru-distractions-services"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
+ "ganbaru-atomic-files",
  "ganbaru-civil-time",
  "ganbaru-db",
  "ganbaru-distractions",
@@ -2077,6 +2079,7 @@ dependencies = [
  "ganbaru-civil-time",
  "ganbaru-db",
  "ganbaru-pomodoro",
+ "ganbaru-sync",
  "ganbaru-vault",
  "jiff",
  "serde",
@@ -2218,6 +2221,7 @@ dependencies = [
  "ganbaru-music-library",
  "rodio",
  "serde",
+ "tokio",
 ]
 
 [[package]]
@@ -2613,7 +2617,6 @@ dependencies = [
  "objc2-foundation",
  "objc2-web-kit",
  "reqwest",
- "rodio",
  "rustix",
  "rustls",
  "serde",

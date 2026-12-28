@@ -86,9 +86,9 @@ apps/
         src/pomodoro.rs, pomodoro/: Focus command adapters, and timer overlays with enforcement
         src/projects.rs, projects/: Projects command adapters
         src/distractions.rs, distractions/: distraction command adapters, installation of the bundled browser extension, and Android plugin calls
-        src/music.rs, music/: Music command adapters, Android media inspection and playback services, media controls, YouTube metadata, and Spotify covers
+        src/music.rs, music/: Music command adapters, Android media inspection and playback services, and media controls
         src/notifications.rs, notifications/: desktop native notifications and Android notification capabilities
-        src/sound_effects.rs, system_command.rs: app sound effects, and the executable that starts the app again
+        src/system_command.rs: the executable that starts the app again
         src/peers.rs: the sync and collaboration services of an app handle, which runtime/peers_host.rs composes from ganbaru-peers
         src/contacts.rs, contacts/: Contacts command adapters
         src/collaboration.rs, collaboration/: Collaboration command adapters
@@ -111,8 +111,8 @@ crates/
   ganbaru-vault/: Tauri-free vault services: active-folder authorization with the resolved vault cache, pool access, vault transitions and their participants, the process lock and write fence, database rollbacks, portable and device preferences, and the device keys
   ganbaru-people/: Tauri-free local person: identity, device-local signing key storage, shared profile and profile images, the people index of Notes views, and contact and request persistence
   ganbaru-focus-services/: Tauri-free Focus owner over one vault: effect delivery, close attention, phase notices, blocker proof, overlay decisions, idle probes, bounded fixed-command execution, and the surroundings that the app supplies
-  ganbaru-distractions-services/: Tauri-free distraction owner over one vault: foreground observation, process control, close authorization, enforcement state files, the usage and block event spool, usage totals, and the Android rule projection and journal
-  ganbaru-music-services/: Tauri-free Music owner over one vault: the native session runtime behind a playback backend, the soundscape engine, granted files and root bindings, the loopback media host, the browser tab endpoint, folder scans, and playlist files
+  ganbaru-distractions-services/: Tauri-free distraction owner over one vault: foreground observation, process control, close authorization, enforcement state files, the usage and block event spool, usage totals, the installed copy of the browser extension, and the Android rule projection and journal
+  ganbaru-music-services/: Tauri-free Music owner over one vault: the native session runtime behind a playback backend, the soundscape engine, granted files and root bindings, the loopback media host, the browser tab endpoint, folder scans, library file work, library transfers, and YouTube and Spotify lookups
   ganbaru-notifications/: Tauri-free notification rules: text bounds and markup escaping, targets that a click opens, notifications that replace each other, and the message notices of a phone
   ganbaru-civil-time/: Tauri-free conversion between instants and zoned wall times, with explicit gap and fold rules
   ganbaru-atomic-files/: Tauri-free atomic file replacement through exclusive random temporary files and symlink-refusing managed folder creation, bounded regular-file reads, and checks of picked text files
@@ -124,7 +124,7 @@ crates/
   ganbaru-quick-notes/: Tauri-free Quick notes persistence, search, lifecycle and trash retention, ordering, tags, images, recordings, their vault files, and conflict resolution
   ganbaru-music/: Tauri-free Music context assignments per Focus phase and the Music library error shape
   ganbaru-music-library/: Tauri-free Music library persistence, queries, playlists, review, transfer, soundscapes, local media refresh and artwork, and session policy
-  ganbaru-music-player/: Tauri-free desktop local media inspection and decoding worker that executes committed Music session effects
+  ganbaru-music-player/: Tauri-free desktop local media inspection and decoding worker that executes committed Music session effects, and the app sounds
   ganbaru-youtube-tab/: Tauri-free protocol, private endpoint file, and player state machine of the browser tabs that play YouTube and Spotify for Music
   ganbaru-navigation/: Tauri-free place search for the search tab: Unicode folding, fuzzy matching, the place index with frecency ranking, and bounded search sessions
   ganbaru-projects/: Tauri-free Projects persistence, structure, tasks, history, custom fields, dependency cascades, reordering, Calendar scheduling rows, icon files and their download, the agent roster, authorized writes, and validation

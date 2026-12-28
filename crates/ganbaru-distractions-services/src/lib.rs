@@ -27,6 +27,8 @@ pub mod android;
 mod authorization;
 #[cfg(desktop)]
 pub mod catalog;
+#[cfg(desktop)]
+pub mod extension_install;
 pub mod focus_pause;
 #[cfg(desktop)]
 mod foreground;

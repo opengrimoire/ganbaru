@@ -1,9 +1,6 @@
 use super::*;
 
-const SOURCE_FOLDER: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../../../extensions/chromium"
-);
+const SOURCE_FOLDER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../extensions/chromium");
 
 fn scratch(name: &str) -> PathBuf {
     let folder = std::env::temp_dir().join(format!(

@@ -33,6 +33,10 @@ sha2 = { workspace = true }
 sqlx = { workspace = true }
 tokio = { workspace = true }
 
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+base64 = { workspace = true }
+ganbaru-atomic-files = { workspace = true }
+
 [target.'cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))'.dependencies]
 libc = { workspace = true }
 

@@ -1,7 +1,7 @@
-//! Declares platform cfg aliases for the distraction services crate.
+//! Declares platform cfg aliases for the Music services crate.
 //!
 //! `mobile` matches Android and iOS. `desktop` matches every other target, the same split the
-//! app composition crate uses, so blocker code gated on either alias compiles for the same
+//! app composition crate uses, so Music code gated on either alias compiles for the same
 //! targets as its callers.
 
 fn main() {

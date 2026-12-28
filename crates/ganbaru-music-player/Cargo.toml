@@ -17,3 +17,4 @@ workspace = true
 ganbaru-music-library = { workspace = true }
 rodio = { workspace = true }
 serde = { workspace = true }
+tokio = { workspace = true }

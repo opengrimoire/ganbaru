@@ -26,8 +26,8 @@ use ganbaru_chat_contracts::models::{
     ChatChannelPageRead, ChatChannelPushApprovalRead, ChatChannelRememberedApprovalRead,
     ChatConversationItemId, ChatCustomAgentRemoval, ChatMessageSearchResultRead, ChatParticipantId,
     ChatProjectPrimaryWorkingFolderRead, ChatReplyThreadId, ChatReplyThreadPageRead, ChatResult,
-    ChatReviewQueueRead, ChatScheduledMessageDispatchRead, ChatScheduledMessageId,
-    ChatWorkAssignmentId, ChatWorkAssignmentRead, ProjectWorkingFolderId,
+    ChatReviewQueueRead, ChatScheduledMessageId, ChatWorkAssignmentId, ChatWorkAssignmentRead,
+    ProjectWorkingFolderId,
 };
 use tauri::State;
 
@@ -338,14 +338,6 @@ pub async fn chat_send_scheduled_message_now(
     scheduled_message_id: ChatScheduledMessageId,
 ) -> ChatResult<PostChatMessageResult> {
     service::chat_send_scheduled_message_now(&runs, db_url, scheduled_message_id).await
-}
-
-#[tauri::command]
-pub async fn chat_dispatch_due_scheduled_messages(
-    runs: State<'_, AgentRuns>,
-    db_url: String,
-) -> ChatResult<ChatScheduledMessageDispatchRead> {
-    service::chat_dispatch_due_scheduled_messages(&runs, db_url).await
 }
 
 #[tauri::command]

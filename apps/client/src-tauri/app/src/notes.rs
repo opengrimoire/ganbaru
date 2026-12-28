@@ -10,6 +10,7 @@ pub(crate) mod external_links;
 mod file_assets;
 #[cfg(test)]
 mod guard_coverage_tests;
+pub(crate) mod history_timer;
 pub(crate) mod notion_api_import;
 mod page_cover_assets;
 mod page_icon_assets;
@@ -48,8 +49,8 @@ pub async fn notes_apply_compound_edit<R: Runtime>(
     request: writes::compound::NoteCompoundEdit,
 ) -> Result<project_history::NotesMutationResultDto<writes::compound::NoteCompoundEditResult>, String>
 {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::apply_compound_edit(&pool, request).await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(&app, guarded::apply_compound_edit(&pool, request).await)
 }
 
 #[tauri::command]
@@ -121,14 +122,14 @@ pub async fn notes_create_folder<R: Runtime>(
     db_url: String,
     folder: NoteFolderCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteFolderDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let parent = match folder.parent_folder_id.as_deref() {
         Some(parent) => Item::folder(parent),
         None => Item::project(&folder.project_id),
     };
     guard::require(&pool, &[parent], NoteWrite::Content).await?;
     let value = folders::create_folder(&pool, folder).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -138,10 +139,10 @@ pub async fn notes_update_folder<R: Runtime>(
     folder_id: String,
     update: NoteFolderUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NoteFolderDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     guard_folder_update(&pool, &folder_id, &update).await?;
     let value = folders::update_folder(&pool, &folder_id, update).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 /// A rename changes the folder's content; a move to another parent changes where it lives and
@@ -181,10 +182,10 @@ pub async fn notes_delete_folder<R: Runtime>(
     db_url: String,
     folder_id: String,
 ) -> Result<project_history::NotesMutationResultDto<String>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     guard::require(&pool, &[Item::folder(&folder_id)], NoteWrite::Placement).await?;
     let value = folders::delete_folder(&pool, &folder_id).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -348,7 +349,7 @@ pub async fn notes_add_page_alias<R: Runtime>(
     page_id: String,
     request: NotePageAliasCreate,
 ) -> Result<project_history::NotesMutationResultDto<Vec<NotePageAliasDto>>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let page = Item::page(&page_id);
     guard::require(&pool, std::slice::from_ref(&page), NoteWrite::Content).await?;
     project_history::ensure_page_baseline_for_mutation(&pool, &page_id).await?;
@@ -357,7 +358,7 @@ pub async fn notes_add_page_alias<R: Runtime>(
         guard::shares_space_with(conn, &page, &holders).await
     })
     .await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -367,11 +368,11 @@ pub async fn notes_delete_page_alias<R: Runtime>(
     page_id: String,
     alias_id: String,
 ) -> Result<project_history::NotesMutationResultDto<Vec<NotePageAliasDto>>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     guard::require(&pool, &[Item::page(&page_id)], NoteWrite::Content).await?;
     project_history::ensure_page_baseline_for_mutation(&pool, &page_id).await?;
     let value = links::delete_page_alias(&pool, &page_id, &alias_id).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -391,12 +392,12 @@ pub async fn notes_resolve_unresolved_link<R: Runtime>(
     link_id: String,
     request: NoteUnresolvedLinkResolve,
 ) -> Result<project_history::NotesMutationResultDto<Vec<NoteUnresolvedLinkDto>>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let source_page_id = links::unresolved_link_source_page(&pool, &link_id).await?;
     guard::require(&pool, &[Item::page(&source_page_id)], NoteWrite::Content).await?;
     project_history::ensure_page_baseline_for_mutation(&pool, &source_page_id).await?;
     let value = links::resolve_unresolved_link(&pool, &link_id, request).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -405,11 +406,11 @@ pub async fn notes_import_html_page<R: Runtime>(
     db_url: String,
     request: NoteHtmlImportRequest,
 ) -> Result<project_history::NotesMutationResultDto<NoteHtmlImportDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let under = guard::under(Some(&request.parent), None, request.project_id.as_deref());
     guard::require(&pool, &under, NoteWrite::Content).await?;
     let value = transfers::html_import::import_page(&pool, request).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 /// Imports Notion pages and data sources; a request with `import_id` can be stopped with
@@ -426,7 +427,7 @@ pub async fn notes_import_notion_api<R: Runtime>(
         .as_deref()
         .map(|import_id| imports.register(import_id))
         .transpose()?;
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let under = guard::under(Some(&request.parent), None, request.project_id.as_deref());
     guard::require(&pool, &under, NoteWrite::Content).await?;
     let unaddressed = transfers::notion_api_import::NotionImportCancellation::new();
@@ -442,7 +443,7 @@ pub async fn notes_import_notion_api<R: Runtime>(
     )
     .await?;
     drop(registered);
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 /// Stops a running Notion API import; `false` when no import with that ID is running.
@@ -465,7 +466,7 @@ pub async fn notes_import_notion_export_folder<R: Runtime>(
     let under = guard::under(Some(&request.parent), None, request.project_id.as_deref());
     guard::require(&pool, &under, NoteWrite::Content).await?;
     let value = export_dialogs::pick_and_import_notion_export(&app, &pool, request).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[cfg(desktop)]
@@ -656,11 +657,11 @@ pub async fn notes_restore_page_history_snapshot<R: Runtime>(
     page_id: String,
     snapshot_id: String,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     guard::require(&pool, &[Item::page(&page_id)], NoteWrite::Content).await?;
     project_history::ensure_page_baseline_for_mutation(&pool, &page_id).await?;
     let value = page_history::restore_page_history_snapshot(&pool, &page_id, &snapshot_id).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -671,12 +672,12 @@ pub async fn notes_copy_page_history_blocks<R: Runtime>(
     snapshot_id: String,
     request: NotePageHistoryCopyBlocks,
 ) -> Result<project_history::NotesMutationResultDto<NotePaginatedBlockList>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     guard::require(&pool, &[Item::page(&page_id)], NoteWrite::Content).await?;
     project_history::ensure_page_baseline_for_mutation(&pool, &page_id).await?;
     let value =
         page_history::copy_page_history_blocks(&pool, &page_id, &snapshot_id, request).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -713,10 +714,10 @@ pub async fn notes_create_comment<R: Runtime>(
     db_url: String,
     request: NoteCommentCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteCommentThreadDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     guard::require(&pool, &guard::comment_target(&request), NoteWrite::Comment).await?;
     let value = comments::create_comment(&pool, request).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -726,10 +727,10 @@ pub async fn notes_update_comment<R: Runtime>(
     comment_id: String,
     update: NoteCommentUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NoteCommentThreadDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     guard::require(&pool, &[Item::comment(&comment_id)], NoteWrite::Comment).await?;
     let value = comments::update_comment(&pool, &comment_id, update).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -738,10 +739,10 @@ pub async fn notes_delete_comment<R: Runtime>(
     db_url: String,
     comment_id: String,
 ) -> Result<project_history::NotesMutationResultDto<NoteCommentThreadDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     guard::require(&pool, &[Item::comment(&comment_id)], NoteWrite::Comment).await?;
     let value = comments::delete_comment(&pool, &comment_id).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -751,11 +752,11 @@ pub async fn notes_resolve_comment_thread<R: Runtime>(
     discussion_id: String,
     resolved: Option<bool>,
 ) -> Result<project_history::NotesMutationResultDto<NoteCommentThreadDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     guard::require(&pool, &[Item::thread(&discussion_id)], NoteWrite::Comment).await?;
     let value =
         comments::resolve_comment_thread(&pool, &discussion_id, resolved.unwrap_or(true)).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 /// Add or remove the local user's emoji reaction on one comment.
@@ -766,10 +767,10 @@ pub async fn notes_toggle_comment_reaction<R: Runtime>(
     comment_id: String,
     emoji: String,
 ) -> Result<project_history::NotesMutationResultDto<NoteCommentThreadDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     guard::require(&pool, &[Item::comment(&comment_id)], NoteWrite::Comment).await?;
     let value = comments::toggle_comment_reaction(&pool, &comment_id, &emoji).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 /// Mute or unmute reply notifications for the local user on one discussion.
@@ -801,10 +802,10 @@ pub async fn notes_create_suggestion<R: Runtime>(
     db_url: String,
     request: NoteSuggestionCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteSuggestionDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     guard::require(&pool, &[Item::block(&request.block_id)], NoteWrite::Comment).await?;
     let value = suggestions::create_suggestion(&pool, request).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -813,11 +814,11 @@ pub async fn notes_accept_suggestion<R: Runtime>(
     db_url: String,
     suggestion_id: String,
 ) -> Result<project_history::NotesMutationResultDto<NoteSuggestionDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let suggestion = [Item::suggestion(&suggestion_id)];
     guard::require(&pool, &suggestion, NoteWrite::Decide).await?;
     let value = suggestions::accept_suggestion(&pool, &suggestion_id).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -826,11 +827,11 @@ pub async fn notes_reject_suggestion<R: Runtime>(
     db_url: String,
     suggestion_id: String,
 ) -> Result<project_history::NotesMutationResultDto<NoteSuggestionDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let suggestion = [Item::suggestion(&suggestion_id)];
     guard::require(&pool, &suggestion, NoteWrite::Decide).await?;
     let value = suggestions::reject_suggestion(&pool, &suggestion_id).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -914,8 +915,8 @@ pub async fn notes_create_page<R: Runtime>(
     db_url: String,
     page: NotePageCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::create_page(&pool, page).await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(&app, guarded::create_page(&pool, page).await)
 }
 
 #[tauri::command]
@@ -925,8 +926,11 @@ pub async fn notes_create_child_page_from_block<R: Runtime>(
     block_id: String,
     request: NoteChildPageFromBlockCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::create_child_page_from_block(&pool, &block_id, request).await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(
+        &app,
+        guarded::create_child_page_from_block(&pool, &block_id, request).await,
+    )
 }
 
 #[tauri::command]
@@ -935,7 +939,7 @@ pub async fn notes_create_database<R: Runtime>(
     db_url: String,
     request: NoteDatabaseCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteCreatedDatabaseDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let placement = guard::database_placement(
         request.parent.as_ref(),
         request.after_block_id.as_deref(),
@@ -943,7 +947,7 @@ pub async fn notes_create_database<R: Runtime>(
     );
     guard::require(&pool, &placement, NoteWrite::Content).await?;
     let value = databases::create_database(&pool, request).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -962,7 +966,7 @@ pub async fn notes_duplicate_database<R: Runtime>(
     db_url: String,
     request: NoteDatabaseDuplicate,
 ) -> Result<project_history::NotesMutationResultDto<NoteCreatedDatabaseDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let mut placement = guard::database_placement(
         request.parent.as_ref(),
         request.after_block_id.as_deref(),
@@ -971,7 +975,7 @@ pub async fn notes_duplicate_database<R: Runtime>(
     placement.push(Item::block(&request.source_block_id));
     guard::require(&pool, &placement, NoteWrite::Content).await?;
     let value = databases::duplicate_database(&pool, request).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -980,11 +984,11 @@ pub async fn notes_create_linked_database_view<R: Runtime>(
     db_url: String,
     request: NoteLinkedDatabaseCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteCreatedDatabaseDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let rows = guard::linked_database_rows(&pool, &request).await?;
     guard::require(&pool, &rows, NoteWrite::Content).await?;
     let value = databases::create_linked_database_view(&pool, request).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -994,11 +998,11 @@ pub async fn notes_rename_database<R: Runtime>(
     database_id: String,
     update: NoteDatabaseRename,
 ) -> Result<project_history::NotesMutationResultDto<String>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let database = [Item::database(&database_id)];
     guard::require(&pool, &database, NoteWrite::Content).await?;
     let value = databases::rename_database(&pool, &database_id, update).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -1017,11 +1021,11 @@ pub async fn notes_duplicate_database_view<R: Runtime>(
     db_url: String,
     request: NoteDatabaseViewDuplicate,
 ) -> Result<project_history::NotesMutationResultDto<NoteDatabaseViewDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let database = [Item::database(&request.database_id)];
     guard::require(&pool, &database, NoteWrite::Content).await?;
     let value = databases::view_management::duplicate_database_view(&pool, request).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -1032,13 +1036,13 @@ pub async fn notes_rename_database_view<R: Runtime>(
     view_id: String,
     update: NoteDatabaseViewRename,
 ) -> Result<project_history::NotesMutationResultDto<NoteDatabaseViewDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let database = [Item::database(&database_id)];
     guard::require(&pool, &database, NoteWrite::Content).await?;
     let value =
         databases::view_management::rename_database_view(&pool, &database_id, &view_id, update)
             .await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -1048,12 +1052,12 @@ pub async fn notes_reorder_database_views<R: Runtime>(
     database_id: String,
     view_ids: Vec<String>,
 ) -> Result<project_history::NotesMutationResultDto<Vec<NoteDatabaseViewDto>>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let database = [Item::database(&database_id)];
     guard::require(&pool, &database, NoteWrite::Content).await?;
     let value =
         databases::view_management::reorder_database_views(&pool, &database_id, &view_ids).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -1063,12 +1067,12 @@ pub async fn notes_delete_database_view<R: Runtime>(
     database_id: String,
     view_id: String,
 ) -> Result<project_history::NotesMutationResultDto<String>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let database = [Item::database(&database_id)];
     guard::require(&pool, &database, NoteWrite::Content).await?;
     let value =
         databases::view_management::delete_database_view(&pool, &database_id, &view_id).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -1107,7 +1111,7 @@ pub async fn notes_update_data_source_schema<R: Runtime>(
     view_id: Option<String>,
     update: NoteDataSourceSchemaUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceSchemaDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let source = [Item::data_source(&data_source_id)];
     guard::require(&pool, &source, NoteWrite::Content).await?;
     let value = data_sources::schema::update_data_source_schema(
@@ -1118,7 +1122,7 @@ pub async fn notes_update_data_source_schema<R: Runtime>(
         update,
     )
     .await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -1138,14 +1142,14 @@ pub async fn notes_create_data_source_row_page<R: Runtime>(
     data_source_id: String,
     request: NoteDataSourceRowPageCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let source = [Item::data_source(&data_source_id)];
     guard::require(&pool, &source, NoteWrite::Content).await?;
     people_property::require_nameable_new_row(&pool, &data_source_id, request.properties.as_ref())
         .await?;
     let value =
         data_sources::rows::create_data_source_row_page(&pool, &data_source_id, request).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -1155,11 +1159,11 @@ pub async fn notes_import_data_source_csv<R: Runtime>(
     data_source_id: String,
     request: NoteDataSourceCsvImportRequest,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceCsvImportDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let source = [Item::data_source(&data_source_id)];
     guard::require(&pool, &source, NoteWrite::Content).await?;
     let value = data_sources::csv_import::import_csv(&pool, &data_source_id, request).await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[cfg(desktop)]
@@ -1191,7 +1195,7 @@ pub async fn notes_create_data_source_template_from_row<R: Runtime>(
     data_source_id: String,
     request: NoteDataSourceTemplateCreateFromRow,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceTemplateDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let source = [
         Item::data_source(&data_source_id),
         Item::page(&request.source_page_id),
@@ -1203,7 +1207,7 @@ pub async fn notes_create_data_source_template_from_row<R: Runtime>(
         request,
     )
     .await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -1214,7 +1218,7 @@ pub async fn notes_apply_data_source_template<R: Runtime>(
     template_id: String,
     request: NoteDataSourceTemplateApply,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let source = [Item::data_source(&data_source_id)];
     guard::require(&pool, &source, NoteWrite::Content).await?;
     let value = data_sources::templates::apply_data_source_template(
@@ -1224,7 +1228,7 @@ pub async fn notes_apply_data_source_template<R: Runtime>(
         request,
     )
     .await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -1234,13 +1238,13 @@ pub async fn notes_delete_data_source_template<R: Runtime>(
     data_source_id: String,
     template_id: String,
 ) -> Result<project_history::NotesMutationResultDto<String>, String> {
-    let pool = connect_notes(app, db_url).await?;
+    let pool = connect_notes(app.clone(), db_url).await?;
     let template = [Item::data_source_template(&template_id)];
     guard::require(&pool, &template, NoteWrite::Placement).await?;
     let value =
         data_sources::templates::delete_data_source_template(&pool, &data_source_id, &template_id)
             .await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -1250,8 +1254,11 @@ pub async fn notes_duplicate_page<R: Runtime>(
     page_id: String,
     request: NoteDuplicatePage,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::duplicate_page(&pool, &page_id, request).await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(
+        &app,
+        guarded::duplicate_page(&pool, &page_id, request).await,
+    )
 }
 
 #[tauri::command]
@@ -1261,8 +1268,8 @@ pub async fn notes_move_page<R: Runtime>(
     page_id: String,
     request: NoteMovePage,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::move_page(&pool, &page_id, request).await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(&app, guarded::move_page(&pool, &page_id, request).await)
 }
 
 #[tauri::command]
@@ -1272,8 +1279,8 @@ pub async fn notes_update_page<R: Runtime>(
     page_id: String,
     update: NotePageUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NotePageDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::update_page(&pool, &page_id, update).await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(&app, guarded::update_page(&pool, &page_id, update).await)
 }
 
 #[tauri::command]
@@ -1283,8 +1290,8 @@ pub async fn notes_trash_page<R: Runtime>(
     page_id: String,
     in_trash: Option<bool>,
 ) -> Result<project_history::NotesMutationResultDto<NotePageDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::trash_page(&pool, &page_id, in_trash).await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(&app, guarded::trash_page(&pool, &page_id, in_trash).await)
 }
 
 #[tauri::command]
@@ -1294,8 +1301,8 @@ pub async fn notes_archive_page<R: Runtime>(
     page_id: String,
     archived: Option<bool>,
 ) -> Result<project_history::NotesMutationResultDto<NotePageDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::archive_page(&pool, &page_id, archived).await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(&app, guarded::archive_page(&pool, &page_id, archived).await)
 }
 
 #[tauri::command]
@@ -1304,8 +1311,11 @@ pub async fn notes_permanently_delete_page<R: Runtime>(
     db_url: String,
     page_id: String,
 ) -> Result<project_history::NotesMutationResultDto<Vec<String>>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::permanently_delete_page(&pool, &page_id).await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(
+        &app,
+        guarded::permanently_delete_page(&pool, &page_id).await,
+    )
 }
 
 #[tauri::command]
@@ -1377,8 +1387,8 @@ pub async fn notes_append_block_children<R: Runtime>(
     db_url: String,
     request: NoteAppendBlockChildren,
 ) -> Result<project_history::NotesMutationResultDto<NotePaginatedBlockList>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::append_block_children(&pool, request).await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(&app, guarded::append_block_children(&pool, request).await)
 }
 
 #[tauri::command]
@@ -1389,14 +1399,17 @@ pub async fn notes_update_block<R: Runtime>(
     update: NoteBlockUpdate,
     expected_content_revision: Option<String>,
 ) -> Result<project_history::NotesMutationResultDto<NoteBlockDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::update_block(
-        &pool,
-        &block_id,
-        update,
-        expected_content_revision.as_deref(),
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(
+        &app,
+        guarded::update_block(
+            &pool,
+            &block_id,
+            update,
+            expected_content_revision.as_deref(),
+        )
+        .await,
     )
-    .await
 }
 
 #[tauri::command]
@@ -1406,8 +1419,8 @@ pub async fn notes_trash_block<R: Runtime>(
     block_id: String,
     in_trash: Option<bool>,
 ) -> Result<project_history::NotesMutationResultDto<NoteBlockDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::trash_block(&pool, &block_id, in_trash).await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(&app, guarded::trash_block(&pool, &block_id, in_trash).await)
 }
 
 #[tauri::command]
@@ -1416,8 +1429,8 @@ pub async fn notes_trash_blocks<R: Runtime>(
     db_url: String,
     request: NoteTrashBlocks,
 ) -> Result<project_history::NotesMutationResultDto<NotePaginatedBlockList>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::trash_blocks(&pool, request).await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(&app, guarded::trash_blocks(&pool, request).await)
 }
 
 #[tauri::command]
@@ -1427,8 +1440,8 @@ pub async fn notes_move_block<R: Runtime>(
     block_id: String,
     request: NoteMoveBlock,
 ) -> Result<project_history::NotesMutationResultDto<NoteBlockDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::move_block(&pool, &block_id, request).await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(&app, guarded::move_block(&pool, &block_id, request).await)
 }
 
 #[tauri::command]

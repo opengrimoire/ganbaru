@@ -20,7 +20,8 @@ use std::path::Path;
 /// The frontend sends some of them at once; one connection runs them in turn, so their costs
 /// add up either way. Left out are the reads this contract set does not compose: the calendar
 /// list, Chat settings, agents, working folders, turn recovery and participant, Quick notes
-/// reminders, the trash purge, distraction usage, Music, and restored workspace tabs.
+/// reminders, distraction usage, Music, restored workspace tabs, and the first passes of the
+/// job timers, which start when the window shows its content.
 pub(super) async fn desktop_boot(run: &mut Run) -> u64 {
     let pool = run.pool.clone();
     run.calls

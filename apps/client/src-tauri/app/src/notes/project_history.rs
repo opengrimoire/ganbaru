@@ -3,8 +3,8 @@ use tauri::{AppHandle, Runtime};
 
 pub use ganbaru_notes::project_history::{
     NotesHistoricalPageDto, NotesHistoryRetentionImpactDto, NotesMutationResultDto,
-    NotesProjectHistoryRestorePlanDto, NotesProjectHistoryScheduleDto, NotesProjectHistoryTreeDto,
-    NotesProjectHistoryVersionDto, NotesProjectHistoryVersionListDto,
+    NotesProjectHistoryRestorePlanDto, NotesProjectHistoryTreeDto, NotesProjectHistoryVersionDto,
+    NotesProjectHistoryVersionListDto,
 };
 pub(crate) use ganbaru_notes::project_history::{
     ensure_page_baseline_for_mutation, mutation_result,
@@ -143,14 +143,5 @@ pub mod schedule {
             &pool, project_id,
         )
         .await
-    }
-
-    #[tauri::command]
-    pub async fn notes_flush_due_project_history<R: Runtime>(
-        app: AppHandle<R>,
-        db_url: String,
-    ) -> Result<NotesProjectHistoryScheduleDto, String> {
-        let pool = connect_notes(app, db_url).await?;
-        ganbaru_notes::project_history::schedule::notes_flush_due_project_history(&pool).await
     }
 }

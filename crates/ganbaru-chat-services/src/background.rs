@@ -68,8 +68,9 @@ impl StopSignal {
     }
 }
 
-/// Starts the background loops of `runs`: access revocation, cleanup, usage summaries, and
-/// provider status. A second call does nothing.
+/// Starts the background loops of `runs`: access revocation, cleanup, usage summaries,
+/// provider status, and scheduled messages. A second call does nothing. Scheduled messages wait
+/// until the host starts their [timer](super::context::ChatStore::scheduled_dispatch).
 pub fn start(runs: &AgentRuns) {
     let store = runs.store();
     let mut loops = store
@@ -84,6 +85,7 @@ pub fn start(runs: &AgentRuns) {
     loops.push(super::cleanup_service::start(runs.providers()));
     loops.push(super::usage_summaries::start(store));
     loops.push(super::provider_status::start(store));
+    loops.push(super::scheduled_dispatch::start(runs));
 }
 
 /// Ends the terminals and agents of `runs`, giving the agents `limit` to finish. Neither starts
@@ -108,6 +110,9 @@ pub async fn stop(runs: &AgentRuns, limit: Duration) -> bool {
     let deadline = Instant::now() + limit;
     let jobs = runs.store().background();
     jobs.stop.send_replace(true);
+    let dispatch = runs.store().scheduled_dispatch();
+    // The deadline below bounds a pass that still runs.
+    drop(tokio::time::timeout_at(deadline, dispatch.stop()).await);
     stop_agents(runs, limit).await;
     runs.internal_mcp().stop_all().await;
     runs.workspaces().observers().stop_active();
@@ -164,6 +169,7 @@ mod tests {
             "super::cleanup_service::start(runs.providers())",
             "super::usage_summaries::start(store)",
             "super::provider_status::start(store)",
+            "super::scheduled_dispatch::start(runs)",
         ] {
             assert!(
                 source.contains(&format!("loops.push({start});")),

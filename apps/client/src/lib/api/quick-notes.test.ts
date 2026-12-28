@@ -14,9 +14,7 @@ import {
   mapQuickNoteImage,
   mapQuickNoteImagePick,
   mapQuickNoteRecording,
-  mapQuickNotesTrashPurge,
   mapQuickNoteTag,
-  purgeExpiredQuickNotesTrash,
   QuickNoteConflictError,
   QuickNoteImageError,
   readQuickNoteImage,
@@ -244,17 +242,6 @@ describe("Quick notes API boundary", () => {
     await expect(createQuickNoteTag("tag-1", "Work", 4, null)).rejects.toBe(failure);
   });
 
-  it("validates trash purge results", async () => {
-    vi.mocked(invoke).mockResolvedValueOnce({ purged: 2, nextPurgeAt: "2026-10-15T00:00:00.000Z" });
-    await expect(purgeExpiredQuickNotesTrash()).resolves.toEqual({
-      purged: 2,
-      nextPurgeAt: "2026-10-15T00:00:00.000Z",
-    });
-    expect(invoke).toHaveBeenLastCalledWith("quick_notes_purge_expired_trash", { dbUrl: "sqlite:test" });
-    expect(mapQuickNotesTrashPurge({ purged: 0, nextPurgeAt: null })).toEqual({ purged: 0, nextPurgeAt: null });
-    expect(() => mapQuickNotesTrashPurge({ purged: -1, nextPurgeAt: null })).toThrow("purged is invalid");
-    expect(() => mapQuickNotesTrashPurge({ purged: 1 })).toThrow("nextPurgeAt must be a string");
-  });
   it("requires the conflict flag on canonical rows", () => {
     expect(mapQuickNote({ ...validQuickNote(), hasConflict: true }).hasConflict).toBe(true);
     const { hasConflict: _omitted, ...withoutFlag } = validQuickNote();

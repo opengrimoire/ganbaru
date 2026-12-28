@@ -1,17 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { applyNotesProjectHistoryMutationDeadline } from "$lib/notes/history/project-history-scheduler";
 import { invokeNotesMutation } from "./mutation";
 import { publishNotesDatabaseChange } from "$lib/notes/database/window-sync";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("$lib/notes/database/window-sync", () => ({ publishNotesDatabaseChange: vi.fn() }));
-vi.mock("$lib/notes/history/project-history-scheduler", () => ({
-  applyNotesProjectHistoryMutationDeadline: vi.fn(),
-}));
 
 const invokeMock = vi.mocked(invoke);
-const applyDeadlineMock = vi.mocked(applyNotesProjectHistoryMutationDeadline);
 
 describe("Notes mutation API boundary", () => {
   beforeEach(() => {
@@ -26,7 +21,6 @@ describe("Notes mutation API boundary", () => {
 
     await expect(invokeNotesMutation("notes_create_page", { dbUrl: "sqlite:test" }))
       .resolves.toEqual({ id: "page-1" });
-    expect(applyDeadlineMock).toHaveBeenCalledWith("2026-08-30T12:00:00.000Z");
     expect(publishNotesDatabaseChange).toHaveBeenCalledOnce();
   });
 

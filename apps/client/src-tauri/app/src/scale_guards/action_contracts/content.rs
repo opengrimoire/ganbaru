@@ -503,7 +503,7 @@ pub(super) async fn quick_note_save(run: &mut Run) -> u64 {
 }
 
 /// Writes the history checkpoint of one project after an edit in it: the timer of
-/// `notes/history/project-history-scheduler.ts` asks for the checkpoints that are due. The
+/// `notes/history_timer.rs` asks for the checkpoints that are due. The
 /// project is the one nearest to [`CHECKPOINT_PROJECT_BLOCKS`], so both profiles checkpoint about
 /// the same content.
 pub(super) async fn project_checkpoint(run: &mut Run) -> u64 {
@@ -555,7 +555,7 @@ pub(super) async fn project_checkpoint(run: &mut Run) -> u64 {
         .call(
             &pool,
             "notes_flush_due_project_history",
-            project_history::schedule::notes_flush_due_project_history(&pool),
+            ganbaru_notes::project_history::schedule::notes_flush_due_project_history(&pool),
         )
         .await;
     let created = version_count(run, &project_id).await - versions;

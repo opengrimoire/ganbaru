@@ -23,7 +23,7 @@ use tauri::Manager;
 /// Registers every listener. Runs during setup, before commands.
 pub(super) fn register(app: &AppHandle) {
     authority_changes::register(app, Arc::new(ChatAuthority(app.clone())));
-    focus_surroundings::register(app, Arc::new(FocusHost(app.clone())));
+    focus_surroundings::register(app, Arc::new(FocusHost::new(app.clone())));
     #[cfg(desktop)]
     {
         music_surroundings::register(app, Arc::new(MusicHost(app.clone())));
@@ -57,15 +57,57 @@ fn deliver_closed_app(app: &AppHandle, notice: crate::distractions::notices::Clo
 }
 
 /// The app around the Focus owner.
-struct FocusHost(AppHandle);
+struct FocusHost {
+    app: AppHandle,
+    /// The mode and phase that the last committed status had.
+    #[cfg(desktop)]
+    last_phase: std::sync::Mutex<Option<FocusPhaseKey>>,
+}
+
+/// What tells Focus phases and their pauses apart.
+#[cfg(desktop)]
+type FocusPhaseKey = (
+    ganbaru_pomodoro::FocusMode,
+    Option<ganbaru_pomodoro::FocusPhase>,
+);
+
+impl FocusHost {
+    fn new(app: AppHandle) -> Self {
+        Self {
+            app,
+            #[cfg(desktop)]
+            last_phase: std::sync::Mutex::default(),
+        }
+    }
+
+    /// Repeating Chat messages wait for a Focus phase to end, so a change of the phase in
+    /// `snapshot` runs their timer again.
+    #[cfg(desktop)]
+    fn follow_phase(&self, snapshot: &ganbaru_pomodoro::FocusExecutionSnapshot) {
+        let phase = (
+            snapshot.mode.kind(),
+            snapshot.segment.as_ref().map(|segment| segment.phase),
+        );
+        let previous = self
+            .last_phase
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace(phase);
+        if previous != Some(phase)
+            && let Some(store) = crate::chat::handles::try_store(&self.app)
+        {
+            store.scheduled_dispatch().wake();
+        }
+    }
+}
 
 impl FocusSurroundings for FocusHost {
     fn device_date(&self) -> Arc<dyn DeviceDate> {
-        crate::calendar::device_date::source(&self.0)
+        crate::calendar::device_date::source(&self.app)
     }
 
     fn reconcile_music(&self, effect: CommittedFocusEffect) -> Result<(), String> {
-        crate::music::session::reconcile_committed_focus(&self.0, effect)
+        crate::music::session::reconcile_committed_focus(&self.app, effect)
     }
 
     #[cfg(target_os = "android")]
@@ -76,8 +118,8 @@ impl FocusSurroundings for FocusHost {
     #[cfg(desktop)]
     fn publish_rules(&self, effect: CommittedFocusEffect, now_ms: i64) -> Delivery<'_> {
         use crate::distractions::{runtime::capture_publication_generation, state_files};
-        let generation = capture_publication_generation(&self.0);
-        let app = self.0.clone();
+        let generation = capture_publication_generation(&self.app);
+        let app = self.app.clone();
         Box::pin(async move {
             tauri::async_runtime::spawn_blocking(move || {
                 state_files::publish_committed_focus(&app, &effect, generation, now_ms)
@@ -94,8 +136,9 @@ impl FocusSurroundings for FocusHost {
         snapshot: &'a ganbaru_pomodoro::FocusExecutionSnapshot,
         now_ms: i64,
     ) -> Delivery<'a> {
+        self.follow_phase(snapshot);
         Box::pin(crate::tray::reconcile_committed_focus(
-            &self.0, generation, snapshot, now_ms,
+            &self.app, generation, snapshot, now_ms,
         ))
     }
 
@@ -105,7 +148,7 @@ impl FocusSurroundings for FocusHost {
         context: FocusNativeContext,
         alert: NativeFocusAlert,
     ) -> Result<(), String> {
-        crate::notifications::desktop::show_native_focus_alert(self.0.clone(), context, alert)
+        crate::notifications::desktop::show_native_focus_alert(self.app.clone(), context, alert)
     }
 
     #[cfg(desktop)]
@@ -115,7 +158,7 @@ impl FocusSurroundings for FocusHost {
         sound: crate::sound_effects::AppSound,
     ) -> Delivery<'_> {
         Box::pin(crate::music::session::runtime::play_focus_completion(
-            &self.0, scope, sound,
+            &self.app, scope, sound,
         ))
     }
 }

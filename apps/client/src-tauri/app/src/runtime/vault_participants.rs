@@ -83,7 +83,7 @@ fn participant(app: &AppHandle, owner: TransitionOwner) -> TransitionParticipant
     }
 }
 
-/// Sync also seals the changes made before the pause, once nothing else can write.
+/// The timed work of the vault pauses and resumes together with sync. Sync also seals the changes made before the pause, once nothing else can write.
 fn sync(app: &AppHandle) -> TransitionParticipant {
     let (planning, pausing, resuming) = (app.clone(), app.clone(), app.clone());
     TransitionParticipant::default()
@@ -94,9 +94,18 @@ fn sync(app: &AppHandle) -> TransitionParticipant {
         })
         .on_pause(move || {
             let app = pausing.clone();
-            async move { crate::sync::stop_for_vault_replacement(&app).await }
+            async move {
+                let ((), sync) = tokio::join!(
+                    super::job_timers::pause(&app),
+                    crate::sync::stop_for_vault_replacement(&app)
+                );
+                sync
+            }
         })
-        .on_resume(move || crate::sync::resume_after_vault_replacement(&resuming))
+        .on_resume(move || {
+            super::job_timers::resume(&resuming);
+            crate::sync::resume_after_vault_replacement(&resuming)
+        })
 }
 
 /// Names a failed pause that depends on Android's Guardian process, so the join screen can explain

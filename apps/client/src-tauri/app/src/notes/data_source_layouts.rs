@@ -8,7 +8,7 @@ use super::{
     NoteDataSourceGalleryViewDto, NoteDataSourceGalleryViewUpdate, NoteDataSourceListViewDto,
     NoteDataSourceListViewUpdate, NoteDataSourceRowPropertyUpdate, NoteDataSourceTableViewDto,
     NoteDataSourceTableViewUpdate, NoteDataSourceTimelineViewDto, NoteDataSourceTimelineViewUpdate,
-    NoteDataSourceViewWindowRequest, NotePageDto, project_history,
+    NoteDataSourceViewWindowRequest, NotePageDto, history_timer, project_history,
 };
 use super::{connect_notes, people_property};
 use ganbaru_notes::data_sources;
@@ -56,7 +56,7 @@ pub async fn notes_update_data_source_table_view<R: Runtime>(
         update,
     )
     .await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -85,7 +85,7 @@ pub async fn notes_update_data_source_row_property<R: Runtime>(
         update,
     )
     .await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -108,7 +108,7 @@ pub async fn notes_update_data_source_rows_property<R: Runtime>(
         update,
     )
     .await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -125,7 +125,7 @@ pub async fn notes_click_data_source_button<R: Runtime>(
     let value =
         data_sources::buttons::click_data_source_button(&pool, &data_source_id, &page_id, request)
             .await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -170,7 +170,7 @@ pub async fn notes_update_data_source_board_view<R: Runtime>(
         update,
     )
     .await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -194,7 +194,7 @@ pub async fn notes_move_data_source_board_row<R: Runtime>(
         request,
     )
     .await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -239,7 +239,7 @@ pub async fn notes_update_data_source_gallery_view<R: Runtime>(
         update,
     )
     .await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -284,7 +284,7 @@ pub async fn notes_update_data_source_list_view<R: Runtime>(
         update,
     )
     .await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -329,7 +329,7 @@ pub async fn notes_update_data_source_calendar_view<R: Runtime>(
         update,
     )
     .await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }
 
 #[tauri::command]
@@ -374,5 +374,5 @@ pub async fn notes_update_data_source_timeline_view<R: Runtime>(
         update,
     )
     .await?;
-    project_history::mutation_result(&pool, value).await
+    history_timer::follow(&app, project_history::mutation_result(&pool, value).await)
 }

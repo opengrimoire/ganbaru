@@ -19,12 +19,12 @@ Ctrl+Q opens a new note from anywhere in the app. With the collection closed, on
 A note has at most one tag. Tag names are unique without regard to case. Each tag has an event-palette color and an optional background design.
 
 - A new vault starts with three ordinary tags in the app language: Ideas, Quotes, and Journal. They are created once, so deleting or renaming them sticks. Restored or copied vaults never get them.
-- A device can create tags only while fewer than nine exist. Merges from other devices can leave more than nine, and all stay reachable.
+- A device can create tags only while fewer than 100 exist. Merges from other devices can leave more, and all stay reachable.
 - A new tag starts with a random color that no other tag uses and that is never the default note color.
 - Tags can be renamed, recolored, given another background, reordered, or deleted after confirmation.
 - Deleting a tag keeps its notes and clears the tag from them.
 
-The view row shows All first, then each tag in its color. On desktop, a button after the last tag adds one. Tags that do not fit the row collapse into a button that lists every tag and adds new ones. Tags reorder by drag or from their menu. The All menu sets the default color and background for new untagged notes. These defaults sync as portable preferences.
+The view row shows All first, then each tag in its color. On desktop, the row ends in a button that adds a tag. Tags that do not fit the row collapse into a button that lists every tag and also adds new ones. Tags reorder by drag. The All menu sets the default color and background for new untagged notes. These defaults sync as portable preferences.
 
 The tag picker on a card or in the editor can also create a tag and assign it at once. Tag colors apply as follows:
 
@@ -169,4 +169,4 @@ Quick notes creates no Markdown files and does not take part in Notes search, hi
 
 ## Accessibility
 
-The panel and editor manage focus, close with Escape or Android Back, and restore prior focus. DOM order stays canonical even when masonry changes visual placement. Reorder, tags, lifecycle, formatting, color, and close actions are keyboard reachable and have touch equivalents. Reduced motion disables displacement animation. At recovery-size windows, close, restore, and delete actions stay reachable.
+The panel and editor manage focus, close with Escape or Android Back, and restore prior focus. DOM order stays canonical even when masonry changes visual placement. Note reorder, tags, lifecycle, formatting, color, and close actions are keyboard reachable and have touch equivalents. Tag reorder is drag only. Reduced motion disables displacement animation. At recovery-size windows, close, restore, and delete actions stay reachable.

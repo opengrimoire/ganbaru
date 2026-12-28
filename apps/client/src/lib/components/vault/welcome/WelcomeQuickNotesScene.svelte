@@ -1067,7 +1067,7 @@
       <div
         bind:this={picker}
         data-scene-cover
-        class="surface-floating absolute z-40 flex max-h-75 w-floating-sm flex-col overflow-hidden"
+        class="surface-floating absolute z-40 flex w-floating-sm flex-col overflow-hidden"
         style:left={`${pickerPlace?.left ?? 0}px`}
         style:top={`${pickerPlace?.top ?? 0}px`}
         style:visibility={pickerPlace ? undefined : "hidden"}

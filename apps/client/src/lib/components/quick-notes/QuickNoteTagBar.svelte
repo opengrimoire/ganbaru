@@ -6,7 +6,7 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import { quickNoteChipClass, quickNoteTagVisibleCount, quickNoteViewShortcut } from "$lib/quick-notes/tags";
-  import { QUICK_NOTE_TAG_LIMIT, type QuickNoteBackground, type QuickNoteTag } from "$lib/quick-notes/types";
+  import { type QuickNoteBackground, type QuickNoteTag } from "$lib/quick-notes/types";
   import type { Theme } from "$lib/themes";
   import { prefersReducedMotion } from "$lib/utils/smooth-swap";
   import { createSortableDrag } from "$lib/utils/sortable-drag.svelte";
@@ -18,9 +18,9 @@
   type TagOverflowComponent = typeof import("./QuickNoteTagOverflow.svelte").default;
 
   /**
-   * The Quick notes view row: All, then each tag in its color. On desktop the button that adds a tag follows the last one,
-   * and tags that do not fit collapse into a button that lists every tag and adds new ones there; on phones the row shows
-   * them all and scrolls sideways. Chips drag along the row to reorder.
+   * The Quick notes view row: All, then each tag in its color. On desktop the row ends in the button that adds a tag, and
+   * tags that do not fit collapse into a button before it that lists every tag; on phones the row shows them all and
+   * scrolls sideways. Chips drag along the row to reorder.
    */
   let {
     tags,
@@ -87,8 +87,8 @@
     nameWidth: number;
   } | null>(null);
   /**
-   * How many leading tags fit beside All and the add button, or the overflow button when some do not fit. While a new tag
-   * is being named, its field keeps its full width beside either.
+   * How many leading tags fit beside All and the add button, and the overflow button when some do not fit. While a new tag
+   * is being named, its field takes the place of the add button at its full width.
    */
   const visibleCount = $derived.by(() => {
     if (!fit) return Number.POSITIVE_INFINITY;
@@ -229,11 +229,6 @@
         title={tagTitle(tag, index)}
         {theme}
         {mobileLayout}
-        move={{
-          canMoveBack: !moving && index > 0,
-          canMoveForward: !moving && index < tags.length - 1,
-          onMove: (step) => void onMove(tag.id, index + step),
-        }}
         onSelect={() => onSelect(tag.id)}
         onRename={(name) => onRename(tag, name)}
         onColor={(color) => onColor(tag, color)}
@@ -282,17 +277,14 @@
         <ChevronDown class="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
       </button>
     {/if}
-    {#if creating || hiddenCount === 0}
-      <QuickNoteTagManager
-        tagCount={tags.length}
-        usedColors={tags.map((tag) => tag.color)}
-        {defaultColor}
-        {theme}
-        {onCreate}
-        bind:creating
-        buttonClass="flex size-7 items-center justify-center rounded-md text-foreground transition-colors hover:bg-accent/60"
-      />
-    {/if}
+    <QuickNoteTagManager
+      usedColors={tags.map((tag) => tag.color)}
+      {defaultColor}
+      {theme}
+      {onCreate}
+      bind:creating
+      buttonClass="flex size-7 items-center justify-center rounded-md text-foreground transition-colors hover:bg-accent/60"
+    />
 
     <!-- Chips measured at their natural width decide how many fit; the clip keeps the copies out of the layout. -->
     <div class="pointer-events-none invisible absolute inset-0 overflow-hidden" aria-hidden="true" inert>
@@ -304,7 +296,7 @@
           <span class="tabular-nums">{moreLabel(tags.length)}</span>
           <ChevronDown class="size-3.5 shrink-0" strokeWidth={1.5} />
         </span>
-        {#if tags.length < QUICK_NOTE_TAG_LIMIT}<span class="w-7 shrink-0" data-measure-add></span>{/if}
+        <span class="w-7 shrink-0" data-measure-add></span>
         <!-- As wide as the name field of a new tag can grow. -->
         <span class="w-32 shrink-0" data-measure-name></span>
       </div>

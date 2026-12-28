@@ -7,7 +7,7 @@ This document covers persisted domains that do not need their own schema page. M
 Quick notes are structured SQLite data, not Markdown files. A note has a stable identity, rich text as normalized text runs, appearance, lifecycle state, an optional tag, and an order key. Rendered HTML is never canonical. [Quick notes](../../features/quick-notes.md) owns user behavior.
 
 - **Order.** Notes and tags sort by order key, then id. Placing a note writes only its own key.
-- **Tags.** A tag's identity is independent of its name. Names are 1 to 40 characters and unique without regard to case. The nine-tag cap is a local create rule only, so merges can leave more tags, and they all stay visible. Deleting a tag clears it from its notes in the same transaction.
+- **Tags.** A tag's identity is independent of its name. Names are 1 to 40 characters and unique without regard to case. The 100-tag cap is a local create rule only, so merges can leave more tags, and they all stay visible. Deleting a tag clears it from its notes in the same transaction.
 - **Trash.** Notes trashed more than seven days ago are hidden and then purged. The purge is an ordinary deletion, so an edit made elsewhere to a purged note becomes a recovery entry.
 - **Images and recordings.** A note holds up to 24 image and 10 recording references. Bytes are content-addressed files under `assets/quick-notes/`, shared by every note that names them. Each list syncs as one register, so concurrent edits conflict instead of mixing.
 - **Checklists.** Each item is one replicated row, so items merge field by field. A save applies only the editor's own changes and keeps other writers' changes.

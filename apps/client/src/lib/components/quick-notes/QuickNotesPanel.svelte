@@ -71,7 +71,6 @@
   import QuickNoteCopyTextButton from "./QuickNoteCopyTextButton.svelte";
   import QuickNotesMasonry from "./QuickNotesMasonry.svelte";
   import { writePendingTextToClipboard, writeTextToClipboard } from "$lib/utils/clipboard";
-  import { scrollOverflowAction } from "$lib/utils/scroll-overflow";
   import { prefersReducedMotion } from "$lib/utils/smooth-swap";
   import { TOUCH_LONG_PRESS_MS, touchMovedBeyondSlop } from "$lib/utils/touch-hold";
   import { movedToIndex } from "$lib/utils/sidebar-order";
@@ -1083,7 +1082,6 @@
         {/if}
         {#if mobileLayout && !searching}
           <QuickNoteTagManager
-            tagCount={tags.length}
             usedColors={tags.map((tag) => tag.color)}
             defaultColor={preferences.quickNotesDefaultColor}
             theme={theme.current}
@@ -1126,7 +1124,7 @@
   </header>
 
   <!-- The list shows no edge fade on any platform, so the mobile shell leaves it alone. -->
-  <div data-quick-notes-scroll data-mobile-scroll-fade-off use:scrollOverflowAction class={mobileLayout ? "min-h-0 flex-1 overscroll-contain overflow-y-auto px-3 pb-20 pt-2" : "min-h-0 flex-1 overflow-y-auto scroll-gutter-px-3 pb-3 pt-1.5 sm:scroll-gutter-px-4"} aria-busy={loading}>
+  <div data-quick-notes-scroll data-mobile-scroll-fade-off class={mobileLayout ? "min-h-0 flex-1 overscroll-contain overflow-y-auto px-3 pb-20 pt-2" : "min-h-0 flex-1 scroll-gutter-px-3 pb-3 pt-1.5 sm:scroll-gutter-px-4"} aria-busy={loading}>
     {#if renderedCollection === "active" && !mobileLayout}
       <button
         type="button"

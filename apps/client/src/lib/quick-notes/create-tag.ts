@@ -24,9 +24,12 @@ export async function createTagAmong(
     publishQuickNotesChanged();
     return { created, tags: next };
   } catch (error: unknown) {
-    const message = error instanceof QuickNoteTagError && error.code === "duplicate_name"
-      ? t("quickNotes.tag.duplicateName")
-      : t("quickNotes.tag.saveFailed");
-    throw new LocalizedError(message, { cause: error });
+    throw new LocalizedError(createErrorMessage(error, t), { cause: error });
   }
+}
+
+function createErrorMessage(error: unknown, t: Translate): string {
+  if (error instanceof QuickNoteTagError && error.code === "duplicate_name") return t("quickNotes.tag.duplicateName");
+  if (error instanceof QuickNoteTagError && error.code === "limit_reached") return t("quickNotes.tag.limitReached");
+  return t("quickNotes.tag.saveFailed");
 }

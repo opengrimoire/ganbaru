@@ -1,8 +1,8 @@
 //! Commands that receive the vault copy of an enrolled device and choose where it goes.
 
-use crate::peers::SyncServices;
-use crate::sync::lan::receiver::ReceiveOutcome;
-use crate::sync::lan::receiver::SyncDeviceStatus;
+use ganbaru_peers::SyncServices;
+use ganbaru_peers::sync::lan::receiver::ReceiveOutcome;
+use ganbaru_peers::sync::lan::receiver::SyncDeviceStatus;
 use tauri::State;
 
 /// Reports whether this device is enrolled, which device coordinates the enrollment, and whether a
@@ -11,7 +11,7 @@ use tauri::State;
 pub(crate) fn sync_device_status(
     peers: State<'_, SyncServices>,
 ) -> Result<SyncDeviceStatus, String> {
-    crate::sync::lan::receiver::sync_device_status(&peers)
+    ganbaru_peers::sync::lan::receiver::sync_device_status(&peers)
 }
 
 /// Opens the folder picker for the first enrollment on a computer and keeps the chosen folder for
@@ -31,14 +31,14 @@ pub(crate) async fn sync_pick_join_folder(
     let Some(folder) = crate::vault::pick_folder(&app, "Choose a folder", start).await? else {
         return Ok(None);
     };
-    crate::sync::lan::receiver::choose_join_folder(&peers, folder).map(Some)
+    ganbaru_peers::sync::lan::receiver::choose_join_folder(&peers, folder).map(Some)
 }
 
 /// Forgets the chosen folder, so the next first enrollment uses the default location.
 #[cfg(desktop)]
 #[tauri::command]
 pub(crate) fn sync_reset_join_folder(peers: State<'_, SyncServices>) -> Result<(), String> {
-    crate::sync::lan::receiver::sync_reset_join_folder(&peers)
+    ganbaru_peers::sync::lan::receiver::sync_reset_join_folder(&peers)
 }
 
 /// Copies the synced vault to this device: the first copy after enrolling, or a fresh copy that
@@ -47,10 +47,10 @@ pub(crate) fn sync_reset_join_folder(peers: State<'_, SyncServices>) -> Result<(
 pub(crate) async fn sync_request_snapshot(
     peers: State<'_, SyncServices>,
 ) -> Result<ReceiveOutcome, String> {
-    crate::sync::lan::receiver::sync_request_snapshot(&peers).await
+    ganbaru_peers::sync::lan::receiver::sync_request_snapshot(&peers).await
 }
 
 #[tauri::command]
 pub(crate) fn sync_cancel_join(peers: State<'_, SyncServices>) -> Result<(), String> {
-    crate::sync::lan::receiver::sync_cancel_join(&peers)
+    ganbaru_peers::sync::lan::receiver::sync_cancel_join(&peers)
 }

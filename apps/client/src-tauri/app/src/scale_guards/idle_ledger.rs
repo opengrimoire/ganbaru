@@ -47,8 +47,6 @@
 use crate::benchmark::seeded_vault::{
     SEEDED_VAULT_ID, SeedOptions, SeedProfile, names, rng, seeded_database,
 };
-use crate::collaboration;
-use crate::contacts::requests;
 use crate::distractions::{runtime as distraction_runtime, spool};
 use crate::music::session::runtime as music_runtime;
 use crate::people;
@@ -58,13 +56,16 @@ use crate::pomodoro::{
     FocusActivityObservation, FocusCommand, FocusExecutionContext, FocusExecutionSnapshot,
     FocusIntent, FocusObservation, FocusPlatform, focus_execute_command_tx,
 };
-use crate::sync::hub::WAIT_TIMEOUT;
-use crate::sync::idle_ledger::{LedgerService, PairedVault};
+use crate::runtime::sync_domains::SYNC_DOMAINS;
 use crate::vault::automatic_backup;
 use chrono::{DateTime, Utc};
 use ganbaru_calendar::reads::focus_context;
 use ganbaru_calendar::recurrence::canonical::Window;
 use ganbaru_db::test_support::sql_trace::SqlTrace;
+use ganbaru_peers::collaboration;
+use ganbaru_peers::contacts::requests;
+use ganbaru_peers::sync::hub::WAIT_TIMEOUT;
+use ganbaru_peers::test_support::{LedgerService, PairedVault};
 use ganbaru_sync_replica::service::test_support::{COMMIT_DEBOUNCE, FALLBACK_INTERVAL, PassEnd};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
@@ -888,7 +889,7 @@ fn standalone_hour(profile: SeedProfile, focus_run: bool) -> Ledger {
         let vault = HourVault {
             pool: pool.clone(),
             device_id: names::SEEDED_DEVICE_ID.to_string(),
-            service: LedgerService::open(&config_dir),
+            service: LedgerService::open(&config_dir, &SYNC_DOMAINS),
             device_dir: &config_dir,
             paired: None,
         };
@@ -905,7 +906,7 @@ fn standalone_hour(profile: SeedProfile, focus_run: bool) -> Ledger {
 /// Runs `span_ms` on the phone of a paired vault, with the app in the foreground or not.
 fn paired_span(focus_run: bool, foreground: bool, span_ms: i64) -> Ledger {
     block_on(async {
-        let paired = PairedVault::open("idle-ledger-hub").await;
+        let paired = PairedVault::open("idle-ledger-hub", &SYNC_DOMAINS).await;
         let service = paired.service();
         service.set_foreground(foreground);
         let device_dir = std::env::temp_dir().join("ganbaru-idle-ledger-absent");

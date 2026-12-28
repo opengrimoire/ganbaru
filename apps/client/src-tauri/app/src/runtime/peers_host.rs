@@ -1,7 +1,7 @@
 //! Composes sync, contacts, and collaboration for the app and manages their contexts.
 
-use crate::peers::Collaboration;
-use crate::peers::context::PeersHost;
+use ganbaru_peers::Collaboration;
+use ganbaru_peers::context::PeersHost;
 use ganbaru_sync_network::pairing::PairingManager;
 use ganbaru_vault::participants::TransitionParticipants;
 use std::sync::Arc;
@@ -18,7 +18,7 @@ pub(super) fn load_pairing(app: &AppHandle) {
         .path()
         .app_config_dir()
         .map_err(|error| format!("find app config directory: {error}"));
-    crate::sync::lan::initialize(pairing.inner(), config_dir);
+    ganbaru_peers::sync::lan::initialize(pairing.inner(), config_dir);
 }
 
 /// Builds the contexts and manages each of them for the commands. Runs during setup, after
@@ -29,7 +29,7 @@ pub(super) fn load_pairing(app: &AppHandle) {
 /// Fails when a folder of the app cannot be resolved.
 pub(super) fn compose(app: &AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
-    crate::sync::lan::supply_computer_name(|| {
+    ganbaru_peers::sync::lan::supply_computer_name(|| {
         crate::system_command::fixed_command_output("scutil", &["--get", "ComputerName"], 1024).ok()
     });
     let peers = Collaboration::new(PeersHost {
@@ -42,7 +42,7 @@ pub(super) fn compose(app: &AppHandle) -> Result<(), String> {
         platform: Arc::new(platform::AppPlatform(app.clone())),
         copies: Arc::new(vault_copies::AppVaultCopies(crate::vault::backups(app)?)),
         app_version: app.package_info().version.to_string(),
-        coordinator_port: crate::sync::lan::coordinator_port(&app.config().identifier),
+        coordinator_port: ganbaru_peers::sync::lan::coordinator_port(&app.config().identifier),
         pairing: app.state::<PairingManager>().inner().clone(),
         participants: app.state::<TransitionParticipants>().inner().clone(),
         domains: &super::sync_domains::SYNC_DOMAINS,

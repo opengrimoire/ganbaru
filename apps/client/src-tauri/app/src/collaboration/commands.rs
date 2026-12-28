@@ -22,16 +22,16 @@ pub(crate) mod transfer;
 #[cfg(desktop)]
 pub(crate) mod waiting;
 
-use crate::collaboration::CollaborationError;
-use crate::collaboration::invitations::InvitationRequest;
-use crate::collaboration::invitations::InvitationView;
 #[cfg(desktop)]
-use crate::collaboration::invitations::LeaveRequest;
-use crate::collaboration::invitations::PersonMailboxView;
+use ganbaru_peers::Collaboration;
+use ganbaru_peers::PeersStore;
+use ganbaru_peers::SyncServices;
+use ganbaru_peers::collaboration::CollaborationError;
+use ganbaru_peers::collaboration::invitations::InvitationRequest;
+use ganbaru_peers::collaboration::invitations::InvitationView;
 #[cfg(desktop)]
-use crate::peers::Collaboration;
-use crate::peers::PeersStore;
-use crate::peers::SyncServices;
+use ganbaru_peers::collaboration::invitations::LeaveRequest;
+use ganbaru_peers::collaboration::invitations::PersonMailboxView;
 use tauri::State;
 
 /// Creates the person mailbox on the relay a setup code names and stores it as the one this
@@ -43,7 +43,7 @@ pub async fn collaboration_create_mailbox(
     peers: State<'_, Collaboration>,
     code: String,
 ) -> Result<(), CollaborationError> {
-    crate::collaboration::collaboration_create_mailbox(&peers, code).await
+    ganbaru_peers::collaboration::collaboration_create_mailbox(&peers, code).await
 }
 
 /// Creates the person mailbox on the relay the active vault syncs through, on the authority of
@@ -57,7 +57,7 @@ pub async fn collaboration_create_mailbox(
 pub async fn collaboration_create_mailbox_on_vault_relay(
     peers: State<'_, Collaboration>,
 ) -> Result<(), CollaborationError> {
-    crate::collaboration::collaboration_create_mailbox_on_vault_relay(&peers).await
+    ganbaru_peers::collaboration::collaboration_create_mailbox_on_vault_relay(&peers).await
 }
 
 /// The relay address of the active vault's relay when this desktop can create the person
@@ -67,7 +67,7 @@ pub async fn collaboration_create_mailbox_on_vault_relay(
 pub async fn collaboration_vault_relay(
     peers: State<'_, SyncServices>,
 ) -> Result<Option<PersonMailboxView>, CollaborationError> {
-    crate::collaboration::collaboration_vault_relay(&peers).await
+    ganbaru_peers::collaboration::collaboration_vault_relay(&peers).await
 }
 
 /// The mailbox this device polls, or `None` when it created none.
@@ -75,7 +75,7 @@ pub async fn collaboration_vault_relay(
 pub async fn collaboration_mailbox(
     peers: State<'_, PeersStore>,
 ) -> Result<Option<PersonMailboxView>, CollaborationError> {
-    crate::collaboration::invitations::collaboration_mailbox(&peers).await
+    ganbaru_peers::collaboration::invitations::collaboration_mailbox(&peers).await
 }
 
 /// Received invitations with the join each accepted one started.
@@ -83,7 +83,7 @@ pub async fn collaboration_mailbox(
 pub async fn collaboration_invitations(
     peers: State<'_, SyncServices>,
 ) -> Result<Vec<InvitationView>, CollaborationError> {
-    crate::collaboration::invitations::collaboration_invitations(&peers).await
+    ganbaru_peers::collaboration::invitations::collaboration_invitations(&peers).await
 }
 
 /// Accepts a pending invitation as this device: signs the acceptance with a certificate for
@@ -95,7 +95,7 @@ pub async fn collaboration_accept(
     peers: State<'_, Collaboration>,
     request: InvitationRequest,
 ) -> Result<Vec<InvitationView>, CollaborationError> {
-    crate::collaboration::invitations::collaboration_accept(&peers, request).await
+    ganbaru_peers::collaboration::invitations::collaboration_accept(&peers, request).await
 }
 
 /// Declines a pending invitation. Nothing is sent; the inviter sees it lapse.
@@ -104,7 +104,7 @@ pub async fn collaboration_decline(
     peers: State<'_, SyncServices>,
     request: InvitationRequest,
 ) -> Result<Vec<InvitationView>, CollaborationError> {
-    crate::collaboration::invitations::collaboration_decline(&peers, request).await
+    ganbaru_peers::collaboration::invitations::collaboration_decline(&peers, request).await
 }
 
 /// Leaves the space this device joined through invitation `id`. Each private channel in it the
@@ -117,5 +117,5 @@ pub async fn collaboration_leave(
     peers: State<'_, SyncServices>,
     request: LeaveRequest,
 ) -> Result<Vec<InvitationView>, CollaborationError> {
-    crate::collaboration::invitations::collaboration_leave(&peers, request).await
+    ganbaru_peers::collaboration::invitations::collaboration_leave(&peers, request).await
 }

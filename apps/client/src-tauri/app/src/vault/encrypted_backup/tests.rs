@@ -955,8 +955,8 @@ fn a_replaced_vault_restore_reads_only_known_copies_in_the_private_folder() {
 
 #[test]
 fn an_enrolled_android_phone_refuses_to_restore_another_vault_until_it_leaves_sync() {
-    use crate::sync::lan::receiver::test_enrolled_phone;
     use RestorePlatform::{Android, Desktop};
+    use ganbaru_peers::sync::lan::receiver::test_enrolled_phone;
     let root = unique_test_path("enrolled-phone");
     let phone = test_enrolled_phone(&root);
     let enrolled = phone.is_enrolled().unwrap();

@@ -1,6 +1,6 @@
 //! The JNI entries of Android background sync: one runs a headless pass for the WorkManager worker
 //! and one registers the Android Keystore bridge. The pass itself, its input bounds, and its JSON
-//! result live in [`crate::sync::headless`].
+//! result live in [`ganbaru_peers::sync::headless`].
 
 #![allow(
     unsafe_code,
@@ -8,7 +8,7 @@
 )]
 
 use crate::notifications::phone::PhoneNotices;
-use crate::sync::headless::{
+use ganbaru_peers::sync::headless::{
     JavaText, MAX_CONFIG_DIR_BYTES, MAX_RECORDS_BYTES, on_pass_thread, pinned_discovery_names,
     run_pass_json,
 };
@@ -58,7 +58,7 @@ fn read_java_text(
 }
 
 /// JNI entry of Kotlin's static `SyncNative.runPass(String, String?): String?`. It runs one
-/// headless pass for the app config directory and returns the JSON [`PassResult`](crate::sync::headless::PassResult), or `null`
+/// headless pass for the app config directory and returns the JSON [`PassResult`](ganbaru_peers::sync::headless::PassResult), or `null`
 /// when the result string cannot be created.
 // SAFETY: The unique symbol matches Kotlin's static runPass(String, String): String in
 // org.opengrimoire.ganbaru.mobile.sync.SyncNative per the JNI naming rules. The parameters and
@@ -82,10 +82,11 @@ pub extern "system" fn native_sync_run_pass<'local>(
             |config_dir| {
                 let config_dir = config_dir.to_path_buf();
                 on_pass_thread(move || {
-                    tauri::async_runtime::block_on(crate::sync::headless_pass(
+                    tauri::async_runtime::block_on(ganbaru_peers::sync::headless_pass(
                         config_dir,
                         pools,
                         &super::sync_domains::SYNC_DOMAINS,
+                        env!("GANBARU_APP_VERSION"),
                     ))
                 })
             },

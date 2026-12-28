@@ -1,12 +1,12 @@
 //! Commands that offer and answer a change of ownership.
 
-use crate::collaboration::CollaborationError;
-use crate::collaboration::transfer::AnswerTransferRequest;
-use crate::collaboration::transfer::OfferTransferRequest;
-use crate::collaboration::transfer::TransferOfferView;
-use crate::collaboration::transfer::WithdrawTransferRequest;
-use crate::peers::Collaboration;
-use crate::peers::PeersStore;
+use ganbaru_peers::Collaboration;
+use ganbaru_peers::PeersStore;
+use ganbaru_peers::collaboration::CollaborationError;
+use ganbaru_peers::collaboration::transfer::AnswerTransferRequest;
+use ganbaru_peers::collaboration::transfer::OfferTransferRequest;
+use ganbaru_peers::collaboration::transfer::TransferOfferView;
+use ganbaru_peers::collaboration::transfer::WithdrawTransferRequest;
 use tauri::State;
 
 /// Offers ownership of the scope to one active member and sends the offer to their mailbox.
@@ -15,7 +15,7 @@ pub async fn collaboration_transfer_ownership(
     peers: State<'_, PeersStore>,
     request: OfferTransferRequest,
 ) -> Result<(), CollaborationError> {
-    crate::collaboration::transfer::collaboration_transfer_ownership(&peers, request).await
+    ganbaru_peers::collaboration::transfer::collaboration_transfer_ownership(&peers, request).await
 }
 
 /// The ownership offers this device sent or holds.
@@ -23,7 +23,7 @@ pub async fn collaboration_transfer_ownership(
 pub async fn collaboration_transfer_offers(
     peers: State<'_, PeersStore>,
 ) -> Result<Vec<TransferOfferView>, CollaborationError> {
-    crate::collaboration::transfer::collaboration_transfer_offers(&peers).await
+    ganbaru_peers::collaboration::transfer::collaboration_transfer_offers(&peers).await
 }
 
 /// Accepts or declines a received offer and sends the answer to the owner. An acceptance names
@@ -33,7 +33,7 @@ pub async fn collaboration_answer_transfer(
     peers: State<'_, Collaboration>,
     request: AnswerTransferRequest,
 ) -> Result<(), CollaborationError> {
-    crate::collaboration::transfer::collaboration_answer_transfer(&peers, request).await
+    ganbaru_peers::collaboration::transfer::collaboration_answer_transfer(&peers, request).await
 }
 
 /// Withdraws an open ownership offer this device sent.
@@ -42,5 +42,5 @@ pub async fn collaboration_withdraw_transfer(
     peers: State<'_, PeersStore>,
     request: WithdrawTransferRequest,
 ) -> Result<(), CollaborationError> {
-    crate::collaboration::transfer::collaboration_withdraw_transfer(&peers, request).await
+    ganbaru_peers::collaboration::transfer::collaboration_withdraw_transfer(&peers, request).await
 }

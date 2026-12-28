@@ -1,12 +1,12 @@
 //! Commands for the server that relays or anchors the vault.
 
-use crate::peers::SyncServices;
+use ganbaru_peers::SyncServices;
 #[cfg(desktop)]
-use crate::sync::server::SyncServerAdded;
-use crate::sync::server::SyncServerError;
+use ganbaru_peers::sync::server::SyncServerAdded;
+use ganbaru_peers::sync::server::SyncServerError;
 #[cfg(desktop)]
-use crate::sync::server::SyncServerRemoval;
-use crate::sync::server::SyncServerView;
+use ganbaru_peers::sync::server::SyncServerRemoval;
+use ganbaru_peers::sync::server::SyncServerView;
 use tauri::State;
 
 /// On a live admin desktop, adds the server a pasted setup code names to the active vault.
@@ -18,7 +18,7 @@ pub async fn sync_add_server(
     code: String,
     take_anchor: bool,
 ) -> Result<SyncServerAdded, SyncServerError> {
-    crate::sync::server::sync_add_server(&peers, code, take_anchor).await
+    ganbaru_peers::sync::server::sync_add_server(&peers, code, take_anchor).await
 }
 
 /// On a live admin desktop, proposes removing the space's server configuration, then asks a
@@ -31,7 +31,7 @@ pub async fn sync_add_server(
 pub async fn sync_remove_server(
     peers: State<'_, SyncServices>,
 ) -> Result<SyncServerRemoval, SyncServerError> {
-    crate::sync::server::sync_remove_server(&peers).await
+    ganbaru_peers::sync::server::sync_remove_server(&peers).await
 }
 
 /// The server the active vault's space names, with a probe of a relay, or `None` before the
@@ -40,12 +40,12 @@ pub async fn sync_remove_server(
 pub async fn sync_server_status(
     peers: State<'_, SyncServices>,
 ) -> Result<Option<SyncServerView>, SyncServerError> {
-    crate::sync::server::sync_server_status(&peers).await
+    ganbaru_peers::sync::server::sync_server_status(&peers).await
 }
 
 /// Whether the active vault's server is a full copy that also delivers to other people. Reads
 /// only local state.
 #[tauri::command]
 pub async fn sync_server_delivers(peers: State<'_, SyncServices>) -> Result<bool, SyncServerError> {
-    crate::sync::server::sync_server_delivers(&peers).await
+    ganbaru_peers::sync::server::sync_server_delivers(&peers).await
 }

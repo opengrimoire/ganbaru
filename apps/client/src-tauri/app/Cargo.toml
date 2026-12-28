@@ -21,11 +21,9 @@ direct-apk-updates = ["dep:ganbaru-mobile-updates"]
 [dependencies]
 base64 = { workspace = true }
 chrono = { workspace = true }
-flate2 = { workspace = true }
 ganbaru-atomic-files = { workspace = true }
 ganbaru-calendar = { workspace = true }
 ganbaru-chat-contracts = { workspace = true }
-ganbaru-collaboration = { workspace = true }
 ganbaru-chat = { workspace = true }
 ganbaru-chat-services = { workspace = true }
 ganbaru-civil-time = { workspace = true }
@@ -38,6 +36,7 @@ ganbaru-navigation = { workspace = true }
 ganbaru-notes = { workspace = true }
 ganbaru-contacts = { workspace = true }
 ganbaru-people = { workspace = true }
+ganbaru-peers = { workspace = true }
 ganbaru-pomodoro = { workspace = true }
 ganbaru-projects = { workspace = true }
 ganbaru-quick-notes = { workspace = true }
@@ -56,7 +55,6 @@ sqlx = { workspace = true }
 tauri = { workspace = true }
 tauri-plugin-opener = { workspace = true }
 tokio = { workspace = true }
-tokio-rustls = { workspace = true }
 zip = { workspace = true }
 
 [target.'cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))'.dependencies]
@@ -68,9 +66,7 @@ ganbaru-chat-providers = { workspace = true }
 ganbaru-music-player = { workspace = true }
 ganbaru-package-update = { workspace = true }
 ganbaru-youtube-tab = { workspace = true }
-if-addrs = { workspace = true }
 keyring = { workspace = true }
-mdns-sd = { workspace = true }
 notify-rust = { workspace = true }
 tauri = { workspace = true, features = ["tray-icon", "image-png", "unstable"] }
 tauri-plugin-dialog = { workspace = true }
@@ -119,13 +115,12 @@ objc2-web-kit = { workspace = true }
 [dev-dependencies]
 ganbaru-chat = { workspace = true, features = ["test-support"] }
 ganbaru-chat-services = { workspace = true, features = ["test-support"] }
-ganbaru-collaboration = { workspace = true, features = ["test-shareable-scopes"] }
 ganbaru-db = { workspace = true, features = ["test-support"] }
 ganbaru-pomodoro = { workspace = true, features = ["test-support"] }
+ganbaru-peers = { workspace = true, features = ["test-support"] }
 ganbaru-people = { workspace = true, features = ["test-support"] }
 ganbaru-sync-network = { workspace = true, features = ["test-support"] }
 ganbaru-sync-replica = { workspace = true, features = ["test-support"] }
 ganbaru-vault = { workspace = true, features = ["test-support"] }
-rcgen = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tracing = { workspace = true }

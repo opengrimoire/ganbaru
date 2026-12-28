@@ -1,0 +1,76 @@
+[package]
+name = "ganbaru-peers"
+version = "0.1.0"
+description = "Sync, contacts, and collaboration services of a Ganbaru host"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+
+[lib]
+doctest = false
+
+[features]
+# Paired and enrolled test devices for the tests of dependent crates.
+test-support = [
+    "ganbaru-chat-services/test-support",
+    "ganbaru-db/test-support",
+    "ganbaru-people/test-support",
+    "ganbaru-sync-network/test-support",
+    "ganbaru-sync-replica/test-support",
+    "ganbaru-vault/test-support",
+]
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = { workspace = true }
+chrono = { workspace = true }
+ganbaru-calendar = { workspace = true }
+ganbaru-chat = { workspace = true }
+ganbaru-chat-contracts = { workspace = true }
+ganbaru-chat-services = { workspace = true }
+ganbaru-collaboration = { workspace = true }
+ganbaru-contacts = { workspace = true }
+ganbaru-db = { workspace = true }
+ganbaru-distractions = { workspace = true }
+ganbaru-music-library = { workspace = true }
+ganbaru-notes = { workspace = true }
+ganbaru-people = { workspace = true }
+ganbaru-pomodoro = { workspace = true }
+ganbaru-projects = { workspace = true }
+ganbaru-quick-notes = { workspace = true }
+ganbaru-sync = { workspace = true }
+ganbaru-sync-contracts = { workspace = true }
+ganbaru-sync-network = { workspace = true }
+ganbaru-sync-replica = { workspace = true }
+ganbaru-themes = { workspace = true }
+ganbaru-vault = { workspace = true }
+rustls = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true }
+tokio-rustls = { workspace = true }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+if-addrs = { workspace = true }
+keyring = { workspace = true }
+mdns-sd = { workspace = true }
+
+[dev-dependencies]
+ganbaru-atomic-files = { workspace = true }
+ganbaru-chat = { workspace = true, features = ["test-support"] }
+ganbaru-chat-services = { workspace = true, features = ["test-support"] }
+ganbaru-collaboration = { workspace = true, features = ["test-shareable-scopes"] }
+ganbaru-db = { workspace = true, features = ["test-support"] }
+ganbaru-people = { workspace = true, features = ["test-support"] }
+ganbaru-pomodoro = { workspace = true, features = ["test-support"] }
+ganbaru-sync-network = { workspace = true, features = ["test-support"] }
+ganbaru-sync-replica = { workspace = true, features = ["test-support"] }
+ganbaru-vault = { workspace = true, features = ["test-support"] }
+rcgen = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

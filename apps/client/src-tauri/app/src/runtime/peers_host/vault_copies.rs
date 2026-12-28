@@ -1,9 +1,9 @@
 //! Received vault copies on the backup and restore code of the shell, which owns the staging
 //! folders, the swap journal, and the switch of the vault in use.
 
-use crate::peers::host::HostAnswer;
-use crate::peers::vault_copies::{ActivationDisk, ReplacedVault, StagedCopy, VaultCopies};
 use crate::vault::{VaultBackups, backup};
+use ganbaru_peers::host::HostAnswer;
+use ganbaru_peers::vault_copies::{ActivationDisk, ReplacedVault, StagedCopy, VaultCopies};
 use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "ios")]

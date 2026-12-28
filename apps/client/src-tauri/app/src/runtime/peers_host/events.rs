@@ -2,8 +2,8 @@
 //! the views. Channels work in every shell, including Android, which keeps the global event module
 //! out of its bundle.
 
-use crate::peers::host::{PeersEvent, PeersEvents};
-use crate::sync::status::SyncStatusView;
+use ganbaru_peers::host::{PeersEvent, PeersEvents};
+use ganbaru_peers::sync::status::SyncStatusView;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};

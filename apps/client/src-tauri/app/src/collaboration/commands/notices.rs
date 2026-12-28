@@ -1,8 +1,8 @@
 //! Commands that claim the notices of new invitations.
 
-use crate::collaboration::CollaborationError;
-use crate::collaboration::notices::InvitationNoticeView;
-use crate::peers::PeersStore;
+use ganbaru_peers::PeersStore;
+use ganbaru_peers::collaboration::CollaborationError;
+use ganbaru_peers::collaboration::notices::InvitationNoticeView;
 use tauri::State;
 
 /// The received invitations this device has not announced yet, recorded as announced. The
@@ -14,5 +14,5 @@ use tauri::State;
 pub async fn collaboration_claim_invitation_notices(
     peers: State<'_, PeersStore>,
 ) -> Result<Vec<InvitationNoticeView>, CollaborationError> {
-    crate::collaboration::notices::collaboration_claim_invitation_notices(&peers).await
+    ganbaru_peers::collaboration::notices::collaboration_claim_invitation_notices(&peers).await
 }

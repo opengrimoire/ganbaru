@@ -9,6 +9,7 @@ members = [
   "crates/ganbaru-chat-contracts",
   "crates/ganbaru-chat-providers",
   "crates/ganbaru-chat-services",
+  "crates/ganbaru-peers",
   "crates/ganbaru-civil-time",
   "crates/ganbaru-collaboration",
   "crates/ganbaru-db",
@@ -77,6 +78,7 @@ ganbaru-atomic-files = { path = "crates/ganbaru-atomic-files" }
 ganbaru-calendar = { path = "crates/ganbaru-calendar" }
 ganbaru-chat = { path = "crates/ganbaru-chat", default-features = false }
 ganbaru-chat-contracts = { path = "crates/ganbaru-chat-contracts" }
+ganbaru-peers = { path = "crates/ganbaru-peers" }
 ganbaru-chat-services = { path = "crates/ganbaru-chat-services" }
 ganbaru-chat-providers = { path = "crates/ganbaru-chat-providers" }
 ganbaru-civil-time = { path = "crates/ganbaru-civil-time" }
@@ -96,7 +98,7 @@ ganbaru-music-library = { path = "crates/ganbaru-music-library" }
 ganbaru-music-player = { path = "crates/ganbaru-music-player" }
 ganbaru-notes = { path = "crates/ganbaru-notes" }
 ganbaru-package-update = { path = "crates/ganbaru-package-update" }
-# The app depends on ganbaru-collaboration without features: `test-shareable-scopes` is for
+# Every crate depends on ganbaru-collaboration without features: `test-shareable-scopes` is for
 # dev-dependencies only, and the crate refuses to compile it in a release build.
 ganbaru-collaboration = { path = "crates/ganbaru-collaboration" }
 ganbaru-contacts = { path = "crates/ganbaru-contacts" }

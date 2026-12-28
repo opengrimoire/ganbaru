@@ -56,8 +56,8 @@ fn write_manifest(vault: &Path, vault_id: &str) {
 
 #[tokio::test]
 async fn another_vault_rollback_is_refused_while_enrolled_on_android() {
-    use crate::sync::lan::receiver::test_enrolled_phone;
     use crate::vault::encrypted_backup::{ENROLLED_ANDROID_RESTORE_ERROR, RestorePlatform};
+    use ganbaru_peers::sync::lan::receiver::test_enrolled_phone;
     let vault = test_vault("other-vault-enrolled");
     write_manifest(&vault, "vault-a");
     create_database(&vault, BEFORE_RESET).await;

@@ -10,24 +10,24 @@ pub(crate) mod receiver;
 pub(crate) mod server;
 pub(crate) mod server_join;
 
-use crate::peers::SyncServices;
 use crate::runtime::peers_host::events::{SyncNotice, SyncSubscribers};
-use crate::sync::authority::AuthorityView;
-use crate::sync::authority::LateChangesView;
-use crate::sync::authority::OutboxEntryView;
-use crate::sync::contests::ContestsDto;
+use ganbaru_peers::SyncServices;
+use ganbaru_peers::sync::authority::AuthorityView;
+use ganbaru_peers::sync::authority::LateChangesView;
+use ganbaru_peers::sync::authority::OutboxEntryView;
+use ganbaru_peers::sync::contests::ContestsDto;
 #[cfg(desktop)]
-use crate::sync::controls::EntryTarget;
+use ganbaru_peers::sync::controls::EntryTarget;
 #[cfg(desktop)]
-use crate::sync::controls::ForceAnchorOutcome;
+use ganbaru_peers::sync::controls::ForceAnchorOutcome;
 #[cfg(any(mobile, test))]
-use crate::sync::controls::ForegroundReport;
+use ganbaru_peers::sync::controls::ForegroundReport;
 #[cfg(desktop)]
-use crate::sync::controls::LateChangeTarget;
-use crate::sync::controls::RecoveryTarget;
-use crate::sync::recovery::RecoveryEntryView;
-use crate::sync::recovery_kit::RecoveryKitState;
-use crate::sync::status::SyncStatusView;
+use ganbaru_peers::sync::controls::LateChangeTarget;
+use ganbaru_peers::sync::controls::RecoveryTarget;
+use ganbaru_peers::sync::recovery::RecoveryEntryView;
+use ganbaru_peers::sync::recovery_kit::RecoveryKitState;
+use ganbaru_peers::sync::status::SyncStatusView;
 use tauri::ipc::Channel;
 use tauri::{Runtime, State, Webview};
 
@@ -37,7 +37,7 @@ const MAX_SUBSCRIPTION_ID_BYTES: usize = 64;
 /// The latest sync status of the active vault.
 #[tauri::command]
 pub fn sync_status(peers: State<'_, SyncServices>) -> Result<SyncStatusView, String> {
-    crate::sync::controls::sync_status(&peers)
+    ganbaru_peers::sync::controls::sync_status(&peers)
 }
 
 /// Streams status and applied-change notices to the calling WebView, replacing its previous
@@ -79,7 +79,7 @@ fn validate_subscription_id(id: &str) -> Result<(), String> {
 /// Runs a sync pass now.
 #[tauri::command]
 pub fn sync_now(peers: State<'_, SyncServices>) {
-    crate::sync::controls::sync_now(&peers)
+    ganbaru_peers::sync::controls::sync_now(&peers)
 }
 
 /// Reports whether the phone app is in the foreground. Going to the background stops the
@@ -96,13 +96,13 @@ pub async fn sync_set_foreground(
     peers: State<'_, SyncServices>,
     visible: bool,
 ) -> Result<ForegroundReport, String> {
-    crate::sync::controls::sync_set_foreground(&peers, visible).await
+    ganbaru_peers::sync::controls::sync_set_foreground(&peers, visible).await
 }
 
 /// Pauses or resumes exchanges on this device. Local changes keep sealing while paused.
 #[tauri::command]
 pub fn sync_set_paused(peers: State<'_, SyncServices>, paused: bool) -> Result<(), String> {
-    crate::sync::controls::sync_set_paused(&peers, paused)
+    ganbaru_peers::sync::controls::sync_set_paused(&peers, paused)
 }
 
 /// Deleted rows that kept edits their deletion did not see, newest edit first.
@@ -110,7 +110,7 @@ pub fn sync_set_paused(peers: State<'_, SyncServices>, paused: bool) -> Result<(
 pub async fn sync_recovery_list(
     peers: State<'_, SyncServices>,
 ) -> Result<Vec<RecoveryEntryView>, String> {
-    crate::sync::controls::sync_recovery_list(&peers).await
+    ganbaru_peers::sync::controls::sync_recovery_list(&peers).await
 }
 
 /// Restores a recovery offer as a new row and closes the offer on every device. Returns the
@@ -120,7 +120,7 @@ pub async fn sync_recovery_restore(
     peers: State<'_, SyncServices>,
     target: RecoveryTarget,
 ) -> Result<Option<String>, String> {
-    crate::sync::controls::sync_recovery_restore(&peers, target).await
+    ganbaru_peers::sync::controls::sync_recovery_restore(&peers, target).await
 }
 
 /// Discards a recovery offer on every device.
@@ -129,7 +129,7 @@ pub async fn sync_recovery_discard(
     peers: State<'_, SyncServices>,
     target: RecoveryTarget,
 ) -> Result<(), String> {
-    crate::sync::controls::sync_recovery_discard(&peers, target).await
+    ganbaru_peers::sync::controls::sync_recovery_discard(&peers, target).await
 }
 
 /// Resets sync state on the coordinating computer or a removed device: removes every device
@@ -139,13 +139,13 @@ pub async fn sync_recovery_discard(
 /// devices pair again. A client refuses it.
 #[tauri::command]
 pub async fn sync_reset_state(peers: State<'_, SyncServices>) -> Result<(), String> {
-    crate::sync::controls::sync_reset_state(&peers).await
+    ganbaru_peers::sync::controls::sync_reset_state(&peers).await
 }
 
 /// The devices this installation quarantined in the active vault.
 #[tauri::command]
 pub async fn sync_quarantine_list(peers: State<'_, SyncServices>) -> Result<Vec<String>, String> {
-    crate::sync::controls::sync_quarantine_list(&peers).await
+    ganbaru_peers::sync::controls::sync_quarantine_list(&peers).await
 }
 
 /// Quarantines another device of the active vault on this installation at once: its
@@ -157,7 +157,7 @@ pub async fn sync_quarantine_device(
     peers: State<'_, SyncServices>,
     device_id: String,
 ) -> Result<(), String> {
-    crate::sync::controls::sync_quarantine_device(&peers, device_id).await
+    ganbaru_peers::sync::controls::sync_quarantine_device(&peers, device_id).await
 }
 
 /// Lifts the quarantine of a device on this installation, so its operations arrive again. A
@@ -167,7 +167,7 @@ pub async fn sync_quarantine_lift(
     peers: State<'_, SyncServices>,
     device_id: String,
 ) -> Result<(), String> {
-    crate::sync::controls::sync_quarantine_lift(&peers, device_id).await
+    ganbaru_peers::sync::controls::sync_quarantine_lift(&peers, device_id).await
 }
 
 /// Seals a handover that makes this enrolled admin desktop the anchor of the vault's sync space,
@@ -176,7 +176,7 @@ pub async fn sync_quarantine_lift(
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn sync_take_anchor(peers: State<'_, SyncServices>) -> Result<u64, String> {
-    crate::sync::controls::sync_take_anchor(&peers).await
+    ganbaru_peers::sync::controls::sync_take_anchor(&peers).await
 }
 
 /// On the coordinating computer, proposes making an enrolled desktop an admin with the admin key
@@ -187,7 +187,7 @@ pub async fn sync_promote_device(
     peers: State<'_, SyncServices>,
     device_id: String,
 ) -> Result<(), String> {
-    crate::sync::controls::sync_promote_device(&peers, device_id).await
+    ganbaru_peers::sync::controls::sync_promote_device(&peers, device_id).await
 }
 
 /// Installs a new recovery key from the anchor desktop. The new kit waits for the user to save
@@ -197,7 +197,7 @@ pub async fn sync_promote_device(
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn sync_regenerate_recovery_kit(peers: State<'_, SyncServices>) -> Result<(), String> {
-    crate::sync::controls::sync_regenerate_recovery_kit(&peers).await
+    ganbaru_peers::sync::controls::sync_regenerate_recovery_kit(&peers).await
 }
 
 /// Replaces the printed recovery kit with a new one that the current kit, `kit_code`, signs,
@@ -210,7 +210,7 @@ pub async fn sync_rotate_recovery_kit(
     peers: State<'_, SyncServices>,
     kit_code: String,
 ) -> Result<(), String> {
-    crate::sync::controls::sync_rotate_recovery_kit(&peers, kit_code).await
+    ganbaru_peers::sync::controls::sync_rotate_recovery_kit(&peers, kit_code).await
 }
 
 /// The recovery kit of the active vault: whether the vault keeps a kit, and the kit whose seed
@@ -219,14 +219,14 @@ pub async fn sync_rotate_recovery_kit(
 pub async fn sync_recovery_kit_state(
     peers: State<'_, SyncServices>,
 ) -> Result<RecoveryKitState, String> {
-    crate::sync::controls::sync_recovery_kit_state(&peers).await
+    ganbaru_peers::sync::controls::sync_recovery_kit_state(&peers).await
 }
 
 /// Creates or replaces the recovery kit of an active vault that does not sync yet; its public
 /// keys found the charter when the vault first enrolls a device.
 #[tauri::command]
 pub async fn sync_create_recovery_kit(peers: State<'_, SyncServices>) -> Result<(), String> {
-    crate::sync::controls::sync_create_recovery_kit(&peers).await
+    ganbaru_peers::sync::controls::sync_create_recovery_kit(&peers).await
 }
 
 /// Confirms that the user saved the waiting recovery kit by typing back the last group of its
@@ -237,7 +237,7 @@ pub async fn sync_recovery_kit_saved(
     peers: State<'_, SyncServices>,
     last_group: String,
 ) -> Result<bool, String> {
-    crate::sync::controls::sync_recovery_kit_saved(&peers, last_group).await
+    ganbaru_peers::sync::controls::sync_recovery_kit_saved(&peers, last_group).await
 }
 
 /// Uses a recovery kit on this enrolled desktop: proposes, signed with the recovery admin key
@@ -249,7 +249,7 @@ pub async fn sync_use_recovery_kit(
     peers: State<'_, SyncServices>,
     code: String,
 ) -> Result<(), String> {
-    crate::sync::controls::sync_use_recovery_kit(&peers, code).await
+    ganbaru_peers::sync::controls::sync_use_recovery_kit(&peers, code).await
 }
 
 /// Forces the anchor to this enrolled desktop after the anchor is lost: an admin desktop signs
@@ -269,7 +269,7 @@ pub async fn sync_force_anchor(
     remove_devices: Vec<String>,
     quarantine_anchor: bool,
 ) -> Result<ForceAnchorOutcome, String> {
-    crate::sync::controls::sync_force_anchor(
+    ganbaru_peers::sync::controls::sync_force_anchor(
         &peers,
         kit_code,
         point,
@@ -284,7 +284,7 @@ pub async fn sync_force_anchor(
 /// storage backstop and growth alerts. `None` before the vault joined a sync space.
 #[tauri::command]
 pub async fn sync_contests(peers: State<'_, SyncServices>) -> Result<Option<ContestsDto>, String> {
-    crate::sync::controls::sync_contests(&peers).await
+    ganbaru_peers::sync::controls::sync_contests(&peers).await
 }
 
 /// As a contestant, or as the anchor withdrawing its objection, yields to the candidate
@@ -296,7 +296,7 @@ pub async fn sync_contest_yield(
     peers: State<'_, SyncServices>,
     handover: String,
 ) -> Result<u64, String> {
-    crate::sync::controls::sync_contest_yield(&peers, handover).await
+    ganbaru_peers::sync::controls::sync_contest_yield(&peers, handover).await
 }
 
 /// As the anchor of the contested instance, blocks the candidate handover `handover` names by
@@ -308,14 +308,14 @@ pub async fn sync_contest_object(
     peers: State<'_, SyncServices>,
     handover: String,
 ) -> Result<u64, String> {
-    crate::sync::controls::sync_contest_object(&peers, handover).await
+    ganbaru_peers::sync::controls::sync_contest_object(&peers, handover).await
 }
 
 /// Resumes full record exchange after the storage backstop stopped it, once the person freed
 /// space or chose to continue.
 #[tauri::command]
 pub fn sync_records_resume(peers: State<'_, SyncServices>) {
-    crate::sync::controls::sync_records_resume(&peers)
+    ganbaru_peers::sync::controls::sync_records_resume(&peers)
 }
 
 /// The selected authorization state of the active vault's sync space: the anchor, every
@@ -325,7 +325,7 @@ pub fn sync_records_resume(peers: State<'_, SyncServices>) {
 pub async fn sync_authority(
     peers: State<'_, SyncServices>,
 ) -> Result<Option<AuthorityView>, String> {
-    crate::sync::controls::sync_authority(&peers).await
+    ganbaru_peers::sync::controls::sync_authority(&peers).await
 }
 
 /// The authorization proposals this device made that wait for the anchor or that the anchor
@@ -334,14 +334,14 @@ pub async fn sync_authority(
 pub async fn sync_outbox_list(
     peers: State<'_, SyncServices>,
 ) -> Result<Vec<OutboxEntryView>, String> {
-    crate::sync::controls::sync_outbox_list(&peers).await
+    ganbaru_peers::sync::controls::sync_outbox_list(&peers).await
 }
 
 /// The first rows removed devices changed after their removal cutoff that no admin decided yet,
 /// with their total.
 #[tauri::command]
 pub async fn sync_late_changes(peers: State<'_, SyncServices>) -> Result<LateChangesView, String> {
-    crate::sync::controls::sync_late_changes(&peers).await
+    ganbaru_peers::sync::controls::sync_late_changes(&peers).await
 }
 
 /// On an admin desktop, applies a late change with the local writer and proposes restoring it,
@@ -352,7 +352,7 @@ pub async fn sync_late_change_restore(
     peers: State<'_, SyncServices>,
     target: LateChangeTarget,
 ) -> Result<(), String> {
-    crate::sync::controls::sync_late_change_restore(&peers, target).await
+    ganbaru_peers::sync::controls::sync_late_change_restore(&peers, target).await
 }
 
 /// On an admin desktop, proposes discarding a late change for good.
@@ -362,7 +362,7 @@ pub async fn sync_late_change_discard(
     peers: State<'_, SyncServices>,
     target: LateChangeTarget,
 ) -> Result<(), String> {
-    crate::sync::controls::sync_late_change_discard(&peers, target).await
+    ganbaru_peers::sync::controls::sync_late_change_discard(&peers, target).await
 }
 
 /// On an admin desktop, proposes removing another enrolled device from the vault. The removal
@@ -373,5 +373,5 @@ pub async fn sync_remove_device(
     peers: State<'_, SyncServices>,
     device_id: String,
 ) -> Result<(), String> {
-    crate::sync::controls::sync_remove_device(&peers, device_id).await
+    ganbaru_peers::sync::controls::sync_remove_device(&peers, device_id).await
 }

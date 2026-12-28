@@ -1,7 +1,7 @@
 //! What each domain gives sync: hooks, asset checks, and reactions to applied rows.
 
-use crate::sync::domains::{AppliedReactions, SyncDomains};
 use crate::vault::RestoreRebuild;
+use ganbaru_peers::sync::domains::{AppliedReactions, SyncDomains};
 use ganbaru_sync::manifest::vault::chat::ATTACHMENTS_CLASS;
 use ganbaru_sync::manifest::vault::music::ARTWORK_CLASS;
 use ganbaru_sync::manifest::vault::notes::{FILES_CLASS, PAGE_COVERS_CLASS, PAGE_ICONS_CLASS};
@@ -73,7 +73,7 @@ pub(super) fn register(app: &AppHandle) {
 pub(crate) fn rebuild_staged_vault(
     staging: &std::path::Path,
 ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
-    Box::pin(crate::sync::rebuild_staged_vault(
+    Box::pin(ganbaru_peers::sync::rebuild_staged_vault(
         staging,
         (SYNC_DOMAINS.hooks)(),
     ))
@@ -92,8 +92,8 @@ impl AppliedReactions for DomainReactions {
         }
         crate::quick_notes::trash_purge::on_sync_changes(&self.0, tables);
         #[cfg(desktop)]
-        if let Some(peers) = crate::peers::handles::try_collaboration(&self.0) {
-            crate::collaboration::on_sync_changes(peers, tables);
+        if let Some(peers) = crate::peers::try_collaboration(&self.0) {
+            ganbaru_peers::collaboration::on_sync_changes(peers, tables);
         }
     }
 

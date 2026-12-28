@@ -20,14 +20,15 @@ Each core crate owns its domain logic and persistence. The app keeps the device,
 | --- | --- | --- |
 | `ganbaru-db` | The SQLite pool registry, connection configuration, embedded migrations, and schema tests | Nothing. `ganbaru-vault` authorizes the active folder. |
 | `ganbaru-vault` | Active-folder authorization, pool access, vault transitions, the timer of deadline-driven jobs, the process lock and write fence, database rollbacks, preferences, and device keys | Vault commands, folder pickers, document transfer, backup and restore, and the Android key wrapping call |
-| `ganbaru-people` | The local person, the device-local copy of its signing key, the profile it shares, profile images, the people index of Notes views, and stored contacts and requests | Contact card commands, LAN request delivery, and mailbox delivery |
+| `ganbaru-people` | The local person, the device-local copy of its signing key, the profile it shares, profile images, the people index of Notes views, and stored contacts and requests | Nothing. `ganbaru-peers` signs cards and delivers requests. |
 | `ganbaru-chat-services` | Provider settings and secrets, workspaces, terminals, agent runs, internal MCP tools, channels, organization, and their background work | Chat commands, browser preview tabs, native prompts, and the events that views receive |
+| `ganbaru-peers` | The sync service and its hosts, LAN pairing, enrollment, and snapshot copy, contact cards and request delivery, and the collaboration mailbox, spaces, and shared items | Commands, the events that views receive, the Android background worker entry, and the hooks and reactions of each domain |
 | `ganbaru-music-library` | Music library persistence, the reading of typed and imported links, desktop local media refresh and artwork, and the deterministic Music session policy | Device-local root bindings, Android storage refresh, Android and browser playback backends, and the native Music session runtime |
 | `ganbaru-projects` | Projects persistence, including managed working folders and the task rows that Calendar scheduling uses, icon files and their guarded download, and the agent roster | The agent channels that leave with a removed agent |
 | `ganbaru-calendar` | Calendar persistence, iCalendar import and export, native window reads, scoped edits, deletion and Undo, and recurrence expansion | The injected device date, vault identity, and Focus owner clock. The Focus owner serializes Calendar Save with Focus publication. |
 | `ganbaru-distractions` | Wire contracts, host and application name rules, usage limit budgets, usage and block event normalization, and elapsed accounting | Observation, process control, close authorization, state files, the device-local event spool, and the Android Guardian runtime |
-| `ganbaru-contacts` | The person key pair, the signed contact card format, request signatures, and trust kinds | LAN request delivery. `ganbaru-people` stores the private key, contacts, and requests. |
-| `ganbaru-sync-network` | The LAN wire protocol, the TLS pin verifiers, the device-private pairing state, and the Linux firewall authorization logic that `ganbaru-sync-firewall` runs as root | The pinned TLS client transport, pairing and enrollment, the coordinator routes, and snapshot serving and activation |
+| `ganbaru-contacts` | The person key pair, the signed contact card format, request signatures, and trust kinds | Nothing. `ganbaru-peers` delivers requests, and `ganbaru-people` stores the private key, contacts, and requests. |
+| `ganbaru-sync-network` | The LAN wire protocol, the TLS pin verifiers, the device-private pairing state, and the Linux firewall authorization logic that `ganbaru-sync-firewall` runs as root | Nothing. `ganbaru-peers` owns the pinned TLS client transport, pairing and enrollment, the coordinator routes, and snapshot serving and activation. |
 
 Other boundary rules for crates:
 
@@ -50,7 +51,7 @@ The sync engine (`ganbaru-sync`) never touches Tauri state, key stores, or the n
 
 A sync pass reaches device state, pools, key stores, and views only through a host abstraction. The Tauri app is one host, and a headless host built from the app config directory is the other. A background pass without a Tauri runtime therefore runs the same code. Both hosts share the pool registry and one pass gate. The hub stays desktop-only.
 
-Sync, contacts, and collaboration share the contexts in `peers`. `runtime/peers_host.rs` composes them once at startup and supplies the views, platform calls, and vault copies that need Tauri. Services of these domains name no Tauri type.
+Sync, contacts, and collaboration share the contexts of `ganbaru-peers`. `runtime/peers_host.rs` in the app composes them once at startup and supplies the views, platform calls, and vault copies that need Tauri. Services of these domains name no Tauri type.
 
 Domain modules keep their own sync-facing commands, such as Quick notes conflict resolution. See the [sync engine decision](decisions/sync-engine.md) and [Sync](../data/sync.md).
 

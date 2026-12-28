@@ -283,7 +283,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .manage(updates::PendingUpdate::default())
         .manage(vault::write_fence::VaultWriteFence::default())
         .manage(Arc::<vault::preferences::PreferencesState>::default())
-        .manage(sync::lan::pairing::PairingManager::default())
+        .manage(ganbaru_peers::sync::lan::pairing::PairingManager::default())
         .manage(super::peers_host::events::SyncSubscribers::default())
         .manage(
             ganbaru_notes::transfers::notion_api_import::NotionApiImportCancellations::default(),
@@ -1231,7 +1231,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             super::peers_host::load_pairing(app.handle());
             super::peers_host::compose(app.handle())?;
             super::chat_host::compose(app.handle())?;
-            let collaboration = crate::peers::handles::collaboration(app.handle());
+            let collaboration = crate::peers::collaboration(app.handle());
             let peers = collaboration.sync();
             peers.serve_chat(chat::handles::runs(app.handle()).clone());
             if let Err(error) = vault::backups(app.handle()).and_then(|backups| {
@@ -1244,9 +1244,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             {
                 eprintln!("interrupted backup staging is not swept: {error}");
             }
-            crate::sync::setup(peers);
-            crate::collaboration::setup(collaboration);
-            if let Err(error) = sync::lan::start_desktop(peers) {
+            ganbaru_peers::sync::setup(peers);
+            ganbaru_peers::collaboration::setup(collaboration);
+            if let Err(error) = ganbaru_peers::sync::lan::start_desktop(peers) {
                 eprintln!("sync coordinator is unavailable: {error}");
             }
             clear_distractions_enforcement_state_best_effort(app.handle(), "during startup");
@@ -1267,7 +1267,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             }
             tray::setup_tray(app.handle())?;
             pomodoro::setup(app.handle());
-            contacts::requests::start_request_polling(peers);
+            ganbaru_peers::contacts::requests::start_request_polling(peers);
             Ok(())
         })
         .build(context)
@@ -1277,7 +1277,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         std::sync::Arc::new(std::sync::atomic::AtomicU8::new(EXIT_CLEANUP_IDLE));
     app.run(move |app_handle, event| {
         if matches!(event, tauri::RunEvent::Exit) {
-            crate::sync::release_runtime_handle();
+            ganbaru_peers::sync::release_runtime_handle();
             // A restart spawns the next process before this one ends, so it must find the vault free.
             vault::vault_lock::process_vault_lock().release();
         }
@@ -1326,7 +1326,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                 .state::<chat::preview::ChatBrowserManager>()
                 .close_all(app_handle);
             tauri::async_runtime::block_on(music::youtube_tab::finish(app_handle));
-            if let Some(peers) = crate::peers::handles::try_sync(app_handle) {
+            if let Some(peers) = crate::peers::try_sync(app_handle) {
                 peers.coordinator().stop();
                 peers.member_listener().stop_now();
             }

@@ -735,7 +735,7 @@ fn settle_activation(
     fixture: &Fixture,
     vault_id: &str,
     active: Option<&Path>,
-) -> crate::sync::lan::receiver::ActivationResolution {
+) -> ganbaru_peers::sync::lan::receiver::ActivationResolution {
     let disk = crate::vault::backup::observe_activation_at(
         &fixture.target,
         &fixture.staging,
@@ -743,12 +743,12 @@ fn settle_activation(
         active,
     )
     .unwrap();
-    crate::sync::lan::receiver::resolve_activation(&disk)
+    ganbaru_peers::sync::lan::receiver::resolve_activation(&disk)
 }
 
 #[tokio::test]
 async fn an_interrupted_snapshot_activation_settles_from_each_crash_point_on_disk() {
-    use crate::sync::lan::receiver::ActivationResolution;
+    use ganbaru_peers::sync::lan::receiver::ActivationResolution;
     // A crash point: the journal phase and renames it left, or `None` for no swap at all.
     type CrashPoint = Option<(Phase, usize)>;
     let cases: [(&str, CrashPoint, bool, ActivationResolution); 8] = [
@@ -844,7 +844,7 @@ async fn an_activation_settles_as_abandoned_when_the_target_holds_another_vault(
 
     assert_eq!(
         settle_activation(&fixture, "another-vault", Some(&active)),
-        crate::sync::lan::receiver::ActivationResolution::Abandon
+        ganbaru_peers::sync::lan::receiver::ActivationResolution::Abandon
     );
     let _ = fs::remove_dir_all(&fixture.parent);
 }
@@ -866,7 +866,7 @@ async fn an_activation_whose_swap_stays_pending_decides_nothing_and_moves_nothin
 
     assert!(matches!(
         resolution,
-        crate::sync::lan::receiver::ActivationResolution::Pending(_)
+        ganbaru_peers::sync::lan::receiver::ActivationResolution::Pending(_)
     ));
     assert!(has_unfinished_swap(&fixture.target));
     assert_eq!(read_marker(&rollback).await, PREVIOUS_MARKER);

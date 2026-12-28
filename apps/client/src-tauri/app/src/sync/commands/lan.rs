@@ -1,9 +1,9 @@
 //! Commands that pair and enroll devices, and that open the firewall of a Linux desktop.
 
-use crate::peers::SyncServices;
+use ganbaru_peers::SyncServices;
 #[cfg(desktop)]
-use crate::sync::lan::PairingInvitationView;
-use crate::sync::lan::PairingStatus;
+use ganbaru_peers::sync::lan::PairingInvitationView;
+use ganbaru_peers::sync::lan::PairingStatus;
 #[cfg(target_os = "linux")]
 use ganbaru_sync_network::network_access;
 use tauri::State;
@@ -13,7 +13,7 @@ use tauri::State;
 pub(crate) async fn sync_create_pairing_invitation(
     peers: State<'_, SyncServices>,
 ) -> Result<PairingInvitationView, String> {
-    crate::sync::lan::sync_create_pairing_invitation(&peers).await
+    ganbaru_peers::sync::lan::sync_create_pairing_invitation(&peers).await
 }
 
 #[cfg(target_os = "linux")]
@@ -21,7 +21,7 @@ pub(crate) async fn sync_create_pairing_invitation(
 pub(crate) async fn sync_grant_network_access(
     peers: State<'_, SyncServices>,
 ) -> Result<network_access::NetworkAccessStatus, String> {
-    crate::sync::lan::sync_grant_network_access(&peers).await
+    ganbaru_peers::sync::lan::sync_grant_network_access(&peers).await
 }
 
 #[cfg(target_os = "linux")]
@@ -29,7 +29,7 @@ pub(crate) async fn sync_grant_network_access(
 pub(crate) async fn sync_revoke_network_access(
     peers: State<'_, SyncServices>,
 ) -> Result<network_access::NetworkAccessStatus, String> {
-    crate::sync::lan::sync_revoke_network_access(&peers).await
+    ganbaru_peers::sync::lan::sync_revoke_network_access(&peers).await
 }
 
 #[tauri::command]
@@ -38,7 +38,7 @@ pub(crate) fn sync_decode_pairing_qr(
     height: usize,
     luma: Vec<u8>,
 ) -> Result<String, String> {
-    crate::sync::lan::sync_decode_pairing_qr(width, height, luma)
+    ganbaru_peers::sync::lan::sync_decode_pairing_qr(width, height, luma)
 }
 
 #[tauri::command]
@@ -47,7 +47,7 @@ pub(crate) async fn sync_enroll(
     invitation: String,
     device_label: String,
 ) -> Result<(), String> {
-    crate::sync::lan::sync_enroll(&peers, invitation, device_label).await
+    ganbaru_peers::sync::lan::sync_enroll(&peers, invitation, device_label).await
 }
 
 /// Code this device shows while it enrolls with the invitation. The coordinator shows the same
@@ -57,7 +57,7 @@ pub(crate) fn sync_enrollment_code(
     peers: State<'_, SyncServices>,
     invitation: String,
 ) -> Result<String, String> {
-    crate::sync::lan::sync_enrollment_code(&peers, invitation)
+    ganbaru_peers::sync::lan::sync_enrollment_code(&peers, invitation)
 }
 
 /// Answers the enrollment waiting on this coordinator.
@@ -68,22 +68,22 @@ pub(crate) fn sync_respond_enrollment(
     request_id: String,
     approve: bool,
 ) -> Result<(), String> {
-    crate::sync::lan::sync_respond_enrollment(&peers, request_id, approve)
+    ganbaru_peers::sync::lan::sync_respond_enrollment(&peers, request_id, approve)
 }
 
 #[tauri::command]
 pub(crate) fn sync_suggested_device_name() -> String {
-    crate::sync::lan::sync_suggested_device_name()
+    ganbaru_peers::sync::lan::sync_suggested_device_name()
 }
 
 #[tauri::command]
 pub(crate) fn sync_pairing_status(peers: State<'_, SyncServices>) -> Result<PairingStatus, String> {
-    crate::sync::lan::sync_pairing_status(&peers)
+    ganbaru_peers::sync::lan::sync_pairing_status(&peers)
 }
 
 #[tauri::command]
 pub(crate) fn sync_leave(peers: State<'_, SyncServices>, device_id: String) -> Result<(), String> {
-    crate::sync::lan::sync_leave(&peers, device_id)
+    ganbaru_peers::sync::lan::sync_leave(&peers, device_id)
 }
 
 /// Keeps this device's copy of the synced vault as a vault of its own, for when its coordinator
@@ -91,5 +91,5 @@ pub(crate) fn sync_leave(peers: State<'_, SyncServices>, device_id: String) -> R
 /// is, writable like any vault.
 #[tauri::command]
 pub(crate) fn sync_recover_local_copy(peers: State<'_, SyncServices>) -> Result<(), String> {
-    crate::sync::lan::sync_recover_local_copy(&peers)
+    ganbaru_peers::sync::lan::sync_recover_local_copy(&peers)
 }

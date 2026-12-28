@@ -3,9 +3,9 @@
 use super::{Run, content, planning};
 use crate::benchmark::seeded_vault::SEEDED_VAULT_ID;
 use crate::scale_guards::actions::{done, week_view};
-use crate::sync::SyncRuntime;
-use crate::sync::host::HeadlessHost;
 use crate::vault::process_managers::ProcessManagers;
+use ganbaru_peers::sync::SyncRuntime;
+use ganbaru_peers::sync::host::HeadlessHost;
 use ganbaru_projects::workspace;
 use ganbaru_sync_replica::service::test_support::ServicePasses;
 use std::path::Path;
@@ -64,6 +64,7 @@ impl SyncPasses {
                     &ProcessManagers::for_tests(),
                     crate::runtime::vault_pools(),
                     &crate::runtime::sync_domains::SYNC_DOMAINS,
+                    env!("GANBARU_APP_VERSION"),
                 ),
             ),
             passes: ServicePasses::new(&runtime),

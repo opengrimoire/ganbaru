@@ -170,8 +170,8 @@ struct MusicHost(AppHandle);
 #[cfg(desktop)]
 impl MusicSurroundings for MusicHost {
     fn library_changed(&self, table: &'static str) {
-        if let Some(peers) = crate::peers::handles::try_sync(&self.0) {
-            crate::sync::emit_applied(peers, &[table.to_string()]);
+        if let Some(peers) = crate::peers::try_sync(&self.0) {
+            ganbaru_peers::sync::emit_applied(peers, &[table.to_string()]);
         }
     }
 

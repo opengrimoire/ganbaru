@@ -741,7 +741,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             super::peers_host::load_pairing(app.handle());
             super::peers_host::compose(app.handle())?;
             super::chat_host::compose(app.handle())?;
-            let peers = crate::peers::handles::sync(app.handle());
+            let peers = crate::peers::sync(app.handle());
             peers.serve_chat(crate::chat::handles::runs(app.handle()).clone());
             #[cfg(target_os = "android")]
             vault::backup::recover_interrupted_restore_for_app(&vault::backups(app.handle())?)?;
@@ -751,9 +751,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                 eprintln!("interrupted backup staging is not swept: {error}");
             }
             #[cfg(target_os = "android")]
-            crate::sync::headless::configure_background_at_start(peers);
-            crate::sync::setup(peers);
-            crate::collaboration::forward_sync_changes(peers);
+            ganbaru_peers::sync::headless::configure_background_at_start(peers);
+            ganbaru_peers::sync::setup(peers);
+            ganbaru_peers::collaboration::forward_sync_changes(peers);
             vault::automatic_backup::start(&vault::backups(app.handle())?);
             #[cfg(target_os = "android")]
             {
@@ -765,8 +765,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             #[cfg(target_os = "android")]
             crate::distractions::android::runtime::setup(app.handle());
             #[cfg(target_os = "android")]
-            crate::sync::lan::receiver::start_enrollment_reconciliation(peers);
-            contacts::requests::start_request_polling(peers);
+            ganbaru_peers::sync::lan::receiver::start_enrollment_reconciliation(peers);
+            ganbaru_peers::contacts::requests::start_request_polling(peers);
             Ok(())
         })
         .build(context)
@@ -774,14 +774,14 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
 
     app.run(|_app, event| {
         if matches!(event, tauri::RunEvent::Exit) {
-            crate::sync::release_runtime_handle();
+            ganbaru_peers::sync::release_runtime_handle();
             vault::vault_lock::process_vault_lock().release();
         }
         #[cfg(target_os = "android")]
         if matches!(event, tauri::RunEvent::Resumed) {
-            if let Some(peers) = crate::peers::handles::try_sync(_app) {
-                crate::sync::lan::receiver::trigger_coordinator_reconciliation(peers);
-                peers.runtime().sync_now();
+            if let Some(peers) = crate::peers::try_sync(_app) {
+                ganbaru_peers::sync::lan::receiver::trigger_coordinator_reconciliation(peers);
+                ganbaru_peers::sync::controls::sync_now(peers);
             }
             crate::distractions::android::runtime::resumed(_app);
             super::job_timers::enter_foreground(_app);

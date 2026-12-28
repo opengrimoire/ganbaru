@@ -1,6 +1,6 @@
 //! What each native owner does when a vault transition pauses and resumes it.
 
-use crate::peers::handles::try_sync;
+use crate::peers::try_sync;
 use crate::vault::participants::{TransitionParticipant, TransitionParticipants};
 use crate::vault::preferences::PreferencesState;
 use crate::vault::transition_order::TransitionOwner;
@@ -78,7 +78,9 @@ fn participant(app: &AppHandle, owner: TransitionOwner) -> TransitionParticipant
                 let Some(peers) = try_sync(&app) else {
                     return;
                 };
-                if let Err(error) = crate::sync::lan::start_desktop_when_reachable(peers).await {
+                if let Err(error) =
+                    ganbaru_peers::sync::lan::start_desktop_when_reachable(peers).await
+                {
                     eprintln!("sync coordinator is unavailable: {error}");
                 }
             });
@@ -94,11 +96,11 @@ fn sync(app: &AppHandle) -> TransitionParticipant {
     TransitionParticipant::default()
         .plan_closed_work(move || {
             let peers = try_sync(&planning).cloned();
-            let plan = peers.as_ref().and_then(crate::sync::quiesced_sync);
+            let plan = peers.as_ref().and_then(ganbaru_peers::sync::quiesced_sync);
             Box::new(move || {
                 Box::pin(async move {
                     if let Some(peers) = peers {
-                        crate::sync::seal_quiesced(&peers, plan).await;
+                        ganbaru_peers::sync::seal_quiesced(&peers, plan).await;
                     }
                 })
             })
@@ -108,7 +110,7 @@ fn sync(app: &AppHandle) -> TransitionParticipant {
             async move {
                 let ((), sync) = tokio::join!(super::job_timers::pause(&app), async {
                     match try_sync(&app) {
-                        Some(peers) => crate::sync::stop_for_vault_replacement(peers).await,
+                        Some(peers) => ganbaru_peers::sync::stop_for_vault_replacement(peers).await,
                         None => Ok(()),
                     }
                 });
@@ -117,7 +119,7 @@ fn sync(app: &AppHandle) -> TransitionParticipant {
         })
         .on_resume(move || {
             super::job_timers::resume(&resuming);
-            try_sync(&resuming).map_or(Ok(()), crate::sync::resume_after_vault_replacement)
+            try_sync(&resuming).map_or(Ok(()), ganbaru_peers::sync::resume_after_vault_replacement)
         })
 }
 

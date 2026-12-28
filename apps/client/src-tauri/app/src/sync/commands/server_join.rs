@@ -1,14 +1,14 @@
 //! Commands that join or recover a vault through its server.
 
-use crate::peers::SyncServices;
-use crate::sync::lan::receiver::ReceiveOutcome;
+use ganbaru_peers::SyncServices;
+use ganbaru_peers::sync::lan::receiver::ReceiveOutcome;
 use tauri::State;
 
 /// Reads the setup code an anchor server printed as a QR code from a grayscale camera frame,
 /// answering its text form so scanning and pasting share one path.
 #[tauri::command]
 pub fn sync_decode_server_qr(width: usize, height: usize, luma: Vec<u8>) -> Result<String, String> {
-    crate::sync::server_join::sync_decode_server_qr(width, height, luma)
+    ganbaru_peers::sync::server_join::sync_decode_server_qr(width, height, luma)
 }
 
 /// Recovers the vault an anchor server runs on this new device: proves the code, derives the
@@ -23,7 +23,7 @@ pub async fn sync_recover_through_server(
     code: String,
     kit: String,
 ) -> Result<ReceiveOutcome, String> {
-    crate::sync::server_join::sync_recover_through_server(&peers, code, kit).await
+    ganbaru_peers::sync::server_join::sync_recover_through_server(&peers, code, kit).await
 }
 
 /// Joins the vault an always-on server runs on this device, which needs no other device: proves
@@ -37,5 +37,5 @@ pub async fn sync_join_through_server(
     peers: State<'_, SyncServices>,
     code: String,
 ) -> Result<ReceiveOutcome, String> {
-    crate::sync::server_join::sync_join_through_server(&peers, code).await
+    ganbaru_peers::sync::server_join::sync_join_through_server(&peers, code).await
 }

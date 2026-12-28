@@ -1,11 +1,11 @@
 //! Commands that record and settle the starts of private conversations.
 
-use crate::collaboration::CollaborationError;
-use crate::collaboration::private_chat::DirectConversationRequest;
-use crate::collaboration::private_chat::PrivateChannelRequest;
-use crate::collaboration::private_chat::starts::PrivateStartRef;
-use crate::collaboration::private_chat::starts::StartAnswer;
-use crate::peers::Collaboration;
+use ganbaru_peers::Collaboration;
+use ganbaru_peers::collaboration::CollaborationError;
+use ganbaru_peers::collaboration::private_chat::DirectConversationRequest;
+use ganbaru_peers::collaboration::private_chat::PrivateChannelRequest;
+use ganbaru_peers::collaboration::private_chat::starts::PrivateStartRef;
+use ganbaru_peers::collaboration::private_chat::starts::StartAnswer;
 use tauri::State;
 
 /// Asks one of the person's desktops to open the direct conversation of a shared project with
@@ -15,7 +15,7 @@ pub async fn collaboration_start_direct_conversation(
     peers: State<'_, Collaboration>,
     request: DirectConversationRequest,
 ) -> Result<StartAnswer, CollaborationError> {
-    crate::collaboration::private_chat::starts::collaboration_start_direct_conversation(
+    ganbaru_peers::collaboration::private_chat::starts::collaboration_start_direct_conversation(
         &peers, request,
     )
     .await
@@ -27,8 +27,10 @@ pub async fn collaboration_start_private_channel(
     peers: State<'_, Collaboration>,
     request: PrivateChannelRequest,
 ) -> Result<StartAnswer, CollaborationError> {
-    crate::collaboration::private_chat::starts::collaboration_start_private_channel(&peers, request)
-        .await
+    ganbaru_peers::collaboration::private_chat::starts::collaboration_start_private_channel(
+        &peers, request,
+    )
+    .await
 }
 
 /// Records a new start for the request of a failed one and discards the failed one. A founded
@@ -38,8 +40,10 @@ pub async fn collaboration_retry_private_start(
     peers: State<'_, Collaboration>,
     request: PrivateStartRef,
 ) -> Result<StartAnswer, CollaborationError> {
-    crate::collaboration::private_chat::starts::collaboration_retry_private_start(&peers, request)
-        .await
+    ganbaru_peers::collaboration::private_chat::starts::collaboration_retry_private_start(
+        &peers, request,
+    )
+    .await
 }
 
 /// Discards a start that is waiting or failed, or dismisses a founded one whose conversation has
@@ -49,6 +53,8 @@ pub async fn collaboration_discard_private_start(
     peers: State<'_, Collaboration>,
     request: PrivateStartRef,
 ) -> Result<(), CollaborationError> {
-    crate::collaboration::private_chat::starts::collaboration_discard_private_start(&peers, request)
-        .await
+    ganbaru_peers::collaboration::private_chat::starts::collaboration_discard_private_start(
+        &peers, request,
+    )
+    .await
 }

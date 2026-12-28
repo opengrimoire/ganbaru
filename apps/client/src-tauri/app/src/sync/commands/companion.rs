@@ -1,9 +1,9 @@
 //! Commands that turn the server beside a desktop on and off.
 
-use crate::peers::SyncServices;
-use crate::sync::companion::SyncCompanionError;
-use crate::sync::companion::SyncCompanionOn;
-use crate::sync::companion::SyncCompanionStep;
+use ganbaru_peers::SyncServices;
+use ganbaru_peers::sync::companion::SyncCompanionError;
+use ganbaru_peers::sync::companion::SyncCompanionOn;
+use ganbaru_peers::sync::companion::SyncCompanionStep;
 use tauri::State;
 
 /// The host of the full copy when this desktop can turn delivery on there, `None` otherwise.
@@ -12,7 +12,7 @@ use tauri::State;
 pub async fn sync_companion_available(
     peers: State<'_, SyncServices>,
 ) -> Result<Option<String>, SyncCompanionError> {
-    crate::sync::companion::sync_companion_available(&peers).await
+    ganbaru_peers::sync::companion::sync_companion_available(&peers).await
 }
 
 /// On a live admin desktop, makes the full copy deliver to other people at `address`. The server
@@ -23,7 +23,7 @@ pub async fn sync_turn_on_companion(
     peers: State<'_, SyncServices>,
     address: String,
 ) -> Result<SyncCompanionOn, SyncCompanionError> {
-    crate::sync::companion::sync_turn_on_companion(&peers, address).await
+    ganbaru_peers::sync::companion::sync_turn_on_companion(&peers, address).await
 }
 
 /// On a live admin desktop, stops the delivery to other people. The server keeps what it holds
@@ -32,5 +32,5 @@ pub async fn sync_turn_on_companion(
 pub async fn sync_turn_off_companion(
     peers: State<'_, SyncServices>,
 ) -> Result<SyncCompanionStep, SyncCompanionError> {
-    crate::sync::companion::sync_turn_off_companion(&peers).await
+    ganbaru_peers::sync::companion::sync_turn_off_companion(&peers).await
 }

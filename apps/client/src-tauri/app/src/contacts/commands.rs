@@ -1,39 +1,39 @@
 //! Commands for contacts, contact cards, trust, and contact requests.
 
-use crate::contacts::AcceptContactRequest;
-use crate::contacts::BlockPersonRequest;
-use crate::contacts::ContactsSnapshot;
-use crate::contacts::LocalCardView;
-use crate::contacts::ParsedCardView;
-use crate::contacts::RowRevision;
-use crate::contacts::SendContactRequest;
-use crate::contacts::SendMemberContactRequest;
-use crate::contacts::UpdateTrustRequest;
-use crate::peers::Collaboration;
-use crate::peers::PeersStore;
-use crate::peers::SyncServices;
 use crate::people::ContactsError;
+use ganbaru_peers::Collaboration;
+use ganbaru_peers::PeersStore;
+use ganbaru_peers::SyncServices;
+use ganbaru_peers::contacts::AcceptContactRequest;
+use ganbaru_peers::contacts::BlockPersonRequest;
+use ganbaru_peers::contacts::ContactsSnapshot;
+use ganbaru_peers::contacts::LocalCardView;
+use ganbaru_peers::contacts::ParsedCardView;
+use ganbaru_peers::contacts::RowRevision;
+use ganbaru_peers::contacts::SendContactRequest;
+use ganbaru_peers::contacts::SendMemberContactRequest;
+use ganbaru_peers::contacts::UpdateTrustRequest;
 use tauri::State;
 
 #[tauri::command]
 pub async fn contacts_list(
     peers: State<'_, PeersStore>,
 ) -> Result<ContactsSnapshot, ContactsError> {
-    crate::contacts::contacts_list(&peers).await
+    ganbaru_peers::contacts::contacts_list(&peers).await
 }
 
 #[tauri::command]
 pub async fn contacts_local_card(
     peers: State<'_, SyncServices>,
 ) -> Result<LocalCardView, ContactsError> {
-    crate::contacts::contacts_local_card(&peers).await
+    ganbaru_peers::contacts::contacts_local_card(&peers).await
 }
 
 #[tauri::command]
 pub async fn contacts_regenerate_card(
     peers: State<'_, SyncServices>,
 ) -> Result<LocalCardView, ContactsError> {
-    crate::contacts::contacts_regenerate_card(&peers).await
+    ganbaru_peers::contacts::contacts_regenerate_card(&peers).await
 }
 
 #[tauri::command]
@@ -41,7 +41,7 @@ pub async fn contacts_parse_card(
     peers: State<'_, PeersStore>,
     text: String,
 ) -> Result<ParsedCardView, ContactsError> {
-    crate::contacts::contacts_parse_card(&peers, text).await
+    ganbaru_peers::contacts::contacts_parse_card(&peers, text).await
 }
 
 #[tauri::command]
@@ -50,7 +50,7 @@ pub async fn contacts_decode_card_qr(
     height: usize,
     luma: Vec<u8>,
 ) -> Result<String, ContactsError> {
-    crate::contacts::contacts_decode_card_qr(width, height, luma).await
+    ganbaru_peers::contacts::contacts_decode_card_qr(width, height, luma).await
 }
 
 #[tauri::command]
@@ -58,7 +58,7 @@ pub async fn contacts_send_request(
     peers: State<'_, SyncServices>,
     request: SendContactRequest,
 ) -> Result<ContactsSnapshot, ContactsError> {
-    crate::contacts::contacts_send_request(&peers, request).await
+    ganbaru_peers::contacts::contacts_send_request(&peers, request).await
 }
 
 /// Sends a contact request to a person this person shares a space with, from the signed card
@@ -69,7 +69,7 @@ pub async fn contacts_send_member_request(
     peers: State<'_, SyncServices>,
     request: SendMemberContactRequest,
 ) -> Result<ContactsSnapshot, ContactsError> {
-    crate::contacts::contacts_send_member_request(&peers, request).await
+    ganbaru_peers::contacts::contacts_send_member_request(&peers, request).await
 }
 
 #[tauri::command]
@@ -77,7 +77,7 @@ pub async fn contacts_accept_request(
     peers: State<'_, Collaboration>,
     request: AcceptContactRequest,
 ) -> Result<ContactsSnapshot, ContactsError> {
-    crate::contacts::contacts_accept_request(&peers, request).await
+    ganbaru_peers::contacts::contacts_accept_request(&peers, request).await
 }
 
 #[tauri::command]
@@ -85,7 +85,7 @@ pub async fn contacts_decline_request(
     peers: State<'_, Collaboration>,
     request: RowRevision,
 ) -> Result<ContactsSnapshot, ContactsError> {
-    crate::contacts::contacts_decline_request(&peers, request).await
+    ganbaru_peers::contacts::contacts_decline_request(&peers, request).await
 }
 
 #[tauri::command]
@@ -93,7 +93,7 @@ pub async fn contacts_cancel_request(
     peers: State<'_, PeersStore>,
     request: RowRevision,
 ) -> Result<ContactsSnapshot, ContactsError> {
-    crate::contacts::contacts_cancel_request(&peers, request).await
+    ganbaru_peers::contacts::contacts_cancel_request(&peers, request).await
 }
 
 #[tauri::command]
@@ -101,7 +101,7 @@ pub async fn contacts_block(
     peers: State<'_, PeersStore>,
     request: BlockPersonRequest,
 ) -> Result<ContactsSnapshot, ContactsError> {
-    crate::contacts::contacts_block(&peers, request).await
+    ganbaru_peers::contacts::contacts_block(&peers, request).await
 }
 
 #[tauri::command]
@@ -109,7 +109,7 @@ pub async fn contacts_unblock(
     peers: State<'_, PeersStore>,
     request: RowRevision,
 ) -> Result<ContactsSnapshot, ContactsError> {
-    crate::contacts::contacts_unblock(&peers, request).await
+    ganbaru_peers::contacts::contacts_unblock(&peers, request).await
 }
 
 #[tauri::command]
@@ -117,7 +117,7 @@ pub async fn contacts_remove(
     peers: State<'_, PeersStore>,
     request: RowRevision,
 ) -> Result<ContactsSnapshot, ContactsError> {
-    crate::contacts::contacts_remove(&peers, request).await
+    ganbaru_peers::contacts::contacts_remove(&peers, request).await
 }
 
 #[tauri::command]
@@ -125,14 +125,14 @@ pub async fn contacts_update_trust(
     peers: State<'_, PeersStore>,
     request: UpdateTrustRequest,
 ) -> Result<ContactsSnapshot, ContactsError> {
-    crate::contacts::contacts_update_trust(&peers, request).await
+    ganbaru_peers::contacts::contacts_update_trust(&peers, request).await
 }
 
 #[tauri::command]
 pub async fn contacts_sync_requests(
     peers: State<'_, SyncServices>,
 ) -> Result<ContactsSnapshot, ContactsError> {
-    crate::contacts::contacts_sync_requests(&peers).await
+    ganbaru_peers::contacts::contacts_sync_requests(&peers).await
 }
 
 /// Writes a PNG rendering of the card to a user-selected path. Returns false when cancelled.

@@ -1,11 +1,33 @@
-//! What sync, contacts, and collaboration share: the contexts their services take, the traits a
-//! host implements for them, and their background loops. These modules name no window system; a
-//! host builds [`context::Collaboration`] once and keeps it for the life of the process.
+//! The contexts of an app handle, for shell code that keeps one.
 
-pub(crate) mod background;
-pub(crate) mod context;
-pub(crate) mod handles;
-pub(crate) mod host;
-pub(crate) mod vault_copies;
+use ganbaru_peers::{Collaboration, SyncServices};
+use tauri::{AppHandle, Manager, Runtime};
 
-pub(crate) use context::{Collaboration, PeersStore, SyncServices};
+/// The sync services of this app.
+///
+/// # Panics
+///
+/// Panics before setup composed them.
+#[cfg(any(mobile, test))]
+pub(crate) fn sync<R: Runtime>(app: &AppHandle<R>) -> &SyncServices {
+    collaboration(app).sync()
+}
+
+/// The sync services of this app, or `None` where setup did not compose them.
+pub(crate) fn try_sync<R: Runtime>(app: &AppHandle<R>) -> Option<&SyncServices> {
+    try_collaboration(app).map(Collaboration::sync)
+}
+
+/// The collaboration services of this app.
+///
+/// # Panics
+///
+/// Panics before setup composed them.
+pub(crate) fn collaboration<R: Runtime>(app: &AppHandle<R>) -> &Collaboration {
+    app.state::<Collaboration>().inner()
+}
+
+/// The collaboration services of this app, or `None` where setup did not compose them.
+pub(crate) fn try_collaboration<R: Runtime>(app: &AppHandle<R>) -> Option<&Collaboration> {
+    app.try_state::<Collaboration>().map(|peers| peers.inner())
+}

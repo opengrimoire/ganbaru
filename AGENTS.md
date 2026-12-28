@@ -89,10 +89,10 @@ apps/
         src/music.rs, music/: Music library command adapters, Android media inspection, native Music session, media controls, YouTube metadata, Spotify covers, and the music tab endpoint, soundscapes, and post-apply sync hooks
         src/notifications.rs, notifications/: desktop native notifications and Android notification capabilities
         src/sound_effects.rs, system_command.rs: app sound effects and bounded fixed-command execution
-        src/peers.rs, peers/: the shared contexts, host seams, and background jobs of sync, contacts, and collaboration, whose Tauri side is runtime/peers_host.rs
-        src/contacts.rs, contacts/: contact card assembly, contact commands, and LAN request delivery
-        src/collaboration.rs, collaboration/: person relay mailbox, the desktop pass that polls it and resends acceptances, collaboration commands, and the shared items read behind badges and "Shared with me"
-        src/sync.rs, sync/: sync service hosts of the app and of a headless pass, dialers, vault assets, recovery listing, status, and sync commands; lan/ holds LAN pairing, enrollment, and snapshot copy
+        src/peers.rs: the sync and collaboration services of an app handle, which runtime/peers_host.rs composes from ganbaru-peers
+        src/contacts.rs, contacts/: Contacts command adapters
+        src/collaboration.rs, collaboration/: Collaboration command adapters
+        src/sync.rs, sync/: sync, pairing, and server command adapters
         src/quick_notes.rs, quick_notes/: Quick notes command adapters and native Linux voice capture
         src/navigation.rs: search tab session commands over the place index
         src/view_snapshot.rs: Android window copies that preview tabs in the tab switcher
@@ -112,6 +112,7 @@ crates/
   ganbaru-people/: Tauri-free local person: identity, device-local signing key storage, shared profile and profile images, the people index of Notes views, and contact and request persistence
   ganbaru-civil-time/: Tauri-free conversion between instants and zoned wall times, with explicit gap and fold rules
   ganbaru-atomic-files/: Tauri-free atomic file replacement through exclusive random temporary files and symlink-refusing managed folder creation, bounded regular-file reads, and checks of picked text files
+  ganbaru-peers/: Tauri-free sync, contacts, and collaboration services of a host: the sync service hosts, dialers, LAN pairing, enrollment, and snapshot copy, contact cards and requests, the person relay mailbox and the pass that polls it, and shared items
   ganbaru-host/: Tauri-free composition of services without a user interface runtime; it currently holds the headless vault test
   ganbaru-image-metadata/: Tauri-free bounded image header parsing, type detection, and dimension limits shared by Notes and Quick notes
   ganbaru-pomodoro/: Tauri-free Focus persistence, validation, recovery, activity admission, transactional execution, and adaptive policy
@@ -223,7 +224,7 @@ Read `docs/testing/README.md` when changing tests, validation scripts, task orde
 - `pnpm -w run editor-check`: editor diagnostics, including Tailwind canonical class checks.
 - `pnpm -w run test`: Rust tests followed by sequential Vitest shards.
 - `pnpm --dir apps/client exec vitest run path/to/file.test.ts --maxWorkers=1`: focused frontend test file.
-- `cargo test -p ganbaru-chat --lib -j 4 test_name -- --test-threads=4`: focused core crate test (substitute `ganbaru-notes`, `ganbaru-collaboration`, `ganbaru-atomic-files`, `ganbaru-db`, `ganbaru-civil-time`, `ganbaru-distractions`, `ganbaru-distractions-authority`, `ganbaru-chat-contracts`, `ganbaru-chat-providers`, `ganbaru-chat-services`, `ganbaru-pomodoro`, `ganbaru-quick-notes`, `ganbaru-music`, `ganbaru-music-library`, `ganbaru-music-player`, `ganbaru-youtube-tab`, `ganbaru-navigation`, `ganbaru-projects`, `ganbaru-calendar`, `ganbaru-working-folders`, `ganbaru-contacts`, `ganbaru-sync-network`, `ganbaru-sync-contracts`, `ganbaru-sync`, `ganbaru-sync-replica`, `ganbaru-sandbox`, `ganbaru-package-update`, `ganbaru-vault`, `ganbaru-people`, `ganbaru-host` without `--lib`, or `ganbaru-themes`).
+- `cargo test -p ganbaru-chat --lib -j 4 test_name -- --test-threads=4`: focused core crate test (substitute `ganbaru-notes`, `ganbaru-collaboration`, `ganbaru-atomic-files`, `ganbaru-db`, `ganbaru-civil-time`, `ganbaru-distractions`, `ganbaru-distractions-authority`, `ganbaru-chat-contracts`, `ganbaru-chat-providers`, `ganbaru-chat-services`, `ganbaru-pomodoro`, `ganbaru-quick-notes`, `ganbaru-music`, `ganbaru-music-library`, `ganbaru-music-player`, `ganbaru-youtube-tab`, `ganbaru-navigation`, `ganbaru-projects`, `ganbaru-calendar`, `ganbaru-working-folders`, `ganbaru-contacts`, `ganbaru-sync-network`, `ganbaru-sync-contracts`, `ganbaru-sync`, `ganbaru-sync-replica`, `ganbaru-sandbox`, `ganbaru-package-update`, `ganbaru-vault`, `ganbaru-people`, `ganbaru-peers`, `ganbaru-host` without `--lib`, or `ganbaru-themes`).
 - `cargo test -p ganbaru-tauri-app --lib -j 4 test_name -- --test-threads=4`: focused Tauri composition or command-adapter test.
 - `cargo test -p ganbaru-native-messaging --bin ganbaru-native-messaging -j 4 test_name -- --test-threads=4`: focused native messaging host test. Use `-p ganbaru-sync-firewall --bin ganbaru-sync-firewall` for the firewall helper.
 - `cargo check -p ganbaru --bin ganbaru -j 4`: focused desktop composition check.

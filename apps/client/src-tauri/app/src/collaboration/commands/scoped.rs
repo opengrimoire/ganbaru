@@ -1,29 +1,29 @@
 //! Commands that read and change who can use a shared scope.
 
-use crate::collaboration::CollaborationError;
 #[cfg(desktop)]
-use crate::collaboration::scoped::AdoptEarlierShareRequest;
+use ganbaru_peers::Collaboration;
+use ganbaru_peers::SyncServices;
+use ganbaru_peers::collaboration::CollaborationError;
 #[cfg(desktop)]
-use crate::collaboration::scoped::EarlierShareView;
+use ganbaru_peers::collaboration::scoped::AdoptEarlierShareRequest;
 #[cfg(desktop)]
-use crate::collaboration::scoped::IssuedInvitationView;
+use ganbaru_peers::collaboration::scoped::EarlierShareView;
 #[cfg(desktop)]
-use crate::collaboration::scoped::ScopeAccessRequest;
-use crate::collaboration::scoped::ScopeAccessView;
+use ganbaru_peers::collaboration::scoped::IssuedInvitationView;
 #[cfg(desktop)]
-use crate::collaboration::scoped::ScopeInvitationRequest;
+use ganbaru_peers::collaboration::scoped::ScopeAccessRequest;
+use ganbaru_peers::collaboration::scoped::ScopeAccessView;
 #[cfg(desktop)]
-use crate::collaboration::scoped::ScopeInviteRequest;
+use ganbaru_peers::collaboration::scoped::ScopeInvitationRequest;
 #[cfg(desktop)]
-use crate::collaboration::scoped::ScopePersonRequest;
-use crate::collaboration::scoped::ScopeRequest;
+use ganbaru_peers::collaboration::scoped::ScopeInviteRequest;
 #[cfg(desktop)]
-use crate::collaboration::scoped::ScopeRestrictedRequest;
+use ganbaru_peers::collaboration::scoped::ScopePersonRequest;
+use ganbaru_peers::collaboration::scoped::ScopeRequest;
 #[cfg(desktop)]
-use crate::collaboration::scoped::ShareOutcomeView;
+use ganbaru_peers::collaboration::scoped::ScopeRestrictedRequest;
 #[cfg(desktop)]
-use crate::peers::Collaboration;
-use crate::peers::SyncServices;
+use ganbaru_peers::collaboration::scoped::ShareOutcomeView;
 use tauri::State;
 
 /// How the scope is shared, its members with resolved people, and the invitations issued for
@@ -33,7 +33,7 @@ pub async fn collaboration_scope_access(
     peers: State<'_, SyncServices>,
     scope: ScopeRequest,
 ) -> Result<ScopeAccessView, CollaborationError> {
-    crate::collaboration::scoped::collaboration_scope_access(&peers, scope).await
+    ganbaru_peers::collaboration::scoped::collaboration_scope_access(&peers, scope).await
 }
 
 /// Proposes a new access for a member of the scope. The anchor applies it when it sequences
@@ -44,7 +44,7 @@ pub async fn collaboration_set_access(
     peers: State<'_, SyncServices>,
     request: ScopeAccessRequest,
 ) -> Result<(), CollaborationError> {
-    crate::collaboration::scoped::collaboration_set_access(&peers, request).await
+    ganbaru_peers::collaboration::scoped::collaboration_set_access(&peers, request).await
 }
 
 /// Proposes removing a person from the scope, or the caller leaving it.
@@ -54,7 +54,7 @@ pub async fn collaboration_remove_person(
     peers: State<'_, SyncServices>,
     request: ScopePersonRequest,
 ) -> Result<(), CollaborationError> {
-    crate::collaboration::scoped::collaboration_remove_person(&peers, request).await
+    ganbaru_peers::collaboration::scoped::collaboration_remove_person(&peers, request).await
 }
 
 /// Withdraws a pending invitation issued for the scope: the ledger marks it revoked, so its
@@ -65,7 +65,7 @@ pub async fn collaboration_withdraw_invitation(
     peers: State<'_, SyncServices>,
     request: ScopeInvitationRequest,
 ) -> Result<(), CollaborationError> {
-    crate::collaboration::scoped::collaboration_withdraw_invitation(&peers, request).await
+    ganbaru_peers::collaboration::scoped::collaboration_withdraw_invitation(&peers, request).await
 }
 
 /// Shares a scope as a new space anchored by this device. Founding is decided by the shareable
@@ -81,7 +81,7 @@ pub async fn collaboration_share(
     peers: State<'_, SyncServices>,
     scope: ScopeRequest,
 ) -> Result<ShareOutcomeView, CollaborationError> {
-    crate::collaboration::scoped::collaboration_share(&peers, scope).await
+    ganbaru_peers::collaboration::scoped::collaboration_share(&peers, scope).await
 }
 
 /// Asks again for one earlier share inside a shared project to follow it, after its join was
@@ -94,7 +94,7 @@ pub async fn collaboration_adopt_earlier_share(
     peers: State<'_, SyncServices>,
     request: AdoptEarlierShareRequest,
 ) -> Result<EarlierShareView, CollaborationError> {
-    crate::collaboration::scoped::collaboration_adopt_earlier_share(&peers, request).await
+    ganbaru_peers::collaboration::scoped::collaboration_adopt_earlier_share(&peers, request).await
 }
 
 /// Makes a scope inside a shared space restricted, so only the people its own list names reach
@@ -107,7 +107,7 @@ pub async fn collaboration_set_restricted(
     peers: State<'_, SyncServices>,
     request: ScopeRestrictedRequest,
 ) -> Result<ScopeAccessView, CollaborationError> {
-    crate::collaboration::scoped::collaboration_set_restricted(&peers, request).await
+    ganbaru_peers::collaboration::scoped::collaboration_set_restricted(&peers, request).await
 }
 
 /// Issues an invitation for the scope, sends it to the invitee's mailbox when their card names
@@ -119,7 +119,7 @@ pub async fn collaboration_issue_invitation(
     peers: State<'_, Collaboration>,
     request: ScopeInviteRequest,
 ) -> Result<IssuedInvitationView, CollaborationError> {
-    crate::collaboration::scoped::collaboration_issue_invitation(&peers, request).await
+    ganbaru_peers::collaboration::scoped::collaboration_issue_invitation(&peers, request).await
 }
 
 /// Stops sharing the scope: the codes and pending invitations this device issued for it are
@@ -131,5 +131,5 @@ pub async fn collaboration_stop_sharing(
     peers: State<'_, Collaboration>,
     scope: ScopeRequest,
 ) -> Result<(), CollaborationError> {
-    crate::collaboration::scoped::collaboration_stop_sharing(&peers, scope).await
+    ganbaru_peers::collaboration::scoped::collaboration_stop_sharing(&peers, scope).await
 }

@@ -1,7 +1,7 @@
 //! Commands that hide received invitations.
 
-use crate::collaboration::CollaborationError;
-use crate::peers::PeersStore;
+use ganbaru_peers::PeersStore;
+use ganbaru_peers::collaboration::CollaborationError;
 use tauri::State;
 
 /// Clears the finished invitations `ids` from the inbox on this device. At most the inbox's
@@ -11,5 +11,5 @@ pub async fn collaboration_hide_invitations(
     peers: State<'_, PeersStore>,
     ids: Vec<String>,
 ) -> Result<(), CollaborationError> {
-    crate::collaboration::hidden::collaboration_hide_invitations(&peers, ids).await
+    ganbaru_peers::collaboration::hidden::collaboration_hide_invitations(&peers, ids).await
 }

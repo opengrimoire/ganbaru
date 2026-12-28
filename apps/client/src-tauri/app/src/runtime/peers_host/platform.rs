@@ -1,12 +1,12 @@
 //! The parts of the application shell and the operating system that peers services reach.
 
-#[cfg(any(mobile, test))]
-use crate::peers::host::HostAnswer;
-use crate::peers::host::PeersPlatform;
-#[cfg(target_os = "android")]
-use crate::peers::host::{BackgroundRestrictions, BackgroundSync};
 #[cfg(target_os = "android")]
 use ganbaru_mobile_sync::MobileSyncExt;
+#[cfg(any(mobile, test))]
+use ganbaru_peers::host::HostAnswer;
+use ganbaru_peers::host::PeersPlatform;
+#[cfg(target_os = "android")]
+use ganbaru_peers::host::{BackgroundRestrictions, BackgroundSync};
 #[cfg(any(mobile, test))]
 use std::path::Path;
 use tauri::{AppHandle, Manager};

@@ -20,7 +20,7 @@
 //! The registration test in `runtime/tests.rs` checks that every desktop collaboration command
 //! is either registered on Android or refused here.
 
-use crate::collaboration::CollaborationError;
+use ganbaru_peers::collaboration::CollaborationError;
 
 /// Declares Tauri commands that refuse with [`CollaborationError::DesktopOnly`].
 macro_rules! desktop_only {

@@ -7,9 +7,9 @@
 //! merged, or deleted.
 
 use super::{discard_replaced_folder, finish_replacement};
-pub(crate) use crate::peers::vault_copies::Recovery;
 use crate::vault::kept_folders::kept_folder_path;
 use crate::vault::{holds_vault, journal_file, rollbacks, vault_info_from_path};
+pub(crate) use ganbaru_peers::vault_copies::Recovery;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Component, Path, PathBuf};

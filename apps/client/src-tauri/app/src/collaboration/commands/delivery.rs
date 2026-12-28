@@ -1,8 +1,8 @@
 //! Commands that send a change that waited too long again.
 
-use crate::collaboration::CollaborationError;
-use crate::collaboration::scoped::ScopePersonRequest;
-use crate::peers::SyncServices;
+use ganbaru_peers::SyncServices;
+use ganbaru_peers::collaboration::CollaborationError;
+use ganbaru_peers::collaboration::scoped::ScopePersonRequest;
 use tauri::State;
 
 /// Makes again the lapsed people change of this device that names a person of a scope, after
@@ -15,5 +15,6 @@ pub async fn collaboration_send_lapsed_again(
     peers: State<'_, SyncServices>,
     request: ScopePersonRequest,
 ) -> Result<(), CollaborationError> {
-    crate::collaboration::scoped::delivery::collaboration_send_lapsed_again(&peers, request).await
+    ganbaru_peers::collaboration::scoped::delivery::collaboration_send_lapsed_again(&peers, request)
+        .await
 }

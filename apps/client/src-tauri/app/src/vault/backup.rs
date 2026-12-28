@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) mod swap_journal;
 
-pub(crate) use crate::peers::vault_copies::{ActivationDisk, ReplacedVault};
+pub(crate) use ganbaru_peers::vault_copies::{ActivationDisk, ReplacedVault};
 
 /// Swaps `staging` over `target` as a fresh copy of the same vault that is not flagged.
 #[cfg(test)]

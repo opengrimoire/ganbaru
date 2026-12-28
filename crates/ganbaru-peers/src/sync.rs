@@ -56,7 +56,7 @@ pub(crate) use service::paired_vault;
 pub use service::{
     SyncRuntime, bootstrap_coordinator_allowed, bootstrap_members, ensure_device_key,
     member_admission_source, member_hub, peer_hints, quiesced_sync, read_peer_book,
-    release_runtime_handle, resume_after_vault_replacement, seal_quiesced, setup,
+    release_runtime_handle, resume_after_vault_replacement, seal_quiesced, setup, stop,
     stop_for_vault_replacement, sync_files,
 };
 #[cfg(desktop)]

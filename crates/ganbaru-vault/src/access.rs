@@ -3,6 +3,7 @@
 use crate::db::{DatabaseState, DatabaseTarget, pools as db, resolved_vault::ActiveVault};
 use crate::write_fence::VaultWriteFence;
 use crate::{VaultAppState, WritableVaultPath};
+use ganbaru_sync_replica::writer::SyncKeyStore;
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,6 +22,7 @@ pub struct VaultAccess {
     pools: DatabaseState,
     write_fence: VaultWriteFence,
     runtime: Handle,
+    pub(crate) sync_keys: Option<Arc<dyn SyncKeyStore>>,
 }
 
 /// A database that a command may use, after the check against the process selection. Only
@@ -42,6 +44,15 @@ impl VaultAccess {
             pools,
             write_fence,
             runtime,
+            sync_keys: None,
+        }
+    }
+
+    /// The same access with the sync private keys in `keys` instead of the store of the platform.
+    pub fn with_sync_keys(self, keys: Arc<dyn SyncKeyStore>) -> Self {
+        Self {
+            sync_keys: Some(keys),
+            ..self
         }
     }
 

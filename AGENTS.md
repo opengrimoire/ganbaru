@@ -114,7 +114,7 @@ crates/
   ganbaru-atomic-files/: Tauri-free atomic file replacement through exclusive random temporary files and symlink-refusing managed folder creation, bounded regular-file reads, and checks of picked text files
   ganbaru-peers/: Tauri-free sync, contacts, and collaboration services of a host: the sync service hosts, dialers, LAN pairing, enrollment, and snapshot copy, contact cards and requests, the person relay mailbox and the pass that polls it, and shared items
   ganbaru-vault-backup/: Tauri-free backup and restore of the active vault: encrypted and automatic backups, the swap journal with its recovery, kept folders, replaced vaults, and the staging and activation of received copies
-  ganbaru-host/: Tauri-free composition of services without a user interface runtime; it currently holds the headless vault test
+  ganbaru-host/: Tauri-free composition of the Chat, sync, contacts, collaboration, and backup services without a user interface runtime, with the headless tests that run them
   ganbaru-image-metadata/: Tauri-free bounded image header parsing, type detection, and dimension limits shared by Notes and Quick notes
   ganbaru-pomodoro/: Tauri-free Focus persistence, validation, recovery, activity admission, transactional execution, and adaptive policy
   ganbaru-quick-notes/: Tauri-free Quick notes persistence, search, lifecycle and trash retention, ordering, tags, images, recordings, their vault files, and conflict resolution

@@ -188,6 +188,21 @@ pub async fn stop_for_vault_replacement(peers: &SyncServices) -> Result<(), Stri
     replica::stop_for_vault_replacement(&AppHost::of(peers), peers.runtime()).await
 }
 
+/// Ends sync, contacts, and collaboration for good, for a host that keeps its process. The
+/// background loops get `limit` to end, and a running pass finishes first within the bound of a
+/// vault transition. Returns whether all of it ended by itself.
+pub async fn stop(peers: &SyncServices, limit: std::time::Duration) -> bool {
+    #[cfg(desktop)]
+    peers.coordinator().stop();
+    let loops = peers.background().stop(limit).await;
+    let service = stop_for_vault_replacement(peers).await;
+    if let Err(error) = &service {
+        eprintln!("stop sync: {error}");
+    }
+    release_runtime_handle();
+    loops && service.is_ok()
+}
+
 /// Restarts the service after a vault transition.
 pub fn resume_after_vault_replacement(peers: &SyncServices) -> Result<(), String> {
     replica::resume_after_vault_replacement(

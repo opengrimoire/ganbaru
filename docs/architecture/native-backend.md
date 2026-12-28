@@ -37,7 +37,7 @@ Other boundary rules for crates:
 - `ganbaru-music-player` is a desktop-only dependency for media inspection and decoding. It executes committed Music session effects under the delivery authority that the app supplies.
 - `ganbaru-youtube-tab` is the shared contract between the app and the messaging host for the browser tabs that play YouTube and Spotify. It holds the closed message types, the private endpoint file, and the pure player state machine of each tab. The app owns the listener.
 - `ganbaru-themes` owns user theme persistence and validates rows on write and read. The frontend pins built-in themes in code.
-- `ganbaru-host` composes services without Tauri. Its integration test opens a vault, writes and reads Notes, and closes the vault. That test proves that a service runs without the app.
+- `ganbaru-host` composes the Chat, sync, contacts, collaboration, and backup services without Tauri. Its integration tests open a vault, write and read Notes, run agent turns, sync, change the vault, and stop. They prove that the services run without the app.
 - `ganbaru-atomic-files` replaces vault and export files atomically and creates managed folders without traversing symlinks. It also reads bounded regular files and checks picked text files.
 - `ganbaru-distractions-authority` owns the device-local phase snapshot and the single rule that decides whether it enforces phase blocking. Desktop close authorization and the native messaging host share this rule. It depends only on serde, so the host binary stays free of sync and crypto dependencies.
 - `ganbaru-sync-contracts` has no database or Tauri dependency, and `ganbaru-sync-replica`, which composes the engine with one vault replica, has no Tauri dependency.

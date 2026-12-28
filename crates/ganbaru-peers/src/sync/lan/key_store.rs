@@ -8,7 +8,7 @@ const KEYRING_SERVICE: &str = "com.ganbaru.sync-network";
 const KEY_REFERENCE_PREFIX: &str = "device-key:";
 
 /// Keeps each device's PKCS#8 sync network key under its device ID in the system keyring.
-pub(crate) struct KeyringIdentityKeyStore;
+pub struct KeyringIdentityKeyStore;
 
 fn keyring_entry(device_id: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(

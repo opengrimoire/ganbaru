@@ -7,7 +7,6 @@ use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
-#[cfg(test)]
 use tokio::time::Instant;
 
 /// One background loop.
@@ -56,7 +55,6 @@ impl BackgroundJobs {
 
     /// Asks every loop to end between two passes and waits for them up to `limit`. A loop that
     /// is late is aborted. Returns whether every loop ended by itself.
-    #[cfg(test)]
     pub(crate) async fn stop(&self, limit: Duration) -> bool {
         let deadline = Instant::now() + limit;
         let loops = {

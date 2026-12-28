@@ -13,17 +13,25 @@ impl VaultAccess {
         SyncFiles::new(self.sync_directory()?, vault_id)
     }
 
-    /// The store of this installation's sync private keys: the operating-system keyring.
+    /// The store of this installation's sync private keys: the operating-system keyring, unless the
+    /// host supplied one.
     #[cfg(desktop)]
     pub fn sync_keys(&self) -> Result<Arc<dyn SyncKeyStore>, String> {
+        if let Some(keys) = &self.sync_keys {
+            return Ok(Arc::clone(keys));
+        }
         Ok(Arc::new(ganbaru_sync_replica::writer::KeyringStore::new(
             self.device_id()?,
         )))
     }
 
-    /// The store of this installation's sync private keys: files sealed with the platform key.
+    /// The store of this installation's sync private keys: files sealed with the platform key,
+    /// unless the host supplied one.
     #[cfg(mobile)]
     pub fn sync_keys(&self) -> Result<Arc<dyn SyncKeyStore>, String> {
+        if let Some(keys) = &self.sync_keys {
+            return Ok(Arc::clone(keys));
+        }
         Ok(Arc::new(ganbaru_sync_replica::writer::FileKeyStore::new(
             self.sync_directory()?,
             self.device_id()?,

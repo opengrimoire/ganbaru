@@ -72,7 +72,7 @@ pub fn rebuild_staged_vault(
 
 /// The process pool registry, ready to open vaults. Test vaults hold nothing a previous process
 /// left behind, so opening one settles nothing.
-pub(crate) fn vault_pools() -> &'static ganbaru_vault::db::DatabaseState {
+pub fn vault_pools() -> &'static ganbaru_vault::db::DatabaseState {
     ganbaru_vault::db::settle_opened_vaults_with(std::sync::Arc::new(|_| {
         Box::pin(std::future::ready(Ok(())))
     }));

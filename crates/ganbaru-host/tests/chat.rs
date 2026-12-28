@@ -2,6 +2,7 @@
 
 #![cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 
+mod platform;
 mod support;
 
 use ganbaru_chat::coordination::contracts::{
@@ -16,8 +17,8 @@ use ganbaru_chat_contracts::models::{
 use ganbaru_chat_providers::{ProviderDriver, ProviderDriverFactory};
 use ganbaru_chat_services::channels::{self, CreateChatChannelCommand};
 use ganbaru_chat_services::context::{
-    ChatDirectories, ChatEvent, ChatEvents, Choice, ChoicePrompt, ConfirmPrompt, EventNotDelivered,
-    NativePrompts, NoBrowser, NoChatEvents, PickKind, Picked, PromptAnswer,
+    ChatEvent, ChatEvents, Choice, ChoicePrompt, ConfirmPrompt, EventNotDelivered, NativePrompts,
+    NoChatEvents, PickKind, Picked, PromptAnswer,
 };
 use ganbaru_chat_services::settings::ProviderRuntimePrompt;
 use ganbaru_chat_services::settings_commands::{self, SaveProviderInstanceRequest};
@@ -163,21 +164,11 @@ fn start_host(
     events: Arc<dyn ChatEvents>,
 ) -> Host {
     Host::new(HostPlatform {
-        config_dir: device.config_dir.clone(),
-        runtime: Handle::current(),
-        person_keys: device.keys.clone(),
-        focus: Arc::new(ganbaru_pomodoro::NoFocusPhases),
-        chat_directories: ChatDirectories {
-            cache: device.config_dir.join("cache"),
-            local_data: device.config_dir.join("local-data"),
-            documents: None,
-        },
         chat_drivers: Arc::new(FakeProviders(Arc::clone(provider))),
         chat_events: events,
         prompts: Arc::new(Allow),
-        browser: Arc::new(NoBrowser),
+        ..platform::platform(device)
     })
-    .expect("compose the host")
 }
 
 fn request<T: serde::de::DeserializeOwned>(value: Value) -> T {

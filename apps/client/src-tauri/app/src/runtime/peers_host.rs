@@ -18,7 +18,12 @@ pub(super) fn load_pairing(app: &AppHandle) {
         .path()
         .app_config_dir()
         .map_err(|error| format!("find app config directory: {error}"));
-    ganbaru_peers::sync::lan::initialize(pairing.inner(), config_dir);
+    ganbaru_peers::sync::lan::initialize(
+        pairing.inner(),
+        config_dir,
+        #[cfg(desktop)]
+        Arc::new(ganbaru_peers::sync::lan::KeyringIdentityKeyStore),
+    );
 }
 
 /// Builds the contexts and manages each of them for the commands. Runs during setup, after

@@ -20,7 +20,11 @@ use crate::{PeersStore, SyncServices};
 #[cfg(target_os = "linux")]
 use ganbaru_sync_network::network_access;
 pub use ganbaru_sync_network::{pairing, protocol};
+#[cfg(desktop)]
+pub use key_store::KeyringIdentityKeyStore;
 
+#[cfg(desktop)]
+use pairing::IdentityKeyStore;
 use pairing::PairingManager;
 use protocol::{COORDINATOR_PORT, DEVELOPMENT_COORDINATOR_PORT};
 #[cfg(desktop)]
@@ -32,7 +36,7 @@ use sha2::{Digest, Sha256};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 #[cfg(desktop)]
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 #[cfg(desktop)]
 pub(crate) use protocol::sha256_file;
@@ -233,8 +237,20 @@ impl CoordinatorLifecycle {
 
 /// Loads pairing state. A failure disables pairing for this run instead of aborting startup, and
 /// pairing commands report why.
-pub fn initialize(pairing: &PairingManager, config_dir: Result<PathBuf, String>) {
-    let Err(error) = config_dir.and_then(|dir| initialize_pairing(pairing, dir)) else {
+pub fn initialize(
+    pairing: &PairingManager,
+    config_dir: Result<PathBuf, String>,
+    #[cfg(desktop)] identity_keys: Arc<dyn IdentityKeyStore>,
+) {
+    let loaded = config_dir.and_then(|dir| {
+        initialize_pairing(
+            pairing,
+            dir,
+            #[cfg(desktop)]
+            identity_keys,
+        )
+    });
+    let Err(error) = loaded else {
         return;
     };
     eprintln!("device pairing is disabled: {error}");
@@ -244,14 +260,18 @@ pub fn initialize(pairing: &PairingManager, config_dir: Result<PathBuf, String>)
 }
 
 #[cfg_attr(mobile, allow(unused_variables))]
-fn initialize_pairing(pairing: &PairingManager, config_dir: PathBuf) -> Result<(), String> {
+fn initialize_pairing(
+    pairing: &PairingManager,
+    config_dir: PathBuf,
+    #[cfg(desktop)] identity_keys: Arc<dyn IdentityKeyStore>,
+) -> Result<(), String> {
     // On mobile the managed manager is the process one, which a headless sync pass may have
     // loaded first.
     #[cfg(mobile)]
     return ganbaru_vault::process_managers::process_managers().load_pairing(&config_dir);
     #[cfg(desktop)]
     {
-        pairing.set_identity_key_store(std::sync::Arc::new(key_store::KeyringIdentityKeyStore))?;
+        pairing.set_identity_key_store(identity_keys)?;
         pairing.set_identity_replacement_guard(
             ganbaru_vault::identity_guard::identity_replacement_guard(&config_dir),
         )?;

@@ -16,10 +16,14 @@ workspace = true
 
 [dependencies]
 ganbaru-chat-services = { workspace = true }
+ganbaru-peers = { workspace = true }
 ganbaru-people = { workspace = true }
 ganbaru-pomodoro = { workspace = true }
+ganbaru-sync = { workspace = true }
 ganbaru-sync-network = { workspace = true }
+ganbaru-sync-replica = { workspace = true }
 ganbaru-vault = { workspace = true }
+ganbaru-vault-backup = { workspace = true }
 tokio = { workspace = true }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
@@ -29,6 +33,7 @@ ganbaru-chat-providers = { workspace = true }
 ganbaru-chat = { workspace = true, features = ["test-support"] }
 ganbaru-chat-contracts = { workspace = true }
 ganbaru-notes = { workspace = true }
+ganbaru-peers = { workspace = true, features = ["test-support"] }
 ganbaru-projects = { workspace = true }
 ganbaru-vault = { workspace = true, features = ["test-support"] }
 serde = { workspace = true }

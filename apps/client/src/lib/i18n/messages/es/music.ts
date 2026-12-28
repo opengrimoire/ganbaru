@@ -614,6 +614,7 @@ export const music = {
     youtubeVideoIdInvalid: "El ID del video de YouTube no es válido, así que revisa el enlace e inténtalo de nuevo.",
     youtubeIdMissing: "El enlace de YouTube no incluye un video ni una playlist, así que revísalo e inténtalo de nuevo.",
     onlineLinkRequired: "Introduce un enlace de YouTube o Spotify.",
+    linkReadFailed: "No se pudo leer el enlace, así que inténtalo de nuevo.",
     youtubePlaylistUnavailable: "Esta playlist no está disponible, es privada o está vacía, así que revisa el enlace e inténtalo de nuevo.",
     youtubeAccessNeeded: "Activa Música de YouTube en la extensión de Ganbaru e inténtalo de nuevo.",
     youtubePlaylistNeedsBrowser: "Las playlists se leen en tu navegador, así que abre uno que tenga la extensión de Ganbaru e inténtalo de nuevo.",

@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { LocalizedError } from "$lib/i18n/user-errors";
 import type { MusicRelinkPlanSummary,MusicSourceCollection } from "$lib/music/library/contracts";
+import {
+  spotifyPlaylistSourceFromId,
+  spotifyTrackSourceFromId,
+  youtubePlaylistSourceFromId,
+  youtubeVideoSourceFromId,
+} from "$lib/music/sources";
 import type { MusicSourceRefreshController } from "./refresh";
 import {
   createMusicSourcesController,
@@ -46,6 +52,7 @@ function api(overrides: Partial<MusicSourcesControllerApi> = {}): MusicSourcesCo
     })),
     applyItemRepair: vi.fn(async (request) => ({ id: "repair-location", version: 1 })),
     undoItemRepair: vi.fn(async () => undefined),
+    readLink: vi.fn(async () => ({ source: null, error: "unsupported" as const })),
     resolveYouTube: vi.fn(async (source) => ({
       kind: source.kind,
       videoId: source.kind === "youtube-video" ? source.videoId : source.videoId,
@@ -568,9 +575,8 @@ describe("MusicSourcesController", () => {
   it("distinguishes videos from playlists and saves a resolved video", async () => {
     const saveYouTubeVideo = vi.fn(async (request: Parameters<MusicSourcesControllerApi["saveYouTubeVideo"]>[0]) => ({ id: request.videoId, version: 1 }));
     const controller = createMusicSourcesController(api({ saveYouTubeVideo }), () => 20, () => "id", refreshStub());
-    const parsed = controller.parseOnlineInput("https://youtu.be/abcDEF_1234");
-    expect(parsed.source?.kind).toBe("youtube-video");
-    const preview = await controller.resolveOnline(parsed.source!);
+    const source = youtubeVideoSourceFromId("abcDEF_1234");
+    const preview = await controller.resolveOnline(source);
     await controller.addOnline(preview!, "");
     expect(saveYouTubeVideo).toHaveBeenCalledWith(expect.objectContaining({
       videoId: "abcDEF_1234",
@@ -587,8 +593,8 @@ describe("MusicSourcesController", () => {
       generation: 1,
     }));
     const controller = createMusicSourcesController(api({ saveYouTubePlaylist }), () => 20, () => "id", refreshStub());
-    const parsed = controller.parseOnlineInput("https://youtube.com/playlist?list=PLabcdef12345");
-    const preview = await controller.resolveOnline(parsed.source!);
+    const source = youtubePlaylistSourceFromId("PLabcdef12345");
+    const preview = await controller.resolveOnline(source);
     await controller.addOnline(preview!, "Focus soundtrack");
 
     expect(saveYouTubePlaylist).toHaveBeenCalledWith(expect.objectContaining({
@@ -606,8 +612,8 @@ describe("MusicSourcesController", () => {
     const saveSpotifyTrack = vi.fn<MusicSourcesControllerApi["saveSpotifyTrack"]>(async (request) => ({ id: request.trackId, version: 1 }));
     const spotifyDuplicateCount = vi.fn(async () => 1);
     const controller = createMusicSourcesController(api({ saveSpotifyTrack, spotifyDuplicateCount }), () => 20, () => "id", refreshStub());
-    const parsed = controller.parseOnlineInput("https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8");
-    const preview = await controller.resolveOnline(parsed.source!);
+    const source = spotifyTrackSourceFromId("4PTG3Z6ehGkBFwjybzWkR8");
+    const preview = await controller.resolveOnline(source);
     if (!preview || !("tracks" in preview)) throw new Error("expected a Spotify preview");
     expect(preview.duplicateCount).toBe(1);
 
@@ -635,8 +641,8 @@ describe("MusicSourcesController", () => {
       return base.saveSpotifyPlaylist(request);
     };
     const controller = createMusicSourcesController(api({ saveSpotifyPlaylist }), () => 20, () => "id", refreshStub());
-    const parsed = controller.parseOnlineInput("https://open.spotify.com/playlist/5kQz7WmVb2TnRx9LpGc3Yd");
-    const preview = await controller.resolveOnline(parsed.source!);
+    const source = spotifyPlaylistSourceFromId("5kQz7WmVb2TnRx9LpGc3Yd");
+    const preview = await controller.resolveOnline(source);
     await controller.addOnline(preview!, " Quiet songs ");
 
     expect(calls).toHaveLength(1);
@@ -654,21 +660,28 @@ describe("MusicSourcesController", () => {
       return base.resolveSpotify(source, signal);
     });
     const controller = createMusicSourcesController(api({ resolveSpotify }), () => 20, () => "id", refreshStub());
-    const parsed = controller.parseOnlineInput("https://open.spotify.com/playlist/5kQz7WmVb2TnRx9LpGc3Yd");
-    await controller.resolveOnline(parsed.source!);
+    const source = spotifyPlaylistSourceFromId("5kQz7WmVb2TnRx9LpGc3Yd");
+    await controller.resolveOnline(source);
 
     expect(seen).toEqual([null, { phase: "reading", read: 30, total: 47, hidden: false }]);
     expect(controller.resolutionProgress).toBeNull();
   });
 
-  it("takes the links of both services and explains anything else", () => {
-    const controller = createMusicSourcesController(api(), () => 20, () => "id", refreshStub());
-    expect(controller.parseOnlineInput("https://youtu.be/abcDEF_1234").source?.kind).toBe("youtube-video");
-    expect(controller.parseOnlineInput("https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8").source?.kind).toBe("spotify-track");
-    for (const input of ["", "music", "https://example.com/song", "/home/person/Music/song.flac"]) {
-      expect(controller.parseOnlineInput(input)).toEqual({ source: null, error: "Enter a YouTube or Spotify link." });
-    }
-    expect(controller.parseOnlineInput("https://open.spotify.com/artist/4PTG3Z6ehGkBFwjybzWkR8").error).toContain("Spotify");
+  it("reads a typed link and explains one that leads to nothing", async () => {
+    const source = youtubeVideoSourceFromId("abcDEF_1234");
+    const readLink = vi.fn<MusicSourcesControllerApi["readLink"]>()
+      .mockResolvedValueOnce({ source, error: null })
+      .mockResolvedValueOnce({ source: null, error: "unsupported" })
+      .mockResolvedValueOnce({ source: null, error: "unsupported-spotify-link" })
+      .mockRejectedValueOnce(new Error("no answer"));
+    const controller = createMusicSourcesController(api({ readLink }), () => 20, () => "id", refreshStub());
+
+    expect(await controller.parseOnlineInput("https://youtu.be/abcDEF_1234")).toEqual({ source, error: null });
+    expect(readLink).toHaveBeenLastCalledWith("https://youtu.be/abcDEF_1234");
+    expect(await controller.parseOnlineInput("music")).toEqual({ source: null, error: "Enter a YouTube or Spotify link." });
+    expect((await controller.parseOnlineInput("spotify:artist:1")).error).toContain("Spotify");
+    expect(await controller.parseOnlineInput("https://youtu.be/abcDEF_1234"))
+      .toEqual({ source: null, error: "The link could not be read, so try again." });
   });
 
   it("cancels an obsolete YouTube resolution without exposing its result", async () => {
@@ -692,8 +705,8 @@ describe("MusicSourcesController", () => {
       };
     });
     const controller = createMusicSourcesController(api({ resolveYouTube }), () => 20, () => "id", refreshStub());
-    const parsed = controller.parseOnlineInput("https://youtu.be/abcDEF_1234");
-    const pending = controller.resolveOnline(parsed.source!);
+    const source = youtubeVideoSourceFromId("abcDEF_1234");
+    const pending = controller.resolveOnline(source);
     controller.cancelResolution();
     release();
     expect(await pending).toBeNull();
@@ -710,11 +723,11 @@ describe("MusicSourcesController", () => {
       };
     });
     const controller = createMusicSourcesController(api({ resolveYouTube }), () => 20, () => "id", refreshStub());
-    const parsed = controller.parseOnlineInput("https://youtu.be/abcDEF_1234");
+    const source = youtubeVideoSourceFromId("abcDEF_1234");
 
-    const first = controller.resolveOnline(parsed.source!);
+    const first = controller.resolveOnline(source);
     expect(controller.resolving).toBe(true);
-    const second = controller.resolveOnline(parsed.source!);
+    const second = controller.resolveOnline(source);
     releases[0]!();
     expect(await first).toBeNull();
     expect(controller.resolving).toBe(true);
@@ -731,14 +744,14 @@ describe("MusicSourcesController", () => {
     const resolveYouTube = vi.fn<MusicSourcesControllerApi["resolveYouTube"]>()
       .mockRejectedValueOnce(new Error("offline"));
     const controller = createMusicSourcesController(api({ resolveYouTube }), () => 20, () => "id", refreshStub());
-    const parsed = controller.parseOnlineInput("https://youtu.be/abcDEF_1234");
+    const source = youtubeVideoSourceFromId("abcDEF_1234");
 
-    expect(await controller.resolveOnline(parsed.source!)).toBeNull();
+    expect(await controller.resolveOnline(source)).toBeNull();
     expect(controller.resolving).toBe(false);
     expect(controller.resolutionError).not.toBeNull();
     expect(controller.onlinePreview).toBeNull();
 
-    const pending = controller.resolveOnline(parsed.source!);
+    const pending = controller.resolveOnline(source);
     expect(controller.resolutionError).toBeNull();
     controller.cancelResolution();
     expect(controller.resolving).toBe(false);
@@ -751,21 +764,21 @@ describe("MusicSourcesController", () => {
       .mockRejectedValueOnce(new LocalizedError("Turn it on", { cause: "access-needed" }))
       .mockRejectedValueOnce(new Error("offline"));
     const controller = createMusicSourcesController(api({ resolveYouTube }), () => 20, () => "id", refreshStub());
-    const parsed = controller.parseOnlineInput("https://youtu.be/abcDEF_1234");
+    const source = youtubeVideoSourceFromId("abcDEF_1234");
     expect(controller.resolutionNeedsAccess).toBe(false);
 
-    await controller.resolveOnline(parsed.source!);
+    await controller.resolveOnline(source);
     expect(controller.resolutionNeedsAccess).toBe(true);
 
-    await controller.resolveOnline(parsed.source!);
+    await controller.resolveOnline(source);
     expect(controller.resolutionError).not.toBeNull();
     expect(controller.resolutionNeedsAccess).toBe(false);
   });
 
   it("keeps a resolved preview when a later cancel finds nothing running", async () => {
     const controller = createMusicSourcesController(api(), () => 20, () => "id", refreshStub());
-    const parsed = controller.parseOnlineInput("https://youtu.be/abcDEF_1234");
-    const preview = await controller.resolveOnline(parsed.source!);
+    const source = youtubeVideoSourceFromId("abcDEF_1234");
+    const preview = await controller.resolveOnline(source);
 
     controller.cancelResolution();
 

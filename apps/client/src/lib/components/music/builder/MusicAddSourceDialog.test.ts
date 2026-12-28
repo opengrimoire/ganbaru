@@ -3,7 +3,13 @@
 import { flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DistractionsExtensionStatus } from "$lib/api/distractions";
-import { parseMusicSourceInput } from "$lib/music/sources";
+import {
+  spotifyPlaylistSourceFromId,
+  spotifyTrackSourceFromId,
+  youtubePlaylistSourceFromId,
+  youtubeVideoSourceFromId,
+  type OnlineMusicSource,
+} from "$lib/music/sources";
 import type { MusicSourcesController } from "$lib/music/sources/controller.svelte";
 import type { MusicSpotifySourcePreview } from "$lib/music/sources/spotify-source-resolver";
 import type { MusicYouTubeSourcePreview } from "$lib/music/sources/youtube-source-resolver";
@@ -62,6 +68,17 @@ const SONG_LINK = "https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8";
 const SHORT_LINK = "https://spotify.link/hRkBrwub9xb";
 const VIDEO_LINK = "https://www.youtube.com/watch?v=abcDEF_1234";
 const YOUTUBE_PLAYLIST_LINK = "https://www.youtube.com/playlist?list=PLabcdef12345";
+const EDITED_VIDEO_LINK = "https://www.youtube.com/watch?v=newDEF_1234";
+
+/** The answers of the native link reader for the links that these tests type. */
+const LINK_SOURCES: Readonly<Record<string, OnlineMusicSource>> = {
+  [PLAYLIST_LINK]: spotifyPlaylistSourceFromId("5kQz7WmVb2TnRx9LpGc3Yd"),
+  [SONG_LINK]: spotifyTrackSourceFromId("4PTG3Z6ehGkBFwjybzWkR8"),
+  [SHORT_LINK]: { kind: "spotify-short-link", originalInput: SHORT_LINK, code: "hRkBrwub9xb" },
+  [VIDEO_LINK]: youtubeVideoSourceFromId("abcDEF_1234"),
+  [EDITED_VIDEO_LINK]: youtubeVideoSourceFromId("newDEF_1234"),
+  [YOUTUBE_PLAYLIST_LINK]: youtubePlaylistSourceFromId("PLabcdef12345"),
+};
 
 /** Build a preview of a Spotify playlist with one song. */
 function playlistPreview(overrides: Partial<MusicSpotifySourcePreview> = {}): MusicSpotifySourcePreview {
@@ -96,8 +113,8 @@ function sourcesController(overrides: Partial<MusicSourcesController> = {}): Mus
     resolutionError: null,
     resolutionNeedsAccess: false,
     cancelResolution: vi.fn(),
-    parseOnlineInput: (input: string) => {
-      const { source } = parseMusicSourceInput(input);
+    parseOnlineInput: async (input: string) => {
+      const source = LINK_SOURCES[input];
       return source ? { source, error: null } : { source: null, error: "Not a link" };
     },
     resolveOnline: vi.fn(async () => null),
@@ -173,11 +190,14 @@ describe("MusicAddSourceDialog", () => {
     flushSync();
   }
 
-  function typeLink(dialog: HTMLElement, value: string): void {
+  /** Types a link and waits until the dialog shows what it leads to. */
+  async function typeLink(dialog: HTMLElement, value: string): Promise<void> {
     const input = linkInput(dialog);
     if (!input) throw new Error("missing link input");
     input.value = value;
     input.dispatchEvent(new Event("input", { bubbles: true }));
+    await tick();
+    await tick();
     flushSync();
   }
 
@@ -188,9 +208,10 @@ describe("MusicAddSourceDialog", () => {
     });
     const dialog = await openDialog(controller);
 
-    typeLink(dialog, VIDEO_LINK);
+    await typeLink(dialog, VIDEO_LINK);
     clickButton(dialog, "Preview");
-    typeLink(dialog, "https://www.youtube.com/watch?v=newDEF_1234");
+    await vi.waitFor(() => expect(controller.resolveOnline).toHaveBeenCalledOnce());
+    await typeLink(dialog, EDITED_VIDEO_LINK);
     expect(controller.cancelResolution).toHaveBeenCalled();
 
     finishResolution(videoPreview("old", "Old video"));
@@ -217,10 +238,10 @@ describe("MusicAddSourceDialog", () => {
     const figure = dialog.querySelector("[data-link-guide] figure");
 
     for (const link of ["no link", VIDEO_LINK, YOUTUBE_PLAYLIST_LINK]) {
-      typeLink(dialog, link);
+      await typeLink(dialog, link);
       expect(dialog.querySelector("[data-link-guide='playback'] figure")).toBe(figure);
     }
-    typeLink(dialog, PLAYLIST_LINK);
+    await typeLink(dialog, PLAYLIST_LINK);
     expect(linkGuide(dialog)?.dataset.linkGuide).toBe("playlist-read");
     expect(dialog.textContent).toContain("then closes it by itself");
     expect(dialog.querySelector("[role='progressbar']")).toBeNull();
@@ -228,7 +249,7 @@ describe("MusicAddSourceDialog", () => {
 
   it("keeps the scene under the preview of a single video", async () => {
     const dialog = await openDialog(sourcesController({ resolveOnline: vi.fn(async () => videoPreview("abcDEF_1234", "Some video")) }));
-    typeLink(dialog, VIDEO_LINK);
+    await typeLink(dialog, VIDEO_LINK);
     clickButton(dialog, "Preview");
     await vi.waitFor(() => expect(dialog.textContent).toContain("Some video"));
     expect(linkGuide(dialog)?.dataset.linkGuide).toBe("playback");
@@ -241,7 +262,7 @@ describe("MusicAddSourceDialog", () => {
     const dialog = await openDialog(sourcesController());
     await vi.waitFor(() => expect(guide(dialog)?.dataset.musicTabAccess).toBe("turn-on"));
     expect(linkGuide(dialog)).toBeNull();
-    typeLink(dialog, "half a link");
+    await typeLink(dialog, "half a link");
 
     native.spotifyAccess = true;
     window.dispatchEvent(new Event("focus"));
@@ -264,7 +285,7 @@ describe("MusicAddSourceDialog", () => {
     const dialog = await openDialog(sourcesController());
     expect(guide(dialog)).toBeNull();
 
-    typeLink(dialog, link);
+    await typeLink(dialog, link);
     await vi.waitFor(() => expect(guide(dialog)?.dataset.musicTabAccess).toBe("turn-on"));
     expect(guide(dialog)?.textContent).toContain(spotify ? "Spotify" : "YouTube");
     expect(previewButton(dialog)?.disabled).toBe(waits);
@@ -273,7 +294,7 @@ describe("MusicAddSourceDialog", () => {
   it("shows the guide instead of the error when the access was turned off meanwhile", async () => {
     const dialog = await openDialog(sourcesController({ resolutionError: "Turn it on", resolutionNeedsAccess: true }));
     native.spotifyAccess = false;
-    typeLink(dialog, PLAYLIST_LINK);
+    await typeLink(dialog, PLAYLIST_LINK);
     clickButton(dialog, "Preview");
     await vi.waitFor(() => expect(guide(dialog)).not.toBeNull());
     expect(dialog.textContent).not.toContain("Turn it on");
@@ -282,23 +303,46 @@ describe("MusicAddSourceDialog", () => {
 
   it("shows the error when the browser refuses the access that the extension reports", async () => {
     const dialog = await openDialog(sourcesController({ resolutionError: "Turn it on", resolutionNeedsAccess: true }));
-    typeLink(dialog, PLAYLIST_LINK);
+    await typeLink(dialog, PLAYLIST_LINK);
     clickButton(dialog, "Preview");
     await vi.waitFor(() => expect(linkGuide(dialog)?.textContent).toContain("Turn it on"));
   });
 
   it("explains a link that the library does not take", async () => {
     const dialog = await openDialog(sourcesController());
-    typeLink(dialog, "https://example.com/song");
+    await typeLink(dialog, "https://example.com/song");
     clickButton(dialog, "Preview");
-    expect(linkGuide(dialog)?.textContent).toContain("Not a link");
+    await vi.waitFor(() => expect(linkGuide(dialog)?.textContent).toContain("Not a link"));
+  });
+
+  it("ignores the answer for a link that was edited before it arrived", async () => {
+    const answers = new Map<string, () => void>();
+    const controller = sourcesController({
+      parseOnlineInput: (input: string) => new Promise((resolve) => {
+        const source = LINK_SOURCES[input];
+        answers.set(input, () => { resolve(source ? { source, error: null } : { source: null, error: "Not a link" }); });
+      }),
+    });
+    const dialog = await openDialog(controller);
+    await typeLink(dialog, PLAYLIST_LINK);
+    clickButton(dialog, "Preview");
+    await typeLink(dialog, VIDEO_LINK);
+
+    answers.get(VIDEO_LINK)?.();
+    await tick();
+    answers.get(PLAYLIST_LINK)?.();
+    await tick();
+    await tick();
+
+    expect(linkGuide(dialog)?.dataset.linkGuide).toBe("playback");
+    expect(controller.resolveOnline).not.toHaveBeenCalled();
   });
 
   it("previews a Spotify playlist with its songs and artists", async () => {
     const controller = sourcesController({ resolveOnline: vi.fn(async () => playlistPreview()) });
     const dialog = await openDialog(controller);
 
-    typeLink(dialog, PLAYLIST_LINK);
+    await typeLink(dialog, PLAYLIST_LINK);
     clickButton(dialog, "Preview");
     await vi.waitFor(() => expect(dialog.textContent).toContain("First song"));
     expect(native.focusMusicWindow).toHaveBeenCalledOnce();
@@ -312,7 +356,7 @@ describe("MusicAddSourceDialog", () => {
     if (!first) throw new Error("missing song");
     const tracks = Array.from({ length: 200 }, (_, index) => ({ ...first, trackId: `song-${index}`, imageId: index === 1 ? null : `cover-${index}` }));
     const dialog = await openDialog(sourcesController({ resolveOnline: vi.fn(async () => playlistPreview({ tracks })) }));
-    typeLink(dialog, PLAYLIST_LINK);
+    await typeLink(dialog, PLAYLIST_LINK);
     clickButton(dialog, "Preview");
     await vi.waitFor(() => expect(dialog.querySelector(".online-track img")).not.toBeNull());
 
@@ -331,7 +375,7 @@ describe("MusicAddSourceDialog", () => {
   ])("shows %s", async (_, imageId, shown) => {
     const tracks = playlistPreview().tracks.map((track) => ({ ...track, imageId: "song-cover" }));
     const dialog = await openDialog(sourcesController({ resolveOnline: vi.fn(async () => playlistPreview({ imageId, tracks })) }));
-    typeLink(dialog, PLAYLIST_LINK);
+    await typeLink(dialog, PLAYLIST_LINK);
     clickButton(dialog, "Preview");
     await vi.waitFor(() => expect(dialog.querySelector(".online-summary img")?.getAttribute("src")).toBe(shown));
   });
@@ -348,21 +392,21 @@ describe("MusicAddSourceDialog", () => {
 
   it("follows no playlist while it reads a single song", async () => {
     const dialog = await openDialog(sourcesController({ resolving: true }));
-    typeLink(dialog, SONG_LINK);
+    await typeLink(dialog, SONG_LINK);
     expect(linkGuide(dialog)?.dataset.linkGuide).toBe("playlist-read");
     expect(dialog.querySelector("[role='progressbar']")).toBeNull();
   });
 
   it.each([[null, false], [{ phase: "connecting" }, true]] as const)("follows a short link as a playlist once a read reports %j", async (resolutionProgress, follows) => {
     const dialog = await openDialog(sourcesController({ resolving: true, resolutionProgress }));
-    typeLink(dialog, SHORT_LINK);
+    await typeLink(dialog, SHORT_LINK);
     expect(linkGuide(dialog)?.dataset.linkGuide).toBe("playlist-read");
     expect(dialog.querySelector("[role='progressbar']") !== null).toBe(follows);
   });
 
   it("follows the read of a YouTube playlist without leaving its scene", async () => {
     const dialog = await openDialog(sourcesController({ resolving: true }));
-    typeLink(dialog, YOUTUBE_PLAYLIST_LINK);
+    await typeLink(dialog, YOUTUBE_PLAYLIST_LINK);
     expect(linkGuide(dialog)?.dataset.linkGuide).toBe("playback");
     expect(dialog.querySelector("[role='progressbar']")).not.toBeNull();
   });
@@ -376,7 +420,7 @@ describe("MusicAddSourceDialog", () => {
   ] as const)("follows the read at %j", async (resolutionProgress, text, value) => {
     const controller = sourcesController({ resolving: true, resolutionProgress });
     const dialog = await openDialog(controller);
-    typeLink(dialog, PLAYLIST_LINK);
+    await typeLink(dialog, PLAYLIST_LINK);
     expect(dialog.querySelector("[data-playlist-read-progress] [role='status']")?.textContent).toContain(text);
     expect(dialog.querySelector("[role='progressbar']")?.getAttribute("aria-valuenow")).toBe(value);
   });
@@ -400,7 +444,7 @@ describe("MusicAddSourceDialog", () => {
       resolutionProgress: { phase: "reading", read: 0, total: null, hidden },
     });
     const dialog = await openDialog(controller);
-    typeLink(dialog, link);
+    await typeLink(dialog, link);
     clickButton(dialog, "Preview");
     await vi.waitFor(() => expect(dialog.textContent).toContain("Not read"));
     expect(linkGuide(dialog)?.textContent).toContain("Not read");
@@ -411,7 +455,7 @@ describe("MusicAddSourceDialog", () => {
     const partial = playlistPreview({ partial: true, total: 47, readEnd: "hidden" });
     const resolveOnline = vi.fn(async () => partial).mockResolvedValueOnce(partial).mockResolvedValueOnce(playlistPreview());
     const dialog = await openDialog(sourcesController({ resolveOnline }));
-    typeLink(dialog, PLAYLIST_LINK);
+    await typeLink(dialog, PLAYLIST_LINK);
     clickButton(dialog, "Preview");
     await vi.waitFor(() => expect(dialog.textContent).toContain("Only 1 of 47 songs were read"));
     expect(native.focusMusicWindow).not.toHaveBeenCalled();

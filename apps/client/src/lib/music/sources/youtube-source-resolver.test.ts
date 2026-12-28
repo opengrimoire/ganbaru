@@ -1,14 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import type { MusicTabPage, YouTubeVideoMetadata } from "$lib/api/music";
-import { parseMusicSourceInput, youtubeVideoSourceFromId, type YouTubePlaylistSource } from "$lib/music/sources";
+import { youtubePlaylistSourceFromId, youtubeVideoSourceFromId, type YouTubePlaylistSource } from "$lib/music/sources";
 import { resolveMusicYouTubeSource, type MusicYouTubeResolverDependencies } from "./youtube-source-resolver";
 
 const VIDEO = youtubeVideoSourceFromId("abcDEF_1234");
 
 function playlistSource(): YouTubePlaylistSource {
-  const parsed = parseMusicSourceInput("https://youtube.com/playlist?list=PLdR7m7PFLzQ5uOyE0psTM3pCleLxeKaCj");
-  if (parsed.source?.kind !== "youtube-playlist") throw new Error("Expected a playlist source");
-  return parsed.source;
+  return youtubePlaylistSourceFromId("PLdR7m7PFLzQ5uOyE0psTM3pCleLxeKaCj");
 }
 
 function metadata(answer: YouTubeVideoMetadata): Partial<MusicYouTubeResolverDependencies> {

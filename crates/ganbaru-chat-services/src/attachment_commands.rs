@@ -23,9 +23,9 @@ pub(crate) const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 pub(crate) const MAX_IMAGE_COUNT: usize = 8;
 /// The longest base64 text an image import accepts, checked before decoding.
 const MAX_IMAGE_BASE64_CHARS: usize = MAX_IMAGE_BYTES.div_ceil(3) * 4;
-/// The largest text attachment in bytes, so a pasted log fits while staying far below
-/// `MAX_ATTACHMENT_BYTES`. The composer mirrors it as `MAX_TEXT_SNIPPET_BYTES` in `composer/paste.ts`.
-const MAX_TEXT_SNIPPET_BYTES: usize = 1024 * 1024;
+/// The largest text attachment in bytes, shared with the composer.
+const MAX_TEXT_SNIPPET_BYTES: usize =
+    ganbaru_chat_contracts::attachment_limits::MAX_TEXT_SNIPPET_BYTES;
 /// The most attachments one read names.
 const MAX_ATTACHMENT_READS: usize = 20;
 

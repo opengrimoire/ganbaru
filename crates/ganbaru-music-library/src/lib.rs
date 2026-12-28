@@ -37,6 +37,7 @@ pub mod soundscape_presets;
 #[cfg(not(target_os = "ios"))]
 pub mod soundscapes;
 pub mod source_lifecycle;
+pub mod source_link;
 pub mod spotify;
 pub mod sync_apply;
 pub mod transfer;

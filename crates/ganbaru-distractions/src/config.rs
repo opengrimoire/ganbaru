@@ -1,5 +1,6 @@
 //! The vault's distraction rules as one configuration: the shape Settings edits and every
-//! blocker reads, its defaults, and the normalization rule writers apply before storing a rule.
+//! blocker reads, its defaults, and the only normalization of typed hosts, app names, packages,
+//! and names, which rule writers apply before storing a rule.
 //!
 //! The rules live in replicated SQLite tables; [`store`] assembles them into
 //! [`DistractionsConfig`] and applies one edit at a time. Bounds mirror the sync manifest of the
@@ -12,6 +13,7 @@ use ganbaru_sync::domains::distractions::is_android_package_name;
 pub use ganbaru_sync::domains::distractions::is_rule_id;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use url::Url;
 
 use crate::rules::{app_name_key, is_protected_desktop_app_name, normalize_app_candidate_name};
 
@@ -309,7 +311,65 @@ pub fn is_rule_host(host: &str) -> bool {
         })
 }
 
-/// A host as Settings normalizes it: lowercase, without a leading `*.` or trailing dots.
+/// The host of one typed domain, host, or copied address, or `None` when it names no host a rule
+/// can match. A single label is refused, except `localhost`, because it is a typing mistake more
+/// often than a site.
+pub fn parse_host(input: &str) -> Option<String> {
+    let typed = input.trim();
+    if typed.is_empty() || typed.contains('@') {
+        return None;
+    }
+    let address = if has_scheme(typed) {
+        typed.to_string()
+    } else {
+        format!("https://{typed}")
+    };
+    let host = Url::parse(&address)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_string))
+        .unwrap_or_else(|| {
+            let end = typed.find(['/', '?', '#']).unwrap_or(typed.len());
+            typed[..end].to_string()
+        });
+    let host = normalize_host(without_port(&host))?;
+    (host.contains('.') || host == "localhost").then_some(host)
+}
+
+/// The distinct hosts of typed texts in first-seen order. Whitespace, commas, and semicolons
+/// separate hosts, and parts that name no host are skipped.
+pub fn parse_hosts(texts: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    texts
+        .iter()
+        .flat_map(|text| text.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';')))
+        .filter_map(parse_host)
+        .filter(|host| seen.insert(host.clone()))
+        .collect()
+}
+
+/// Whether the text starts with a URL scheme and `://`.
+fn has_scheme(text: &str) -> bool {
+    text.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'.' | b'-'))
+    })
+}
+
+/// The host without a trailing `:port`.
+fn without_port(host: &str) -> &str {
+    match host.rsplit_once(':') {
+        Some((name, port))
+            if !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            name
+        }
+        _ => host,
+    }
+}
+
+/// A bare host as rules store it: lowercase, without a leading `*.` or trailing dots.
 /// Callers pass hosts already extracted from URLs; anything else that is not a valid host rule
 /// is refused.
 pub fn normalize_host(input: &str) -> Option<String> {

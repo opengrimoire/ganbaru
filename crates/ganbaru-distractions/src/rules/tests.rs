@@ -48,7 +48,10 @@ fn recognizes_protected_desktop_app_and_process_names() {
     assert!(super::is_protected_desktop_app_name("gnome-shell"));
     assert!(super::is_protected_desktop_app_name("python3.12"));
     assert!(super::is_protected_desktop_app_name("explorer.exe"));
+    assert!(super::is_protected_desktop_app_name("ganbaru"));
+    assert!(super::is_protected_desktop_app_name("System Monitor"));
     assert!(!super::is_protected_desktop_app_name("Steam"));
+    assert!(!super::is_protected_desktop_app_name("Discord"));
 }
 
 #[test]

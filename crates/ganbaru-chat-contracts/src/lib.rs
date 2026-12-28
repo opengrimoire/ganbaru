@@ -1,5 +1,6 @@
 //! Provider-neutral Chat commands, events, configuration, and wire models.
 
+pub mod attachment_limits;
 pub mod config;
 pub mod events;
 pub mod model_lines;

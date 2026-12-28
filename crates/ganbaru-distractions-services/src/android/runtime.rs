@@ -286,7 +286,7 @@ pub fn stop(service: &DistractionsService) {
 }
 
 /// Accept localized notification copy without accepting frontend rules, totals, clocks, or vault IDs.
-pub(super) fn update_copy(
+pub(crate) fn update_copy(
     service: &DistractionsService,
     copy: NotificationCopy,
 ) -> Result<(), String> {
@@ -303,7 +303,7 @@ pub(super) fn update_copy(
 }
 
 /// Read only the last native projection; presentation cannot schedule policy calculation or enforcement.
-pub(super) fn usage_projection(service: &DistractionsService) -> Result<Value, String> {
+pub(crate) fn usage_projection(service: &DistractionsService) -> Result<Value, String> {
     let control = service.control();
     let frame = current_frame(control)?;
     if !frame.active || control.stopped.load(Ordering::Acquire) {

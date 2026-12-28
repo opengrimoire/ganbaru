@@ -19,7 +19,7 @@ pub(crate) mod project_history;
 
 pub(crate) use crate::people::connect_with_identity as connect_notes;
 use ganbaru_notes::{
-    comments, data_sources, databases, folders, links, local_user, mention_notifications,
+    comments, data_sources, databases, folders, guarded, links, local_user, mention_notifications,
     page_history, reads, search, suggestions, templates, transfers, undo_state, workspace_shell,
     writes,
 };
@@ -49,51 +49,7 @@ pub async fn notes_apply_compound_edit<R: Runtime>(
 ) -> Result<project_history::NotesMutationResultDto<writes::compound::NoteCompoundEditResult>, String>
 {
     let pool = connect_notes(app, db_url).await?;
-    let rows = compound_edit_rows(&pool, &request).await?;
-    guard::require(&pool, &rows, NoteWrite::Content).await?;
-    for operation in &request.operations {
-        if let writes::compound::NoteEditOperation::MoveBetweenPages {
-            block_id,
-            destination_page_id,
-            ..
-        } = operation
-            && guard::block_move_crosses_spaces(&pool, block_id, destination_page_id).await?
-        {
-            return Err(guard::ACROSS_SPACES.to_string());
-        }
-    }
-    let value = writes::compound::apply_compound_edit(&pool, request).await?;
-    project_history::mutation_result(&pool, value).await
-}
-
-/// The rows a compound edit writes under: its own page, both ends of each move between pages,
-/// the source block of each copied database, and for a linked database the source block and the data source its new view lives with. The
-/// edit refuses any other block that lies outside these pages.
-async fn compound_edit_rows(
-    pool: &SqlitePool,
-    request: &writes::compound::NoteCompoundEdit,
-) -> Result<Vec<Item>, String> {
-    let mut rows = vec![Item::page(&request.page_id)];
-    for operation in &request.operations {
-        match operation {
-            writes::compound::NoteEditOperation::MoveBetweenPages {
-                source_page_id,
-                destination_page_id,
-                ..
-            } => {
-                rows.push(Item::page(source_page_id));
-                rows.push(Item::page(destination_page_id));
-            }
-            writes::compound::NoteEditOperation::CopyDatabase { request } => {
-                rows.push(Item::block(&request.source_block_id));
-            }
-            writes::compound::NoteEditOperation::LinkDatabase { request } => {
-                rows.extend(guard::linked_database_rows(pool, request).await?);
-            }
-            _ => {}
-        }
-    }
-    Ok(rows)
+    guarded::apply_compound_edit(&pool, request).await
 }
 
 #[tauri::command]
@@ -959,14 +915,7 @@ pub async fn notes_create_page<R: Runtime>(
     page: NotePageCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
     let pool = connect_notes(app, db_url).await?;
-    let under = guard::under(
-        Some(&page.parent),
-        page.folder_id.as_deref(),
-        page.project_id.as_deref(),
-    );
-    guard::require(&pool, &under, NoteWrite::Content).await?;
-    let value = writes::create_page(&pool, page).await?;
-    project_history::mutation_result(&pool, value).await
+    guarded::create_page(&pool, page).await
 }
 
 #[tauri::command]
@@ -977,9 +926,7 @@ pub async fn notes_create_child_page_from_block<R: Runtime>(
     request: NoteChildPageFromBlockCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
     let pool = connect_notes(app, db_url).await?;
-    guard::require(&pool, &[Item::block(&block_id)], NoteWrite::Content).await?;
-    let value = writes::create_child_page_from_block(&pool, &block_id, request).await?;
-    project_history::mutation_result(&pool, value).await
+    guarded::create_child_page_from_block(&pool, &block_id, request).await
 }
 
 #[tauri::command]
@@ -1304,22 +1251,7 @@ pub async fn notes_duplicate_page<R: Runtime>(
     request: NoteDuplicatePage,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
     let pool = connect_notes(app, db_url).await?;
-    let mut sources = guard::page_container(&pool, &page_id).await?;
-    sources.push(Item::page(&page_id));
-    guard::require(&pool, &sources, NoteWrite::Content).await?;
-    if let Some(destination) = request.destination.as_ref() {
-        let under = guard::page_destination(
-            &pool,
-            &page_id,
-            &destination.parent,
-            destination.folder_id.as_deref(),
-        )
-        .await?;
-        guard::require(&pool, &under, NoteWrite::Content).await?;
-        guard::refuse_copy_over_shared_subpages(&pool, &page_id, &under).await?;
-    }
-    let value = writes::duplicate_page(&pool, &page_id, request).await?;
-    project_history::mutation_result(&pool, value).await
+    guarded::duplicate_page(&pool, &page_id, request).await
 }
 
 #[tauri::command]
@@ -1330,19 +1262,7 @@ pub async fn notes_move_page<R: Runtime>(
     request: NoteMovePage,
 ) -> Result<project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
     let pool = connect_notes(app, db_url).await?;
-    guard::require(&pool, &[Item::page(&page_id)], NoteWrite::Placement).await?;
-    let under = guard::page_destination(
-        &pool,
-        &page_id,
-        &request.parent,
-        request.folder_id.as_deref(),
-    )
-    .await?;
-    guard::require(&pool, &under, NoteWrite::Content).await?;
-    guard::refuse_move_across_spaces(&pool, &Item::page(&page_id), &under).await?;
-    project_history::create_safety_checkpoint_for_page(&pool, &page_id, "before_move").await?;
-    let value = writes::move_page(&pool, &page_id, request).await?;
-    project_history::mutation_result(&pool, value).await
+    guarded::move_page(&pool, &page_id, request).await
 }
 
 #[tauri::command]
@@ -1353,30 +1273,7 @@ pub async fn notes_update_page<R: Runtime>(
     update: NotePageUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NotePageDto>, String> {
     let pool = connect_notes(app, db_url).await?;
-    guard_page_update(&pool, &page_id, &update).await?;
-    let value = writes::update_page(&pool, &page_id, update).await?;
-    project_history::mutation_result(&pool, value).await
-}
-
-/// A title, property, or appearance change is content, also at the root of a space; a new
-/// parent moves the page and writes under that parent too.
-async fn guard_page_update(
-    pool: &SqlitePool,
-    page_id: &str,
-    update: &NotePageUpdate,
-) -> Result<(), String> {
-    let page = [Item::page(page_id)];
-    let Some(parent) = update.parent.as_ref() else {
-        return guard::require(pool, &page, NoteWrite::Content).await;
-    };
-    guard::require(pool, &page, NoteWrite::Placement).await?;
-    let under = guard::page_destination(pool, page_id, parent, None).await?;
-    guard::require(pool, &under, NoteWrite::Content).await?;
-    guard::refuse_move_across_spaces(pool, &page[0], &under).await?;
-    if update.title.is_some() || update.properties.is_some() {
-        guard::require(pool, &page, NoteWrite::Content).await?;
-    }
-    Ok(())
+    guarded::update_page(&pool, &page_id, update).await
 }
 
 #[tauri::command]
@@ -1387,17 +1284,7 @@ pub async fn notes_trash_page<R: Runtime>(
     in_trash: Option<bool>,
 ) -> Result<project_history::NotesMutationResultDto<NotePageDto>, String> {
     let pool = connect_notes(app, db_url).await?;
-    let in_trash = in_trash.unwrap_or(true);
-    guard::require_trash(
-        &pool,
-        &[writes::NoteTrashRoot::Page(page_id.clone())],
-        in_trash,
-    )
-    .await?;
-    project_history::create_safety_checkpoint_for_page(&pool, &page_id, "before_trash").await?;
-    purge_expired_trashed_pages(&pool).await?;
-    let value = writes::trash_page(&pool, &page_id, in_trash).await?;
-    project_history::mutation_result(&pool, value).await
+    guarded::trash_page(&pool, &page_id, in_trash).await
 }
 
 #[tauri::command]
@@ -1408,10 +1295,7 @@ pub async fn notes_archive_page<R: Runtime>(
     archived: Option<bool>,
 ) -> Result<project_history::NotesMutationResultDto<NotePageDto>, String> {
     let pool = connect_notes(app, db_url).await?;
-    guard::require(&pool, &[Item::page(&page_id)], NoteWrite::Placement).await?;
-    project_history::create_safety_checkpoint_for_page(&pool, &page_id, "before_archive").await?;
-    let value = writes::archive_page(&pool, &page_id, archived.unwrap_or(true)).await?;
-    project_history::mutation_result(&pool, value).await
+    guarded::archive_page(&pool, &page_id, archived).await
 }
 
 #[tauri::command]
@@ -1421,12 +1305,7 @@ pub async fn notes_permanently_delete_page<R: Runtime>(
     page_id: String,
 ) -> Result<project_history::NotesMutationResultDto<Vec<String>>, String> {
     let pool = connect_notes(app, db_url).await?;
-    guard::require_permanent_delete(&pool, &page_id).await?;
-    project_history::create_safety_checkpoint_for_page(&pool, &page_id, "before_permanent_delete")
-        .await?;
-    purge_expired_trashed_pages(&pool).await?;
-    let value = writes::permanently_delete_page(&pool, &page_id).await?;
-    project_history::mutation_result(&pool, value).await
+    guarded::permanently_delete_page(&pool, &page_id).await
 }
 
 #[tauri::command]
@@ -1499,10 +1378,7 @@ pub async fn notes_append_block_children<R: Runtime>(
     request: NoteAppendBlockChildren,
 ) -> Result<project_history::NotesMutationResultDto<NotePaginatedBlockList>, String> {
     let pool = connect_notes(app, db_url).await?;
-    let under = guard::under(Some(&request.parent), None, None);
-    guard::require(&pool, &under, NoteWrite::Content).await?;
-    let value = writes::append_block_children(&pool, request).await?;
-    project_history::mutation_result(&pool, value).await
+    guarded::append_block_children(&pool, request).await
 }
 
 #[tauri::command]
@@ -1514,15 +1390,13 @@ pub async fn notes_update_block<R: Runtime>(
     expected_content_revision: Option<String>,
 ) -> Result<project_history::NotesMutationResultDto<NoteBlockDto>, String> {
     let pool = connect_notes(app, db_url).await?;
-    guard::require(&pool, &[Item::block(&block_id)], NoteWrite::Content).await?;
-    let value = writes::update_block_if_unchanged(
+    guarded::update_block(
         &pool,
         &block_id,
         update,
         expected_content_revision.as_deref(),
     )
-    .await?;
-    project_history::mutation_result(&pool, value).await
+    .await
 }
 
 #[tauri::command]
@@ -1533,15 +1407,7 @@ pub async fn notes_trash_block<R: Runtime>(
     in_trash: Option<bool>,
 ) -> Result<project_history::NotesMutationResultDto<NoteBlockDto>, String> {
     let pool = connect_notes(app, db_url).await?;
-    let in_trash = in_trash.unwrap_or(true);
-    guard::require_trash(
-        &pool,
-        &[writes::NoteTrashRoot::Block(block_id.clone())],
-        in_trash,
-    )
-    .await?;
-    let value = writes::trash_block(&pool, &block_id, in_trash).await?;
-    project_history::mutation_result(&pool, value).await
+    guarded::trash_block(&pool, &block_id, in_trash).await
 }
 
 #[tauri::command]
@@ -1551,14 +1417,7 @@ pub async fn notes_trash_blocks<R: Runtime>(
     request: NoteTrashBlocks,
 ) -> Result<project_history::NotesMutationResultDto<NotePaginatedBlockList>, String> {
     let pool = connect_notes(app, db_url).await?;
-    let roots: Vec<writes::NoteTrashRoot> = request
-        .block_ids
-        .iter()
-        .map(|id| writes::NoteTrashRoot::Block(id.clone()))
-        .collect();
-    guard::require_trash(&pool, &roots, request.in_trash.unwrap_or(true)).await?;
-    let value = writes::trash_blocks(&pool, request).await?;
-    project_history::mutation_result(&pool, value).await
+    guarded::trash_blocks(&pool, request).await
 }
 
 #[tauri::command]
@@ -1569,13 +1428,7 @@ pub async fn notes_move_block<R: Runtime>(
     request: NoteMoveBlock,
 ) -> Result<project_history::NotesMutationResultDto<NoteBlockDto>, String> {
     let pool = connect_notes(app, db_url).await?;
-    guard::require(&pool, &[Item::block(&block_id)], NoteWrite::Placement).await?;
-    let under = guard::under(Some(&request.parent), None, None);
-    guard::require(&pool, &under, NoteWrite::Content).await?;
-    let moved = guard::moved_block_item(&pool, &block_id).await?;
-    guard::refuse_move_across_spaces(&pool, &moved, &under).await?;
-    let value = writes::move_block(&pool, &block_id, request).await?;
-    project_history::mutation_result(&pool, value).await
+    guarded::move_block(&pool, &block_id, request).await
 }
 
 #[tauri::command]

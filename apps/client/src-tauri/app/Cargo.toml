@@ -114,6 +114,7 @@ ganbaru-pomodoro = { workspace = true, features = ["test-support"] }
 ganbaru-peers = { workspace = true, features = ["test-support"] }
 ganbaru-distractions-services = { workspace = true, features = ["test-support"] }
 ganbaru-focus-services = { workspace = true, features = ["test-support"] }
+ganbaru-host = { workspace = true, features = ["test-support"] }
 ganbaru-people = { workspace = true, features = ["test-support"] }
 ganbaru-sync-network = { workspace = true, features = ["test-support"] }
 ganbaru-sync-replica = { workspace = true, features = ["test-support"] }

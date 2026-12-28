@@ -11,6 +11,10 @@ build = "build.rs"
 [lib]
 doctest = false
 
+[features]
+# The phone notice reads on a desktop, for the tests of dependent crates.
+test-support = ["ganbaru-chat-services/test-support"]
+
 [lints]
 workspace = true
 

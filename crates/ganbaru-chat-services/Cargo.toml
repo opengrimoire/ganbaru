@@ -25,7 +25,7 @@ workspace = true
 
 [dependencies]
 base64 = { workspace = true }
-chrono = { workspace = true }
+chrono = { workspace = true, features = ["now"] }
 ganbaru-atomic-files = { workspace = true }
 ganbaru-chat = { workspace = true }
 ganbaru-chat-contracts = { workspace = true }

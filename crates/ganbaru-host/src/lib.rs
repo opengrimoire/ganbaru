@@ -7,6 +7,7 @@ mod composed;
 mod job_timers;
 mod neighbors;
 mod participants;
+#[cfg(any(test, feature = "test-support", mobile))]
 pub mod phone_notices;
 mod platform;
 mod reactions;

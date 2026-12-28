@@ -62,6 +62,8 @@ pub mod review;
 #[cfg(desktop)]
 pub(crate) mod revocation;
 #[cfg(desktop)]
+pub mod scheduled_dispatch;
+#[cfg(desktop)]
 pub mod scratch;
 #[cfg(desktop)]
 pub mod secrets;

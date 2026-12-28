@@ -88,7 +88,10 @@ impl AppliedReactions for DomainReactions {
         crate::distractions::rule_store::on_sync_changes(&self.0, tables);
         if let Some(store) = crate::chat::handles::try_store(&self.0) {
             crate::chat::authority_epoch::on_sync_changes(store, tables);
+            #[cfg(desktop)]
+            crate::chat::scheduled_dispatch::on_sync_changes(store, tables);
         }
+        crate::quick_notes::trash_purge::on_sync_changes(&self.0, tables);
         #[cfg(desktop)]
         crate::collaboration::on_sync_changes(&self.0, tables);
     }

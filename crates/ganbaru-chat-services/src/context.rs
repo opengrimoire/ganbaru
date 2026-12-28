@@ -45,6 +45,7 @@ use ganbaru_chat_providers::ProviderDriverFactory;
 use ganbaru_people::identity::LocalPerson;
 use ganbaru_pomodoro::SharedFocusPhases;
 use ganbaru_vault::access::VaultAccess;
+use ganbaru_vault::job_timer::JobTimer;
 use ganbaru_vault::preferences::Preferences;
 #[cfg(desktop)]
 pub use prompts::{
@@ -102,6 +103,7 @@ struct StoreParts {
     preferences: Preferences,
     focus: SharedFocusPhases,
     authority: ChatAuthorityEpoch,
+    scheduled_dispatch: JobTimer,
     #[cfg(desktop)]
     directories: ChatDirectories,
     #[cfg(desktop)]
@@ -144,6 +146,12 @@ impl ChatStore {
     /// The counter of authority changes on this device.
     pub fn authority(&self) -> &ChatAuthorityEpoch {
         &self.0.authority
+    }
+
+    /// The timer that sends scheduled messages when they are due. It runs on desktop, once its
+    /// host starts it.
+    pub fn scheduled_dispatch(&self) -> &JobTimer {
+        &self.0.scheduled_dispatch
     }
 
     /// Opens the database a command names, see [`VaultAccess::authorize`]. The local person's
@@ -335,6 +343,7 @@ impl AgentRuns {
             preferences: host.preferences,
             focus: host.focus,
             authority: ChatAuthorityEpoch::default(),
+            scheduled_dispatch: JobTimer::new("Chat scheduled message dispatch"),
             #[cfg(desktop)]
             directories: host.directories,
             #[cfg(desktop)]

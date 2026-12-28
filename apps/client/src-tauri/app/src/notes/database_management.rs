@@ -1,7 +1,7 @@
-use super::connect_notes;
 use super::{
     NoteDataSourceAttach, NoteDataSourceCreate, NoteDataSourcePropertyAction,
-    NoteDataSourceSchemaDto, NoteDatabaseReferenceDto, project_history,
+    NoteDataSourceSchemaDto, NoteDatabaseReferenceDto, connect_notes, history_timer,
+    project_history,
 };
 use ganbaru_notes::guarded;
 use tauri::{AppHandle, Runtime};
@@ -13,8 +13,11 @@ pub async fn notes_set_database_editing_lock<R: Runtime>(
     database_id: String,
     locked: bool,
 ) -> Result<project_history::NotesMutationResultDto<NoteDatabaseReferenceDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::databases::set_database_editing_lock(&pool, &database_id, locked).await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(
+        &app,
+        guarded::databases::set_database_editing_lock(&pool, &database_id, locked).await,
+    )
 }
 
 #[tauri::command]
@@ -23,8 +26,11 @@ pub async fn notes_create_data_source<R: Runtime>(
     db_url: String,
     request: NoteDataSourceCreate,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceSchemaDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::databases::create_data_source(&pool, request).await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(
+        &app,
+        guarded::databases::create_data_source(&pool, request).await,
+    )
 }
 
 #[tauri::command]
@@ -33,8 +39,11 @@ pub async fn notes_attach_data_source<R: Runtime>(
     db_url: String,
     request: NoteDataSourceAttach,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceSchemaDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::databases::attach_data_source(&pool, request).await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(
+        &app,
+        guarded::databases::attach_data_source(&pool, request).await,
+    )
 }
 
 #[tauri::command]
@@ -51,13 +60,16 @@ pub async fn notes_apply_data_source_property_action<R: Runtime>(
     >,
     String,
 > {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::databases::apply_data_source_property_action(
-        &pool,
-        &data_source_id,
-        &database_id,
-        &view_id,
-        action,
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(
+        &app,
+        guarded::databases::apply_data_source_property_action(
+            &pool,
+            &data_source_id,
+            &database_id,
+            &view_id,
+            action,
+        )
+        .await,
     )
-    .await
 }

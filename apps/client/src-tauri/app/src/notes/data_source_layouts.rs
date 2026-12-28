@@ -7,7 +7,7 @@ use super::{
     NoteDataSourceGalleryViewDto, NoteDataSourceGalleryViewUpdate, NoteDataSourceListViewDto,
     NoteDataSourceListViewUpdate, NoteDataSourceRowPropertyUpdate, NoteDataSourceTableViewDto,
     NoteDataSourceTableViewUpdate, NoteDataSourceTimelineViewDto, NoteDataSourceTimelineViewUpdate,
-    NoteDataSourceViewWindowRequest, NotePageDto, project_history,
+    NoteDataSourceViewWindowRequest, NotePageDto, history_timer, project_history,
 };
 use super::{connect_notes, people};
 use ganbaru_notes::{data_sources::named_views, guarded};
@@ -44,15 +44,18 @@ pub async fn notes_update_data_source_table_view<R: Runtime>(
     update: NoteDataSourceTableViewUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceTableViewDto>, String> {
     let pool = connect_notes(app.clone(), db_url).await?;
-    guarded::layouts::update_data_source_table_view(
-        &pool,
-        &data_source_id,
-        database_id.as_deref(),
-        view_id.as_deref(),
-        update,
-        |space| people::for_space(&app, &pool, space),
+    history_timer::follow(
+        &app,
+        guarded::layouts::update_data_source_table_view(
+            &pool,
+            &data_source_id,
+            database_id.as_deref(),
+            view_id.as_deref(),
+            update,
+            |space| people::for_space(&app, &pool, space),
+        )
+        .await,
     )
-    .await
 }
 
 #[tauri::command]
@@ -63,8 +66,12 @@ pub async fn notes_update_data_source_row_property<R: Runtime>(
     page_id: String,
     update: NoteDataSourceRowPropertyUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NotePageDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::rows::update_data_source_row_property(&pool, &data_source_id, &page_id, update).await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(
+        &app,
+        guarded::rows::update_data_source_row_property(&pool, &data_source_id, &page_id, update)
+            .await,
+    )
 }
 
 #[tauri::command]
@@ -75,8 +82,12 @@ pub async fn notes_update_data_source_rows_property<R: Runtime>(
     page_ids: Vec<String>,
     update: NoteDataSourceRowPropertyUpdate,
 ) -> Result<project_history::NotesMutationResultDto<Vec<String>>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::rows::update_data_source_rows_property(&pool, &data_source_id, &page_ids, update).await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(
+        &app,
+        guarded::rows::update_data_source_rows_property(&pool, &data_source_id, &page_ids, update)
+            .await,
+    )
 }
 
 #[tauri::command]
@@ -87,8 +98,11 @@ pub async fn notes_click_data_source_button<R: Runtime>(
     page_id: String,
     request: NoteDataSourceButtonClick,
 ) -> Result<project_history::NotesMutationResultDto<NotePageDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::rows::click_data_source_button(&pool, &data_source_id, &page_id, request).await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(
+        &app,
+        guarded::rows::click_data_source_button(&pool, &data_source_id, &page_id, request).await,
+    )
 }
 
 #[tauri::command]
@@ -122,15 +136,18 @@ pub async fn notes_update_data_source_board_view<R: Runtime>(
     update: NoteDataSourceBoardViewUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceBoardViewDto>, String> {
     let pool = connect_notes(app.clone(), db_url).await?;
-    guarded::layouts::update_data_source_board_view(
-        &pool,
-        &data_source_id,
-        database_id.as_deref(),
-        view_id.as_deref(),
-        update,
-        |space| people::for_space(&app, &pool, space),
+    history_timer::follow(
+        &app,
+        guarded::layouts::update_data_source_board_view(
+            &pool,
+            &data_source_id,
+            database_id.as_deref(),
+            view_id.as_deref(),
+            update,
+            |space| people::for_space(&app, &pool, space),
+        )
+        .await,
     )
-    .await
 }
 
 #[tauri::command]
@@ -142,15 +159,18 @@ pub async fn notes_move_data_source_board_row<R: Runtime>(
     view_id: Option<String>,
     request: NoteDataSourceBoardRowMove,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceBoardViewDto>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::layouts::move_data_source_board_row(
-        &pool,
-        &data_source_id,
-        database_id.as_deref(),
-        view_id.as_deref(),
-        request,
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(
+        &app,
+        guarded::layouts::move_data_source_board_row(
+            &pool,
+            &data_source_id,
+            database_id.as_deref(),
+            view_id.as_deref(),
+            request,
+        )
+        .await,
     )
-    .await
 }
 
 #[tauri::command]
@@ -184,15 +204,18 @@ pub async fn notes_update_data_source_gallery_view<R: Runtime>(
     update: NoteDataSourceGalleryViewUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceGalleryViewDto>, String> {
     let pool = connect_notes(app.clone(), db_url).await?;
-    guarded::layouts::update_data_source_gallery_view(
-        &pool,
-        &data_source_id,
-        database_id.as_deref(),
-        view_id.as_deref(),
-        update,
-        |space| people::for_space(&app, &pool, space),
+    history_timer::follow(
+        &app,
+        guarded::layouts::update_data_source_gallery_view(
+            &pool,
+            &data_source_id,
+            database_id.as_deref(),
+            view_id.as_deref(),
+            update,
+            |space| people::for_space(&app, &pool, space),
+        )
+        .await,
     )
-    .await
 }
 
 #[tauri::command]
@@ -226,15 +249,18 @@ pub async fn notes_update_data_source_list_view<R: Runtime>(
     update: NoteDataSourceListViewUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceListViewDto>, String> {
     let pool = connect_notes(app.clone(), db_url).await?;
-    guarded::layouts::update_data_source_list_view(
-        &pool,
-        &data_source_id,
-        database_id.as_deref(),
-        view_id.as_deref(),
-        update,
-        |space| people::for_space(&app, &pool, space),
+    history_timer::follow(
+        &app,
+        guarded::layouts::update_data_source_list_view(
+            &pool,
+            &data_source_id,
+            database_id.as_deref(),
+            view_id.as_deref(),
+            update,
+            |space| people::for_space(&app, &pool, space),
+        )
+        .await,
     )
-    .await
 }
 
 #[tauri::command]
@@ -268,15 +294,18 @@ pub async fn notes_update_data_source_calendar_view<R: Runtime>(
     update: NoteDataSourceCalendarViewUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceCalendarViewDto>, String> {
     let pool = connect_notes(app.clone(), db_url).await?;
-    guarded::layouts::update_data_source_calendar_view(
-        &pool,
-        &data_source_id,
-        database_id.as_deref(),
-        view_id.as_deref(),
-        update,
-        |space| people::for_space(&app, &pool, space),
+    history_timer::follow(
+        &app,
+        guarded::layouts::update_data_source_calendar_view(
+            &pool,
+            &data_source_id,
+            database_id.as_deref(),
+            view_id.as_deref(),
+            update,
+            |space| people::for_space(&app, &pool, space),
+        )
+        .await,
     )
-    .await
 }
 
 #[tauri::command]
@@ -310,13 +339,16 @@ pub async fn notes_update_data_source_timeline_view<R: Runtime>(
     update: NoteDataSourceTimelineViewUpdate,
 ) -> Result<project_history::NotesMutationResultDto<NoteDataSourceTimelineViewDto>, String> {
     let pool = connect_notes(app.clone(), db_url).await?;
-    guarded::layouts::update_data_source_timeline_view(
-        &pool,
-        &data_source_id,
-        database_id.as_deref(),
-        view_id.as_deref(),
-        update,
-        |space| people::for_space(&app, &pool, space),
+    history_timer::follow(
+        &app,
+        guarded::layouts::update_data_source_timeline_view(
+            &pool,
+            &data_source_id,
+            database_id.as_deref(),
+            view_id.as_deref(),
+            update,
+            |space| people::for_space(&app, &pool, space),
+        )
+        .await,
     )
-    .await
 }

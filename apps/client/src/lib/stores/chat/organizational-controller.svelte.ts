@@ -300,10 +300,10 @@ export class ChatOrganizationalController {
     }
   }
 
-  async dispatchDue(): Promise<ChatScheduledMessageDispatchRead> {
-    const result = await chatApi.dispatchDueScheduledChatMessages();
+  /** Rereads what the pane shows after the native dispatcher sent or failed scheduled messages. */
+  async applyDispatch(result: ChatScheduledMessageDispatchRead): Promise<void> {
     if (result.processedCount > 0) this.scheduledMessagesVersion += 1;
-    if (result.dispatchedChannelIds.length === 0) return result;
+    if (result.dispatchedChannelIds.length === 0) return;
     const channelReads = await Promise.allSettled(
       result.dispatchedChannelIds.map((channelId) => chatApi.readChatChannel(channelId)),
     );
@@ -317,7 +317,6 @@ export class ChatOrganizationalController {
       const replyThreadId = this.options.openReplyThreadId();
       if (replyThreadId) await this.options.loadReplyThread(replyThreadId, true);
     }
-    return result;
   }
 
   private requiredChannel(action: string): ChatChannelRead {

@@ -945,7 +945,9 @@ pub async fn chat_schedule_message(
     db_url: String,
     request: ScheduleChatMessageCommand,
 ) -> ChatResult<ChatScheduledMessageRead> {
-    scheduling::schedule_message(store, db_url, request).await
+    let result = scheduling::schedule_message(store, db_url, request).await;
+    store.scheduled_dispatch().wake();
+    result
 }
 
 /// Schedules the message a person confirmed from an agent's schedule proposal.
@@ -954,7 +956,9 @@ pub async fn chat_confirm_schedule_proposal(
     db_url: String,
     request: ConfirmScheduleProposalCommand,
 ) -> ChatResult<ChatScheduledMessageRead> {
-    scheduling::confirm_schedule_proposal(store, db_url, request).await
+    let result = scheduling::confirm_schedule_proposal(store, db_url, request).await;
+    store.scheduled_dispatch().wake();
+    result
 }
 
 /// Hides an agent's schedule proposal on this device. The dismissal never syncs.
@@ -1160,7 +1164,9 @@ pub async fn chat_cancel_scheduled_message(
     db_url: String,
     scheduled_message_id: ChatScheduledMessageId,
 ) -> ChatResult<()> {
-    scheduling::cancel_scheduled_message(store, db_url, scheduled_message_id).await
+    let result = scheduling::cancel_scheduled_message(store, db_url, scheduled_message_id).await;
+    store.scheduled_dispatch().wake();
+    result
 }
 
 pub async fn chat_update_scheduled_message(
@@ -1168,7 +1174,9 @@ pub async fn chat_update_scheduled_message(
     db_url: String,
     request: UpdateScheduledChatMessageCommand,
 ) -> ChatResult<ChatScheduledMessageRead> {
-    scheduling::update_scheduled_message(store, db_url, request).await
+    let result = scheduling::update_scheduled_message(store, db_url, request).await;
+    store.scheduled_dispatch().wake();
+    result
 }
 
 pub async fn chat_retry_scheduled_message(
@@ -1176,7 +1184,9 @@ pub async fn chat_retry_scheduled_message(
     db_url: String,
     scheduled_message_id: ChatScheduledMessageId,
 ) -> ChatResult<ChatScheduledMessageRead> {
-    scheduling::retry_scheduled_message(store, db_url, scheduled_message_id).await
+    let result = scheduling::retry_scheduled_message(store, db_url, scheduled_message_id).await;
+    store.scheduled_dispatch().wake();
+    result
 }
 
 pub async fn chat_send_scheduled_message_now(
@@ -1184,7 +1194,9 @@ pub async fn chat_send_scheduled_message_now(
     db_url: String,
     scheduled_message_id: ChatScheduledMessageId,
 ) -> ChatResult<PostChatMessageResult> {
-    scheduling::send_scheduled_message_now(runs, db_url, scheduled_message_id).await
+    let result = scheduling::send_scheduled_message_now(runs, db_url, scheduled_message_id).await;
+    runs.store().scheduled_dispatch().wake();
+    result
 }
 
 pub async fn chat_dispatch_due_scheduled_messages(

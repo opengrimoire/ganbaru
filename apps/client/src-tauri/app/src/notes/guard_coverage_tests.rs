@@ -186,7 +186,6 @@ const UNGUARDED: &[&str] = &[
     "notes_history_retention_impact",
     "notes_prune_project_history",
     "notes_initialize_project_history",
-    "notes_flush_due_project_history",
     "notes_list_working_markdown",
     "notes_read_working_markdown",
     "notes_save_working_markdown",
@@ -257,6 +256,19 @@ fn every_notes_command_is_guarded_or_named_as_writing_no_shared_row() {
             );
         }
     }
+}
+
+#[test]
+fn every_notes_mutation_moves_the_history_timer() {
+    let (_, sources) = COMMAND_SOURCES.split_last().unwrap();
+    let mut followed = 0;
+    for (file, source) in sources {
+        let mutations = source.matches("NotesMutationResultDto<").count();
+        let follows = source.matches("history_timer::follow(").count();
+        assert_eq!(follows, mutations, "{file}: a mutation skips the timer");
+        followed += follows;
+    }
+    assert!(followed > 0, "the sources hold mutations");
 }
 
 #[test]

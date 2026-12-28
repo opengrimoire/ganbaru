@@ -142,7 +142,6 @@
   import { onCalendarDataChanged } from "$lib/calendar/changes";
   import { followBreakMusicActions } from "$lib/pomodoro/break-music-keys";
   import { onMount, untrack } from "svelte";
-  import { getNotesProjectHistoryScheduler } from "$lib/notes/history/project-history-scheduler";
   import { activeVaultIdentity, onActiveVaultIdentityChange } from "$lib/vault/active-vault";
   import { listenForNotesDatabaseChanges } from "$lib/notes/database/window-sync";
   import { listUpcomingProjectTaskReminders } from "$lib/api/project-task-reminders";
@@ -155,7 +154,6 @@
   import type { ProjectChatIntegration, ProjectContentViewType } from "$lib/projects/types";
   import { projectContentViewTypes, projectPlaceShortcut } from "$lib/projects/places";
   import { useReadyProjectPictures } from "$lib/projects/ready-pictures.svelte";
-  import type { QuickNotesTrashPurgeRuntime } from "$lib/quick-notes/trash-purge-runtime";
 
   perfMark("boot.script-start");
 
@@ -223,7 +221,6 @@
   }
   const notesNotificationSchedule = getNotesNotificationSchedule();
   const projectTaskReminderSchedule = getProjectTaskReminderSchedule();
-  const notesProjectHistoryScheduler = getNotesProjectHistoryScheduler();
   const projectViewComponents = {
     list: ProjectListView,
     kanban: ProjectKanbanView,
@@ -584,7 +581,6 @@
     };
     window.addEventListener("ganbaru:inspect-music-assignment", handleMusicAssignmentInspection);
     if (isMainWindow) {
-      notesProjectHistoryScheduler.setEnabled(true);
       listen("calendar-notification-open", () => {
         if (disposed) return;
         nav.navigate("calendar");
@@ -733,11 +729,9 @@
     }
     const unsubscribeHistoryVault = isMainWindow
       ? onActiveVaultIdentityChange((previousVaultId, nextVaultId) => {
-          notesProjectHistoryScheduler.switchVault();
           resetChatForVault();
           chatNotifications?.reset();
           chatNotices?.reset();
-          syncQuickNotesTrashPurge();
           projectTaskReminderScheduler.invalidate();
           syncQuickNoteReminders();
           if (!nextVaultId) return;
@@ -756,7 +750,6 @@
       : null;
 
     if (isMainWindow) {
-      void startQuickNotesTrashPurgeJob();
       syncQuickNoteReminders();
       void prepareDesktopWorkspace()
         .catch((error) => {
@@ -881,11 +874,6 @@
       if (automaticUpdateCheckIntervalId) clearInterval(automaticUpdateCheckIntervalId);
       clearTimeout(startupMemoryTimerId);
       unsubscribeHistoryVault?.();
-      if (isMainWindow) {
-        void notesProjectHistoryScheduler.shutdown().catch((error) => {
-          console.error("Notes project history shutdown flush failed", error);
-        });
-      }
       disposeLifecycleSchedulers();
     };
   });
@@ -1179,30 +1167,7 @@
     if (enabled && wasEnabled) notesNotificationScheduler.invalidate();
   });
 
-  const chatScheduledMessageScheduler = createLifecycleScheduler({
-    errorRetryMs: 60_000,
-    run: async (context) => {
-      const result = await chat.dispatchDueScheduledMessages();
-      if (!context.isCurrent() || !result.nextDispatchAt) return null;
-      const deadline = Date.parse(result.nextDispatchAt);
-      return Number.isFinite(deadline) ? deadline : null;
-    },
-    onError: (error) => {
-      console.error("[chat scheduled messages] dispatch failed:", error);
-    },
-  });
-
-  // Repeating messages wait for a Focus phase to end, so a phase change re-arms the dispatch.
   const scheduledFocusPhaseKey = $derived(`${pomodoro.isActive}:${pomodoro.isRunning}:${pomodoro.phase}`);
-
-  $effect(() => {
-    const _version = chat.scheduledMessagesVersion;
-    const _focusPhase = scheduledFocusPhaseKey;
-    const enabled = isMainWindow && chat.loaded;
-    const wasEnabled = chatScheduledMessageScheduler.isEnabled();
-    chatScheduledMessageScheduler.setEnabled(enabled);
-    if (enabled && wasEnabled) chatScheduledMessageScheduler.invalidate();
-  });
 
   // Chat notifications
   let chatNotifications = $state.raw<ChatNotificationCoordinator | null>(null);
@@ -1381,53 +1346,21 @@
     if (enabled && wasEnabled) quickNoteReminderScheduler.invalidate();
   }
 
-  let quickNotesTrashPurge: QuickNotesTrashPurgeRuntime | null = null;
-  let lifecycleSchedulersDisposed = false;
-
-  /** Loads the Quick notes trash purge job outside the startup bundle. */
-  async function startQuickNotesTrashPurgeJob(): Promise<void> {
-    try {
-      const module = await import("$lib/quick-notes/trash-purge-runtime");
-      if (lifecycleSchedulersDisposed || quickNotesTrashPurge) return;
-      quickNotesTrashPurge = module.startQuickNotesTrashPurge();
-      syncQuickNotesTrashPurge();
-    } catch (error: unknown) {
-      console.error("Failed to start the Quick notes trash purge", error);
-    }
-  }
-
-  /** Runs the purge for the active vault, and stops it while no vault is open. */
-  function syncQuickNotesTrashPurge(): void {
-    const scheduler = quickNotesTrashPurge?.scheduler;
-    if (!scheduler) return;
-    const enabled = activeVaultIdentity() !== null;
-    const wasEnabled = scheduler.isEnabled();
-    scheduler.setEnabled(enabled);
-    if (enabled && wasEnabled) scheduler.invalidate();
-  }
-
   function resumeLifecycleSchedulers(): void {
     eventNotificationScheduler.resume();
     notesNotificationScheduler.resume();
     projectTaskReminderScheduler.resume();
     quickNoteReminderScheduler.resume();
-    chatScheduledMessageScheduler.resume();
-    notesProjectHistoryScheduler.resume();
     distractionsUsageScheduler.resume();
-    quickNotesTrashPurge?.scheduler.resume();
     music.resumeSnapshotScheduler();
   }
 
   function disposeLifecycleSchedulers(): void {
-    lifecycleSchedulersDisposed = true;
     eventNotificationScheduler.dispose();
     notesNotificationScheduler.dispose();
     projectTaskReminderScheduler.dispose();
     quickNoteReminderScheduler.dispose();
-    chatScheduledMessageScheduler.dispose();
     distractionsUsageScheduler.dispose();
-    quickNotesTrashPurge?.dispose();
-    quickNotesTrashPurge = null;
   }
 </script>
 

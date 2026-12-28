@@ -1,4 +1,4 @@
-use super::connect_notes;
+use super::{connect_notes, history_timer};
 use ganbaru_notes::data_sources::row_hierarchy::NoteDataSourceRowParentUpdate;
 use ganbaru_notes::data_sources::row_page;
 use ganbaru_notes::guarded;
@@ -14,9 +14,17 @@ pub async fn notes_create_data_source_subitem<R: Runtime>(
     parent_row_page_id: String,
     request: NoteDataSourceRowPageCreate,
 ) -> Result<super::project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::rows::create_data_source_subitem(&pool, &data_source_id, &parent_row_page_id, request)
-        .await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(
+        &app,
+        guarded::rows::create_data_source_subitem(
+            &pool,
+            &data_source_id,
+            &parent_row_page_id,
+            request,
+        )
+        .await,
+    )
 }
 
 /// Persist one source-scoped parent relationship after native cycle and depth validation.
@@ -28,8 +36,12 @@ pub async fn notes_update_data_source_row_parent<R: Runtime>(
     row_page_id: String,
     update: NoteDataSourceRowParentUpdate,
 ) -> Result<super::project_history::NotesMutationResultDto<()>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    guarded::rows::update_data_source_row_parent(&pool, &data_source_id, &row_page_id, update).await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(
+        &app,
+        guarded::rows::update_data_source_row_parent(&pool, &data_source_id, &row_page_id, update)
+            .await,
+    )
 }
 
 /// Load one row page with computed property values, its source schema, parent, and sub-items.

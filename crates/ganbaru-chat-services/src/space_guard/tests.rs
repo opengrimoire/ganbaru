@@ -452,10 +452,6 @@ const GUARDED: &[(&str, &str)] = &[
     ("chat_review_assignment", "review_assignment"),
     ("chat_confirm_push_request", "answer_push_request"),
     ("chat_send_scheduled_message_now", "post_stored_request"),
-    (
-        "chat_dispatch_due_scheduled_messages",
-        "post_stored_request",
-    ),
 ];
 
 /// Commands that only read, or write only personal rows (participants, agents, vault settings,

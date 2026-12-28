@@ -157,7 +157,9 @@ pub async fn chat_schedule_direct_message(
 ) -> ChatResult<ChatScheduledMessageRead> {
     let device_id = this_device_id(store)?;
     let pool = chat_pool(store, db_url).await?;
-    scheduling::schedule_direct_message(&pool, &device_id, request).await
+    let result = scheduling::schedule_direct_message(&pool, &device_id, request).await;
+    store.scheduled_dispatch().wake();
+    result
 }
 
 /// Lists the messages waiting to be sent to direct conversation `conversation_id`, soonest

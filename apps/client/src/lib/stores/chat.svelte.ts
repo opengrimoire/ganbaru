@@ -15,7 +15,6 @@ import type {
   ChatMessageRead,
   ChatMessageReference,
   ChatMessageSearchResultRead,
-  ChatScheduledMessageDispatchRead,
   ChatScheduledMessageId,
   ChatScheduledMessageRead,
   ChatAiAgentRead,
@@ -1300,10 +1299,6 @@ export class ChatStore {
     return this.organizationalController.sendScheduledNow(id);
   }
 
-  async dispatchDueScheduledMessages(): Promise<ChatScheduledMessageDispatchRead> {
-    return this.organizationalController.dispatchDue();
-  }
-
   /** Opens a reply thread beside its channel, or in place of the thread a reply thread tab shows. */
   async openReplyThread(replyThreadId: ChatReplyThreadId): Promise<void> {
     this.openReplyThreadId = replyThreadId;
@@ -1907,6 +1902,14 @@ export class ChatStore {
     });
     void listenForChatSyncChanges(refresh).catch((error: unknown) => {
       console.error("Chat could not listen for changes other windows made outside Chat", error);
+    });
+    void chatApi.listenForScheduledChatDispatch((dispatch) => {
+      if (!this.loaded) return;
+      void this.organizationalController.applyDispatch(dispatch).catch((error: unknown) => {
+        console.error("Chat refresh after sending scheduled messages failed", error);
+      });
+    }).catch((error: unknown) => {
+      console.error("Chat could not listen for sent scheduled messages", error);
     });
     // A catch-up applies a burst of notices; the first rereads at once and the rest fold into one more reread.
     const refreshReplicated = coalesceRefresh(() => this.refreshFromSync(), (error: unknown) => {

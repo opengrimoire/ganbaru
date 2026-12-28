@@ -100,7 +100,9 @@ function shellHandlers(queues: NativeQueues): Record<string, IpcHandler> {
     "plugin:ganbaru-mobile-notifications|reconcilePomodoroSchedule": () => null,
     quick_notes_upcoming_reminders: () => [],
     distractions_rules_load: () => DEFAULT_DISTRACTIONS_CONFIG,
-    quick_notes_purge_expired_trash: () => ({ purged: 0, nextPurgeAt: null }),
+    start_job_timers: () => null,
+    focus_device_activity: () => [],
+    collaboration_shared_scopes: () => [],
     calendar_conflicts: () => ({ conflicts: [] }),
     sync_suggested_device_name: () => "Bench phone",
     sync_pairing_status: () => ({

@@ -13,6 +13,7 @@
   import MobileKeptPlace from "$lib/components/mobile/MobileKeptPlace.svelte";
   import MobileSideDrawer from "$lib/components/mobile/MobileSideDrawer.svelte";
   import { ensureDbUrl } from "$lib/api/db";
+  import { startJobTimers } from "$lib/api/job-timers";
   import { setSyncForeground } from "$lib/api/sync";
   import { savePhoneNotificationLabels } from "$lib/api/notifications";
   import { buildPhoneLabels } from "$lib/notifications/phone-labels";
@@ -86,7 +87,6 @@
   type WorkspaceLocationAdapter = import("$lib/stores/workspace-tabs.svelte").WorkspaceLocationAdapter;
   type ProjectsStore = ReturnType<typeof import("$lib/stores/projects.svelte").getProjects>;
   type NotesStore = ReturnType<typeof import("$lib/stores/notes.svelte").getNotes>;
-  type QuickNotesTrashPurgeRuntime = import("$lib/quick-notes/trash-purge-runtime").QuickNotesTrashPurgeRuntime;
   type DeferredSurface = Exclude<View, "calendar"> | "settings" | "quickNotes" | "music" | "notifications";
   /** A page the bar opens above itself, over the section, which stays mounted behind it. */
   type MobilePage = "quickNotes" | "music" | "notifications" | "settings";
@@ -189,7 +189,7 @@
   let deferredPreparationStarted = false;
   /** Reconcile work a return to the foreground repeats only when its inputs changed or a while has passed. */
   const resumeGate = new ResumeReconcileGate<
-    "calendarNotifications" | "quickNoteReminders" | "focusSchedule" | "distractionsCopy" | "distractionsUsage" | "trashPurge"
+    "calendarNotifications" | "quickNoteReminders" | "focusSchedule" | "distractionsCopy" | "distractionsUsage"
   >();
   let mobileAppDisposed = false;
   let stopMusicPreload = (): void => undefined;
@@ -204,8 +204,6 @@
   let quickNoteReminderScheduler = $state.raw<QuickNoteReminderScheduler | null>(null);
   /** Stops reconciling Android reminder alarms on Quick notes changes. */
   let stopQuickNoteReminderWatch: (() => void) | null = null;
-  let quickNotesTrashPurge = $state.raw<QuickNotesTrashPurgeRuntime | null>(null);
-  let quickNotesTrashPurgeLoad: Promise<void> | null = null;
   /**
    * The tab switcher, the end side drawer. Its button keeps it closed while the page it covers is copied; a swipe opens
    * it at once, since the page was copied each time it came to rest.
@@ -605,21 +603,6 @@
       calendarNotificationSchedulerLoad = null;
     });
     return calendarNotificationSchedulerLoad;
-  }
-
-  /** Loads the Quick notes trash purge job outside the shell bundle. */
-  function ensureQuickNotesTrashPurge(): void {
-    if (quickNotesTrashPurge || quickNotesTrashPurgeLoad || mobileAppDisposed) return;
-    quickNotesTrashPurgeLoad = import("$lib/quick-notes/trash-purge-runtime")
-      .then((module) => {
-        if (!mobileAppDisposed) quickNotesTrashPurge = module.startQuickNotesTrashPurge();
-      })
-      .catch((error: unknown) => {
-        console.error("Failed to start the Quick notes trash purge", error);
-      })
-      .finally(() => {
-        quickNotesTrashPurgeLoad = null;
-      });
   }
 
   function afterAnimationFrames(count: number): Promise<void> {
@@ -1073,10 +1056,6 @@
     const resumeLifecycleSchedulers = (): void => {
       if (document.visibilityState !== "visible" || !backendReady) return;
       if (schedulerResume) return;
-      if (quickNotesTrashPurge && resumeGate.due("trashPurge", null)) {
-        quickNotesTrashPurge.scheduler.resume();
-        resumeGate.record("trashPurge", null);
-      }
       schedulerResume = (async () => {
         await recoverFocusRun();
         await Promise.all([reconcileNotificationSchedules(), synchronizeMobileDistractions()]);
@@ -1145,19 +1124,14 @@
       calendarNotificationScheduler = null;
       pomodoroScheduleScheduler = null;
       quickNoteReminderScheduler = null;
-      quickNotesTrashPurge?.dispose();
-      quickNotesTrashPurge = null;
     };
   });
 
   $effect(() => {
-    const ready = backendReady;
-    const purge = quickNotesTrashPurge;
-    if (!purge) {
-      if (ready) ensureQuickNotesTrashPurge();
-      return;
-    }
-    purge.scheduler.setEnabled(ready);
+    if (!backendReady) return;
+    void startJobTimers().catch((error: unknown) => {
+      console.error("Failed to start the timers of background jobs", error);
+    });
   });
 
   $effect(() => {

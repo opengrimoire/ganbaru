@@ -6,6 +6,7 @@ mod support;
 
 use ganbaru_chat::coordination::contracts::{
     AddChatChannelAgentCommand, CreateChatAgentCommand, PostChatMessageCommand,
+    ScheduleChatMessageCommand,
 };
 use ganbaru_chat::fake_driver::{FakeDriverControl, fake_driver_for};
 use ganbaru_chat_contracts::models::{
@@ -15,8 +16,8 @@ use ganbaru_chat_contracts::models::{
 use ganbaru_chat_providers::{ProviderDriver, ProviderDriverFactory};
 use ganbaru_chat_services::channels::{self, CreateChatChannelCommand};
 use ganbaru_chat_services::context::{
-    ChatDirectories, Choice, ChoicePrompt, ConfirmPrompt, NativePrompts, NoBrowser, NoChatEvents,
-    PickKind, Picked, PromptAnswer,
+    ChatDirectories, ChatEvent, ChatEvents, Choice, ChoicePrompt, ConfirmPrompt, EventNotDelivered,
+    NativePrompts, NoBrowser, NoChatEvents, PickKind, Picked, PromptAnswer,
 };
 use ganbaru_chat_services::settings::ProviderRuntimePrompt;
 use ganbaru_chat_services::settings_commands::{self, SaveProviderInstanceRequest};
@@ -32,6 +33,7 @@ use support::{DATABASE_URL, TemporaryDevice};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::runtime::Handle;
+use tokio::sync::{Mutex, mpsc};
 
 const PROJECT_ID: &str = "project-headless";
 const PROVIDER: &str = "codex";
@@ -138,7 +140,28 @@ impl NativePrompts for Allow {
     }
 }
 
-fn start_host(device: &TemporaryDevice, provider: &Arc<FakeDriverControl>) -> Host {
+/// Held by each test, because one process runs one vault transition at a time.
+static VAULT_TRANSITIONS: Mutex<()> = Mutex::const_new(());
+
+/// Forwards the channels that received scheduled messages.
+struct DispatchedChannels(mpsc::UnboundedSender<Vec<ChatChannelId>>);
+
+impl ChatEvents for DispatchedChannels {
+    fn emit(&self, event: ChatEvent<'_>) -> Result<(), EventNotDelivered> {
+        if let ChatEvent::ScheduledMessagesDispatched(dispatch) = event {
+            self.0
+                .send(dispatch.dispatched_channel_ids.clone())
+                .map_err(|_| EventNotDelivered)?;
+        }
+        Ok(())
+    }
+}
+
+fn start_host(
+    device: &TemporaryDevice,
+    provider: &Arc<FakeDriverControl>,
+    events: Arc<dyn ChatEvents>,
+) -> Host {
     Host::new(HostPlatform {
         config_dir: device.config_dir.clone(),
         runtime: Handle::current(),
@@ -150,7 +173,7 @@ fn start_host(device: &TemporaryDevice, provider: &Arc<FakeDriverControl>) -> Ho
             documents: None,
         },
         chat_drivers: Arc::new(FakeProviders(Arc::clone(provider))),
-        chat_events: Arc::new(NoChatEvents),
+        chat_events: events,
         prompts: Arc::new(Allow),
         browser: Arc::new(NoBrowser),
     })
@@ -375,10 +398,11 @@ async fn timeline_pages(host: &Host, thread: &str) -> Vec<Value> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_agent_answers_through_a_vault_transition_and_a_stop_leaves_no_task() {
     let idle_tasks = Handle::current().metrics().num_alive_tasks();
+    let _transitions = VAULT_TRANSITIONS.lock().await;
     let device = TemporaryDevice::new();
     let provider = Arc::new(FakeDriverControl::default());
     provider.finish_turns_without_approval();
-    let host = start_host(&device, &provider);
+    let host = start_host(&device, &provider, Arc::new(NoChatEvents));
     let pool = host
         .person()
         .connect(DATABASE_URL)
@@ -477,5 +501,99 @@ async fn an_agent_answers_through_a_vault_transition_and_a_stop_leaves_no_task()
         left.is_ok(),
         "{} tasks outlive the host",
         Handle::current().metrics().num_alive_tasks()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_that_became_due_during_a_vault_transition_is_sent_after_it() {
+    let _transitions = VAULT_TRANSITIONS.lock().await;
+    let device = TemporaryDevice::new();
+    let provider = Arc::new(FakeDriverControl::default());
+    let (sent, mut dispatched) = mpsc::unbounded_channel();
+    let host = start_host(&device, &provider, Arc::new(DispatchedChannels(sent)));
+    let pool = host
+        .person()
+        .connect(DATABASE_URL)
+        .await
+        .expect("open the vault");
+    host.start();
+    create_project(&pool, &host).await;
+    let channel = channels::chat_create_channel(
+        host.chat().store(),
+        DATABASE_URL.to_string(),
+        request::<CreateChatChannelCommand>(json!({
+            "id": "channel:scheduled",
+            "projectId": PROJECT_ID,
+            "name": "scheduled"
+        })),
+    )
+    .await
+    .expect("create the channel")
+    .id;
+    let in_an_hour: String =
+        sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 hour')")
+            .fetch_one(&pool)
+            .await
+            .expect("read the clock");
+    organization::chat_schedule_message(
+        host.chat().store(),
+        DATABASE_URL.to_string(),
+        request::<ScheduleChatMessageCommand>(json!({
+            "scheduledMessageId": "scheduled:later",
+            "scheduledFor": in_an_hour,
+            "message": {
+                "clientCommandId": "command:later",
+                "channelId": channel,
+                "replyThreadId": null,
+                "normalizedMarkdown": "Good morning",
+                "richContent": { "schemaVersion": 1, "value": { "text": "Good morning" } },
+                "references": []
+            }
+        })),
+    )
+    .await
+    .expect("schedule the message");
+
+    let transition = host
+        .begin_vault_transition(RunningTerminals::Block)
+        .await
+        .expect("pause the services");
+    transition
+        .finish()
+        .expect("resume the services with nothing due");
+    let pool = host
+        .person()
+        .connect(DATABASE_URL)
+        .await
+        .expect("open the vault again");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), dispatched.recv())
+            .await
+            .is_err(),
+        "a message that is not due stays scheduled"
+    );
+    sqlx::query(
+        "UPDATE chat_scheduled_messages
+         SET scheduled_for = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 second')",
+    )
+    .execute(&pool)
+    .await
+    .expect("make the message due");
+    drop(pool);
+    let transition = host
+        .begin_vault_transition(RunningTerminals::Block)
+        .await
+        .expect("pause the services again");
+    transition.finish().expect("resume the services");
+    let channels = tokio::time::timeout(WAIT_LIMIT, dispatched.recv())
+        .await
+        .expect("the message is sent")
+        .expect("the host reports the message");
+    assert_eq!(channels, [channel]);
+    assert!(
+        host.stop(Duration::from_secs(5))
+            .await
+            .expect("stop the host"),
+        "every task ended"
     );
 }

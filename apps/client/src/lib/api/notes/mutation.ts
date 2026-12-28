@@ -1,7 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { stripNotesMentionLabels } from "$lib/notes/rich-text/mention-labels";
 import { publishNotesDatabaseChange } from "$lib/notes/database/window-sync";
-import { applyNotesProjectHistoryMutationDeadline } from "$lib/notes/history/project-history-scheduler";
 
 /** What a Notes mutation can change beyond its own result. */
 export interface NotesMutationEffects {
@@ -9,7 +8,7 @@ export interface NotesMutationEffects {
   changesDatabases?: boolean;
 }
 
-/** Invoke a Notes mutation and apply its project-history checkpoint envelope. */
+/** Invoke a Notes mutation and return the value of its project-history checkpoint envelope. */
 export async function invokeNotesMutation(
   command: string,
   args: Record<string, unknown>,
@@ -28,7 +27,6 @@ export async function invokeNotesMutation(
   if (deadline !== null && typeof deadline !== "string") {
     throw new Error(`${command} returned an invalid Notes history deadline`);
   }
-  applyNotesProjectHistoryMutationDeadline(deadline);
   return record.value;
 }
 

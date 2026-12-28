@@ -20,9 +20,8 @@
  * load, which an idle start without an open channel does not do, so its channel reload is not in the mobile rows.
  *
  * Owners that do no work in an idle hour and so get no row: the update check (once per day after the startup checks),
- * the distraction usage scheduler (only while usage limits are enabled), Chat scheduled messages, notification
- * schedulers, the Quick notes trash purge, and Notes history (deadline driven, with no deadline on an idle vault), the
- * Focus visual clock (only while a run is active), and the timers of surfaces that are open only on request (Notes
+ * the distraction usage scheduler (only while usage limits are enabled), the notification schedulers (deadline driven,
+ * with no deadline on an idle vault), the Focus visual clock (only while a run is active), and the timers of surfaces that are open only on request (Notes
  * editor activity clock, contacts list, notifications panel, sync settings and QR code, devices panel, connectivity
  * line, performance popover, Focus overlays, YouTube occlusion, the voice recorder, and the browser extension status
  * poll in distraction settings).

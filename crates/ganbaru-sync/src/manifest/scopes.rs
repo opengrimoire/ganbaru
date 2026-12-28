@@ -707,6 +707,7 @@ pub const FOCUS: &[TableScope] = &[
     personal(focus::SEGMENTS_TABLE),
     personal(focus::RUN_EVENTS_TABLE),
     personal(focus::DEVICE_ACTIVITY_TABLE),
+    personal(focus::CONTROL_REQUESTS_TABLE),
 ];
 
 /// The distraction blocker stays personal.

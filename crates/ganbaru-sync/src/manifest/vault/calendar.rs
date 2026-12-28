@@ -161,6 +161,8 @@ pub mod event_group {
     /// Writers set at most one of the project and the group; when concurrent writes leave both,
     /// readers take the project.
     pub const PROJECT_GROUP: GroupId = group_id(27);
+    /// `music_output_device`, the kind of device that plays the event's music. Null means desktop.
+    pub const MUSIC_OUTPUT: GroupId = group_id(28);
 }
 
 /// Archive field groups, all written once.
@@ -202,6 +204,8 @@ pub mod archive_group {
     /// The deleted event's project group. An archive is written once, but only a register may join
     /// a table that recorded versions already carry.
     pub const PROJECT_GROUP: GroupId = group_id(16);
+    /// The deleted event's music output device, a register for the same reason.
+    pub const MUSIC_OUTPUT: GroupId = group_id(17);
 }
 
 /// Archive import object field groups.
@@ -1069,6 +1073,11 @@ pub const EVENTS: TableSpec = TableSpec {
             GROUPS_TABLE,
             OnDelete::SetNull,
         ),
+        register(
+            event_group::MUSIC_OUTPUT,
+            "music output",
+            &[optional_enumerated("music_output_device")],
+        ),
     ],
     resolutions: &[
         Resolution::DuplicateRepair {
@@ -1335,6 +1344,12 @@ pub const ARCHIVES: TableSpec = TableSpec {
             "project group",
             MergeKind::Register,
             &[optional_text("project_group_id")],
+        ),
+        group(
+            archive_group::MUSIC_OUTPUT,
+            "music output",
+            MergeKind::Register,
+            &[optional_enumerated("music_output_device")],
         ),
     ],
     resolutions: &[within(&["geo_lat", "geo_lng"], archive_group::DETAILS)],

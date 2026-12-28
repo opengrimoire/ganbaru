@@ -131,7 +131,7 @@ Every persisted field has an explicit replication classification, and unknown fi
 | Music | Library items and metadata, roots, which devices link a folder to each root, locations, source collections, playlists and memberships, snoozes, soundscapes and presets, assignments, artwork, and listening statistics per device | Root binding folder paths, availability and file observations, media bytes, sessions and checkpoints, refresh jobs, current playback, volume, routing |
 | Chat | Organizational content and work assignments | Unsent drafts, review history, execution processes, provider configuration, credentials, provider homes, terminals, native trust, paths, caches |
 | Managed assets | Immutable content and metadata | Transfer staging, local availability, caches |
-| Focus | Closed runs with their segments, pauses, and run events; per-device activity rows with the phases of the open run | Open runs, execution state, receipts, heartbeats, adaptive state, local activity sources, native alarms and effects |
+| Focus | Closed runs with their segments, pauses, and run events; per-device activity rows with the phases of the open run; per-device control request rows | Open runs, execution state, receipts, heartbeats, adaptive state, local activity sources, native alarms and effects |
 
 Portable preferences live in the vault table `vault_preferences`, so a preference change and its outbound record commit atomically. Each key replicates on its own, and concurrent edits of one key resolve without a visible conflict. The profile picture travels as a managed asset.
 

@@ -129,6 +129,8 @@ pub mod allowed {
     ];
     /// Task event link kind.
     pub const TASK_LINK_KINDS: &[&str] = &["reference", "scheduled"];
+    /// Kind of device that plays the music of an event.
+    pub const MUSIC_OUTPUT_DEVICES: &[&str] = &["desktop", "mobile"];
 }
 
 /// The enumeration an owned table column holds, if any.
@@ -476,11 +478,17 @@ fn validate_event(group: GroupId, value: &Value) -> Result<(), AdapterError> {
             allowed::PARTICIPATION_STATUSES,
             "calendar event RSVP status",
         ),
+        (event_group::MUSIC_OUTPUT, [device]) => optional_one_of(
+            device,
+            allowed::MUSIC_OUTPUT_DEVICES,
+            "calendar event music output device",
+        ),
         (
             event_group::PLACE
             | event_group::AVAILABILITY
             | event_group::PRIVACY
-            | event_group::RSVP,
+            | event_group::RSVP
+            | event_group::MUSIC_OUTPUT,
             _,
         ) => Err(AdapterError("calendar event value")),
         _ => Ok(()),
@@ -531,6 +539,14 @@ fn validate_archive(group: GroupId, value: &Value) -> Result<(), AdapterError> {
             )?;
             geo_pair(latitude, longitude)
         }
+        archive_group::MUSIC_OUTPUT => match fields {
+            [device] => optional_one_of(
+                device,
+                allowed::MUSIC_OUTPUT_DEVICES,
+                "calendar archive music output device",
+            ),
+            _ => Err(AdapterError("calendar archive music output device")),
+        },
         _ => Ok(()),
     }
 }

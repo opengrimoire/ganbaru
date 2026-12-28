@@ -9,7 +9,7 @@ use sqlx::SqliteConnection;
 impl Event {
     /// Update the existing row without deleting its dependent durable history.
     pub(super) async fn update(&self, connection: &mut SqliteConnection) -> Result<(), String> {
-        let result = sqlx::query("UPDATE calendar_events SET title = ?, start_time = ?, end_time = ?, timezone = ?, calendar_id = ?, project_id = ?, project_group_id = ?, color = ?, description = ?, rrule = ?, repeat_until = ?, environment_id = ?, playlist_id = ?, all_day = ?, location = ?, url = ?, transparency = ?, status = ?, source_uid = ?, visibility = ?, priority = ?, geo_lat = ?, geo_lng = ?, sequence = ?, guest_can_modify = ?, guest_can_invite_others = ?, guest_can_see_other_guests = ?, created_at = ?, updated_at = ?, icalendar_component_id = ?, local_rsvp_status = ?, meeting_enabled = ? WHERE id = ?")
+        let result = sqlx::query("UPDATE calendar_events SET title = ?, start_time = ?, end_time = ?, timezone = ?, calendar_id = ?, project_id = ?, project_group_id = ?, color = ?, description = ?, rrule = ?, repeat_until = ?, environment_id = ?, playlist_id = ?, all_day = ?, location = ?, url = ?, transparency = ?, status = ?, source_uid = ?, visibility = ?, priority = ?, geo_lat = ?, geo_lng = ?, sequence = ?, guest_can_modify = ?, guest_can_invite_others = ?, guest_can_see_other_guests = ?, created_at = ?, updated_at = ?, icalendar_component_id = ?, local_rsvp_status = ?, meeting_enabled = ?, music_output_device = ? WHERE id = ?")
             .bind(&self.title)
             .bind(&self.start_time)
             .bind(&self.end_time)
@@ -42,6 +42,7 @@ impl Event {
             .bind(&self.icalendar_component_id)
             .bind(&self.local_rsvp_status)
             .bind(self.meeting_enabled)
+            .bind(&self.music_output_device)
             .bind(&self.id)
             .execute(connection).await.map_err(|error| format!("update prepared Calendar row: {error}"))?;
         if result.rows_affected() != 1 {
@@ -127,6 +128,7 @@ stored_row!(Event, "calendar_events", "id = ?1", (id), {
     icalendar_component_id: Option<String>,
     local_rsvp_status: Option<String>,
     meeting_enabled: i64,
+    music_output_device: Option<String>,
 });
 
 stored_row!(Alarm, "calendar_event_alarms", "event_id = ?1", (id), {

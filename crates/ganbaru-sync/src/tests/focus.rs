@@ -17,7 +17,8 @@ use crate::error::failpoints;
 use crate::hold::{self, MAX_HOLD_MS};
 use crate::manifest::vault::calendar::EVENTS_TABLE;
 use crate::manifest::vault::focus::{
-    DEVICE_ACTIVITY_TABLE, RUN_EVENTS_TABLE, RUNS_TABLE, SEGMENTS_TABLE, run_group, segment_group,
+    CONTROL_REQUESTS_TABLE, DEVICE_ACTIVITY_TABLE, RUN_EVENTS_TABLE, RUNS_TABLE, SEGMENTS_TABLE,
+    run_group, segment_group,
 };
 use crate::{HoldReason, StoreOutcome, SyncError, SyncResult};
 
@@ -1105,5 +1106,143 @@ fn focus_closing_a_run_publishes_the_local_outcome_over_a_forged_create() {
             }
             assert_converged(&mut replicas[..=DEVICE]).await;
         }
+    });
+}
+
+#[test]
+fn focus_device_activity_companion_replicates_and_clears_with_the_run() {
+    block_on(async {
+        let mut replicas = shared(2).await;
+        let read = "SELECT coalesce(companion_json, '-') FROM pomodoro_device_activity";
+        replicas[0]
+            .exec(&activity_sql(&device_id(0), "focus", Some(RUN), 5000))
+            .await;
+        for (companion, expected) in [
+            (quoted(r#"{"version":1}"#), r#"{"version":1}"#),
+            ("NULL".to_owned(), "-"),
+        ] {
+            replicas[0]
+                .exec(&format!(
+                    "UPDATE pomodoro_device_activity SET companion_json = {companion};"
+                ))
+                .await;
+            let report = replicas[0].seal().await.unwrap();
+            assert!(report.invalid_rows.is_empty(), "{:?}", report.invalid_rows);
+            converge(&mut replicas).await;
+            assert_converged(&mut replicas).await;
+            assert_eq!(texts(&mut replicas[1], read).await, [expected]);
+        }
+        replicas[0]
+            .exec("UPDATE pomodoro_device_activity SET companion_json = '{';")
+            .await;
+        let report = replicas[0].seal().await.unwrap();
+        assert_eq!(report.invalid_rows.len(), 1);
+    });
+}
+
+/// SQL by which `device` asks `target` to run `intent` on the shared run.
+fn control_request_sql(device: &str, target: &str, intent: &str) -> String {
+    format!(
+        "INSERT INTO pomodoro_control_requests
+             (device_id, request_id, target_device_id, run_id, intent, seen_updated_at_ms,
+              updated_at_ms)
+         VALUES ({device}, 'request-{intent}', {target}, {run}, '{intent}', 1000, 2000)
+         ON CONFLICT (device_id) DO UPDATE SET request_id = excluded.request_id,
+             target_device_id = excluded.target_device_id, run_id = excluded.run_id,
+             intent = excluded.intent, seen_updated_at_ms = excluded.seen_updated_at_ms,
+             updated_at_ms = excluded.updated_at_ms;",
+        device = quoted(device),
+        target = quoted(target),
+        run = quoted(RUN),
+    )
+}
+
+#[test]
+fn focus_control_request_replicates_whole_and_clears() {
+    block_on(async {
+        let mut replicas = shared(2).await;
+        let read = "SELECT device_id || ':' || coalesce(intent || ':' || seconds, '-')
+                    FROM pomodoro_control_requests";
+        let requester = device_id(1);
+        for (change, expected) in [
+            (
+                format!(
+                    "{} UPDATE pomodoro_control_requests SET seconds = 300;",
+                    control_request_sql(&requester, &device_id(0), "extend_focus")
+                ),
+                format!("{requester}:extend_focus:300"),
+            ),
+            (
+                "UPDATE pomodoro_control_requests SET request_id = NULL, target_device_id = NULL,
+                     run_id = NULL, intent = NULL, seconds = NULL, seen_updated_at_ms = NULL,
+                     updated_at_ms = 3000;"
+                    .to_owned(),
+                format!("{requester}:-"),
+            ),
+        ] {
+            replicas[1].exec(&change).await;
+            let report = replicas[1].seal().await.unwrap();
+            assert!(report.invalid_rows.is_empty(), "{:?}", report.invalid_rows);
+            assert_eq!((report.sealed_ops, report.changes), (1, 1));
+            converge(&mut replicas).await;
+            assert_converged(&mut replicas).await;
+            assert_eq!(texts(&mut replicas[0], read).await, [expected]);
+        }
+    });
+}
+
+/// A device signs a request in another device's name, as a create and as a write. The replica
+/// that receives both keeps what the device itself sealed.
+#[test]
+fn control_request_key_must_equal_writer_device() {
+    block_on(async {
+        let mut replicas = shared(4).await;
+        let owner = device_id(0);
+        let held = StoreOutcome::Stored {
+            held: Some(HoldReason::Invalid),
+        };
+        let read = "SELECT intent FROM pomodoro_control_requests";
+
+        replicas[0]
+            .exec(&control_request_sql(&owner, &device_id(3), "pause"))
+            .await;
+        replicas[0].seal().await.unwrap();
+        let create = sealed_change(
+            &mut replicas[0],
+            CONTROL_REQUESTS_TABLE,
+            &owner,
+            ChangeAction::Create,
+        )
+        .await;
+        let forged = forge_change(&mut replicas[1], create).await;
+        assert_eq!(replicas[3].receive(&[forged]).await, vec![held]);
+        replicas[3].apply_all().await.unwrap();
+        assert_eq!(replicas[3].scalar_text(read).await, None);
+
+        let (victim, source) = pair(&mut replicas, 3, 0);
+        victim.pull(source).await;
+        assert_eq!(
+            replicas[3].scalar_text(read).await.as_deref(),
+            Some("pause")
+        );
+
+        replicas[0]
+            .exec(&control_request_sql(&owner, &device_id(3), "stop"))
+            .await;
+        replicas[0].seal().await.unwrap();
+        let write = sealed_change(
+            &mut replicas[0],
+            CONTROL_REQUESTS_TABLE,
+            &owner,
+            ChangeAction::Write,
+        )
+        .await;
+        let forged = forge_change(&mut replicas[2], write).await;
+        assert_eq!(replicas[3].receive(&[forged]).await, vec![held]);
+        replicas[3].apply_all().await.unwrap();
+        assert_eq!(
+            replicas[3].scalar_text(read).await.as_deref(),
+            Some("pause")
+        );
     });
 }

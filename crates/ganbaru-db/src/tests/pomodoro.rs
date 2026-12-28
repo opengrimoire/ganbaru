@@ -396,3 +396,58 @@ fn schema_creates_pomodoro_adaptive_tables() {
         }
     });
 }
+
+#[test]
+fn schema_control_request_is_whole_or_absent() {
+    super::block_on(async {
+        let pool = migrated_memory_pool().await;
+        sqlx::query(
+            "INSERT INTO pomodoro_control_requests (device_id, updated_at_ms) VALUES ('phone', 1)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let set = async |assignments: &str| {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                "UPDATE pomodoro_control_requests SET {assignments}"
+            )))
+            .execute(&pool)
+            .await
+        };
+        for partial in ["request_id = 'r'", "intent = 'pause'", "seconds = 60"] {
+            assert!(set(partial).await.is_err(), "{partial}");
+        }
+        for intent in [
+            "pause",
+            "resume",
+            "stop",
+            "advance",
+            "skip_break",
+            "extend_break",
+            "extend_focus",
+        ] {
+            set(&format!(
+                "request_id = 'r', target_device_id = 'desktop', run_id = 'run',
+                 intent = '{intent}', seen_updated_at_ms = 1"
+            ))
+            .await
+            .unwrap();
+        }
+        for invalid in [
+            "intent = 'start_scheduled'",
+            "run_id = NULL",
+            "request_id = NULL",
+            "seen_updated_at_ms = NULL",
+            "seconds = -1",
+        ] {
+            assert!(set(invalid).await.is_err(), "{invalid}");
+        }
+        set("seconds = 300").await.unwrap();
+        set(
+            "request_id = NULL, target_device_id = NULL, run_id = NULL, intent = NULL,
+             seconds = NULL, seen_updated_at_ms = NULL",
+        )
+        .await
+        .unwrap();
+    });
+}

@@ -133,7 +133,7 @@ Every other trigger on a synced, local, or engine table declares a policy in its
 - Projects with working folder bindings (tables 96 to 114), with images in the `project-icons` class.
 - Calendar (tables 160 to 166) with its task and event links.
 - Distraction rules (tables 272 to 277), daily usage totals (278), block history (279, published with its closed Focus run), and phone app lists (280, written only by the phone each row names).
-- Focus history (tables 224 to 227): closed runs with their rows and events, and one activity row per device.
+- Focus history (tables 224 to 228): closed runs with their rows and events, and one activity row and one control request row per device.
 - Notes structure, databases, comments, suggestions, and assets (tables 289 to 300, 302, and 304 to 309), with bytes in the `notes/page-icons`, `notes/page-covers`, and `notes/files` classes.
 - Chat identity and agent settings (tables 352 to 354, 357, and 358).
 - Chat conversations, channels, memberships, and approvals (tables 360 to 362 and 364 to 366), and channel notes (400).

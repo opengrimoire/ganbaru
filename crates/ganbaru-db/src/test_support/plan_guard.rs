@@ -378,6 +378,7 @@ pub const SMALL_TABLES: &[&str] = &[
     "pomodoro_adaptive_experiments",
     "pomodoro_adaptive_policies",
     "pomodoro_adaptive_policy_bounds",
+    "pomodoro_control_requests",
     "pomodoro_execution_state",
     "sync_anchor_marks",
     "sync_apply_state",

@@ -314,3 +314,45 @@ fn event_group_migration_keeps_events_archives_and_music_assignments_uncaptured(
         assert_eq!(group, None);
     });
 }
+
+#[test]
+fn schema_bounds_the_music_output_device_of_events_and_archives() {
+    super::block_on(async {
+        let pool = super::helpers::migrated_memory_pool().await;
+        insert_event(&pool).await;
+        sqlx::query(
+            "INSERT INTO calendar_event_archives
+                (id, source_event_id, archived_at, title, start_time, end_time,
+                 calendar_id, created_at, updated_at)
+             VALUES ('archive-1', 'event-1', '2026-05-23T11:00:00Z', 'Focus block',
+                     '2026-05-23T09:00:00Z', '2026-05-23T10:00:00Z',
+                     'local', '2026-05-23T08:00:00Z', '2026-05-23T08:00:00Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for table in ["calendar_events", "calendar_event_archives"] {
+            let unset: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT music_output_device FROM {table}"
+            )))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(unset, None, "{table}");
+            for (value, accepted) in [
+                ("'mobile'", true),
+                ("'desktop'", true),
+                ("NULL", true),
+                ("'watch'", false),
+                ("''", false),
+            ] {
+                let written = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                    "UPDATE {table} SET music_output_device = {value}"
+                )))
+                .execute(&pool)
+                .await;
+                assert_eq!(written.is_ok(), accepted, "{table} {value}");
+            }
+        }
+    });
+}

@@ -542,3 +542,92 @@ fn a_group_assignment_replaces_the_project_and_survives_splits_archives_and_rest
         assert_eq!(assignments(&pool).await, [(None, Some("team".into()))]);
     });
 }
+
+async fn music_outputs(pool: &sqlx::SqlitePool) -> Vec<Option<String>> {
+    sqlx::query_scalar("SELECT music_output_device FROM calendar_events ORDER BY id")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+#[test]
+fn a_music_output_device_survives_splits_archives_and_restores() {
+    use crate::events::commit::prepare_rows;
+    use crate::events::edit::prepare;
+    use crate::events::scope::read_snapshot;
+    use crate::recurrence::canonical::{EditScope, ScopeClock, parse_date};
+    use serde_json::json;
+
+    crate::test_support::block_on(async {
+        let pool = super::metadata::seed().await;
+        sqlx::query("UPDATE calendar_events SET music_output_device = 'mobile'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let now = ScopeClock {
+            epoch_ms: 4_081_881_600_000,
+            floating_today: None,
+        };
+        let draft = json!({"fields":[{"field":"title","value":"Renamed"}]});
+        let mut tx = pool.begin().await.unwrap();
+        let revision = prepare(
+            read_snapshot(&mut tx, "source").await.unwrap(),
+            parse_date("2099-05-10").unwrap(),
+            EditScope::This,
+            now,
+            serde_json::from_value(draft.clone()).unwrap(),
+        )
+        .unwrap()
+        .review_revision;
+        prepare_rows(
+            read_snapshot(&mut tx, "source").await.unwrap(),
+            parse_date("2099-05-10").unwrap(),
+            EditScope::This,
+            now,
+            serde_json::from_value(draft).unwrap(),
+            "save-1",
+            &revision,
+        )
+        .unwrap()
+        .write(&mut tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let split = music_outputs(&pool).await;
+        assert!(split.len() > 1, "{split:?}");
+        assert!(
+            split
+                .iter()
+                .all(|device| device.as_deref() == Some("mobile")),
+            "{split:?}"
+        );
+
+        sqlx::raw_sql("DELETE FROM project_task_event_links; DELETE FROM calendar_events;")
+            .execute(&pool)
+            .await
+            .unwrap();
+        insert_test_event(&pool, "phone", "").await;
+        sqlx::query("UPDATE calendar_events SET music_output_device = 'mobile'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        archive_calendar_event_tx(&mut tx, &target("phone"))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert!(music_outputs(&pool).await.is_empty());
+        let archived: Vec<Option<String>> =
+            sqlx::query_scalar("SELECT music_output_device FROM calendar_event_archives")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert!(archived.contains(&Some("mobile".into())), "{archived:?}");
+        let mut tx = pool.begin().await.unwrap();
+        restore_archived_calendar_event_tx(&mut tx, &target("phone"))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(music_outputs(&pool).await, [Some("mobile".into())]);
+    });
+}

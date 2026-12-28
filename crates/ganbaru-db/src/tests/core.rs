@@ -179,6 +179,9 @@ fn schema_normalizes_domain_storage_with_explicit_receipt_and_runtime_envelopes(
             // The phases of the open run of one device replicate as one value that device alone
             // writes. The normalized history replaces it once the run closes.
             ("pomodoro_device_activity", "segments_json"),
+            // The facts other devices need to follow that run, versioned as one document by the
+            // same single writer.
+            ("pomodoro_device_activity", "companion_json"),
             (
                 "distractions_usage_limit_entries",
                 "desktop_app_match_names_json",

@@ -2,6 +2,8 @@
 
 use serde_json::Value;
 
+use super::values::default_type;
+
 /// One component with its properties and child components in source order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Component {
@@ -33,6 +35,18 @@ impl Component {
         }
     }
 
+    /// Appends a property with one value of the default type.
+    pub(super) fn add(&mut self, name: &str, value: impl Into<Value>) {
+        self.properties.push(Property::of(name, value));
+    }
+
+    /// Appends a property when it has a value.
+    pub(super) fn add_some(&mut self, name: &str, value: Option<impl Into<Value>>) {
+        if let Some(value) = value {
+            self.add(name, value);
+        }
+    }
+
     /// The first property with this lowercase name.
     pub(super) fn first(&self, name: &str) -> Option<&Property> {
         self.properties
@@ -54,6 +68,21 @@ impl Component {
 }
 
 impl Property {
+    /// A property without parameters.
+    pub(super) fn new(name: &str, value_type: &str, values: Vec<Value>) -> Self {
+        Self {
+            name: name.to_string(),
+            params: Vec::new(),
+            value_type: value_type.to_string(),
+            values,
+        }
+    }
+
+    /// A property with one value of the default type.
+    pub(super) fn of(name: &str, value: impl Into<Value>) -> Self {
+        Self::new(name, default_type(name), vec![value.into()])
+    }
+
     /// The first value of a parameter.
     pub(super) fn param(&self, name: &str) -> Option<&str> {
         let (_, value) = self.params.iter().find(|(key, _)| key == name)?;

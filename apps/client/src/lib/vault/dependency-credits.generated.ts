@@ -100,7 +100,6 @@ export const NPM_DEPENDENCY_CREDITS: readonly DependencyCredit[] = [
   { name: "clsx", authors: ["Luke Edwards"], license: "MIT" },
   { name: "codemirror", authors: ["Marijn Haverbeke"], license: "MIT" },
   { name: "dompurify", authors: ["Dr.-Ing. Mario Heiderich, Cure53"], license: "MPL-2.0 OR Apache-2.0" },
-  { name: "ical.js", authors: ["Philipp Kewisch"], license: "MPL-2.0" },
   { name: "jsdom", authors: ["Elijah Insua"], license: "MIT" },
   { name: "marked", authors: ["Christopher Jeffrey"], license: "MIT" },
   { name: "svelte", authors: ["Svelte Contributors"], license: "MIT" },

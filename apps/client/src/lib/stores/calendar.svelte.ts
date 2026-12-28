@@ -1,7 +1,7 @@
 import { Temporal } from "@js-temporal/polyfill";
 import { untrack } from "svelte";
 import type {
-  Calendar, CalendarEvent, CalendarViewMode,
+  CalendarEvent, CalendarViewMode,
 } from "$lib/calendar/types";
 import { computeViewWindow } from "$lib/calendar/utils";
 import {
@@ -34,7 +34,6 @@ import {
   initCalendarWindowSync,
   publishCalendarWindowSync,
 } from "$lib/stores/calendar/window-sync";
-import { exportCalendarAsIcs as exportCalendarIcs } from "$lib/stores/calendar/import-export";
 import {
   clearPanelEventCache,
   loadFullEvent,
@@ -855,15 +854,6 @@ function createCalendarWindowStore({ bootsWithApp }: CalendarWindowStoreOptions)
       totalEventCount += summary.added;
       await refreshPanes(pane);
       publishCalendarWindowSync();
-    },
-
-    /**
-     * Serialize every event of `calendar` into a `.ics` string ready to write
-     * to disk. Rust reads the calendar, full events, and preservation in one
-     * bounded SQLite snapshot; the frontend owns iCalendar serialization.
-     */
-    async exportCalendarAsIcs(calendar: Calendar): Promise<string> {
-      return exportCalendarIcs(calendar);
     },
 
   };

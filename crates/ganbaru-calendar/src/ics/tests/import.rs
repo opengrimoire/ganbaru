@@ -7,7 +7,7 @@ use super::*;
 use crate::ics::import_ics;
 use crate::test_support::block_on;
 
-async fn pool() -> SqlitePool {
+pub(in crate::ics) async fn pool() -> SqlitePool {
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
         .max_connections(1)
         .connect("sqlite::memory:")

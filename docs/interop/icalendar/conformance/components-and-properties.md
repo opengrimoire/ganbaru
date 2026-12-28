@@ -68,4 +68,4 @@ All `VTODO`, `VJOURNAL`, and `VFREEBUSY` fields are preserved and pass through a
 ## Timezone and alarm properties
 
 - `VTIMEZONE`: `TZID` maps to an IANA zone for projection when possible. `LAST-MODIFIED`, `TZURL`, `DTSTART`, `TZOFFSETFROM`, `TZOFFSETTO`, `TZNAME`, `RRULE`, `RDATE`, `COMMENT`, and extensions are preserved and emitted with the definition.
-- `VALARM`: `ACTION`, `TRIGGER`, and `DESCRIPTION` are projected, exported, and tested. `SUMMARY`, `ATTENDEE`, `DURATION`, `REPEAT`, `ATTACH`, `ACKNOWLEDGED`, `PROXIMITY`, and extensions are preserved, and linked alarms keep them where `ical.js` supports them. Import warns that the projection does not represent `REPEAT` and `DURATION`.
+- `VALARM`: `ACTION`, `TRIGGER`, and `DESCRIPTION` are projected, exported, and tested. `SUMMARY`, `ATTENDEE`, `DURATION`, `REPEAT`, `ATTACH`, `ACKNOWLEDGED`, `PROXIMITY`, and extensions are preserved, and linked alarms keep them. Import warns that the projection does not represent `REPEAT` and `DURATION`.

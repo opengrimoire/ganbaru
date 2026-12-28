@@ -22,6 +22,42 @@ fn property_jcal(property: &Property) -> Value {
     Value::Array(items)
 }
 
+/// Reads a stored jCal component. Malformed properties and child components are left out.
+pub(super) fn read_component(jcal: &Value) -> Option<Component> {
+    let [name, properties, components, ..] = jcal.as_array()?.as_slice() else {
+        return None;
+    };
+    Some(Component {
+        name: name.as_str()?.to_lowercase(),
+        properties: properties
+            .as_array()?
+            .iter()
+            .filter_map(read_property)
+            .collect(),
+        components: components
+            .as_array()?
+            .iter()
+            .filter_map(read_component)
+            .collect(),
+    })
+}
+
+fn read_property(jcal: &Value) -> Option<Property> {
+    let [name, params, value_type, values @ ..] = jcal.as_array()?.as_slice() else {
+        return None;
+    };
+    Some(Property {
+        name: name.as_str()?.to_lowercase(),
+        params: params
+            .as_object()?
+            .iter()
+            .map(|(name, value)| (name.to_lowercase(), value.clone()))
+            .collect(),
+        value_type: value_type.as_str()?.to_lowercase(),
+        values: values.to_vec(),
+    })
+}
+
 /// The text of one value: scalars as written, lists and objects as JSON.
 pub(super) fn value_text(value: &Value) -> Option<String> {
     match value {

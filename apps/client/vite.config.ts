@@ -93,9 +93,6 @@ function chunkNameForModule(id: string): string | undefined {
   ) {
     return "vendor-temporal";
   }
-  if (moduleId.includes("/node_modules/ical.js/")) {
-    return "vendor-ical";
-  }
   if (moduleId.includes("/node_modules/@tauri-apps/")) {
     return "vendor-tauri";
   }

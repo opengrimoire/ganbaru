@@ -13,6 +13,18 @@ const FREQUENCIES: [&str; 7] = [
 ];
 const WEEKDAYS: [&str; 7] = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 
+/// Reports whether `text` is a weekday name.
+pub(super) fn is_weekday(text: &str) -> bool {
+    WEEKDAYS.contains(&text)
+}
+
+/// The weekday name of a jCal `wkst` number, from 1 for Sunday.
+pub(super) fn weekday_name(number: u64) -> Option<&'static str> {
+    WEEKDAYS
+        .get(usize::try_from(number).ok()?.checked_sub(1)?)
+        .copied()
+}
+
 /// The allowed range of a numeric rule part.
 fn part_range(name: &str) -> Option<(f64, f64)> {
     Some(match name {

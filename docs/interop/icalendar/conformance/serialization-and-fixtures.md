@@ -45,7 +45,7 @@ The relational model keeps decoded values and multiplicity. Serialization emits 
 | Folding at 75 octets | yes | Tested with long values. |
 | UTF-8-safe folding | yes | Never splits an encoded character. |
 | TEXT escaping | yes | Backslash, semicolon, comma, newline, carriage return. |
-| RFC 6868 parameter escaping | partial | `CN` and selected cases; not every parameter shape. |
+| RFC 6868 parameter escaping | yes | Applied to every parameter value. |
 | Exclusive date-only `DTEND` | yes | |
 | `RECURRENCE-ID` type matching | partial | UTC, zoned, all-day, and linked range preservation. |
 | `EXDATE` and `RDATE` type matching | partial | Date-time stronger than date and period forms. |
@@ -53,9 +53,17 @@ The relational model keeps decoded values and multiplicity. Serialization emits 
 | Unknown linked event data on export | partial | Covered merge paths retain it; object-level merge and orphan event passthrough are gaps. |
 | Stable source bytes | not-applicable | Semantic equivalence is the contract. |
 
+Export writes these forms, which other clients can write differently:
+
+- An absolute alarm trigger is `TRIGGER;VALUE=DATE-TIME` in UTC.
+- `UID` is escaped as TEXT, like every other TEXT value.
+- `X-` property names are uppercase.
+- Alarms and other nested components follow all properties of their component.
+- Times keep the seconds of a stored event, for example after an exact cut. Floating times are to the minute.
+
 ## Automated fixtures
 
-The standards fixture pack is in `apps/client/test-fixtures/ics/rfc5545/`. Its test suite links preserved jCal back to projected events, so it runs the same overlay path as real imports.
+The standards fixture pack is in `apps/client/test-fixtures/ics/rfc5545/`. Round-trip tests import each fixture into a database, export it, and import the result.
 
 | File | Covers |
 | --- | --- |

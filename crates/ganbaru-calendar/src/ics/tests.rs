@@ -1,11 +1,13 @@
 //! Tests that read whole files, from text to import rows.
 
+mod export;
 mod fields;
-mod import;
+pub(super) mod import;
 mod people;
 mod preservation;
 mod reading;
 mod recurrence;
+mod round_trip;
 mod times;
 
 use serde_json::Value;

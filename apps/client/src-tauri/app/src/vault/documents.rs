@@ -420,10 +420,9 @@ pub async fn vault_pick_and_read_ics_import(
 }
 
 /// Open a native save dialog and write a calendar `.ics` export. The
-/// selected path stays in Rust and must still have a `.ics` extension.
+/// selected path must still have a `.ics` extension.
 #[cfg(desktop)]
-#[tauri::command]
-pub async fn vault_pick_and_write_ics_export(
+pub(crate) async fn save_ics_export(
     app: tauri::AppHandle,
     default_name: String,
     contents: String,
@@ -475,8 +474,7 @@ pub async fn vault_pick_and_read_ics_import(
 
 /// Save an iCalendar export to Android's public Downloads collection.
 #[cfg(target_os = "android")]
-#[tauri::command]
-pub async fn vault_pick_and_write_ics_export(
+pub(crate) async fn save_ics_export(
     app: tauri::AppHandle,
     default_name: String,
     contents: String,
@@ -502,8 +500,7 @@ pub async fn vault_pick_and_read_ics_import(
 }
 
 #[cfg(target_os = "ios")]
-#[tauri::command]
-pub async fn vault_pick_and_write_ics_export(
+pub(crate) async fn save_ics_export(
     _app: tauri::AppHandle,
     _default_name: String,
     _contents: String,

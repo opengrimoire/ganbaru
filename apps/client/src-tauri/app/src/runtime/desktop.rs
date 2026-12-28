@@ -1240,7 +1240,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             clear_distractions_enforcement_state_best_effort(app.handle(), "during startup");
             schedule_main_window_reveal_fallback(app.handle());
             #[cfg(target_os = "linux")]
-            app.manage(quick_notes::VoiceCaptureState::default());
+            app.manage(ganbaru_voice_capture::VoiceCaptures::default());
             chat::background::start(chat::handles::runs(app.handle()));
             vault::automatic_backup::start(app.handle());
             #[cfg(target_os = "linux")]

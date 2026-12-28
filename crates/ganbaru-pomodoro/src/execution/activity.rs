@@ -8,8 +8,10 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Sqlite, SqliteConnection, Transaction};
 
 use super::activity_segments::{FocusActivitySegment, latest_segment, published_segments_tx};
+use super::companion::FocusCompanion;
 use super::models::{
     FocusExecutionContext, FocusExecutionError, FocusExecutionSnapshot, FocusMode, FocusPhase,
+    FocusPlatform,
 };
 
 /// How long a running phase stays fresh after its planned end.
@@ -81,6 +83,8 @@ pub struct FocusDeviceActivity {
     pub updated_at_ms: i64,
     /// The newest phase of the open run, when the device publishes its phases.
     pub segment: Option<FocusActivitySegment>,
+    /// What the device publishes about its open run, when this app can read it.
+    pub companion: Option<FocusCompanion>,
 }
 
 /// Projects the activity a committed snapshot shows: a running phase stays fresh until its
@@ -157,33 +161,50 @@ type StoredActivity = (
     Option<i64>,
     i64,
     Option<String>,
+    Option<String>,
 );
 
 /// Writes the activity of `device_id` for a committed snapshot in the caller's transaction.
-/// Nothing is written when the stored row already shows the projection and the phases of the
-/// open run, or when a device that never published activity is idle.
+/// Nothing is written when the stored row already shows the projection, the companion facts, and
+/// the phases of the open run, or when a device that never published activity is idle.
 pub async fn focus_write_device_activity_tx(
     tx: &mut Transaction<'_, Sqlite>,
     device_id: &str,
+    platform: FocusPlatform,
     snapshot: &FocusExecutionSnapshot,
 ) -> Result<bool, FocusExecutionError> {
     let projection = focus_activity_projection(snapshot);
     let stored = sqlx::query_as::<_, StoredActivity>(
         "SELECT state, run_id, occurrence_id, event_title, phase_started_at_ms,
-                phase_ends_at_ms, expires_at_ms, segments_json
+                phase_ends_at_ms, expires_at_ms, segments_json, companion_json
          FROM pomodoro_device_activity WHERE device_id = ?",
     )
     .bind(device_id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| format!("Read Focus device activity: {error}"))?;
+    let mut companion = FocusCompanion::project(snapshot, platform);
     let unchanged = match &stored {
         None => projection.state == FocusActivityState::Idle,
-        Some((state, run, occurrence, title, started, ends, expires, _)) => {
+        Some((state, run, occurrence, title, started, ends, expires, _, stored_companion)) => {
             if projection.state == FocusActivityState::Idle {
                 state == FocusActivityState::Idle.as_str()
             } else {
-                state == projection.state.as_str()
+                let stored_companion = stored_companion
+                    .as_deref()
+                    .filter(|_| run == &projection.run_id)
+                    .and_then(FocusCompanion::parse);
+                let same_facts = match (&mut companion, stored_companion) {
+                    (Some(companion), Some(stored)) => {
+                        let same_facts = companion.same_facts(&stored);
+                        let same_phase = started == &projection.phase_started_at_ms;
+                        companion.continue_from(stored, same_phase);
+                        same_facts
+                    }
+                    (companion, _) => companion.is_none(),
+                };
+                same_facts
+                    && state == projection.state.as_str()
                     && run == &projection.run_id
                     && occurrence == &projection.occurrence_id
                     && title == &projection.event_title
@@ -206,18 +227,19 @@ pub async fn focus_write_device_activity_tx(
     if unchanged && segments == stored_segments {
         return Ok(false);
     }
+    let companion_json = companion.map(|value| value.encode()).transpose()?;
     sqlx::query(
         "INSERT INTO pomodoro_device_activity
              (device_id, state, run_id, occurrence_id, event_title, phase_started_at_ms,
-              phase_ends_at_ms, expires_at_ms, updated_at_ms, segments_json)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+              phase_ends_at_ms, expires_at_ms, updated_at_ms, segments_json, companion_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
          ON CONFLICT (device_id) DO UPDATE SET
              state = excluded.state, run_id = excluded.run_id,
              occurrence_id = excluded.occurrence_id, event_title = excluded.event_title,
              phase_started_at_ms = excluded.phase_started_at_ms,
              phase_ends_at_ms = excluded.phase_ends_at_ms,
              expires_at_ms = excluded.expires_at_ms, updated_at_ms = excluded.updated_at_ms,
-             segments_json = excluded.segments_json",
+             segments_json = excluded.segments_json, companion_json = excluded.companion_json",
     )
     .bind(device_id)
     .bind(projection.state.as_str())
@@ -229,6 +251,7 @@ pub async fn focus_write_device_activity_tx(
     .bind(projection.expires_at_ms)
     .bind(snapshot.observed_at_ms)
     .bind(segments)
+    .bind(companion_json)
     .execute(&mut **tx)
     .await
     .map_err(|error| format!("Write Focus device activity: {error}"))?;
@@ -242,9 +265,23 @@ pub(super) async fn record_activity(
     snapshot: &FocusExecutionSnapshot,
 ) -> Result<(), FocusExecutionError> {
     if let Some(device_id) = &context.device_id {
-        focus_write_device_activity_tx(tx, device_id, snapshot).await?;
+        focus_write_device_activity_tx(tx, device_id, context.platform, snapshot).await?;
     }
     Ok(())
+}
+
+/// The run that `device_id` publishes as open, even when its activity expired.
+pub(super) async fn read_activity_run(
+    conn: &mut SqliteConnection,
+    device_id: &str,
+) -> Result<Option<String>, FocusExecutionError> {
+    let run: Option<Option<String>> =
+        sqlx::query_scalar("SELECT run_id FROM pomodoro_device_activity WHERE device_id = ?")
+            .bind(device_id)
+            .fetch_optional(conn)
+            .await
+            .map_err(|error| format!("Read Focus device activity: {error}"))?;
+    Ok(run.flatten())
 }
 
 struct ActivityRow {
@@ -258,6 +295,7 @@ struct ActivityRow {
     expires_at_ms: i64,
     updated_at_ms: i64,
     segments_json: Option<String>,
+    companion_json: Option<String>,
 }
 
 impl_sqlite_from_row!(ActivityRow {
@@ -271,6 +309,7 @@ impl_sqlite_from_row!(ActivityRow {
     expires_at_ms,
     updated_at_ms,
     segments_json,
+    companion_json,
 });
 
 /// Reads the activity rows of devices other than `local_device_id` that are focusing, on a
@@ -283,7 +322,7 @@ pub async fn focus_read_other_device_activity(
 ) -> Result<Vec<FocusDeviceActivity>, FocusExecutionError> {
     let rows = sqlx::query_as::<_, ActivityRow>(
         "SELECT device_id, state, run_id, occurrence_id, event_title, phase_started_at_ms,
-                phase_ends_at_ms, expires_at_ms, updated_at_ms, segments_json
+                phase_ends_at_ms, expires_at_ms, updated_at_ms, segments_json, companion_json
          FROM pomodoro_device_activity
          WHERE device_id <> ?1 AND state <> 'idle' AND expires_at_ms > ?2
          ORDER BY updated_at_ms DESC, device_id
@@ -311,6 +350,10 @@ pub async fn focus_read_other_device_activity(
                 expires_at_ms: row.expires_at_ms,
                 updated_at_ms: row.updated_at_ms,
                 segment: row.segments_json.as_deref().and_then(latest_segment),
+                companion: row
+                    .companion_json
+                    .as_deref()
+                    .and_then(FocusCompanion::parse),
             })
         })
         .collect()

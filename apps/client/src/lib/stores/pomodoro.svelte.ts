@@ -160,6 +160,7 @@ export function getPomodoro() {
     pause() { dispatch({ kind: "pause" }); },
     start() { dispatch({ kind: projection?.snapshot?.mode === "manual_pause" ? "resume" : "advance" }); },
     skip() { dispatch({ kind: "advance" }); },
+    stop() { dispatch({ kind: "stop" }); },
     addFocusTime(seconds: number = FOCUS_EXTENSION_SECONDS) { dispatch({ kind: "extend_focus", seconds }); },
     /** Subscribe and read the startup projection once; native execution reconciles orphans on its own tick. */
     async cleanupOrphans() { await client.initialize(); },

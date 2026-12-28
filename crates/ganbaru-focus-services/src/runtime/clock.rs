@@ -15,7 +15,7 @@ pub struct FocusClock {
 
 impl FocusClock {
     /// The wall clock in milliseconds since 1970.
-    pub(super) fn now_ms(&self) -> Result<i64, FocusExecutionError> {
+    pub(crate) fn now_ms(&self) -> Result<i64, FocusExecutionError> {
         let value = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|error| error.to_string())?

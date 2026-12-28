@@ -16,6 +16,8 @@ const laptopFocusing: FocusOtherDeviceActivity = {
   updatedAtMs: 1_500,
   runId: "run",
   segment: null,
+  mode: "running",
+  control: null,
 };
 
 const pomodoro = vi.hoisted(() => ({
@@ -29,6 +31,7 @@ const pomodoro = vi.hoisted(() => ({
   start: vi.fn(),
   addFocusTime: vi.fn(),
   skip: vi.fn(),
+  stop: vi.fn(),
 }));
 
 const musicPlayer = vi.hoisted(() => ({
@@ -51,11 +54,13 @@ const musicPlayer = vi.hoisted(() => ({
 
 const focusActivity = vi.hoisted(() => ({
   read: vi.fn(async (): Promise<FocusOtherDeviceActivity[]> => []),
+  request: vi.fn(async (): Promise<void> => undefined),
   applied: [] as ((tables: string[]) => void)[],
 }));
 
 vi.mock("$lib/api/focus-device-activity", () => ({
   readFocusDeviceActivity: focusActivity.read,
+  requestRemoteFocusControl: focusActivity.request,
 }));
 
 vi.mock("$lib/api/sync", async (importOriginal) => ({
@@ -87,6 +92,9 @@ describe("PomodoroMenuContent", () => {
     pomodoro.isActive = true;
     focusActivity.read.mockReset();
     focusActivity.read.mockResolvedValue([]);
+    focusActivity.request.mockReset();
+    focusActivity.request.mockResolvedValue(undefined);
+    pomodoro.stop.mockClear();
     focusActivity.applied.length = 0;
   });
 
@@ -131,11 +139,76 @@ describe("PomodoroMenuContent", () => {
     expect(activityLines(host)).toEqual([]);
   });
 
+  function remote(host: HTMLElement, intent: string): HTMLButtonElement | null {
+    return host.querySelector<HTMLButtonElement>(`[data-remote-focus="${intent}"]`);
+  }
+
+  it("asks the other device and waits on the pressed control", async () => {
+    const pending: FocusOtherDeviceActivity = {
+      ...laptopFocusing,
+      control: { state: "pending", intent: "pause", requestId: "request", expiresAtMs: Date.now() + 60_000 },
+    };
+    focusActivity.read.mockResolvedValueOnce([laptopFocusing]).mockResolvedValueOnce([pending])
+      .mockResolvedValueOnce([{ ...laptopFocusing, state: "paused", mode: "manual_pause" }]);
+    const onDismiss = vi.fn();
+    const host = mountMenu(onDismiss);
+    await vi.waitFor(() => expect(remote(host, "pause")).not.toBeNull());
+
+    remote(host, "pause")?.click();
+    expect(focusActivity.request).toHaveBeenCalledExactlyOnceWith({
+      targetDeviceId: "laptop", runId: "run", intent: "pause", seenUpdatedAtMs: 1_500,
+    });
+    await vi.waitFor(() => expect(remote(host, "pause")?.textContent).toContain("Waiting for Laptop"));
+    expect(remote(host, "pause")?.disabled).toBe(true);
+    expect(remote(host, "stop")?.disabled).toBe(true);
+    expect(pomodoro.pause).not.toHaveBeenCalled();
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    await vi.waitFor(() => expect(focusActivity.read).toHaveBeenCalledTimes(2));
+    for (const onApplied of focusActivity.applied) onApplied(["focus"]);
+    await vi.waitFor(() => expect(remote(host, "resume")?.disabled).toBe(false));
+    expect(host.querySelector("[role=alert]")).toBeNull();
+  });
+
+  it("shows a request that could not be sent and repeats it on retry", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    focusActivity.read.mockResolvedValue([laptopFocusing]);
+    focusActivity.request.mockRejectedValueOnce({ code: "invalid_state" });
+    const host = mountMenu();
+    await vi.waitFor(() => expect(remote(host, "stop")).not.toBeNull());
+    remote(host, "stop")?.click();
+    await vi.waitFor(() => expect(host.querySelector("[role=alert]")?.textContent)
+      .toBe("The request to Laptop could not be sent"));
+
+    host.querySelector<HTMLButtonElement>("[data-remote-focus-retry]")?.click();
+    await vi.waitFor(() => expect(host.querySelector("[role=alert]")).toBeNull());
+    expect(focusActivity.request).toHaveBeenCalledTimes(2);
+    expect(focusActivity.request).toHaveBeenLastCalledWith(expect.objectContaining({ intent: "stop" }));
+  });
+
+  it("reads the outcome when a request runs out of time", async () => {
+    focusActivity.read.mockResolvedValueOnce([{
+      ...laptopFocusing,
+      control: { state: "pending", intent: "pause", requestId: "request", expiresAtMs: Date.now() + 20 },
+    }]).mockResolvedValueOnce([{ ...laptopFocusing, control: { state: "timed_out", intent: "pause" } }]);
+    const host = mountMenu();
+    await vi.waitFor(() => expect(host.querySelector("[role=alert]")?.textContent).toBe("Laptop did not answer"));
+    expect(host.querySelector("[data-remote-focus-retry]")).not.toBeNull();
+  });
+
+  it("stops the local run", () => {
+    const onDismiss = vi.fn();
+    const host = mountMenu(onDismiss);
+    [...host.querySelectorAll("button")].find((button) => button.textContent.includes("Stop session"))?.click();
+    expect(pomodoro.stop).toHaveBeenCalledOnce();
+    expect(onDismiss).toHaveBeenCalledOnce();
+  });
+
   it("offers no explicit start while idle, since due sessions start on their own", () => {
     pomodoro.isActive = false;
     const host = mountMenu();
     expect(host.textContent).not.toContain("Start scheduled session");
-    expect(host.querySelectorAll("button")).toHaveLength(3);
+    expect(host.querySelectorAll("button")).toHaveLength(4);
     expect(host.querySelector<HTMLButtonElement>("button")?.textContent).toContain("Pause focus");
   });
 
@@ -152,7 +225,7 @@ describe("PomodoroMenuContent", () => {
     });
 
     const actions = target.querySelectorAll<HTMLButtonElement>("button");
-    expect(actions).toHaveLength(3);
+    expect(actions).toHaveLength(4);
     expect(actions.item(0).classList.contains("menu-item")).toBe(true);
     actions.item(0).click();
     expect(pomodoro.pause).toHaveBeenCalledOnce();

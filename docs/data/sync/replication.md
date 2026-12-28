@@ -81,8 +81,9 @@ Device-local state never replicates. This is a privacy boundary as well as a des
 - Focus history replicates. Every device runs Focus and owns its own runs.
 - A run replicates only once it is closed, with its segments and run events in one seal. Open runs and heartbeats capture nothing.
 - A replicated operation never changes or deletes an unpublished local row, in Focus or any other domain with a [publication](../../algorithms/sync/README.md#publication) rule. The row keeps its values until its device publishes it.
-- Each device publishes one activity row, written only on start, phase change, pause, resume, and stop. The row expires 10 minutes after the planned phase end, or 30 minutes after a pause began.
+- Each device publishes one activity row, written on start, phase change, pause, resume, stop, and the answer to a control request. The row expires 10 minutes after the planned phase end, or 30 minutes after a pause began.
 - Automatic admission skips an occurrence that a fresh activity row of another device is focusing on. Concurrent runs on one occurrence stay side by side.
+- A device asks another device to change its run through its own control request row. The executing device answers in the companion document of its activity row. [Focus authority](../../algorithms/pomodoro/focus-authority.md#control-between-devices) owns the rules.
 
 ### Notes
 

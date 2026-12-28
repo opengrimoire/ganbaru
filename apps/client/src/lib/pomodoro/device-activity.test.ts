@@ -5,7 +5,7 @@ import {
   parseFocusDeviceActivity,
   type FocusOtherDeviceActivity,
 } from "./device-activity";
-import { focusActivityLine, focusActivityLines } from "./device-activity-text";
+import { focusActivityLine, newestFocusActivities } from "./device-activity-text";
 
 function wire(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -44,9 +44,26 @@ describe("parseFocusDeviceActivity", () => {
       updatedAtMs: 1_500,
       runId: "run",
       segment: null,
+      mode: null,
+      control: null,
     });
     expect(rows[1].device.deviceLabel).toBeNull();
     expect(rows[1].eventTitle).toBeNull();
+  });
+
+  it("reads the detailed mode and the request of this device", () => {
+    const control = { state: "pending", intent: "pause", requestId: "request", expiresAtMs: 61_000 };
+    const parse = (overrides: Record<string, unknown>) => parseFocusDeviceActivity([wire(overrides)])[0];
+    expect(parse({ mode: "idle_pause", control })).toMatchObject({ mode: "idle_pause", control });
+    expect(parse({ control: { state: "rejected", intent: "stop", code: "wrong_run" } }).control)
+      .toEqual({ state: "rejected", intent: "stop", code: "wrong_run" });
+    expect(parse({ control: { state: "timed_out", intent: "resume" } }).control)
+      .toEqual({ state: "timed_out", intent: "resume" });
+
+    expect(() => parse({ mode: "dancing" })).toThrow("mode");
+    expect(() => parse({ control: { ...control, expiresAtMs: null } })).toThrow("expiresAtMs");
+    expect(() => parse({ control: { state: "rejected", intent: "stop", code: "because" } })).toThrow("code");
+    expect(() => parse({ control: { state: "timed_out", intent: "start" } })).toThrow("intent");
   });
 
   it("accepts the newest phase and rejects one it cannot draw", () => {
@@ -93,15 +110,15 @@ describe("focusActivityLine", () => {
   });
 });
 
-describe("focusActivityLines", () => {
+describe("newestFocusActivities", () => {
   it("keeps each device's newest row, newest device first", () => {
-    const lines = focusActivityLines(translate, [
+    const rows = newestFocusActivities([
       activity({ eventTitle: "Old", updatedAtMs: 1_000 }),
       activity({ device: { deviceId: "phone", deviceLabel: "Phone", ownDevice: false }, updatedAtMs: 1_200 }),
       activity({ eventTitle: "New", updatedAtMs: 2_000 }),
     ]);
-    expect(lines).toEqual(["Laptop is focusing on New", "Phone is focusing on Write"]);
-    expect(focusActivityLines(translate, [])).toEqual([]);
+    expect(rows.map((row) => focusActivityLine(translate, row))).toEqual(["Laptop is focusing on New", "Phone is focusing on Write"]);
+    expect(newestFocusActivities([])).toEqual([]);
   });
 });
 

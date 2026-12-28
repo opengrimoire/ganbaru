@@ -3,13 +3,22 @@ import { syncDeviceName } from "$lib/sync/status";
 import type { FocusOtherDeviceActivity } from "./device-activity";
 
 /**
+ * Names another device from its enrolled device record.
+ * @param t Typed translator.
+ * @param activity A fresh activity row.
+ */
+export function focusActivityDeviceName(t: Translate, activity: FocusOtherDeviceActivity): string {
+  const otherDevice = t("pomodoroNotification.activityOtherDevice");
+  return syncDeviceName(activity.device, otherDevice, otherDevice);
+}
+
+/**
  * Describes what another device is doing, naming it from its enrolled device record.
  * @param t Typed translator.
  * @param activity A fresh activity row.
  */
 export function focusActivityLine(t: Translate, activity: FocusOtherDeviceActivity): string {
-  const otherDevice = t("pomodoroNotification.activityOtherDevice");
-  const device = syncDeviceName(activity.device, otherDevice, otherDevice);
+  const device = focusActivityDeviceName(t, activity);
   const title = activity.eventTitle?.trim() || null;
   switch (activity.state) {
     case "focus": return t("pomodoroNotification.activityFocusing", device, title);
@@ -20,17 +29,14 @@ export function focusActivityLine(t: Translate, activity: FocusOtherDeviceActivi
 }
 
 /**
- * One line per device, keeping each device's newest row.
- * @param t Typed translator.
+ * The newest row of each device, newest device first.
  * @param activities Fresh activity rows of other devices.
  */
-export function focusActivityLines(t: Translate, activities: readonly FocusOtherDeviceActivity[]): string[] {
+export function newestFocusActivities(activities: readonly FocusOtherDeviceActivity[]): FocusOtherDeviceActivity[] {
   const newest = new Map<string, FocusOtherDeviceActivity>();
   for (const activity of activities) {
     const current = newest.get(activity.device.deviceId);
     if (!current || activity.updatedAtMs > current.updatedAtMs) newest.set(activity.device.deviceId, activity);
   }
-  return [...newest.values()]
-    .sort((left, right) => right.updatedAtMs - left.updatedAtMs)
-    .map((activity) => focusActivityLine(t, activity));
+  return [...newest.values()].sort((left, right) => right.updatedAtMs - left.updatedAtMs);
 }

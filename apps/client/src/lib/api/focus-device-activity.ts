@@ -7,6 +7,7 @@ import {
   parseFocusDeviceActivity,
   type FocusOtherDeviceActivity,
 } from "$lib/pomodoro/device-activity";
+import type { RemoteFocusRequest } from "$lib/pomodoro/remote-control";
 import type { OtherDeviceRunLookup } from "$lib/pomodoro/segments";
 
 /**
@@ -18,6 +19,14 @@ import type { OtherDeviceRunLookup } from "$lib/pomodoro/segments";
 export async function readFocusDeviceActivity(): Promise<FocusOtherDeviceActivity[]> {
   const dbUrl = await ensureDbUrl();
   return parseFocusDeviceActivity(await invoke<unknown>("focus_device_activity", { dbUrl }));
+}
+
+/**
+ * Asks another device to change the run it executes. The answer arrives with its activity.
+ * @param request The pressed control with the state the user saw.
+ */
+export async function requestRemoteFocusControl(request: RemoteFocusRequest): Promise<void> {
+  await invoke<void>("focus_request_remote_control", { request });
 }
 
 /**

@@ -68,7 +68,12 @@ Run history, device activity, and control requests replicate as the Focus sync d
 - Pauses are keyed by their position in start order within the run.
 - `inherited_from_run_id` is plain text, because the run it names may be absent on some devices.
 - The activity row carries state, occurrence, event title, phase bounds, and an expiry. It also carries the phases of the open run with their pauses in `segments_json`, up to the newest 64, so the Calendar of other devices can draw the run before its history replicates. It is rewritten only when these values change on a lifecycle transition, never on heartbeat.
-- `companion_json` on the activity row holds one versioned document with the facts that another device needs to follow the run. Sync checks only that it is JSON of at most 16,384 characters. No code writes it yet.
+- `companion_json` on the activity row holds one versioned document with the facts that another device needs to follow and control the open run. Sync checks only that it is JSON of at most 16,384 characters. The executing device writes it with the row and clears it when the run ends. A reader ignores a document with an unknown version or a wrong shape. Version 1 holds:
+  - `mode`: the exact mode, such as `running`, `manual_pause`, `idle_pause`, `suspended`, or `return_wait`.
+  - `remainingMs`, `totalMs`, and `eventEndsAtMs`: the time left in the phase when the row was written, the length of the phase, and the end of the event.
+  - `stateChangedAtMs`: the last mode or phase change, on the clock of the executing device.
+  - `next`: the phase and duration that the executing device enters by itself. It is absent when the next step needs the user.
+  - `handledRequests`: the last handled control request of each requesting device, for at most 16 devices, with its outcome (`applied` or `rejected`), a rejection code (`wrong_run`, `state_changed`, or `not_allowed`), and the time. An answer changes only this document, not `updated_at_ms`.
 - A control request names its target device, its run, an intent, and the `updated_at_ms` of the activity row that the requester saw. Only the requesting device can write its row. The request merges as one value, and null request columns mean that no request is pending. No code writes or executes requests yet.
 
 The Focus domain manifest in `crates/ganbaru-sync/` owns the exact merge kinds.

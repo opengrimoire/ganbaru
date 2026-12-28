@@ -57,6 +57,11 @@ export const pomodoroNotification = {
     event ? `${device} está en un descanso de ${event}` : `${device} está en un descanso`,
   activityPaused: (device: string, event: string | null) =>
     event ? `${device} pausó ${event}` : `${device} pausó el enfoque`,
+  activityWaiting: (device: string) => `Esperando a ${device}`,
+  activityNotSent: (device: string) => `No se pudo enviar la solicitud a ${device}`,
+  activityNoAnswer: (device: string) => `${device} no respondió`,
+  activityStateChanged: (device: string) => `La sesión en ${device} ya había cambiado`,
+  activityNotAllowed: (device: string) => `${device} no puede hacer eso en este momento`,
   commitmentDueTitle: "Sesión de enfoque pendiente",
   commitmentDueText: "Abre Ganbaru para comenzar tu sesión programada.",
   channelName: "Sesiones de enfoque",

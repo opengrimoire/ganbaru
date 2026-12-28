@@ -6,6 +6,8 @@ use tokio::runtime::Handle;
 
 const EVENT_ID: &str = "focus-event";
 
+mod control;
+
 async fn wait_until(service: &FocusService, what: &str, mut reached: impl AsyncFnMut() -> bool) {
     let waited = tokio::time::timeout(Duration::from_secs(20), async {
         while !reached().await {

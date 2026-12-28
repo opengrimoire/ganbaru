@@ -213,6 +213,7 @@ fn activity_reads_return_only_fresh_rows_of_other_devices() {
                 expires_at_ms: now + 1,
                 updated_at_ms: START,
                 segment: None,
+                companion: None,
             }],
             "the local row, expired rows, and idle rows are left out"
         );

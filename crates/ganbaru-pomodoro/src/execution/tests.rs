@@ -6,6 +6,7 @@ use crate::PomodoroRunRhythm;
 mod activity;
 mod adaptive;
 mod calendar;
+mod control;
 
 const START: i64 = 1_779_444_000_000;
 const MINUTE: i64 = 60_000;

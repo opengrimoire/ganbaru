@@ -6,15 +6,24 @@
   import PlayIcon from "@lucide/svelte/icons/play";
   import SkipBack from "@lucide/svelte/icons/skip-back";
   import SkipForward from "@lucide/svelte/icons/skip-forward";
+  import Square from "@lucide/svelte/icons/square";
   import { onMount } from "svelte";
-  import { readFocusDeviceActivity } from "$lib/api/focus-device-activity";
+  import { readFocusDeviceActivity, requestRemoteFocusControl } from "$lib/api/focus-device-activity";
   import { listenSyncApplied } from "$lib/api/sync";
+  import PomodoroMenuDevice from "$lib/components/pomodoro/PomodoroMenuDevice.svelte";
   import PomodoroMenuVolume, { POMODORO_MENU_VOLUME_STEP } from "$lib/components/pomodoro/PomodoroMenuVolume.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { PlaybackStatus } from "$lib/music/playback";
   import { focusActivityChanged, type FocusOtherDeviceActivity } from "$lib/pomodoro/device-activity";
-  import { focusActivityLines } from "$lib/pomodoro/device-activity-text";
+  import { newestFocusActivities } from "$lib/pomodoro/device-activity-text";
+  import {
+    remoteFocusBusy,
+    remoteFocusDeadline,
+    remoteFocusRequest,
+    type RemoteFocusIntent,
+    type RemoteFocusSend,
+  } from "$lib/pomodoro/remote-control";
   import { getMusicPlayer } from "$lib/stores/music-player.svelte";
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
 
@@ -32,7 +41,12 @@
   const musicPlayer = getMusicPlayer();
   const { t } = getLocalization();
   let otherActivity = $state<FocusOtherDeviceActivity[]>([]);
-  const activityLines = $derived(focusActivityLines(t, otherActivity));
+  let remoteSend = $state<RemoteFocusSend>({ phase: "idle" });
+  const deviceActivities = $derived(newestFocusActivities(otherActivity));
+  const remoteBusy = $derived(remoteFocusBusy(deviceActivities, remoteSend));
+  const remoteDeadline = $derived(remoteFocusDeadline(deviceActivities));
+  /** Lets the native owner end an unanswered request before the menu reads its outcome. */
+  const REMOTE_DEADLINE_GRACE_MS = 250;
   const MENU_ICON_SIZE = 14;
   const MENU_ICON_STROKE_WIDTH = 1.5;
 
@@ -114,6 +128,30 @@
     if (sequence === activityReadSequence) otherActivity = next;
   }
 
+  /** The native owner follows the request once it is sent, so the menu only holds the hand-over. */
+  async function requestRemoteControl(activity: FocusOtherDeviceActivity, intent: RemoteFocusIntent): Promise<void> {
+    const request = remoteFocusRequest(activity, intent);
+    if (request === null || remoteBusy) return;
+    remoteSend = { phase: "sending", request };
+    try {
+      await requestRemoteFocusControl(request);
+    } catch (error) {
+      console.warn("Failed to ask another device to change its Focus run:", error);
+      remoteSend = { phase: "failed", request };
+      return;
+    }
+    await refreshActivity();
+    remoteSend = { phase: "idle" };
+  }
+
+  /** A request that nobody answers brings no sync notice, so its end needs its own read. */
+  $effect(() => {
+    if (remoteDeadline === null) return;
+    const delay = Math.max(0, remoteDeadline - Date.now()) + REMOTE_DEADLINE_GRACE_MS;
+    const timer = setTimeout(() => { void refreshActivity(); }, delay);
+    return () => clearTimeout(timer);
+  });
+
   onMount(() => {
     void refreshActivity();
     let disposed = false;
@@ -133,6 +171,19 @@
   });
 </script>
 
+{#each deviceActivities as activity (activity.device.deviceId)}
+  <PomodoroMenuDevice
+    {activity}
+    send={remoteSend}
+    busy={remoteBusy}
+    itemClass={MENU_ITEM_CLASS}
+    iconSize={MENU_ICON_SIZE}
+    iconStrokeWidth={MENU_ICON_STROKE_WIDTH}
+    onRequest={(target, intent) => { void requestRemoteControl(target, intent); }}
+  />
+  <div role="separator" class="menu-separator"></div>
+{/each}
+
 {#if isActive}
   <div class="menu-label tabular-nums">
     {pomodoro.phase !== "focus" && pomodoro.remainingSeconds === 0
@@ -144,10 +195,6 @@
     {t("titleBar.pomodoro.noActiveSession")}
   </div>
 {/if}
-
-{#each activityLines as line, index (index)}
-  <p class="px-2 py-1.5 text-panel-detail text-muted-foreground" data-focus-activity>{line}</p>
-{/each}
 
 <button
   type="button"
@@ -189,6 +236,16 @@
   {:else}
     <PlayIcon class="shrink-0 opacity-70" size={MENU_ICON_SIZE} strokeWidth={MENU_ICON_STROKE_WIDTH} />
   {/if}
+</button>
+
+<button
+  type="button"
+  onclick={() => { pomodoro.stop(); onDismiss(); }}
+  disabled={!isActive}
+  class={MENU_ITEM_CLASS}
+>
+  <span>{t("focusDialog.stopSession")}</span>
+  <Square class="shrink-0 opacity-70" size={MENU_ICON_SIZE} strokeWidth={MENU_ICON_STROKE_WIDTH} />
 </button>
 
 {#if onOpenMusic}

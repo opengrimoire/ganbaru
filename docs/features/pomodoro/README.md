@@ -2,7 +2,7 @@
 
 Pomodoro turns a Calendar commitment into an adaptive sequence of focus and recovery phases. It protects attention without rewarding exhaustion or treating one fixed interval as correct for everyone.
 
-**Status: Partial.** The native owner in `ganbaru-pomodoro` handles admission, execution, recovery, and adaptive decisions on desktop and Android. Svelte only displays accepted state and sends commands. Closed runs and per-device activity replicate between devices. Physical platform acceptance remains open. Each device runs its own sessions; controlling another device's run is deferred.
+**Status: Partial.** The native owner in `ganbaru-pomodoro` handles admission, execution, recovery, and adaptive decisions on desktop and Android. Svelte only displays accepted state and sends commands. Closed runs and per-device activity replicate between devices. Physical platform acceptance remains open. Each device runs its own sessions; another device can ask to pause, resume, or stop the open one.
 
 ## Current scope
 
@@ -17,7 +17,7 @@ Pomodoro turns a Calendar commitment into an adaptive sequence of focus and reco
 | Android accepted-phase notification and Guardian publication | Implemented; device acceptance pending |
 | Native notifications and deadline reminders | Implemented; delivery acceptance pending |
 | Multi-device history and activity | Implemented; physical acceptance pending |
-| Multi-device controller and companion status | Planned |
+| Control of a run on another device | Implemented; physical acceptance pending |
 
 ## Philosophy
 
@@ -46,7 +46,7 @@ Detailed logic lives in [Pomodoro algorithms](../../algorithms/pomodoro/README.m
 
 A run starts automatically when a Pomodoro-enabled Calendar event is due. On desktop, it starts once the app sees fresh local input. On Android, it starts while the app is in the foreground. Android never starts a run from a Calendar alarm while the app is in the background. The Focus menu offers no explicit start, only pause and resume. Each run records one configuration snapshot, so later preference edits do not rewrite active or past runs.
 
-Every device runs Focus on its own. Closed runs replicate, so Calendar history shows sessions from every device. The Focus menu shows what other devices are focusing on. Automatic admission skips an event that another device is focusing on. An explicit start of such an event first asks for confirmation and names that device and event.
+Every device runs Focus on its own. Closed runs replicate, so Calendar history shows sessions from every device. The Focus menu shows what other devices are focusing on, with controls to pause or resume the session, end its break, or stop it. The other device applies the request while its app runs, and a request without an answer ends after 60 seconds. [Focus authority](../../algorithms/pomodoro/focus-authority.md#control-between-devices) owns the rules. Automatic admission skips an event that another device is focusing on. An explicit start of such an event first asks for confirmation and names that device and event.
 
 UI countdowns render the accepted phase. A missed event or an unanswered break return never creates a later focus interval. See [Focus authority and evidence](../../algorithms/pomodoro/focus-authority.md).
 

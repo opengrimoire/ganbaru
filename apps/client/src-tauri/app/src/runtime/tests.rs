@@ -65,6 +65,7 @@ fn mobile_runtime_registers_portable_core_commands() {
         "pomodoro::focus_device_activity",
         "pomodoro::commands::focus_snapshot",
         "pomodoro::commands::focus_command",
+        "pomodoro::commands::focus_request_remote_control",
         "pomodoro::commands::focus_notification_copy",
         "pomodoro::commands::focus_subscribe",
         "pomodoro::commands::focus_renew_subscription",

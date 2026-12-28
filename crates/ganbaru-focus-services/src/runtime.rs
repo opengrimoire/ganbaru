@@ -8,6 +8,8 @@ mod clock;
 pub use clock::FocusClock;
 #[cfg(any(test, feature = "test-support"))]
 pub use clock::heartbeat_needs_write;
+mod control;
+pub use control::{FocusControlFailure, FocusControlStatus, OutgoingControl, RemoteControlRequest};
 mod delivery;
 mod effects;
 mod execution;
@@ -129,6 +131,8 @@ struct ServiceState {
     neighbors: Arc<dyn FocusNeighbors>,
     /// Ends the running owner, once it started.
     owner_task: OnceLock<AbortHandle>,
+    /// The request this device made of another device. The owner writes it; views read it.
+    outgoing_control: std::sync::Mutex<OutgoingControl>,
     clock: FocusClock,
 }
 
@@ -214,6 +218,8 @@ enum Request {
     #[cfg(not(target_os = "ios"))]
     NotificationCopy(NotificationCopy),
     Command(FocusRequest),
+    /// The user asks another device to change its run.
+    RemoteControl(RemoteControlRequest),
     #[cfg(desktop)]
     IdleOverlayVisible {
         scope: IdleOverlayScope,
@@ -299,6 +305,8 @@ struct Owner {
     /// tick still probes activity.
     calendar_commitment: bool,
     next_retry_ms: Option<i64>,
+    /// When requests between devices need a look without a wake from sync.
+    next_control_ms: i64,
     last_clock: Option<clock::ClockObservation>,
     calendar_undo: Option<calendar_edit::UndoSlot>,
     idle_grace: clock::IdleGraceClock,
@@ -382,6 +390,7 @@ impl FocusService {
                 surroundings: host.surroundings,
                 neighbors: host.neighbors,
                 owner_task: OnceLock::new(),
+                outgoing_control: std::sync::Mutex::default(),
                 clock: host.clock,
             }),
         };
@@ -434,6 +443,7 @@ impl FocusOwner {
             next_boundary_ms: None,
             calendar_commitment: true,
             next_retry_ms: None,
+            next_control_ms: 0,
             last_clock: None,
             calendar_undo: None,
             idle_grace: clock::IdleGraceClock::default(),
@@ -502,7 +512,11 @@ impl FocusOwner {
                     {
                         owner.effects.invalidate_preferences();
                         let result = async { owner.ensure_context(true).await?; owner.observe(FocusObservation::CalendarChanged, owner.service.now_ms()?).await }.await;
-                        if let Err(error) = result { owner.record_failure(error); }
+                        owner.next_control_ms = 0;
+                        match result {
+                            Ok(()) => owner.follow_control().await,
+                            Err(error) => owner.record_failure(error),
+                        }
                     }
                 }
                 else => break,
@@ -1021,6 +1035,7 @@ impl Owner {
                     receipt: Some(receipt),
                 });
             }
+            Request::RemoteControl(request) => self.send_control_request(request).await?,
             #[cfg(desktop)]
             Request::Native { intent, context } => {
                 if self.projection.vault_id.as_ref() != Some(&context.vault_id) {
@@ -1154,6 +1169,7 @@ impl Owner {
             self.recovered_vault = None;
             self.pool = None;
             self.idle_grace = clock::IdleGraceClock::default();
+            self.detach_control();
             self.effects.freeze().await?;
             self.projection.vault_generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
             self.projection.vault_id = Some(vault_id.clone());
@@ -1264,7 +1280,10 @@ impl Owner {
             .as_ref()
             .is_some_and(|snapshot| snapshot.mode == FocusMode::Running);
         let mut next = self.next_boundary_ms.unwrap_or(i64::MAX);
-        next = next.min(self.next_heartbeat_ms).min(self.next_activity_ms);
+        next = next
+            .min(self.next_heartbeat_ms)
+            .min(self.next_activity_ms)
+            .min(self.next_control_ms);
         if let Some(snapshot) = &self.projection.snapshot {
             next = next.min(snapshot.phase_deadline_ms.unwrap_or(i64::MAX));
             if let Some(run) = snapshot
@@ -1307,6 +1326,7 @@ impl Owner {
         }
         if calendar_dirty {
             self.effects.invalidate_preferences();
+            self.next_control_ms = 0;
         }
         self.ensure_context(true).await?;
         let wall_now = self.service.now_ms()?;
@@ -1378,6 +1398,8 @@ impl Owner {
         if due {
             self.observe(FocusObservation::Deadline, now).await?;
         }
+        // A due phase change comes first, because a request must match the state it leaves.
+        self.follow_control().await;
         if let Some(observation) = self.projection.snapshot.as_ref().and_then(|snapshot| {
             self.idle_grace.elapsed_observation(
                 self.projection.vault_generation,

@@ -3,12 +3,13 @@
 use super::handles::service;
 use ganbaru_focus_services::{
     DismissUndoRequest, FocusCommandResult, FocusNotice, FocusProjection, FocusRequest,
-    NotificationCopy,
+    NotificationCopy, RemoteControlRequest,
 };
 #[cfg(desktop)]
 use ganbaru_focus_services::{IdleOverlayScope, IdleWarningWindow};
+use ganbaru_peers::SyncServices;
 use ganbaru_pomodoro::FocusExecutionError;
-use tauri::ipc::Channel;
+use tauri::{State, ipc::Channel};
 
 /// Executes one Focus command.
 #[tauri::command]
@@ -20,6 +21,19 @@ pub(crate) async fn focus_command(
 }
 
 /// Reads the current native projection.
+/// Asks another device to change the run it executes, and runs a sync pass so the request leaves at
+/// once.
+#[tauri::command]
+pub(crate) async fn focus_request_remote_control(
+    app: tauri::AppHandle,
+    peers: State<'_, SyncServices>,
+    request: RemoteControlRequest,
+) -> Result<(), FocusExecutionError> {
+    service(&app)?.request_remote_control(request).await?;
+    ganbaru_peers::sync::controls::sync_now(&peers);
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) async fn focus_snapshot(
     app: tauri::AppHandle,

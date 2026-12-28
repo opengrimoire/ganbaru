@@ -10,6 +10,19 @@ impl Owner {
         observed_now: Result<i64, FocusExecutionError>,
         expected_generation: Option<u64>,
     ) -> Result<FocusExecutionSnapshot, FocusExecutionError> {
+        self.execute_for(command, observed_now, expected_generation, None)
+            .await
+    }
+
+    /// [`Self::execute`] on behalf of the device that made `request`. The report that the request
+    /// was applied commits together with its effect.
+    pub(super) async fn execute_for(
+        &mut self,
+        command: &FocusCommand,
+        observed_now: Result<i64, FocusExecutionError>,
+        expected_generation: Option<u64>,
+        request: Option<&FocusControlRequest>,
+    ) -> Result<FocusExecutionSnapshot, FocusExecutionError> {
         self.verify_authority()?;
         self.refresh_foreground();
         self.projection
@@ -96,6 +109,14 @@ impl Owner {
                 .collect(),
         };
         let snapshot = focus_execute_command_tx(&mut tx, command, &context).await?;
+        if let Some(request) = request {
+            focus_record_control_outcome_tx(
+                &mut tx,
+                &self.device_id()?,
+                control::handled(request, FocusControlOutcome::Applied, now),
+            )
+            .await?;
+        }
         let admission = admission_open(context.commitment.as_ref(), &snapshot);
         self.verify_authority()?;
         tx.commit()

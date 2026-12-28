@@ -1,9 +1,12 @@
 //! What the other enrolled devices of the vault focus on.
 
 use ganbaru_pomodoro::{
-    FocusActivitySegment, FocusActivityState, FocusDeviceActivity, focus_read_other_device_activity,
+    FocusActivitySegment, FocusActivityState, FocusDeviceActivity, FocusMode,
+    focus_read_other_device_activity,
 };
 use sqlx::SqlitePool;
+
+use crate::runtime::{FocusControlStatus, OutgoingControl};
 
 /// A fresh Focus activity row of another enrolled device, named from the enrolled-device records.
 #[derive(Debug, serde::Serialize)]
@@ -19,15 +22,24 @@ pub struct FocusOtherDeviceActivity {
     pub updated_at_ms: i64,
     pub run_id: Option<String>,
     pub segment: Option<FocusActivitySegment>,
+    /// The mode of the open run, when the device publishes companion facts and so answers requests.
+    pub mode: Option<FocusMode>,
+    /// The last request of this device for that run, while it matters.
+    pub control: Option<FocusControlStatus>,
 }
 
-/// Names each activity row with the device `devices` knows it as.
+/// Names each activity row with the device `devices` knows it as, and adds what the request in
+/// `control` came to.
 fn name_activity(
     rows: Vec<FocusDeviceActivity>,
     devices: &ganbaru_sync::DeviceNames,
+    control: &OutgoingControl,
+    now_ms: i64,
 ) -> Vec<FocusOtherDeviceActivity> {
     rows.into_iter()
         .map(|row| FocusOtherDeviceActivity {
+            control: control.status_for(&row, now_ms),
+            mode: row.companion.as_ref().map(|companion| companion.mode),
             device: devices.describe(&row.device_id),
             state: row.state,
             occurrence_id: row.occurrence_id,
@@ -43,12 +55,13 @@ fn name_activity(
 }
 
 /// The fresh activity rows of the devices other than `local_device_id`, newest first, each named
-/// as `devices` knows it.
+/// as `devices` knows it. `control` is the request this device made last.
 pub async fn other_device_activity(
     pool: &SqlitePool,
     local_device_id: &str,
     now_ms: i64,
     devices: &ganbaru_sync::DeviceNames,
+    control: &OutgoingControl,
 ) -> Result<Vec<FocusOtherDeviceActivity>, String> {
     let mut connection = pool
         .acquire()
@@ -57,7 +70,7 @@ pub async fn other_device_activity(
     let rows = focus_read_other_device_activity(&mut connection, local_device_id, now_ms)
         .await
         .map_err(|error| error.message)?;
-    Ok(name_activity(rows, devices))
+    Ok(name_activity(rows, devices, control, now_ms))
 }
 
 #[cfg(test)]
@@ -82,6 +95,7 @@ mod tests {
             expires_at_ms: 3_000,
             updated_at_ms: 1_500,
             run_id: Some("run".to_string()),
+            companion: None,
             segment: Some(FocusActivitySegment {
                 id: "segment".to_string(),
                 event_date: "2027-01-05".to_string(),
@@ -100,7 +114,12 @@ mod tests {
                 }],
             }),
         };
-        let named = name_activity(vec![row("laptop"), row("phone")], &devices);
+        let named = name_activity(
+            vec![row("laptop"), row("phone")],
+            &devices,
+            &OutgoingControl::Idle,
+            1_500,
+        );
         assert_eq!(
             serde_json::to_value(&named[0]).unwrap(),
             serde_json::json!({
@@ -126,6 +145,8 @@ mod tests {
                     "chosenDurationMs": 900,
                     "pauses": [{ "startedAtMs": 1_100, "endedAtMs": 1_200, "reason": "manual" }],
                 },
+                "mode": null,
+                "control": null,
             })
         );
         assert_eq!(named[1].device.device_label, None);

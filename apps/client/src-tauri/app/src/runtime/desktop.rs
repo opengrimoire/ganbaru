@@ -796,6 +796,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             pomodoro::focus_device_activity,
             pomodoro::commands::focus_snapshot,
             pomodoro::commands::focus_command,
+            pomodoro::commands::focus_request_remote_control,
             pomodoro::commands::focus_idle_overlay_visible,
             pomodoro::commands::focus_subscribe,
             pomodoro::commands::focus_renew_subscription,

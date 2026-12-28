@@ -1,6 +1,6 @@
 # Focus authority and evidence
 
-**Status: Partial.** This document defines what may start or advance Focus execution, and what counts as evidence. A native owner on desktop and Android drives admission, transactional execution, adaptive decisions, recovery, and accepted-phase publication. Each device runs its own sessions, and closed runs and device activity replicate. Live companion status is planned. The [Pomodoro feature](../../features/pomodoro/README.md) tracks physical platform acceptance.
+**Status: Partial.** This document defines what may start or advance Focus execution, and what counts as evidence. A native owner on desktop and Android drives admission, transactional execution, adaptive decisions, recovery, and accepted-phase publication. Each device runs its own sessions, and closed runs and device activity replicate. A device can ask another device to change its run. The [Pomodoro feature](../../features/pomodoro/README.md) tracks physical platform acceptance.
 
 ## Independent facts
 
@@ -18,7 +18,7 @@ A timer measures an accepted interval. It does not prove productive work. Calend
 - **Desktop:** an automatic start requires an eligible Calendar event and a new native activity observation. The observation must show input at or after the event boundary, no older than 15 seconds. Missing, malformed, future, or stale observations cannot authorize execution. While a due commitment waits for activity, the owner checks again every 15 seconds. Manual start stays available when the source is unavailable.
 - **Android:** the app starts an eligible Calendar event automatically while it is in the foreground, which is its presence evidence. A due event starts when the app opens if the app was in the background. Calendar alarms carry reminder data only, never a run ID, phase plan, or running flag. Permission denial never starts a session.
 - A run publishes running state only after its initial write commits. A failed write leaves no executing timer. A late start uses its actual acceptance time.
-- Automatic admission skips an occurrence when a fresh activity row of another device is focusing on it. The Focus menu names that device and its event. Replicated rows never start, stop, or change a run on this device.
+- Automatic admission skips an occurrence when a fresh activity row of another device is focusing on it. The Focus menu names that device and its event. Replicated history and activity never start, stop, or change a run on this device. Only an accepted [control request](#control-between-devices) changes one.
 - A finished break that waits for return is not an accepted phase. No wait time can start focus. The user must accept the return ("Ready to return").
 
 Reason: without these rules, a phone alarm or a desktop that was off at event start could fabricate focus history. That history would then drive the distraction blocker or Music as if the user were working.
@@ -70,21 +70,52 @@ Idle failure counts from the first committed visibility acknowledgement of the c
 Each device runs its own native owner and writes only its own runs, so Focus works the same on every device.
 
 - A run replicates once it closes.
-- The device activity row is rewritten in the same transaction as each start, phase change, pause, resume, and stop, never on heartbeat.
+- The device activity row is rewritten in the same transaction as each start, phase change, pause, resume, and stop, never on heartbeat. The answer to a control request updates only its companion document.
 - A running row expires 10 minutes after its planned phase end. A paused row expires 30 minutes after the pause began. A device that goes silent thus stops blocking admission elsewhere.
 - The reading device compares expiry with its own clock, so clock skew between devices shortens or lengthens that window.
 - Activity is advisory. It never counts as activity evidence for this device.
 - The activity row carries the phases of the open run. The Calendar of other devices draws the run from them and counts its remaining time itself. It stops counting when the row expires.
-- There is no controller ownership and no remote control. A device never starts, stops, or retargets another device's run, and replication never causes native execution.
+- A device never writes the run of another device. It can only send a [control request](#control-between-devices), which the executing device accepts or rejects.
 
-## Planned: companion freshness
+## Control between devices
 
-Live companion status is planned. It uses a connection separate from durable replication. During an active companion connection, heartbeats run every 15 seconds. Status expires after 45 seconds without a fresh response. Expiry uses local monotonic time and connection generations, not peer clocks.
+A device can ask another device to change the run that the other device executes. The device that started a run executes it until the end, and only that device changes it. Requests and answers travel through vault sync, so they need no other connection.
 
-When status expires:
+### Requests
 
-- Show the last confirmed state and "Status unavailable."
-- Do not infer focus, idle, failure, or completed phases.
-- Cached deadlines may produce clearly labeled scheduled reminders only.
+- Each device has one request row and writes only its own row. A device has one pending request at a time.
+- A request names the target device, the run, the intent, and the time of the activity row that the user saw.
+- The intents are pause, resume, stop, advance, skip break, extend break, and extend focus. A request never starts a run and never changes configuration.
+- The app refuses a request when the target has no fresh open run with that identity, or publishes no companion document.
+- The app starts a sync pass immediately after it writes the request.
 
-Phone activity does not reset the desktop idle clock or override webcam suppression and source failures. Phase-dependent Music and the distraction blocker use confirmed state with bounded validity. Android background restrictions appear as degraded connectivity.
+### Execution
+
+The Focus owner of the target reads the requests after sync applies rows. It applies a request only when all these conditions are true:
+
+- The named run is the open run of this device.
+- The device did not handle this request before.
+- The requester saw the current state. The activity row it saw is not older than the last mode or phase change of the run. Both times come from the clock of the executing device, so clock skew has no effect.
+
+The owner executes the intent as a local command, with the request ID as the command ID. Admission rules, history, effects, notifications, and Music thus follow as for a local action. A repeated request has no second effect. Any other request that does not meet the conditions is rejected, never guessed. A device without an open run records no answer, because the end of the run already settles the request. The executing device publishes the outcome in its companion document. Temporary failures, such as a busy database, repeat after 5 seconds with a new evaluation.
+
+### Settling
+
+The requesting device clears its request in one of these cases:
+
+- The companion document reports the request as applied or rejected.
+- The run of the target is gone.
+- 60 seconds pass without an answer.
+
+The Focus menu shows a pending request on its control. A rejected or expired request shows an error until the run changes or the user makes a new request.
+
+### Companion document
+
+The executing device writes the companion document with its activity row, in the same transaction, and clears it when the run ends. [The Pomodoro schema](../../data/schema/pomodoro.md) owns its content. There is no heartbeat. A document with an unknown version or a wrong shape counts as absent, and that run then has no remote controls.
+
+A companion document is a cached projection. A device must not create running state, focus history, or phase enforcement from it. Silence from a device means unavailable, never focus or idle.
+
+### Limits
+
+- A device executes requests only while its app process runs. A phone in the background syncs about every 15 minutes, so a request to it usually expires after 60 seconds.
+- If the requesting device stops before it can withdraw a request, the request can arrive late. The target still applies it when the state did not change since then.

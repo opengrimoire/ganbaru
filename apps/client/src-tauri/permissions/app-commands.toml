@@ -360,6 +360,7 @@ commands.allow = [
   "focus_idle_overlay_visible",
   "focus_notification_copy",
   "focus_renew_subscription",
+  "focus_request_remote_control",
   "focus_snapshot",
   "focus_subscribe",
   "focus_unsubscribe",

@@ -1,16 +1,16 @@
 //! Native dialogs for the questions of Chat. No web content can answer them.
 
-use crate::chat::context::{
+use crate::native_dialogs::{claim_file_dialog, on_file_dialog_thread};
+use ganbaru_chat_services::context::{
     Choice, ChoicePrompt, ConfirmPrompt, NativePrompts, PickKind, Picked, PromptAnswer,
 };
-use crate::native_dialogs::{claim_file_dialog, on_file_dialog_thread};
 use tauri::AppHandle;
 use tauri_plugin_dialog::{
     DialogExt, FilePath, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
 };
 use tokio::sync::oneshot;
 
-pub(super) struct AppPrompts(pub(super) AppHandle);
+pub(in crate::runtime) struct AppPrompts(pub(in crate::runtime) AppHandle);
 
 impl NativePrompts for AppPrompts {
     fn confirm(&self, prompt: ConfirmPrompt) -> PromptAnswer<'_, Option<bool>> {

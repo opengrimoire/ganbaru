@@ -1,12 +1,12 @@
-//! Commands over [`crate::chat::settings_commands_mobile`].
+//! Commands over [`ganbaru_chat_services::settings_commands_mobile`].
 
-use crate::chat::context::ChatStore;
-use crate::chat::settings_commands_mobile as service;
-use crate::chat::settings_commands_mobile::ChatSettingsRead;
 use ganbaru_chat_contracts::config::{
     ChatBehaviorPreferences, ChatConfiguration, ChatPanelPreferences,
 };
 use ganbaru_chat_contracts::models::ChatResult;
+use ganbaru_chat_services::context::ChatStore;
+use ganbaru_chat_services::settings_commands_mobile as service;
+use ganbaru_chat_services::settings_commands_mobile::ChatSettingsRead;
 use tauri::State;
 
 #[tauri::command]

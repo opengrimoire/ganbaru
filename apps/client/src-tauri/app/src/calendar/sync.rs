@@ -30,7 +30,9 @@ struct ChangeEnvelope {
 /// Reloads open Calendar windows and marks the native Focus Calendar projection stale after a
 /// local command changed Calendar rows outside the native Focus edit path.
 pub(crate) fn publish_change<R: Runtime>(app: &AppHandle<R>) {
-    crate::pomodoro::invalidate_calendar(app);
+    if let Some(focus) = crate::pomodoro::handles::try_service(app) {
+        focus.invalidate_calendar();
+    }
     let envelope = ChangeEnvelope {
         source_id: SYNC_SOURCE_ID,
         payload: DataChanged {

@@ -1,17 +1,17 @@
-//! Commands over [`crate::chat::terminal_commands`].
+//! Commands over [`ganbaru_chat_services::terminal_commands`].
 
-use crate::chat::context::{ChatStore, Workspaces};
-use crate::chat::terminal::{
+use ganbaru_chat_contracts::models::{
+    ChatChannelId, ChatReplyThreadId, ChatResult, ProjectWorkingFolderId,
+};
+use ganbaru_chat_services::context::{ChatStore, Workspaces};
+use ganbaru_chat_services::terminal::{
     ChatTerminalCloseResult, ChatTerminalId, ChatTerminalOutputChunk, ChatTerminalRead,
     ChatTerminalSnapshotRead, TerminalOutputSink,
 };
-use crate::chat::terminal_commands as service;
-use crate::chat::terminal_commands::{
+use ganbaru_chat_services::terminal_commands as service;
+use ganbaru_chat_services::terminal_commands::{
     ChatTerminalInputRequest, ChatTerminalLayoutRead, ChatTerminalPanelLayout,
     ChatTerminalResizeRequest, CreateChatTerminalRequest,
-};
-use ganbaru_chat_contracts::models::{
-    ChatChannelId, ChatReplyThreadId, ChatResult, ProjectWorkingFolderId,
 };
 use tauri::State;
 use tauri::ipc::Channel;

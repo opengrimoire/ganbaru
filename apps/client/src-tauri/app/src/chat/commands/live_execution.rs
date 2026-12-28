@@ -1,4 +1,4 @@
-//! Commands over [`crate::chat::live_execution`].
+//! Commands over [`ganbaru_chat_services::live_execution`].
 
 #[cfg(any(test, mobile))]
 pub mod answer;

@@ -1,14 +1,14 @@
-//! Commands over [`crate::chat::workspace::files`].
+//! Commands over [`ganbaru_chat_services::workspace::files`].
 
-use crate::chat::context::{ChatStore, Workspaces};
-use crate::chat::workspace::files as service;
-use crate::chat::workspace::files::ExternalOpenPrompt;
 use ganbaru_chat::workspace::files::{
     ProjectWorkingFolderDirectoryRead, ProjectWorkingFolderFilePreview,
     RecreateProjectWorkingFolderFileRequest, SaveProjectWorkingFolderFileCopyRequest,
     SaveProjectWorkingFolderFileRequest,
 };
 use ganbaru_chat_contracts::models::{ChatResult, ProjectWorkingFolderId};
+use ganbaru_chat_services::context::{ChatStore, Workspaces};
+use ganbaru_chat_services::workspace::files as service;
+use ganbaru_chat_services::workspace::files::ExternalOpenPrompt;
 use tauri::State;
 
 #[tauri::command]

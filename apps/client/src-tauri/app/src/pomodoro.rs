@@ -2,7 +2,7 @@
 
 use crate::db::connect_sqlite;
 use ganbaru_focus_services::device_activity::{self, FocusOtherDeviceActivity};
-pub use ganbaru_pomodoro::*;
+use ganbaru_pomodoro::PomodoroSegmentRead;
 use tauri::{AppHandle, Runtime};
 
 pub(crate) mod commands;
@@ -13,9 +13,6 @@ pub(crate) mod overlay;
 pub(crate) use ganbaru_focus_services::FocusNativeContext;
 #[cfg(desktop)]
 pub(crate) use handles::{capture_native_context, native_control_in_context};
-pub(crate) use handles::{
-    invalidate_calendar, resume_after_vault_replacement, stop_for_vault_replacement,
-};
 
 /// Read what other enrolled devices are focusing on: their fresh running or paused activity rows,
 /// newest first. Expired rows never count as focusing.

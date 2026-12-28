@@ -1,4 +1,4 @@
-//! Commands over [`crate::chat::workspace`].
+//! Commands over [`ganbaru_chat_services::workspace`].
 
 pub mod commands;
 pub mod files;

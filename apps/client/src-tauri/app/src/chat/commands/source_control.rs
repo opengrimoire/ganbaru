@@ -1,12 +1,12 @@
-//! Commands over [`crate::chat::source_control`].
+//! Commands over [`ganbaru_chat_services::source_control`].
 
-use crate::chat::context::{ChatStore, Workspaces};
-use crate::chat::source_control as service;
 use ganbaru_chat::source_control::{
     ConfigureBitbucketCredential, CreateHostedChangeRequest, HostedChangeRequestRead,
     HostedSourceControlKind, HostedSourceControlRead,
 };
 use ganbaru_chat_contracts::models::{ChatResult, ProjectWorkingFolderId};
+use ganbaru_chat_services::context::{ChatStore, Workspaces};
+use ganbaru_chat_services::source_control as service;
 use tauri::State;
 
 #[tauri::command]

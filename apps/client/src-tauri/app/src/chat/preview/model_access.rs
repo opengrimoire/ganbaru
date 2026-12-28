@@ -4,7 +4,7 @@
 
 use super::navigation::is_loopback;
 use super::*;
-use crate::chat::device_state::{read_active_device_scope, update_active_device_scope};
+use ganbaru_chat_services::device_state::{read_active_device_scope, update_active_device_scope};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Most origins one thread may hold, external and loopback together.

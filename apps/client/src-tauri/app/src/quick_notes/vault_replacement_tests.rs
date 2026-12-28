@@ -6,10 +6,10 @@ use base64::{Engine as _, engine::general_purpose};
 use ganbaru_quick_notes::vault_files::store_image;
 use tokio::runtime::Handle;
 
-use crate::db::DatabaseState;
-use crate::vault::access::VaultAccess;
-use crate::vault::test_support::{activate_test_vault, unique_path};
-use crate::vault::write_fence::VaultWriteFence;
+use ganbaru_vault::access::VaultAccess;
+use ganbaru_vault::db::DatabaseState;
+use ganbaru_vault::test_support::{activate_test_vault, unique_path};
+use ganbaru_vault::write_fence::VaultWriteFence;
 
 /// A one pixel PNG.
 const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";

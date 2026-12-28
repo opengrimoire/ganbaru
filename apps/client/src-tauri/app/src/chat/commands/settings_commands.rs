@@ -1,18 +1,18 @@
-//! Commands over [`crate::chat::settings_commands`].
+//! Commands over [`ganbaru_chat_services::settings_commands`].
 
-use crate::chat::context::{AgentRuns, ChatStore, ProviderSettings};
-use crate::chat::settings::ProviderRuntimePrompt;
-use crate::chat::settings_commands as service;
-use crate::chat::settings_commands::{
-    ChatSettingsRead, ProviderInstanceRead, ProviderRefreshResult, ProviderSetupTestRead,
-    RemoveProviderResult, SaveProviderInstanceRequest,
-};
 use ganbaru_chat_contracts::config::{
     ChatBehaviorPreferences, ChatConfiguration, ChatPanelPreferences, RememberedComposerSelection,
 };
 use ganbaru_chat_contracts::models::{
     ChatResult, ChatThreadId, CredentialReferenceId, ProjectWorkingFolderId, ProviderInstanceId,
     ProviderModelCatalog, ProviderProbeResult,
+};
+use ganbaru_chat_services::context::{AgentRuns, ChatStore, ProviderSettings};
+use ganbaru_chat_services::settings::ProviderRuntimePrompt;
+use ganbaru_chat_services::settings_commands as service;
+use ganbaru_chat_services::settings_commands::{
+    ChatSettingsRead, ProviderInstanceRead, ProviderRefreshResult, ProviderSetupTestRead,
+    RemoveProviderResult, SaveProviderInstanceRequest,
 };
 use tauri::State;
 

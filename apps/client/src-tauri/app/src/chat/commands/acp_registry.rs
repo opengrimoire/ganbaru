@@ -1,8 +1,8 @@
-//! Commands over [`crate::chat::acp_registry`].
+//! Commands over [`ganbaru_chat_services::acp_registry`].
 
-use crate::chat::acp_registry as service;
-use crate::chat::context::ChatStore;
 use ganbaru_chat_contracts::models::{AcpRegistryRead, ChatResult};
+use ganbaru_chat_services::acp_registry as service;
+use ganbaru_chat_services::context::ChatStore;
 use std::collections::BTreeMap;
 use tauri::State;
 

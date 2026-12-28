@@ -1,45 +1,36 @@
-//! The app around the Focus owner: windows, sounds, notifications, and the domains that follow it.
+//! What this app gives Focus: windows, sounds, and notifications.
 
 #[cfg(desktop)]
 use crate::pomodoro::overlay;
 use ganbaru_calendar::events::scope::DeviceDate;
 #[cfg(desktop)]
 use ganbaru_focus_services::{
-    CompletionSound, Delivery, FocusNativeContext, FocusSound, FocusSurface, NativeFocusAlert,
-    Presence, SoundEnd,
+    Delivery, FocusNativeContext, FocusSound, FocusSurface, NativeFocusAlert, Presence, SoundEnd,
 };
-use ganbaru_focus_services::{
-    FocusClock, FocusHost, FocusNeighbors, FocusService, FocusSurroundings,
-};
+use ganbaru_focus_services::{FocusClock, FocusSurroundings};
+use ganbaru_host::FocusPlatform;
 #[cfg(desktop)]
 use ganbaru_music_player::app_sounds::{AppSound, AppSoundState};
-use ganbaru_pomodoro::CommittedFocusEffect;
 use std::sync::Arc;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
+#[cfg(desktop)]
+use tauri::Manager;
+
+#[cfg(target_os = "android")]
+use ganbaru_focus_services::FocusService;
 
 /// The Android ongoing notification action that resumes a manual pause.
 #[cfg(target_os = "android")]
 const NOTIFICATION_RESUME_ACTION: &str = "resume";
 
-/// Composes the Focus owner of this app and starts it.
-pub(super) fn compose(app: &AppHandle) -> Result<(), String> {
-    let (service, owner) = FocusService::new(FocusHost {
-        vault: crate::vault::access(app)?,
-        #[cfg(desktop)]
-        preferences: crate::vault::preference_service(app)?,
+/// The surfaces of this app that show Focus.
+pub(super) fn platform(app: &AppHandle) -> FocusPlatform {
+    FocusPlatform {
         surroundings: Arc::new(AppSurroundings { app: app.clone() }),
-        neighbors: Arc::new(AppNeighbors {
-            app: app.clone(),
-            #[cfg(desktop)]
-            last_phase: std::sync::Mutex::default(),
-        }),
         clock: FocusClock::default(),
-    });
-    app.manage(service.clone());
-    #[cfg(target_os = "android")]
-    install_callback_authority(service)?;
-    owner.start();
-    Ok(())
+        #[cfg(target_os = "android")]
+        before_start: Box::new(|service| install_callback_authority(service.clone())),
+    }
 }
 
 /// Lets Android notification callbacks of this process check that their phase is current.
@@ -62,21 +53,6 @@ fn install_callback_authority(service: FocusService) -> Result<(), String> {
 struct AppSurroundings {
     app: AppHandle,
 }
-
-/// The domains of this app that follow Focus.
-struct AppNeighbors {
-    app: AppHandle,
-    /// The mode and phase that the last committed status had.
-    #[cfg(desktop)]
-    last_phase: std::sync::Mutex<Option<FocusPhaseKey>>,
-}
-
-/// What tells Focus phases and their pauses apart.
-#[cfg(desktop)]
-type FocusPhaseKey = (
-    ganbaru_pomodoro::FocusMode,
-    Option<ganbaru_pomodoro::FocusPhase>,
-);
 
 #[cfg(desktop)]
 fn app_sound(sound: FocusSound) -> AppSound {
@@ -317,63 +293,5 @@ impl FocusSurroundings for AppSurroundings {
             move || crate::pomodoro::handles::presentation_is_current(&app, scope.0, scope.1),
             expires_at,
         )
-    }
-}
-
-impl FocusNeighbors for AppNeighbors {
-    fn reconcile_music(&self, effect: CommittedFocusEffect) -> Result<(), String> {
-        crate::music::handles::reconcile_committed_focus(&self.app, effect)
-    }
-
-    #[cfg(target_os = "android")]
-    fn pause_lifts_blocking(&self, mode: ganbaru_pomodoro::FocusMode) -> bool {
-        ganbaru_distractions_services::focus_pause::FocusPhaseHold::of(mode).pause_lifts_blocking()
-    }
-
-    #[cfg(desktop)]
-    fn publish_rules(&self, effect: CommittedFocusEffect, now_ms: i64) -> Delivery<'_> {
-        let captured = crate::distractions::handles::service(&self.app).map(|distractions| {
-            (
-                distractions.clone(),
-                distractions.capture_publication_generation(),
-            )
-        });
-        Box::pin(async move {
-            let (distractions, generation) = captured?;
-            tauri::async_runtime::spawn_blocking(move || {
-                distractions.publish_committed_focus(&effect, generation, now_ms)
-            })
-            .await
-            .map_err(|error| format!("Publish accepted Focus rules: {error}"))?
-        })
-    }
-
-    /// Repeating Chat messages wait for a Focus phase to end, so a change of the phase in
-    /// `snapshot` runs their timer again.
-    #[cfg(desktop)]
-    fn follow_phase(&self, snapshot: &ganbaru_pomodoro::FocusExecutionSnapshot) {
-        let phase = (
-            snapshot.mode.kind(),
-            snapshot.segment.as_ref().map(|segment| segment.phase),
-        );
-        let previous = self
-            .last_phase
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .replace(phase);
-        if previous != Some(phase)
-            && let Some(store) = crate::chat::handles::try_store(&self.app)
-        {
-            store.scheduled_dispatch().wake();
-        }
-    }
-
-    #[cfg(desktop)]
-    fn play_completion(&self, scope: (u64, i64), sound: CompletionSound) -> Delivery<'_> {
-        Box::pin(async move {
-            crate::music::handles::service(&self.app)?
-                .play_focus_completion(scope, sound)
-                .await
-        })
     }
 }

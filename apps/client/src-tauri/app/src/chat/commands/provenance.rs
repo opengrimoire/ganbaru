@@ -1,9 +1,9 @@
-//! Commands over [`crate::chat::provenance`].
+//! Commands over [`ganbaru_chat_services::provenance`].
 
-use crate::chat::context::ChatStore;
-use crate::chat::provenance as service;
-use crate::chat::provenance::ChatMessageProvenance;
 use ganbaru_chat_contracts::models::ChatResult;
+use ganbaru_chat_services::context::ChatStore;
+use ganbaru_chat_services::provenance as service;
+use ganbaru_chat_services::provenance::ChatMessageProvenance;
 use tauri::State;
 
 #[tauri::command]

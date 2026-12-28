@@ -3,7 +3,7 @@
 //! Each owner that runs on a timer is driven through one simulated hour: the Focus owner with
 //! its activity probes, the distraction owner, the Music session owner, the sync service,
 //! contact request polling, the collaboration mailbox pass, and the automatic backup scheduler.
-//! The job timers (`runtime/job_timers.rs`) sleep until due work and never poll, so a vault
+//! The job timers (`ganbaru-host/src/job_timers.rs`) sleep until due work and never poll, so a vault
 //! without due work gives them no row. The Notes history timer still has its maintenance pass.
 //! The ledger owns the clock. It wakes the owners in time order at the intervals their own
 //! modules export, runs the vault work of that wake for real, and counts it. Nothing sleeps.
@@ -47,24 +47,24 @@
 use crate::benchmark::seeded_vault::{
     SEEDED_VAULT_ID, SeedOptions, SeedProfile, names, rng, seeded_database,
 };
-use crate::people;
-use crate::people::store::RequestDirection;
-use crate::pomodoro::{
-    FocusActivityObservation, FocusCommand, FocusExecutionContext, FocusExecutionSnapshot,
-    FocusIntent, FocusObservation, FocusPlatform, focus_execute_command_tx,
-};
-use crate::runtime::sync_domains::SYNC_DOMAINS;
 use chrono::{DateTime, Utc};
 use ganbaru_calendar::reads::focus_context;
 use ganbaru_calendar::recurrence::canonical::Window;
 use ganbaru_db::test_support::sql_trace::SqlTrace;
 use ganbaru_distractions_services::{runtime as distraction_runtime, spool};
 use ganbaru_focus_services::{self as focus_runtime, apply_observation_in_transaction};
+use ganbaru_host::SYNC_DOMAINS;
 use ganbaru_music_services::session::runtime as music_runtime;
 use ganbaru_peers::collaboration;
 use ganbaru_peers::contacts::requests;
 use ganbaru_peers::sync::hub::WAIT_TIMEOUT;
 use ganbaru_peers::test_support::{LedgerService, PairedVault};
+use ganbaru_people as people;
+use ganbaru_people::store::RequestDirection;
+use ganbaru_pomodoro::{
+    FocusActivityObservation, FocusCommand, FocusExecutionContext, FocusExecutionSnapshot,
+    FocusIntent, FocusObservation, FocusPlatform, focus_execute_command_tx,
+};
 use ganbaru_sync_replica::service::test_support::{COMMIT_DEBOUNCE, FALLBACK_INTERVAL, PassEnd};
 use ganbaru_vault_backup::automatic_backup;
 use sqlx::SqlitePool;
@@ -486,7 +486,7 @@ async fn start_focus_run(pool: &SqlitePool, device_id: &str, now: i64) {
     };
     let command = FocusCommand {
         command_id: "idle-ledger-start".to_string(),
-        expected_revision: crate::pomodoro::focus_apply_observation_tx(
+        expected_revision: ganbaru_pomodoro::focus_apply_observation_tx(
             &mut tx,
             &FocusObservation::Recover,
             &context,
@@ -874,14 +874,14 @@ fn standalone_hour(profile: SeedProfile, focus_run: bool) -> Ledger {
         let root = seeded.path.parent().expect("vault folder").to_path_buf();
         let config_dir: PathBuf = root.join("idle-ledger-config");
         std::fs::create_dir_all(&config_dir).expect("create config folder");
-        let database = crate::vault::test_support::activate_test_vault(
+        let database = ganbaru_vault::test_support::activate_test_vault(
             &config_dir,
             &root,
             SEEDED_VAULT_ID,
             names::SEEDED_DEVICE_ID,
         )
         .expect("activate seeded vault");
-        let registry = crate::runtime::vault_pools();
+        let registry = ganbaru_host::vault_pools();
         let pool = registry
             .connect_path(&database)
             .await

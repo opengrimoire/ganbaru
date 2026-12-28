@@ -4,26 +4,25 @@
 use ganbaru_distractions_services::android::{Guardian, PendingEvent};
 #[cfg(desktop)]
 use ganbaru_distractions_services::notices::ClosedAppNotice;
-use ganbaru_distractions_services::service::{DistractionsHost, DistractionsService};
+use ganbaru_host::DistractionsPlatform;
 #[cfg(target_os = "android")]
 use ganbaru_mobile_distractions::MobileDistractionsExt;
 #[cfg(target_os = "android")]
 use ganbaru_sync::domains::distractions::DeviceApp;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
+#[cfg(desktop)]
+use tauri::Manager;
 
-/// Composes the distraction owner of this app and starts it.
-pub(super) fn compose(app: &AppHandle) -> Result<(), String> {
+/// How this app tells the user about a closed app, and the Android observer that enforces rules.
+pub(super) fn platform(app: &AppHandle) -> DistractionsPlatform {
     #[cfg(desktop)]
     let notified = app.clone();
-    app.manage(DistractionsService::start(DistractionsHost {
-        vault: crate::vault::access(app)?,
-        phases: crate::focus_phase::of(app),
+    DistractionsPlatform {
         #[cfg(desktop)]
         closed_app: Box::new(move |notice| deliver_closed_app(&notified, notice)),
         #[cfg(target_os = "android")]
         guardian: std::sync::Arc::new(GuardianPlugin(app.clone())),
-    }));
-    Ok(())
+    }
 }
 
 /// Shows the notice of an app that the distraction blocker closed.

@@ -1,9 +1,11 @@
-//! Commands over [`crate::chat::execution_environment`].
+//! Commands over [`ganbaru_chat_services::execution_environment`].
 
-use crate::chat::context::{ChatStore, Workspaces};
-use crate::chat::execution_environment as service;
-use crate::chat::execution_environment::{ChatExecutionEnvironmentRead, CreateChatWorktreeRequest};
 use ganbaru_chat_contracts::models::{ChatResult, ChatThreadId, ProjectWorkingFolderId};
+use ganbaru_chat_services::context::{ChatStore, Workspaces};
+use ganbaru_chat_services::execution_environment as service;
+use ganbaru_chat_services::execution_environment::{
+    ChatExecutionEnvironmentRead, CreateChatWorktreeRequest,
+};
 use tauri::State;
 
 #[tauri::command]

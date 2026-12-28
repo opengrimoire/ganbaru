@@ -1,9 +1,11 @@
-//! Commands over [`crate::chat::working_markdown`].
+//! Commands over [`ganbaru_chat_services::working_markdown`].
 
-use crate::chat::context::ChatStore;
-use crate::chat::working_markdown as service;
-use crate::chat::working_markdown::{NotesWorkingMarkdownFileRead, NotesWorkingMarkdownTreeRead};
 use ganbaru_chat_contracts::models::{ChatResult, ProjectWorkingFolderId};
+use ganbaru_chat_services::context::ChatStore;
+use ganbaru_chat_services::working_markdown as service;
+use ganbaru_chat_services::working_markdown::{
+    NotesWorkingMarkdownFileRead, NotesWorkingMarkdownTreeRead,
+};
 use tauri::State;
 
 #[tauri::command]

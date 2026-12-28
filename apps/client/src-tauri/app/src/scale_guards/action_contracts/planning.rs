@@ -1,7 +1,7 @@
 //! Calendar, Focus, and Projects actions.
 
 use super::Run;
-use crate::pomodoro::{
+use ganbaru_pomodoro::{
     FocusExecutionContext, FocusExecutionSnapshot, FocusObservation, FocusPlatform,
     focus_apply_observation_tx, focus_read_execution_snapshot, focus_read_execution_snapshot_tx,
 };

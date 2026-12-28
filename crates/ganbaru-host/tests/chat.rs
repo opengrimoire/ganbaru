@@ -1,10 +1,12 @@
-//! Chat work and Notes edits run by a [`Host`], without a user interface runtime.
+//! Chat work run by a [`Host`] beside every other service, without a user interface runtime.
 
 #![cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 
+mod focus_phases;
 mod platform;
 mod support;
 
+use focus_phases::wait_for_phase;
 use ganbaru_chat::coordination::contracts::{
     AddChatChannelAgentCommand, CreateChatAgentCommand, PostChatMessageCommand,
     ScheduleChatMessageCommand,
@@ -18,13 +20,17 @@ use ganbaru_chat_providers::{ProviderDriver, ProviderDriverFactory};
 use ganbaru_chat_services::channels::{self, CreateChatChannelCommand};
 use ganbaru_chat_services::context::{
     ChatEvent, ChatEvents, Choice, ChoicePrompt, ConfirmPrompt, EventNotDelivered, NativePrompts,
-    NoChatEvents, PickKind, Picked, PromptAnswer,
+    PickKind, Picked, PromptAnswer,
 };
 use ganbaru_chat_services::settings::ProviderRuntimePrompt;
 use ganbaru_chat_services::settings_commands::{self, SaveProviderInstanceRequest};
 use ganbaru_chat_services::{organization, threads, workspace};
-use ganbaru_host::{Host, HostPlatform};
+use ganbaru_focus_services::FocusClock;
+use ganbaru_focus_services::test_support::{RecordingSurroundings, pass, seed_short_rhythm_event};
+use ganbaru_host::{DistractionsPlatform, FocusPlatform, Host, HostPlatform, MusicPlatform};
+use ganbaru_music_services::test_support::{RecordingPlayback, SilentSurroundings};
 use ganbaru_notes::{NotePageCreate, NoteParent, guarded, reads};
+use ganbaru_pomodoro::FocusPhase;
 use ganbaru_vault::quiescence::RunningTerminals;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
@@ -359,6 +365,28 @@ async fn wait_for_replies(
     }
 }
 
+/// Waits until the sync service sealed the page as an operation for the other devices.
+async fn wait_until_the_page_is_sealed(pool: &SqlitePool, page_id: &str, sealed_before: i64) {
+    tokio::time::timeout(WAIT_LIMIT, async {
+        loop {
+            let (waiting, sealed): (i64, i64) = sqlx::query_as(
+                "SELECT (SELECT COUNT(*) FROM sync_capture WHERE row_key = ?1),
+                        (SELECT COUNT(*) FROM sync_ops)",
+            )
+            .bind(page_id)
+            .fetch_one(pool)
+            .await
+            .expect("read the state of sync");
+            if waiting == 0 && sealed > sealed_before {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the page is sealed");
+}
+
 /// Reads the timeline of `thread` one item at a time, newest page first.
 async fn timeline_pages(host: &Host, thread: &str) -> Vec<Value> {
     let mut items = Vec::new();
@@ -387,19 +415,47 @@ async fn timeline_pages(host: &Host, thread: &str) -> Vec<Value> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_agent_answers_through_a_vault_transition_and_a_stop_leaves_no_task() {
+async fn every_service_works_through_a_vault_transition_and_a_stop_leaves_no_task() {
     let idle_tasks = Handle::current().metrics().num_alive_tasks();
     let _transitions = VAULT_TRANSITIONS.lock().await;
     let device = TemporaryDevice::new();
     let provider = Arc::new(FakeDriverControl::default());
     provider.finish_turns_without_approval();
-    let host = start_host(&device, &provider, Arc::new(NoChatEvents));
+    let clock = FocusClock::default();
+    let host = Host::new(HostPlatform {
+        chat_drivers: Arc::new(FakeProviders(Arc::clone(&provider))),
+        prompts: Arc::new(Allow),
+        focus: Some(FocusPlatform {
+            surroundings: Arc::new(RecordingSurroundings::default()),
+            clock: clock.clone(),
+        }),
+        music: Some(MusicPlatform {
+            backend: Arc::new(RecordingPlayback::default()),
+            primary_window: "main".to_string(),
+            surroundings: Arc::new(SilentSurroundings),
+        }),
+        distractions: Some(DistractionsPlatform {
+            closed_app: Box::new(|_notice| panic!("a vault without rules closes no app")),
+        }),
+        ..platform::platform(&device)
+    });
+    host.recover().expect("nothing was interrupted");
+    let vault_id = host.vault().vault_id().expect("the active vault");
+    host.vault()
+        .sync_files(&vault_id)
+        .and_then(|files| files.mark_server_sync())
+        .expect("turn sync on for the vault");
     let pool = host
         .person()
         .connect(DATABASE_URL)
         .await
         .expect("open the vault");
+    seed_short_rhythm_event(&pool, "focus-event", chrono::Utc::now().timestamp_millis())
+        .await
+        .expect("seed the event");
     host.start();
+    host.start_timers();
+    wait_for_phase(&host, FocusPhase::Focus).await;
 
     create_project(&pool, &host).await;
     let agent = set_up_agent(&host).await;
@@ -454,8 +510,15 @@ async fn an_agent_answers_through_a_vault_transition_and_a_stop_leaves_no_task()
         .expect("open the vault again");
     ask(&host, &channel, &agent, "command:second").await;
     wait_for_replies(&pool, &provider, 2).await;
+    wait_for_phase(&host, FocusPhase::Focus).await;
+    pass(&clock, Duration::from_secs(60)).await;
+    wait_for_phase(&host, FocusPhase::ShortBreak).await;
 
     let page_id = "0f6e1c1a-5b0e-4a53-9f0c-2d1f6a7b8c11".to_string();
+    let sealed_before = sqlx::query_scalar("SELECT COUNT(*) FROM sync_ops")
+        .fetch_one(&pool)
+        .await
+        .expect("count the sealed operations");
     guarded::create_page(
         &pool,
         NotePageCreate {
@@ -474,6 +537,7 @@ async fn an_agent_answers_through_a_vault_transition_and_a_stop_leaves_no_task()
     reads::load_page(&pool, &page_id)
         .await
         .expect("read the page back");
+    wait_until_the_page_is_sealed(&pool, &page_id, sealed_before).await;
     drop(pool);
     assert!(
         host.stop(Duration::from_secs(5))
@@ -508,6 +572,7 @@ async fn a_message_that_became_due_during_a_vault_transition_is_sent_after_it() 
         .await
         .expect("open the vault");
     host.start();
+    host.start_timers();
     create_project(&pool, &host).await;
     let channel = channels::chat_create_channel(
         host.chat().store(),

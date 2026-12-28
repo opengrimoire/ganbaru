@@ -1,12 +1,12 @@
-//! Commands over [`crate::chat::review::engine`].
+//! Commands over [`ganbaru_chat_services::review::engine`].
 
-use crate::chat::context::Workspaces;
-use crate::chat::review::engine as service;
 use ganbaru_chat::review_engine::{
     ApplyChatReviewActionRequest, ChatReviewActionResultRead, ChatReviewOpenRead,
     ChatReviewPatchesRead, OpenChatReviewRequest, ReadChatReviewPatchesRequest,
 };
 use ganbaru_chat_contracts::models::ChatResult;
+use ganbaru_chat_services::context::Workspaces;
+use ganbaru_chat_services::review::engine as service;
 use tauri::State;
 
 #[tauri::command]

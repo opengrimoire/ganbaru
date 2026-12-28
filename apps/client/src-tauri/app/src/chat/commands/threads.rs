@@ -1,12 +1,12 @@
-//! Commands over [`crate::chat::threads`].
+//! Commands over [`ganbaru_chat_services::threads`].
 
-use crate::chat::context::{AgentRuns, ChatStore};
-use crate::chat::threads as service;
-use crate::chat::threads::ForkChatThreadCommand;
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatResult, ChatThreadId, ChatThreadShellRead, ChatTimelinePageRead,
     ProjectWorkingFolderId,
 };
+use ganbaru_chat_services::context::{AgentRuns, ChatStore};
+use ganbaru_chat_services::threads as service;
+use ganbaru_chat_services::threads::ForkChatThreadCommand;
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 

@@ -1,15 +1,13 @@
 //! What this app gives backup, restore, and vault replacement: folders, pickers, and events.
 
-use super::{default_vault_path, transitions};
+use super::default_vault_path;
 #[cfg(target_os = "android")]
 use ganbaru_mobile_documents::{BackupFolder, MobileDocumentsExt};
 #[cfg(target_os = "android")]
 use ganbaru_sync_contracts::backup::MAX_BACKUP_FILE_BYTES;
-use ganbaru_sync_network::pairing::PairingManager;
-use ganbaru_vault_backup::context::{BackupDocuments, BackupPlaces, DocumentAnswer, VaultBackups};
+use ganbaru_vault_backup::context::{BackupDocuments, BackupPlaces, DocumentAnswer};
 #[cfg(target_os = "android")]
 use ganbaru_vault_backup::context::{PickedBackupFolder, SharedBackupFolder};
-use ganbaru_vault_backup::encrypted_backup::StagedRebuild;
 #[cfg(not(target_os = "ios"))]
 use ganbaru_vault_backup::encrypted_backup::{BACKUP_EXTENSION, BACKUP_FILE_KIND};
 use ganbaru_vault_backup::replaced_vaults::REPLACED_VAULTS_DIRECTORY;
@@ -20,34 +18,18 @@ use tauri::{AppHandle, Emitter, Manager};
 /// Told to the interface when the state of automatic backups changed.
 const AUTOMATIC_BACKUP_CHANGED_EVENT: &str = "vault-automatic-backup-changed";
 
-/// How a restore rebuilds a staged vault, registered by the composition root.
-#[derive(Clone, Copy)]
-pub(crate) struct RestoreRebuild(pub(crate) StagedRebuild);
-
-/// Backup, restore, and replacement of the active vault of this app.
-pub(crate) fn backups(app: &AppHandle) -> Result<VaultBackups, String> {
-    let changed_app = app.clone();
-    Ok(VaultBackups {
-        transitions: transitions(app)?,
-        pairing: app
-            .try_state::<PairingManager>()
-            .ok_or("the vault is still starting; retry in a moment")?
-            .inner()
-            .clone(),
-        places: places(app),
-        rebuild: app
-            .try_state::<RestoreRebuild>()
-            .map(|rebuild| rebuild.inner().0),
-        documents: Arc::new(AppBackupDocuments(app.clone())),
-        automatic_backup_changed: Arc::new(move || {
-            if let Err(error) = changed_app.emit(AUTOMATIC_BACKUP_CHANGED_EVENT, ()) {
-                eprintln!("Automatic backup status event: {error}");
-            }
-        }),
+/// Tells the interface that the state of automatic backups changed.
+pub(crate) fn automatic_backup_changed(app: &AppHandle) -> Arc<dyn Fn() + Send + Sync> {
+    let app = app.clone();
+    Arc::new(move || {
+        if let Err(error) = app.emit(AUTOMATIC_BACKUP_CHANGED_EVENT, ()) {
+            eprintln!("Automatic backup status event: {error}");
+        }
     })
 }
 
-fn places(app: &AppHandle) -> BackupPlaces {
+/// The folders of this app that backups and replaced vaults use.
+pub(crate) fn places(app: &AppHandle) -> BackupPlaces {
     let paths = app.path();
     BackupPlaces {
         default_vault: default_vault_path(app),
@@ -63,7 +45,7 @@ fn places(app: &AppHandle) -> BackupPlaces {
 }
 
 /// The dialogs of this app and, on Android, its shared document storage.
-struct AppBackupDocuments(AppHandle);
+pub(crate) struct AppBackupDocuments(pub(crate) AppHandle);
 
 #[cfg(desktop)]
 impl BackupDocuments for AppBackupDocuments {

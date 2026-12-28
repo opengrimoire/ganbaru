@@ -41,6 +41,17 @@ pub trait DeviceDate: Send + Sync {
     fn local_date(&self, epoch_ms: i64) -> Result<NaiveDate, String>;
 }
 
+/// Reads the device date from the operating system time zone. Android answers from its own local
+/// time facts instead.
+pub struct SystemDeviceDate;
+
+impl DeviceDate for SystemDeviceDate {
+    fn local_date(&self, epoch_ms: i64) -> Result<NaiveDate, String> {
+        use ganbaru_civil_time as civil_time;
+        Ok(civil_time::instant_to_local(epoch_ms, &civil_time::system_zone()?)?.date())
+    }
+}
+
 /// The selected original identity and requested scope. Clients do not provide
 /// history, active run identity, a clock, or precomputed protection boundaries.
 #[derive(Clone, Deserialize, Serialize)]

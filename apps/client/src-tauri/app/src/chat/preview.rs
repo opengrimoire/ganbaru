@@ -514,7 +514,7 @@ pub async fn chat_browser_discover_servers(
     working_folder_id: ProjectWorkingFolderId,
 ) -> ChatResult<Vec<DiscoveredPreviewServer>> {
     let pool = chat_pool(&app, db_url).await?;
-    super::terminal_commands::authorize_channel_workspace(
+    ganbaru_chat_services::terminal_commands::authorize_channel_workspace(
         crate::chat::handles::store(&app),
         &pool,
         &channel_id,

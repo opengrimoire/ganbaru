@@ -3,5 +3,4 @@
 
 mod shorthands;
 
-pub(crate) use ganbaru_people::*;
-pub(crate) use shorthands::{connect_with_identity, local_person};
+pub(crate) use shorthands::connect_with_identity;

@@ -1,14 +1,14 @@
-//! Commands over [`crate::chat::diagnostics_commands`].
+//! Commands over [`ganbaru_chat_services::diagnostics_commands`].
 
-use crate::chat::context::{AgentRuns, ChatStore, Workspaces};
-use crate::chat::device_state::ChatDiagnosticPreferences;
-use crate::chat::diagnostics_commands as service;
-use crate::chat::diagnostics_commands::{
+use ganbaru_chat_contracts::models::ChatResult;
+use ganbaru_chat_providers::process::inventory::ChatProcessListRead;
+use ganbaru_chat_services::context::{AgentRuns, ChatStore, Workspaces};
+use ganbaru_chat_services::device_state::ChatDiagnosticPreferences;
+use ganbaru_chat_services::diagnostics_commands as service;
+use ganbaru_chat_services::diagnostics_commands::{
     ChatDiagnosticsRead, ChatMaintenanceConfirmation, ChatRebuildResult, ChatStopAllResult,
     ChatStopProcessRequest,
 };
-use ganbaru_chat_contracts::models::ChatResult;
-use ganbaru_chat_providers::process::inventory::ChatProcessListRead;
 use tauri::State;
 
 #[tauri::command]

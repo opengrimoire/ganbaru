@@ -2,20 +2,20 @@
 
 use super::Run;
 use crate::benchmark::seeded_vault::names;
-use crate::chat::channels::{
-    ChatDefaultsScope, ensure_chat_defaults, read_channel as read_channel_row,
-    read_channels_for_plan_guard,
-};
-use crate::chat::organization::{
-    PostChatMessageCommand, notices::list_personal_notices_for_scale_guards,
-    post_message_for_scale_guards, read_channel_page_for_plan_guard,
-    read_reply_thread_page_for_plan_guard,
-};
 use crate::notes::guard::{self, Item, NoteWrite};
 use crate::scale_guards::actions::{
     done, next_cursor, paragraph_update, quick_notes_request, text,
 };
 use ganbaru_chat_contracts::models::ChatChannelId;
+use ganbaru_chat_services::channels::{
+    ChatDefaultsScope, ensure_chat_defaults, read_channel as read_channel_row,
+    read_channels_for_plan_guard,
+};
+use ganbaru_chat_services::organization::{
+    PostChatMessageCommand, notices::list_personal_notices_for_scale_guards,
+    post_message_for_scale_guards, read_channel_page_for_plan_guard,
+    read_reply_thread_page_for_plan_guard,
+};
 use ganbaru_navigation::NavigationSessions;
 use ganbaru_notes::{NoteBlockHydrationRequest, project_history, reads, search, writes};
 use serde_json::Value;

@@ -2,8 +2,8 @@
 //! plugin registers. Registration happens once per process, from the plugin or the worker,
 //! before Rust needs a key.
 
-use crate::vault::key_protection::supply_platform_key;
 use ganbaru_sync_network::key_wrap::{self, KeyWrapper, WrapError};
+use ganbaru_vault::key_protection::supply_platform_key;
 use std::sync::Arc;
 use tauri::wry::prelude::jni;
 

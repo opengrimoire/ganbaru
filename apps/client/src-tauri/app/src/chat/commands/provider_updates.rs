@@ -1,10 +1,10 @@
-//! Commands over [`crate::chat::provider_updates`].
+//! Commands over [`ganbaru_chat_services::provider_updates`].
 
-use crate::chat::context::{AgentRuns, ChatStore};
-use crate::chat::provider_updates as service;
 use ganbaru_chat_contracts::models::{
     ChatResult, ProviderInstanceId, ProviderUpdateRead, ProviderUpdateRunRead,
 };
+use ganbaru_chat_services::context::{AgentRuns, ChatStore};
+use ganbaru_chat_services::provider_updates as service;
 use tauri::State;
 
 #[tauri::command]

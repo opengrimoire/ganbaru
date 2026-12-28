@@ -111,6 +111,7 @@ ganbaru-collaboration = { path = "crates/ganbaru-collaboration" }
 ganbaru-contacts = { path = "crates/ganbaru-contacts" }
 ganbaru-distractions-services = { path = "crates/ganbaru-distractions-services" }
 ganbaru-focus-services = { path = "crates/ganbaru-focus-services" }
+ganbaru-host = { path = "crates/ganbaru-host" }
 ganbaru-people = { path = "crates/ganbaru-people" }
 ganbaru-pomodoro = { path = "crates/ganbaru-pomodoro" }
 ganbaru-projects = { path = "crates/ganbaru-projects" }

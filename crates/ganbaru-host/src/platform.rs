@@ -1,5 +1,6 @@
 //! What a platform supplies to a host.
 
+use crate::job_timers::QuickNotesChanged;
 #[cfg(desktop)]
 use ganbaru_chat_providers::ProviderDriverFactory;
 #[cfg(desktop)]
@@ -18,14 +19,11 @@ use ganbaru_music_services::soundscape::LoopAuthority;
 #[cfg(desktop)]
 use ganbaru_music_services::surroundings::MusicSurroundings;
 use ganbaru_peers::host::{PeersEvents, PeersPlatform};
-use ganbaru_peers::sync::domains::SyncDomains;
 use ganbaru_people::keys::PersonKeyStore;
 #[cfg(desktop)]
 use ganbaru_sync_network::pairing::IdentityKeyStore;
 use ganbaru_sync_replica::writer::SyncKeyStore;
-use ganbaru_vault::db::DatabaseState;
 use ganbaru_vault_backup::context::{BackupDocuments, BackupPlaces};
-use ganbaru_vault_backup::encrypted_backup::StagedRebuild;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::runtime::Handle;
@@ -34,8 +32,6 @@ use tokio::runtime::Handle;
 pub struct HostPlatform {
     /// The folder with the device state that names the active vault.
     pub config_dir: PathBuf,
-    /// The pools of this process, ready to open vaults.
-    pub pools: DatabaseState,
     /// Runs the background work of every service.
     pub runtime: Handle,
     /// Holds the signing key of the local person.
@@ -58,8 +54,6 @@ pub struct HostPlatform {
     /// What the distraction blocker needs. `None` blocks nothing.
     #[cfg(not(target_os = "ios"))]
     pub distractions: Option<DistractionsPlatform>,
-    /// What each domain gives sync.
-    pub sync_domains: &'static SyncDomains,
     /// Receives the changes of sync, contacts, and collaboration.
     pub peers_events: Arc<dyn PeersEvents>,
     /// The parts of the application shell that sync reaches.
@@ -68,10 +62,10 @@ pub struct HostPlatform {
     pub backup_places: BackupPlaces,
     /// The pickers and the document storage for backups.
     pub backup_documents: Arc<dyn BackupDocuments>,
-    /// Rebuilds the derived state of a restored vault with the hooks of `sync_domains`.
-    pub backup_rebuild: StagedRebuild,
     /// Tells the interface that the state of automatic backups changed.
     pub automatic_backup_changed: Arc<dyn Fn() + Send + Sync>,
+    /// Tells the interface that Quick notes changed without a window.
+    pub quick_notes_changed: QuickNotesChanged,
     /// The folders Chat keeps device files in.
     #[cfg(desktop)]
     pub chat_directories: ChatDirectories,

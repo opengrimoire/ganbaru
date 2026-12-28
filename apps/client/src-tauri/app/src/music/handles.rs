@@ -12,8 +12,7 @@ use tauri::{AppHandle, Manager, Runtime};
 
 /// The Music owner of this app, or `None` where setup did not compose it.
 pub(crate) fn try_service<R: Runtime>(app: &AppHandle<R>) -> Option<&MusicService> {
-    app.try_state::<MusicService>()
-        .map(|service| service.inner())
+    crate::runtime::try_host(app)?.music()
 }
 
 /// The Music owner of this app.
@@ -74,14 +73,6 @@ pub(crate) fn dispatch_control<R: Runtime>(
     service(app)?.dispatch_control(intent)
 }
 
-/// Hands Music a committed Focus effect.
-pub(crate) fn reconcile_committed_focus<R: Runtime>(
-    app: &AppHandle<R>,
-    effect: ganbaru_pomodoro::CommittedFocusEffect,
-) -> Result<(), String> {
-    service(app)?.reconcile_committed_focus(effect)
-}
-
 /// Tells the owner that the Calendar or its soundtracks changed.
 #[cfg(desktop)]
 pub(crate) fn calendar_changed<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
@@ -99,33 +90,10 @@ pub(crate) fn release_window(window: &tauri::Window) {
     }
 }
 
-/// Stops the owner before a vault transition.
-pub(crate) async fn stop_for_vault_replacement<R: Runtime>(
-    app: &AppHandle<R>,
-) -> Result<(), String> {
-    match try_service(app) {
-        Some(service) => service.stop_for_vault_replacement().await,
-        None => Ok(()),
-    }
-}
-
-/// Starts the owner again after a vault transition.
-pub(crate) fn resume_after_vault_replacement<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    try_service(app).map_or(Ok(()), MusicService::resume_after_vault_replacement)
-}
-
 /// Opens the endpoint that lets a browser tab play for Music.
 #[cfg(desktop)]
 pub(crate) async fn open_tab_or_log<R: Runtime>(app: &AppHandle<R>) {
     if let Some(service) = try_service(app) {
         service.tab_player().open_or_log().await;
-    }
-}
-
-/// Closes the managed browser tabs before the app exits.
-#[cfg(desktop)]
-pub(crate) async fn finish_tabs<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(service) = try_service(app) {
-        service.finish_tabs().await;
     }
 }

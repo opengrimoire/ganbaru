@@ -1,6 +1,5 @@
 //! Commands for contacts, contact cards, trust, and contact requests.
 
-use crate::people::ContactsError;
 use ganbaru_peers::Collaboration;
 use ganbaru_peers::PeersStore;
 use ganbaru_peers::SyncServices;
@@ -13,6 +12,7 @@ use ganbaru_peers::contacts::RowRevision;
 use ganbaru_peers::contacts::SendContactRequest;
 use ganbaru_peers::contacts::SendMemberContactRequest;
 use ganbaru_peers::contacts::UpdateTrustRequest;
+use ganbaru_people::ContactsError;
 use tauri::State;
 
 #[tauri::command]

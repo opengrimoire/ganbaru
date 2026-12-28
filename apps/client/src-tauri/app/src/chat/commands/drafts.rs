@@ -1,10 +1,10 @@
-//! Commands over [`crate::chat::drafts`].
+//! Commands over [`ganbaru_chat_services::drafts`].
 
-use crate::chat::context::ChatStore;
-use crate::chat::drafts as service;
-use crate::chat::drafts::SaveChatDraftRequest;
 use ganbaru_chat::repository::drafts::ChatDraftRead;
 use ganbaru_chat_contracts::models::ChatResult;
+use ganbaru_chat_services::context::ChatStore;
+use ganbaru_chat_services::drafts as service;
+use ganbaru_chat_services::drafts::SaveChatDraftRequest;
 use tauri::State;
 
 #[tauri::command]

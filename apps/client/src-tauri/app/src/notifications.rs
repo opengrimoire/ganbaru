@@ -6,8 +6,6 @@
 pub(crate) mod android;
 #[cfg(desktop)]
 pub(crate) mod desktop;
-#[cfg(any(test, mobile))]
-pub(crate) mod phone;
 
 /// Stores the localized text that Android system notifications for the notifications list use,
 /// so a background pass with no webview can post them in the app's language.

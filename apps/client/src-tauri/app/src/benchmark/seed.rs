@@ -6,8 +6,8 @@ use super::chat_timeline::{
     ChatStreamReplaySummary, ChatTimelineDatasetShape, ChatTimelineSeedSummary,
     benchmark_thread_id, replay_chat_stream_with_idle_flush, seed_chat_timeline,
 };
-use crate::chat::ingestion::StoreChangeEmitter;
 use crate::db::connect_benchmark_database;
+use ganbaru_chat_services::ingestion::StoreChangeEmitter;
 use ganbaru_music_library::fixtures::{DenseMusicFixtureSummary, seed_dense_music_fixture};
 
 #[derive(Deserialize)]

@@ -17,13 +17,20 @@ mod config;
 mod documents;
 
 // Keep Tauri commands and their generated wrappers at the vault facade.
-use access::VaultAccess;
-pub(crate) use backup_host::{RestoreRebuild, backups};
 pub use config::*;
 pub use documents::*;
-pub(crate) use ganbaru_vault::*;
+#[cfg(target_os = "android")]
+use ganbaru_vault::folder_is_empty;
+#[cfg(desktop)]
+use ganbaru_vault::make_directory_private;
+use ganbaru_vault::{
+    VaultAppState, VaultInfo, WritableVaultPath, access::VaultAccess, active_vault_in,
+    default_vault_name, ensure_device_id_in, is_development_build, manifest_path, path_to_string,
+    preferences, quiescence, read_app_state_in, transitions, update_app_state_in,
+    validate_vault_candidate, vault_info_from_path, vault_lock,
+};
 
-mod backup_host;
+pub(crate) mod backup_host;
 pub(crate) mod commands;
 pub(crate) mod devices;
 
@@ -75,31 +82,14 @@ fn app_config_dir<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, Stri
 
 /// The vault access of this app, for a service that works without a Tauri handle.
 pub(crate) fn access<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<VaultAccess, String> {
-    let (Some(pools), Some(write_fence)) = (
-        app.try_state::<crate::db::DatabaseState>(),
-        app.try_state::<write_fence::VaultWriteFence>(),
-    ) else {
-        return Err("the vault is still starting; retry in a moment".to_string());
-    };
-    Ok(VaultAccess::new(
-        &app_config_dir(app)?,
-        pools.inner().clone(),
-        write_fence.inner().clone(),
-        tauri::async_runtime::handle().inner().clone(),
-    ))
+    crate::runtime::host(app).map(|host| host.vault().clone())
 }
 
 /// The preferences of the active vault of this app.
 pub(crate) fn preference_service<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<preferences::Preferences, String> {
-    let state = app
-        .try_state::<Arc<preferences::PreferencesState>>()
-        .ok_or("vault preferences are unavailable")?;
-    Ok(preferences::Preferences::new(
-        access(app)?,
-        state.inner().clone(),
-    ))
+    crate::runtime::host(app).map(|host| host.preferences().clone())
 }
 
 /// Keeps the app config directory, which holds device identity, usage spools, and runtime
@@ -127,15 +117,14 @@ pub(crate) fn update_app_state<R: Runtime, T>(
 pub(crate) fn transitions<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<transitions::VaultTransitions, String> {
-    let participants = app
-        .try_state::<participants::TransitionParticipants>()
-        .ok_or("the vault is still starting; retry in a moment")?
-        .inner()
-        .clone();
-    Ok(transitions::VaultTransitions::new(
-        access(app)?,
-        participants,
-    ))
+    crate::runtime::host(app).map(|host| host.backups().transitions.clone())
+}
+
+/// Backup, restore, and replacement of the active vault of this app.
+pub(crate) fn backups<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> Result<ganbaru_vault_backup::context::VaultBackups, String> {
+    crate::runtime::host(app).map(|host| host.backups().clone())
 }
 
 #[cfg(desktop)]
@@ -384,10 +373,7 @@ fn active_vault<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(PathBuf, Vault
 pub(crate) fn active_writable_vault_path<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<WritableVaultPath, String> {
-    writable_vault_path_in(
-        &app_config_dir(app)?,
-        app.state::<write_fence::VaultWriteFence>().inner(),
-    )
+    access(app)?.writable_vault_path()
 }
 
 pub(crate) fn active_vault_id<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<String, String> {

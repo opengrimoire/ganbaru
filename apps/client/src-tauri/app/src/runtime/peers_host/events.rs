@@ -106,7 +106,7 @@ fn notify(app: &AppHandle, notice: &SyncNotice) {
 }
 
 /// Sends peers changes to the WebViews of the app.
-pub(super) struct AppEvents(pub(super) AppHandle);
+pub(in crate::runtime) struct AppEvents(pub(in crate::runtime) AppHandle);
 
 impl PeersEvents for AppEvents {
     fn emit(&self, event: PeersEvent<'_>) {

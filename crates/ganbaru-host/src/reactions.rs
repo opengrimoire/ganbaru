@@ -31,6 +31,9 @@ impl AppliedReactions for HostReactions {
             #[cfg(desktop)]
             ganbaru_chat_services::scheduled_dispatch::on_sync_changes(runs.store(), tables);
         }
+        if let Some(timers) = self.services.timers() {
+            timers.on_sync_changes(tables);
+        }
         #[cfg(desktop)]
         if let Some(peers) = self.services.peers() {
             ganbaru_peers::collaboration::on_sync_changes(peers, tables);
@@ -59,12 +62,7 @@ impl AppliedReactions for HostReactions {
 
     #[cfg(desktop)]
     fn before_snapshot(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
-        Box::pin(async {
-            match self.services.distractions() {
-                Some(_) => usage_totals::flush_active_vault(&self.vault).await,
-                None => Ok(()),
-            }
-        })
+        Box::pin(usage_totals::flush_active_vault(&self.vault))
     }
 }
 
@@ -76,4 +74,41 @@ fn focus_calendar_changed(notices: &[ChangeNotice]) -> bool {
         ganbaru_calendar::sync_apply::is_calendar_topic(notice.topic)
             || notice.topic == ganbaru_sync::domains::focus::TOPIC
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ganbaru_sync::manifest::vault::calendar;
+
+    fn notice(topic: &'static str) -> ChangeNotice {
+        ChangeNotice {
+            topic,
+            key: "row".to_string(),
+        }
+    }
+
+    #[test]
+    fn calendar_sync_refreshes_for_any_calendar_table_and_ignores_other_domains() {
+        for table in calendar::DOMAIN.tables {
+            assert!(
+                focus_calendar_changed(&[notice(table.name)]),
+                "{}",
+                table.name
+            );
+        }
+        assert!(!focus_calendar_changed(&[notice("project_tasks")]));
+        assert!(!focus_calendar_changed(&[]));
+    }
+
+    #[test]
+    fn focus_sync_refreshes_only_for_focus_notices() {
+        let focus = notice(ganbaru_sync::domains::focus::TOPIC);
+        assert!(focus_calendar_changed(&[
+            notice("project_tasks"),
+            focus.clone()
+        ]));
+        assert!(focus_calendar_changed(&[focus]));
+        assert!(!focus_calendar_changed(&[notice("chat_messages")]));
+    }
 }

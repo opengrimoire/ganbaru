@@ -7,7 +7,6 @@ use ganbaru_chat_services::context::{
 };
 use ganbaru_host::HostPlatform;
 use ganbaru_peers::host::{PeersEvent, PeersEvents, PeersPlatform};
-use ganbaru_peers::test_support::{SYNC_DOMAINS, rebuild_staged_vault, vault_pools};
 use ganbaru_sync_network::pairing::IdentityKeyStore;
 use ganbaru_sync_replica::writer::MemoryKeyStore;
 use ganbaru_vault_backup::context::{BackupDocuments, BackupPlaces, DocumentAnswer};
@@ -96,7 +95,6 @@ impl BackupDocuments for NoShell {
 pub fn platform(device: &TemporaryDevice) -> HostPlatform {
     HostPlatform {
         config_dir: device.config_dir.clone(),
-        pools: vault_pools().clone(),
         runtime: tokio::runtime::Handle::current(),
         person_keys: device.keys.clone(),
         identity_keys: Arc::new(MemoryIdentityKeys::default()),
@@ -106,7 +104,6 @@ pub fn platform(device: &TemporaryDevice) -> HostPlatform {
         focus: None,
         music: None,
         distractions: None,
-        sync_domains: &SYNC_DOMAINS,
         peers_events: Arc::new(NoShell),
         peers_platform: Arc::new(NoShell),
         backup_places: BackupPlaces {
@@ -116,8 +113,8 @@ pub fn platform(device: &TemporaryDevice) -> HostPlatform {
             build: "test".to_string(),
         },
         backup_documents: Arc::new(NoShell),
-        backup_rebuild: rebuild_staged_vault,
         automatic_backup_changed: Arc::new(|| {}),
+        quick_notes_changed: Arc::new(|| {}),
         chat_directories: ChatDirectories {
             cache: device.config_dir.join("cache"),
             local_data: device.config_dir.join("local-data"),

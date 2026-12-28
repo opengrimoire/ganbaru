@@ -1,12 +1,12 @@
-//! Commands over [`crate::chat::organization::direct`].
+//! Commands over [`ganbaru_chat_services::organization::direct`].
 
-use crate::chat::context::ChatStore;
-use crate::chat::organization::direct as service;
-use crate::chat::organization::direct::{
-    ChatDirectConversationPageRead, PostDirectMessageCommand, ScheduleDirectMessageCommand,
-};
 use ganbaru_chat::coordination::contracts::ChatScheduledMessageRead;
 use ganbaru_chat_contracts::models::{ChatConversationId, ChatMessageRead, ChatResult};
+use ganbaru_chat_services::context::ChatStore;
+use ganbaru_chat_services::organization::direct as service;
+use ganbaru_chat_services::organization::direct::{
+    ChatDirectConversationPageRead, PostDirectMessageCommand, ScheduleDirectMessageCommand,
+};
 use tauri::State;
 
 #[tauri::command]

@@ -1,7 +1,7 @@
 use crate::system_command::{is_valid_relaunch_target, relaunch_target_path};
 use crate::*;
+use ganbaru_host::Host;
 use std::process::Stdio;
-use std::sync::Arc;
 use tauri::Manager;
 
 #[cfg(target_os = "linux")]
@@ -51,7 +51,7 @@ fn raise_window_for_second_launch(app: &tauri::AppHandle) {
 #[tauri::command]
 fn reveal_main_window(app: tauri::AppHandle, background: Option<[u8; 3]>) -> Result<(), String> {
     let revealed = show_revealed_main_window(&app, background);
-    super::job_timers::start(&app);
+    super::host(&app)?.start_timers();
     revealed
 }
 
@@ -126,7 +126,7 @@ fn startup_elapsed_ms() -> u64 {
 }
 
 fn clear_distractions_enforcement_state_best_effort(app: &tauri::AppHandle, context: &str) {
-    if let Err(error) = distractions::handles::clear_distractions_enforcement_state(app) {
+    if let Err(error) = super::host(app).and_then(Host::clear_distraction_enforcement) {
         eprintln!("failed to clear distraction enforcement state {context}: {error}");
     }
 }
@@ -167,12 +167,18 @@ fn force_quit(
 /// quit the app. Resets structured data without deleting the vault.
 #[tauri::command]
 async fn reset_database(app: tauri::AppHandle) -> Result<(), String> {
-    let _transition = vault::quiescence::reserve_vault_transition()?;
+    let _transition = ganbaru_vault::quiescence::reserve_vault_transition()?;
     let writable_vault = vault::active_writable_vault_path(&app)?;
-    distractions::handles::stop_for_vault_replacement(&app).await?;
-    distractions::handles::clear_distractions_enforcement_state(&app)?;
-    db::close_all_sqlite_pools(&app).await?;
-    vault::rollbacks::move_database_to_rollback(writable_vault.as_ref(), chrono::Utc::now())?;
+    let host = super::host(&app)?;
+    if let Some(distractions) = host.distractions() {
+        distractions.stop_for_vault_replacement().await?;
+    }
+    host.clear_distraction_enforcement()?;
+    db::close_all_sqlite_pools().await?;
+    ganbaru_vault::rollbacks::move_database_to_rollback(
+        writable_vault.as_ref(),
+        chrono::Utc::now(),
+    )?;
 
     app.exit(0);
     Ok(())
@@ -260,7 +266,7 @@ const CREDENTIAL_STORE_SERVICE: &str = "com.ganbaru";
 const CREDENTIAL_STORE_PROBE: &str = "store-selection";
 
 pub fn run(context: tauri::Context<tauri::Wry>) {
-    crate::chat::terminal::capture_launch_environment();
+    ganbaru_chat_services::terminal::capture_launch_environment();
     crate::install_default_tls_crypto_provider();
 
     if run_delayed_relaunch_helper_if_needed() {
@@ -279,11 +285,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(navigation_guard::init())
-        .manage(super::vault_pools().clone())
         .manage(updates::PendingUpdate::default())
-        .manage(vault::write_fence::VaultWriteFence::default())
-        .manage(Arc::<vault::preferences::PreferencesState>::default())
-        .manage(ganbaru_peers::sync::lan::pairing::PairingManager::default())
         .manage(super::peers_host::events::SyncSubscribers::default())
         .manage(
             ganbaru_notes::transfers::notion_api_import::NotionApiImportCancellations::default(),
@@ -304,7 +306,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                 }
             }
             tauri::WindowEvent::Focused(true) if window.label() == "main" => {
-                super::job_timers::wake(window.app_handle());
+                if let Some(host) = super::try_host(window.app_handle()) {
+                    host.wake_timers();
+                }
             }
             tauri::WindowEvent::Destroyed => {
                 music::handles::release_window(window);
@@ -1218,54 +1222,26 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             if let Err(error) = vault::secure_app_config_dir(app.handle()) {
                 eprintln!("app config directory permissions are unchanged: {error}");
             }
-            super::vault_participants::register(app.handle());
-            super::sync_domains::register(app.handle());
-            super::domain_events::register(app.handle());
-            super::job_timers::register(app.handle());
-            super::listen_for_preference_changes(app.handle());
-            app.manage(crate::pomodoro::handles::phases(app.handle()));
-            super::peers_host::load_pairing(app.handle());
-            super::peers_host::compose(app.handle())?;
-            super::chat_host::compose(app.handle())?;
-            let collaboration = crate::peers::collaboration(app.handle());
-            let peers = collaboration.sync();
-            peers.serve_chat(chat::handles::runs(app.handle()).clone());
-            if let Err(error) = vault::backups(app.handle()).and_then(|backups| {
-                ganbaru_vault_backup::backup::recover_interrupted_replacements_for_app(&backups)
-            }) {
-                eprintln!("interrupted vault replacement is not recovered: {error}");
-            }
-            if let Err(error) = vault::backups(app.handle())
-                .and_then(|backups| ganbaru_vault_backup::encrypted_backup::sweep_interrupted_backups(&backups))
-            {
-                eprintln!("interrupted backup staging is not swept: {error}");
-            }
-            ganbaru_peers::sync::setup(peers);
-            ganbaru_peers::collaboration::setup(collaboration);
-            if let Err(error) = ganbaru_peers::sync::lan::start_desktop(peers) {
-                eprintln!("sync coordinator is unavailable: {error}");
-            }
+            // Every service exists before anything opens the vault, and an interrupted replacement
+            // of the vault is finished before any of them starts.
+            let host = super::platform::compose(app.handle())?;
+            host.recover()?;
             clear_distractions_enforcement_state_best_effort(app.handle(), "during startup");
             schedule_main_window_reveal_fallback(app.handle());
             #[cfg(target_os = "linux")]
             app.manage(ganbaru_voice_capture::VoiceCaptures::default());
-            chat::background::start(chat::handles::runs(app.handle()));
-            ganbaru_vault_backup::automatic_backup::start(&vault::backups(app.handle())?);
-            #[cfg(target_os = "linux")]
-            tauri::async_runtime::spawn(ganbaru_chat_providers::process::probe_resource_scope());
+            // The services show their state here as soon as they start.
             app.manage(ganbaru_music_services::media_server::spawn_music_host()?);
-            super::music_host::compose(app.handle())?;
-            super::distractions_host::compose(app.handle())?;
-            distractions::extension_install::refresh_installed(app.handle());
             music::media_controls::setup_media_controls(app.handle())?;
             if let Err(err) = pomodoro::overlay::shortcuts::restore_stale_shortcuts(app.handle()) {
                 eprintln!("failed to restore stale Linux shortcuts: {err}");
             }
             tray::setup_tray(app.handle())?;
-            if let Err(error) = super::focus_host::compose(app.handle()) {
-                eprintln!("{error}");
-            }
-            ganbaru_peers::contacts::requests::start_request_polling(peers);
+            host.start();
+            ganbaru_vault_backup::automatic_backup::start(host.backups());
+            #[cfg(target_os = "linux")]
+            tauri::async_runtime::spawn(ganbaru_chat_providers::process::probe_resource_scope());
+            distractions::extension_install::refresh_installed(app.handle());
             Ok(())
         })
         .build(context)
@@ -1275,9 +1251,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         std::sync::Arc::new(std::sync::atomic::AtomicU8::new(EXIT_CLEANUP_IDLE));
     app.run(move |app_handle, event| {
         if matches!(event, tauri::RunEvent::Exit) {
-            ganbaru_peers::sync::release_runtime_handle();
-            // A restart spawns the next process before this one ends, so it must find the vault free.
-            vault::vault_lock::process_vault_lock().release();
+            if let Some(host) = super::try_host(app_handle) {
+                host.release();
+            }
         }
         if let tauri::RunEvent::ExitRequested { code, api, .. } = event {
             let cleanup_state = exit_cleanup_state.load(std::sync::atomic::Ordering::Acquire);
@@ -1315,29 +1291,12 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                     "Pomodoro overlay remained active during an exit request that cannot be delayed"
                 );
             }
-            tauri::async_runtime::block_on(super::job_timers::finish(app_handle));
-            tauri::async_runtime::block_on(chat::background::stop_agents(
-                chat::handles::runs(app_handle),
-                std::time::Duration::from_secs(4),
-            ));
-            app_handle
-                .state::<chat::preview::ChatBrowserManager>()
-                .close_all(app_handle);
-            tauri::async_runtime::block_on(music::handles::finish_tabs(app_handle));
-            if let Some(peers) = crate::peers::try_sync(app_handle) {
-                peers.coordinator().stop();
-                peers.member_listener().stop_now();
-            }
-            clear_distractions_enforcement_state_best_effort(app_handle, "before app exit");
-            if let Err(error) = tauri::async_runtime::block_on(
-                distractions::handles::stop_for_vault_replacement(app_handle),
-            ) {
-                eprintln!("Distractions shutdown flush failed: {error}");
-            }
-            if let Err(error) = tauri::async_runtime::block_on(
-                distractions::handles::flush_active_vault(app_handle),
-            ) {
-                eprintln!("Distractions usage totals exit flush failed: {error}");
+            if let Some(host) = super::try_host(app_handle) {
+                tauri::async_runtime::block_on(host.finish_before_exit(|| {
+                    app_handle
+                        .state::<chat::preview::ChatBrowserManager>()
+                        .close_all(app_handle);
+                }));
             }
         }
     });

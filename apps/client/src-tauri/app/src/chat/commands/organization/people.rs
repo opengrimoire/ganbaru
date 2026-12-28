@@ -1,8 +1,8 @@
-//! Commands over [`crate::chat::organization::people`].
+//! Commands over [`ganbaru_chat_services::organization::people`].
 
-use crate::chat::context::ChatStore;
-use crate::chat::organization::people as service;
 use ganbaru_chat_contracts::models::{ChatConversationId, ChatConversationPersonRead, ChatResult};
+use ganbaru_chat_services::context::ChatStore;
+use ganbaru_chat_services::organization::people as service;
 use tauri::State;
 
 #[tauri::command]

@@ -1,10 +1,10 @@
-//! Commands over [`crate::chat::quiet_periods`].
+//! Commands over [`ganbaru_chat_services::quiet_periods`].
 
-use crate::chat::context::ChatStore;
-use crate::chat::quiet_periods as service;
-use crate::chat::quiet_periods::ChatQuietStateRead;
 use ganbaru_chat::scheduling::QuietPeriodPreferences;
 use ganbaru_chat_contracts::models::ChatResult;
+use ganbaru_chat_services::context::ChatStore;
+use ganbaru_chat_services::quiet_periods as service;
+use ganbaru_chat_services::quiet_periods::ChatQuietStateRead;
 use tauri::State;
 
 #[tauri::command]

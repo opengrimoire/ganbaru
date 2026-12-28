@@ -1,7 +1,7 @@
 //! Native Calendar and theme document transfer, independent of vault selection.
 
 #[cfg(desktop)]
-use super::{dialog_path, write_text_file_atomically};
+use super::dialog_path;
 #[cfg(desktop)]
 use crate::native_dialogs::{on_dialog_thread, with_file_dialog};
 #[cfg(desktop)]
@@ -21,6 +21,8 @@ use ganbaru_calendar::ics::PickedIcsFiles;
 use ganbaru_calendar::ics::read_ics_import;
 #[cfg(target_os = "android")]
 use ganbaru_mobile_documents::MobileDocumentsExt;
+#[cfg(not(target_os = "android"))]
+use ganbaru_vault::write_text_file_atomically;
 #[cfg(target_os = "ios")]
 use std::io::Write;
 use std::path::Path;
@@ -519,7 +521,7 @@ pub async fn vault_pick_and_write_theme_json(
 #[cfg(all(test, desktop))]
 mod tests {
     use super::*;
-    use crate::vault::test_support::unique_path;
+    use ganbaru_vault::test_support::unique_path;
     use std::fs;
 
     #[test]

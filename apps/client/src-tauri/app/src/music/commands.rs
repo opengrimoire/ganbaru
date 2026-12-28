@@ -19,7 +19,9 @@ use ganbaru_music_services::{
     },
     soundscape::{SoundscapeError, SoundscapeSnapshot, SoundscapeStartRequest},
 };
-use tauri::{AppHandle, Manager, WebviewWindow, ipc::Channel};
+#[cfg(desktop)]
+use tauri::Manager;
+use tauri::{AppHandle, WebviewWindow, ipc::Channel};
 
 /// Marks the browser host of the calling WebView as available or gone.
 #[tauri::command]
@@ -267,10 +269,9 @@ pub async fn music_local_root_devices(
     app: AppHandle,
     vault_id: String,
 ) -> Result<LocalRootDevicesRead, String> {
-    use ganbaru_sync_network::pairing::PairingManager;
-    let vault = crate::vault::access(&app)?;
-    root_bindings::root_devices(&vault, &vault_id, |own| {
-        crate::vault::devices::read_with(own, &app.state::<PairingManager>())
+    let host = crate::runtime::host(&app)?;
+    root_bindings::root_devices(host.vault(), &vault_id, |own| {
+        crate::vault::devices::read_with(own, &host.backups().pairing)
     })
     .await
 }

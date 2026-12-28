@@ -628,11 +628,62 @@ fn desktop_runtime_registers_the_app_navigation_guard() {
     );
 }
 
+/// Asserts that every step occurs once in `source`, in this order.
+fn assert_order(source: &str, steps: &[&str]) {
+    let places: Vec<usize> = steps
+        .iter()
+        .map(|step| {
+            assert_eq!(source.matches(step).count(), 1, "{step} must occur once");
+            source.find(step).unwrap()
+        })
+        .collect();
+    assert!(places.is_sorted(), "steps are out of order: {steps:?}");
+}
+
 #[test]
-fn desktop_runtime_starts_the_background_loops_of_chat() {
-    assert!(
-        DESKTOP_RUNTIME.contains("chat::background::start("),
-        "revoked runs stop, deleted files go away, and phones see usage and providers only while \
-         the loops run"
+fn desktop_setup_recovers_the_vault_before_the_services_start() {
+    let (_, setup) = DESKTOP_RUNTIME.split_once(".setup(|app| {").unwrap();
+    assert_order(
+        setup,
+        &[
+            "select_credential_store();",
+            "vault::secure_app_config_dir(",
+            "super::platform::compose(",
+            "host.recover()?;",
+            "\"during startup\"",
+            "schedule_main_window_reveal_fallback(",
+            "spawn_music_host()",
+            "setup_media_controls(",
+            "restore_stale_shortcuts(",
+            "tray::setup_tray(",
+            "host.start();",
+            "automatic_backup::start(",
+            "refresh_installed(",
+        ],
     );
+}
+
+#[test]
+fn mobile_setup_configures_background_sync_before_the_services_start() {
+    let (_, setup) = MOBILE_RUNTIME.split_once(".setup(|app| {").unwrap();
+    assert_order(
+        setup,
+        &[
+            "super::platform::compose(",
+            "host.recover()?;",
+            "configure_background_at_start(",
+            "host.start();",
+            "soundscape_service::setup(",
+            "automatic_backup::start(",
+        ],
+    );
+}
+
+#[test]
+fn an_exit_frees_the_vault_after_the_work_ended() {
+    let (_, run) = DESKTOP_RUNTIME
+        .split_once("app.run(move |app_handle, event|")
+        .unwrap();
+    assert_eq!(run.matches("host.finish_before_exit(").count(), 1);
+    assert_eq!(run.matches("host.release();").count(), 1);
 }

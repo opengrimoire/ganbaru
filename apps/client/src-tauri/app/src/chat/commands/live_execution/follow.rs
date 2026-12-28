@@ -1,9 +1,9 @@
-//! Commands over [`crate::chat::live_execution::follow`].
+//! Commands over [`ganbaru_chat_services::live_execution::follow`].
 
-use crate::chat::context::AgentRuns;
-use crate::chat::live_execution::follow as service;
-use crate::chat::live_execution::follow::ChatLiveFollowRead;
 use ganbaru_chat_contracts::models::ChatResult;
+use ganbaru_chat_services::context::AgentRuns;
+use ganbaru_chat_services::live_execution::follow as service;
+use ganbaru_chat_services::live_execution::follow::ChatLiveFollowRead;
 use tauri::State;
 
 #[tauri::command]

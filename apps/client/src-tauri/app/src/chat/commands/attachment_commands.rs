@@ -1,10 +1,12 @@
-//! Commands over [`crate::chat::attachment_commands`].
+//! Commands over [`ganbaru_chat_services::attachment_commands`].
 
-use crate::chat::attachment_commands as service;
-use crate::chat::attachment_commands::{ImportChatImageRequest, ImportChatTextSnippetRequest};
-use crate::chat::context::ChatStore;
 use ganbaru_chat::repository::attachments::ChatAttachmentRead;
 use ganbaru_chat_contracts::models::{ChatAttachmentId, ChatResult, ProjectWorkingFolderId};
+use ganbaru_chat_services::attachment_commands as service;
+use ganbaru_chat_services::attachment_commands::{
+    ImportChatImageRequest, ImportChatTextSnippetRequest,
+};
+use ganbaru_chat_services::context::ChatStore;
 use tauri::State;
 
 #[tauri::command]

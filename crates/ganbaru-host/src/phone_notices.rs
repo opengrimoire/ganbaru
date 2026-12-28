@@ -2,7 +2,7 @@
 //! mentions, their switches, and the quiet state. `ganbaru_notifications::phone` decides what to
 //! post and keeps the announced store.
 
-use crate::chat::organization::notices::{ChatPersonalNotice, ChatPersonalNoticeKind};
+use ganbaru_chat_services::organization::notices::{ChatPersonalNotice, ChatPersonalNoticeKind};
 use ganbaru_notifications::phone::{
     Candidates, ChatNotice, ChatNoticeKind, Delivery, NoteCandidate, PhoneNotices,
 };
@@ -30,18 +30,18 @@ fn chat_candidate(notice: ChatPersonalNotice) -> ChatNotice {
 }
 
 fn flag(view: &Value, path: &str, default: bool) -> bool {
-    crate::vault::preferences::value_at(view, path)
+    ganbaru_vault::preferences::value_at(view, path)
         .and_then(Value::as_bool)
         .unwrap_or(default)
 }
 
 /// Reads the candidates, switches, and quiet state of the active vault of `config_dir`.
 async fn read_candidates(config_dir: &Path) -> Result<(String, Candidates, bool), String> {
-    let vault_id = crate::vault::active_vault_id_in(config_dir)?;
-    let pool = crate::db::connect_vault_in(crate::db::vault_pools(), config_dir).await?;
-    let view = crate::vault::preferences::view_in(&pool, config_dir, &vault_id).await?;
-    let behavior = crate::vault::preferences::chat_behavior::behavior_from_view(&view);
-    let chat = crate::chat::organization::notices::personal_notices_now(&pool)
+    let vault_id = ganbaru_vault::active_vault_id_in(config_dir)?;
+    let pool = ganbaru_vault::db::connect_vault_in(crate::vault_pools(), config_dir).await?;
+    let view = ganbaru_vault::preferences::view_in(&pool, config_dir, &vault_id).await?;
+    let behavior = ganbaru_vault::preferences::chat_behavior::behavior_from_view(&view);
+    let chat = ganbaru_chat_services::organization::notices::personal_notices_now(&pool)
         .await
         .map_err(|error| format!("read Chat notices: {}", error.message))?
         .into_iter()
@@ -70,12 +70,12 @@ async fn read_candidates(config_dir: &Path) -> Result<(String, Candidates, bool)
             None
         }
     };
-    let quiet_periods =
-        crate::chat::device_state::quiet_periods_in(config_dir).unwrap_or_else(|error| {
+    let quiet_periods = ganbaru_chat_services::device_state::quiet_periods_in(config_dir)
+        .unwrap_or_else(|error| {
             eprintln!("phone notifications quiet windows: {error}");
             Default::default()
         });
-    let quiet = crate::chat::quiet_periods::quiet_at(&quiet_periods, activity, now_ms)
+    let quiet = ganbaru_chat_services::quiet_periods::quiet_at(&quiet_periods, activity, now_ms)
         .unwrap_or_else(|error| {
             eprintln!("phone notifications quiet state: {}", error.message);
             false
@@ -94,8 +94,7 @@ async fn read_candidates(config_dir: &Path) -> Result<(String, Candidates, bool)
 
 /// Reads the active vault of `config_dir` and returns what to post, updating the announced
 /// store. Posts nothing while the app is in the foreground.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) async fn collect(config_dir: &Path) -> Result<PhoneNotices, String> {
+pub async fn collect(config_dir: &Path) -> Result<PhoneNotices, String> {
     let (vault_id, candidates, quiet) = read_candidates(config_dir).await?;
     let delivery = if ganbaru_sync_replica::service::app_in_foreground() {
         Delivery::MarkSeen
@@ -108,7 +107,7 @@ pub(crate) async fn collect(config_dir: &Path) -> Result<PhoneNotices, String> {
 }
 
 /// Marks every row unread now as announced, as when the app leaves the foreground.
-pub(crate) async fn mark_seen(config_dir: &Path) -> Result<(), String> {
+pub async fn mark_seen(config_dir: &Path) -> Result<(), String> {
     let (vault_id, candidates, _) = read_candidates(config_dir).await?;
     ganbaru_notifications::phone::mark_seen(config_dir, &vault_id, &candidates)
 }

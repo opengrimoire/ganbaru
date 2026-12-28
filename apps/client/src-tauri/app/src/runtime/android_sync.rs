@@ -21,7 +21,7 @@ use tauri::wry::prelude::jni;
 fn collect_phone_notices(config_dir: &Path) -> Option<PhoneNotices> {
     let config_dir = config_dir.to_path_buf();
     on_pass_thread(move || {
-        tauri::async_runtime::block_on(crate::notifications::phone::collect(&config_dir))
+        tauri::async_runtime::block_on(ganbaru_host::phone_notices::collect(&config_dir))
     })
     .map_err(|error| eprintln!("phone notifications: {error}"))
     .ok()
@@ -73,7 +73,7 @@ pub extern "system" fn native_sync_run_pass<'local>(
     records: jni::objects::JString<'local>,
 ) -> jni::sys::jstring {
     let result = catch_unwind(AssertUnwindSafe(|| {
-        let pools = super::vault_pools();
+        let pools = ganbaru_host::vault_pools();
         let config_dir = read_java_text(&mut env, &config_dir, MAX_CONFIG_DIR_BYTES);
         let records = read_java_text(&mut env, &records, MAX_RECORDS_BYTES);
         let json = run_pass_json(
@@ -85,7 +85,7 @@ pub extern "system" fn native_sync_run_pass<'local>(
                     tauri::async_runtime::block_on(ganbaru_peers::sync::headless_pass(
                         config_dir,
                         pools,
-                        &super::sync_domains::SYNC_DOMAINS,
+                        &ganbaru_host::SYNC_DOMAINS,
                         env!("GANBARU_APP_VERSION"),
                     ))
                 })

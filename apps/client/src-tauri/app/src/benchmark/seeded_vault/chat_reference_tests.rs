@@ -1,21 +1,21 @@
 //! The Chat reads equal their reference forms on the seeded vault.
 
 use super::{SeedOptions, SeedProfile, seeded_database};
-use crate::chat::channels::reference::{
+use ganbaru_chat::local_participant::local_participant_id;
+use ganbaru_chat_services::channels::reference::{
     assert_memberships_match_reference, assert_unread_replies_match_reference,
 };
-use crate::chat::organization::message_reads::reference::{
+use ganbaru_chat_services::organization::message_reads::reference::{
     assert_page_matches_reference, newest_message_pages,
 };
-use crate::chat::organization::notices::reference::assert_candidates_match_reference;
-use ganbaru_chat::local_participant::local_participant_id;
+use ganbaru_chat_services::organization::notices::reference::assert_candidates_match_reference;
 
 #[tokio::test]
 async fn unread_replies_of_the_seeded_vault_match_the_reference() {
     let seeded = seeded_database(SeedOptions::standalone(SeedProfile::Tiny))
         .await
         .unwrap();
-    let pool = crate::runtime::vault_pools()
+    let pool = ganbaru_host::vault_pools()
         .connect_path(&seeded.path)
         .await
         .unwrap();
@@ -31,7 +31,7 @@ async fn the_seeded_vault_lists_the_members_of_each_conversation() {
     let seeded = seeded_database(SeedOptions::standalone(SeedProfile::Tiny))
         .await
         .unwrap();
-    let pool = crate::runtime::vault_pools()
+    let pool = ganbaru_host::vault_pools()
         .connect_path(&seeded.path)
         .await
         .unwrap();
@@ -44,7 +44,7 @@ async fn the_seeded_vault_reads_every_page_as_its_messages_alone() {
     let seeded = seeded_database(SeedOptions::standalone(SeedProfile::Tiny))
         .await
         .unwrap();
-    let pool = crate::runtime::vault_pools()
+    let pool = ganbaru_host::vault_pools()
         .connect_path(&seeded.path)
         .await
         .unwrap();
@@ -69,7 +69,7 @@ fn candidates_of_the_seeded_vault_equal_a_read_of_every_message() {
             let seeded = seeded_database(SeedOptions::standalone(SeedProfile::Tiny))
                 .await
                 .unwrap();
-            let pool = crate::runtime::vault_pools()
+            let pool = ganbaru_host::vault_pools()
                 .connect_path(&seeded.path)
                 .await
                 .unwrap();

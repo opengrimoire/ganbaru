@@ -451,7 +451,7 @@ async fn check_real_open_path(options: SeedOptions) {
     let seeded = seeded_database(options).await.unwrap();
     let scratch = unique_temp_dir("seeded-open").unwrap();
     let config = scratch.join("config");
-    let database = crate::vault::test_support::activate_test_vault(
+    let database = ganbaru_vault::test_support::activate_test_vault(
         &config,
         &scratch.join("vault"),
         SEEDED_VAULT_ID,
@@ -461,8 +461,8 @@ async fn check_real_open_path(options: SeedOptions) {
     std::fs::remove_file(&database).unwrap();
     std::fs::copy(&seeded.path, &database).unwrap();
 
-    let registry = crate::db::DatabaseState::default();
-    let opened = crate::db::connect_vault_in(&registry, &config).await;
+    let registry = ganbaru_vault::db::DatabaseState::default();
+    let opened = ganbaru_vault::db::connect_vault_in(&registry, &config).await;
     let checked = match &opened {
         Ok(pool) => {
             assert_schema_invariants(pool).await;
@@ -626,7 +626,7 @@ async fn an_agent_answers_in_threads_and_the_person_reads_most_channels() {
     assert_eq!(found, replies);
 
     // What the channel list shows: replies wait in the channel the person never opened.
-    let channels = crate::chat::channels::read_channels_for_plan_guard(&pool, None)
+    let channels = ganbaru_chat_services::channels::read_channels_for_plan_guard(&pool, None)
         .await
         .unwrap();
     let unread: BTreeMap<String, u64> = channels

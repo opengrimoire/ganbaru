@@ -1,4 +1,4 @@
-//! Commands over [`crate::chat::organization`].
+//! Commands over [`ganbaru_chat_services::organization`].
 
 pub mod access;
 pub mod direct;
@@ -7,12 +7,6 @@ pub mod notices;
 pub mod people;
 pub mod reactions;
 
-use crate::chat::context::{AgentRuns, ChatStore};
-use crate::chat::organization as service;
-use crate::chat::organization::{
-    AcceptChatNoteProposalCommand, ChatNoteProposalStateRead, CreateChatChannelNoteCommand,
-    DeleteChatChannelNoteCommand, DismissChatNoteProposalCommand, UpdateChatChannelNoteCommand,
-};
 #[cfg(desktop)]
 use ganbaru_chat::coordination::contracts::{
     ChatPushRequestStateRead, ConfirmPushRequestCommand, CreateChatAgentCommand,
@@ -35,6 +29,12 @@ use ganbaru_chat_contracts::models::{
 #[cfg(desktop)]
 use ganbaru_chat_contracts::models::{
     ChatAssignmentReviewRequest, ChatCustomAgentRemoval, ProjectWorkingFolderId,
+};
+use ganbaru_chat_services::context::{AgentRuns, ChatStore};
+use ganbaru_chat_services::organization as service;
+use ganbaru_chat_services::organization::{
+    AcceptChatNoteProposalCommand, ChatNoteProposalStateRead, CreateChatChannelNoteCommand,
+    DeleteChatChannelNoteCommand, DismissChatNoteProposalCommand, UpdateChatChannelNoteCommand,
 };
 use tauri::State;
 

@@ -1,7 +1,5 @@
-//! Commands over [`crate::chat::organization::access`].
+//! Commands over [`ganbaru_chat_services::organization::access`].
 
-use crate::chat::context::{AgentRuns, ChatStore};
-use crate::chat::organization::access as service;
 #[cfg(desktop)]
 use ganbaru_chat::coordination::contracts::ListChatAssignmentTargetsCommand;
 use ganbaru_chat::coordination::contracts::{
@@ -15,6 +13,8 @@ use ganbaru_chat_contracts::models::{
 };
 #[cfg(desktop)]
 use ganbaru_chat_contracts::models::{ChatAssignmentTargetRead, ChatChannelRosterRead};
+use ganbaru_chat_services::context::{AgentRuns, ChatStore};
+use ganbaru_chat_services::organization::access as service;
 use tauri::State;
 
 #[tauri::command]

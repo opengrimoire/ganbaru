@@ -4,8 +4,6 @@ use crate::{
     calendar, chat, contacts, music, navigation, notes, notifications, pomodoro, profile_images,
     projects, quick_notes, themes, vault,
 };
-use std::sync::Arc;
-use tauri::Manager;
 
 /// Run the mobile application without desktop-only processes or lifecycle hooks.
 pub fn run(context: tauri::Context<tauri::Wry>) {
@@ -27,18 +25,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init());
     let app = builder
-        .manage(super::vault_pools().clone())
-        .manage(
-            vault::process_managers::process_managers()
-                .write_fence()
-                .clone(),
-        )
-        .manage(Arc::<vault::preferences::PreferencesState>::default())
-        .manage(
-            vault::process_managers::process_managers()
-                .pairing()
-                .clone(),
-        )
         .manage(super::peers_host::events::SyncSubscribers::default())
         .manage(
             ganbaru_notes::transfers::notion_api_import::NotionApiImportCancellations::default(),
@@ -719,7 +705,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             projects::icons::projects_icon_asset_data_url,
             projects::icons::projects_icon_delete_assets_if_unreferenced,
             #[cfg(mobile)]
-            super::job_timers::start_job_timers,
+            start_job_timers,
             crate::view_snapshot::view_snapshot,
             themes::themes_load_all,
             themes::themes_insert,
@@ -732,93 +718,45 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             themes::themes_resolve_conflict,
         ])
         .setup(|app| {
-            super::vault_participants::register(app.handle());
-            super::sync_domains::register(app.handle());
-            super::domain_events::register(app.handle());
-            super::job_timers::register(app.handle());
-            super::listen_for_preference_changes(app.handle());
-            app.manage(crate::pomodoro::handles::phases(app.handle()));
-            super::peers_host::load_pairing(app.handle());
-            super::peers_host::compose(app.handle())?;
-            super::chat_host::compose(app.handle())?;
-            let peers = crate::peers::sync(app.handle());
-            peers.serve_chat(crate::chat::handles::runs(app.handle()).clone());
+            // Every service exists before anything opens the vault, and an interrupted restore is
+            // finished before any of them starts.
+            let host = super::platform::compose(app.handle())?;
+            host.recover()?;
             #[cfg(target_os = "android")]
-            ganbaru_vault_backup::backup::recover_interrupted_restore_for_app(&vault::backups(
-                app.handle(),
-            )?)?;
-            if let Err(error) = vault::backups(app.handle()).and_then(|backups| {
-                ganbaru_vault_backup::encrypted_backup::sweep_interrupted_backups(&backups)
-            }) {
-                eprintln!("interrupted backup staging is not swept: {error}");
+            ganbaru_peers::sync::headless::configure_background_at_start(host.sync());
+            host.start();
+            #[cfg(target_os = "android")]
+            if let Some(music) = host.music() {
+                crate::music::soundscape_service::setup(app.handle(), music.soundscape());
             }
-            #[cfg(target_os = "android")]
-            ganbaru_peers::sync::headless::configure_background_at_start(peers);
-            ganbaru_peers::sync::setup(peers);
-            ganbaru_peers::collaboration::forward_sync_changes(peers);
-            ganbaru_vault_backup::automatic_backup::start(&vault::backups(app.handle())?);
-            #[cfg(target_os = "android")]
-            if let Err(error) = super::music_host::compose(app.handle()) {
-                eprintln!("{error}");
-            }
-            if let Err(error) = super::focus_host::compose(app.handle()) {
-                eprintln!("{error}");
-            }
-            #[cfg(target_os = "android")]
-            if let Err(error) = super::distractions_host::compose(app.handle()) {
-                eprintln!("{error}");
-            }
-            #[cfg(target_os = "android")]
-            ganbaru_peers::sync::lan::receiver::start_enrollment_reconciliation(peers);
-            ganbaru_peers::contacts::requests::start_request_polling(peers);
+            ganbaru_vault_backup::automatic_backup::start(host.backups());
             Ok(())
         })
         .build(context)
         .expect("error while building Tauri mobile application");
 
-    app.run(|_app, event| {
-        if matches!(event, tauri::RunEvent::Exit) {
-            ganbaru_peers::sync::release_runtime_handle();
-            vault::vault_lock::process_vault_lock().release();
-        }
-        #[cfg(target_os = "android")]
-        if matches!(event, tauri::RunEvent::Resumed) {
-            if let Some(peers) = crate::peers::try_sync(_app) {
-                ganbaru_peers::sync::lan::receiver::trigger_coordinator_reconciliation(peers);
-                ganbaru_peers::sync::controls::sync_now(peers);
-            }
-            if let Some(distractions) = crate::distractions::handles::try_service(_app) {
-                distractions.resumed();
-            }
-            super::job_timers::enter_foreground(_app);
-        }
-        // Moving to the background forces this device's usage totals into the vault, because
-        // Android may end the process without an exit event.
-        #[cfg(target_os = "android")]
-        if matches!(
-            event,
+    app.run(|app, event| {
+        let Some(host) = super::try_host(app) else {
+            return;
+        };
+        match event {
+            tauri::RunEvent::Exit => host.release(),
+            #[cfg(target_os = "android")]
+            tauri::RunEvent::Resumed => host.enter_foreground(),
+            #[cfg(target_os = "android")]
             tauri::RunEvent::WindowEvent {
                 event: tauri::WindowEvent::Suspended,
                 ..
-            }
-        ) {
-            super::job_timers::enter_background(_app);
-            let app = _app.clone();
-            tauri::async_runtime::spawn(async move {
-                let flushed = match crate::distractions::handles::service(&app) {
-                    Ok(distractions) => distractions.drain_and_flush_usage().await,
-                    Err(error) => Err(error),
-                };
-                if let Err(error) = flushed {
-                    eprintln!("Distractions usage totals background flush failed: {error}");
-                }
-            });
-        }
-        #[cfg(target_os = "android")]
-        if matches!(event, tauri::RunEvent::Exit) {
-            if let Some(distractions) = crate::distractions::handles::try_service(_app) {
-                distractions.stop();
-            }
+            } => host.enter_background(),
+            _ => {}
         }
     });
+}
+
+/// Starts the timed work of the vault once the mobile shell shows its content.
+#[cfg(mobile)]
+#[tauri::command]
+fn start_job_timers(app: tauri::AppHandle) -> Result<(), String> {
+    super::host(&app)?.start_timers();
+    Ok(())
 }

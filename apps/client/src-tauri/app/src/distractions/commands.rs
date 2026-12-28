@@ -65,6 +65,5 @@ mod tests {
                 "frontend execution handler remains: {removed}"
             );
         }
-        assert!(handlers.contains("distractions_host::compose(app.handle())"));
     }
 }

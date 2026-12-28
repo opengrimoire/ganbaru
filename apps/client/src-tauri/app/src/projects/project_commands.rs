@@ -5,9 +5,9 @@ use ganbaru_projects::{ProjectCreate, ProjectUpdate, ProjectsMutationRows};
 use tauri::{AppHandle, Runtime};
 
 use super::authority_changes;
-use crate::chat::project_deletion;
 use crate::db::connect_sqlite;
 use crate::vault;
+use ganbaru_chat_services::project_deletion;
 
 #[tauri::command]
 pub async fn projects_create_project<R: Runtime>(

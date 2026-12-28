@@ -1,13 +1,13 @@
 //! Chat change events for the webviews.
 
-use crate::chat::context::{ChatEvent, ChatEvents, EventNotDelivered};
-use crate::chat::ingestion::{CHAT_CHANGE_EVENT, CHAT_ORGANIZATION_CHANGE_EVENT};
-use crate::chat::settings::CHAT_PROVIDER_ACTIVITY_EVENT;
-use crate::chat::terminal::CHAT_TERMINAL_STATE_EVENT;
-use crate::chat::workspace::observer::CHAT_WORKSPACE_CHANGE_EVENT;
+use ganbaru_chat_services::context::{ChatEvent, ChatEvents, EventNotDelivered};
+use ganbaru_chat_services::ingestion::{CHAT_CHANGE_EVENT, CHAT_ORGANIZATION_CHANGE_EVENT};
+use ganbaru_chat_services::settings::CHAT_PROVIDER_ACTIVITY_EVENT;
+use ganbaru_chat_services::terminal::CHAT_TERMINAL_STATE_EVENT;
+use ganbaru_chat_services::workspace::observer::CHAT_WORKSPACE_CHANGE_EVENT;
 use tauri::{AppHandle, Emitter};
 
-pub(super) struct AppEvents(pub(super) AppHandle);
+pub(in crate::runtime) struct AppEvents(pub(in crate::runtime) AppHandle);
 
 impl ChatEvents for AppEvents {
     fn emit(&self, event: ChatEvent<'_>) -> Result<(), EventNotDelivered> {

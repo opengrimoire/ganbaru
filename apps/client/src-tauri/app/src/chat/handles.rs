@@ -1,6 +1,7 @@
 //! The Chat contexts of an app handle, for shell code that keeps one.
 
-use super::context::{AgentRuns, ChatStore};
+#[cfg(desktop)]
+use ganbaru_chat_services::context::{AgentRuns, ChatStore, Workspaces};
 use tauri::{AppHandle, Manager, Runtime};
 
 /// The Chat rows of this app.
@@ -19,8 +20,8 @@ pub(crate) fn store<R: Runtime>(app: &AppHandle<R>) -> &ChatStore {
 ///
 /// Panics before setup composed Chat.
 #[cfg(desktop)]
-pub(crate) fn workspaces<R: Runtime>(app: &AppHandle<R>) -> &super::context::Workspaces {
-    app.state::<super::context::Workspaces>().inner()
+pub(crate) fn workspaces<R: Runtime>(app: &AppHandle<R>) -> &Workspaces {
+    app.state::<Workspaces>().inner()
 }
 
 /// The running agents of this app.
@@ -28,13 +29,9 @@ pub(crate) fn workspaces<R: Runtime>(app: &AppHandle<R>) -> &super::context::Wor
 /// # Panics
 ///
 /// Panics before setup composed Chat.
+#[cfg(desktop)]
 pub(crate) fn runs<R: Runtime>(app: &AppHandle<R>) -> &AgentRuns {
     app.state::<AgentRuns>().inner()
-}
-
-/// The Chat rows of this app, or `None` where setup did not compose Chat.
-pub(crate) fn try_store<R: Runtime>(app: &AppHandle<R>) -> Option<&ChatStore> {
-    app.try_state::<ChatStore>().map(|store| store.inner())
 }
 
 /// The running agents of this app, or `None` where setup did not compose Chat.

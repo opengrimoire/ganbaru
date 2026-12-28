@@ -8,8 +8,8 @@
 //! would bring back its in-memory session.
 
 use super::*;
-use crate::chat::device_state::{read_active_device_scope, update_active_device_scope};
-use crate::chat::internal_mcp::secure_random_hex;
+use ganbaru_chat_services::device_state::{read_active_device_scope, update_active_device_scope};
+use ganbaru_chat_services::internal_mcp::secure_random_hex;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 

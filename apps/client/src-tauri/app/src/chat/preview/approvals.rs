@@ -5,7 +5,7 @@ use super::model_access::{grant_storage_error, insert_grant, thread_grants};
 use super::navigation::{loopback_approval_needed, loopback_origin_key, validate_navigation};
 use super::webview::{navigate_existing, owned_tab};
 use super::*;
-use crate::chat::device_state::update_active_device_scope;
+use ganbaru_chat_services::device_state::update_active_device_scope;
 use std::collections::BTreeSet;
 use tauri::Emitter;
 

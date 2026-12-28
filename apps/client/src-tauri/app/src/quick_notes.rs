@@ -10,15 +10,13 @@ use ganbaru_quick_notes::{
     QuickNoteUpdate, QuickNoteWrite, QuickNoteWriteError, QuickNotesListRequest, QuickNotesWindow,
     tags,
 };
-use ganbaru_sync_network::pairing::PairingManager;
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Runtime};
 
 use crate::db::connect_sqlite;
 
 mod images;
 mod recordings;
 mod request_body;
-pub(crate) mod trash_purge;
 #[cfg(target_os = "linux")]
 mod voice_capture;
 
@@ -29,6 +27,13 @@ pub use images::*;
 pub use recordings::*;
 #[cfg(target_os = "linux")]
 pub use voice_capture::*;
+
+/// Tells the trash timer about a change that can move the next expiry.
+fn trash_changed<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(host) = crate::runtime::try_host(app) {
+        host.quick_notes_trash_changed();
+    }
+}
 
 #[tauri::command]
 pub async fn quick_notes_list<R: Runtime>(
@@ -162,7 +167,7 @@ pub async fn quick_notes_trash<R: Runtime>(
 ) -> Result<QuickNoteRead, QuickNoteWriteError> {
     let pool = connect_sqlite(app.clone(), db_url).await?;
     let result = ganbaru_quick_notes::trash_from_pool(&pool, &request).await;
-    trash_purge::trash_changed(&app);
+    trash_changed(&app);
     result
 }
 
@@ -174,7 +179,7 @@ pub async fn quick_notes_restore<R: Runtime>(
 ) -> Result<QuickNoteRead, QuickNoteWriteError> {
     let pool = connect_sqlite(app.clone(), db_url).await?;
     let result = ganbaru_quick_notes::restore_from_pool(&pool, &request).await;
-    trash_purge::trash_changed(&app);
+    trash_changed(&app);
     result
 }
 
@@ -186,7 +191,7 @@ pub async fn quick_notes_delete_permanently<R: Runtime>(
 ) -> Result<(), String> {
     let pool = connect_sqlite(app.clone(), db_url).await?;
     let result = ganbaru_quick_notes::delete_permanently_from_pool(&pool, &id).await;
-    trash_purge::trash_changed(&app);
+    trash_changed(&app);
     result
 }
 
@@ -197,7 +202,7 @@ pub async fn quick_notes_empty_trash<R: Runtime>(
 ) -> Result<u64, String> {
     let pool = connect_sqlite(app.clone(), db_url).await?;
     let result = ganbaru_quick_notes::empty_trash_from_pool(&pool).await;
-    trash_purge::trash_changed(&app);
+    trash_changed(&app);
     result
 }
 
@@ -260,8 +265,7 @@ pub async fn quick_notes_conflict<R: Runtime>(
     let vault = crate::vault::access(&app)?;
     let database = vault.authorize(&db_url)?;
     let vault_id = vault.vault_id()?;
-    let devices =
-        crate::vault::devices::read_with(vault.device_id()?, &app.state::<PairingManager>());
+    let devices = crate::vault::devices::read(&app)?;
     let pool = vault.open(database).await?;
     ganbaru_quick_notes::conflict_from_pool(&pool, &vault_id, &devices, &id).await
 }
@@ -280,6 +284,6 @@ pub async fn quick_notes_resolve_conflict<R: Runtime>(
     let now_ms = ganbaru_sync_replica::now_ms()?;
     let pool = vault.open(database).await?;
     let result = ganbaru_quick_notes::resolve_from_pool(&pool, &vault_id, resolution, now_ms).await;
-    trash_purge::trash_changed(&app);
+    trash_changed(&app);
     result
 }

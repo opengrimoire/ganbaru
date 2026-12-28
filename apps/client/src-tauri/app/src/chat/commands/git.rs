@@ -1,10 +1,10 @@
-//! Commands over [`crate::chat::git`].
+//! Commands over [`ganbaru_chat_services::git`].
 
-use crate::chat::context::{ChatStore, Workspaces};
-use crate::chat::git as service;
-use crate::chat::git::GitPushRequest;
 use ganbaru_chat::git::{ChatCommitDraftContextRead, GitStatusRead};
 use ganbaru_chat_contracts::models::{ChatResult, ProjectWorkingFolderId};
+use ganbaru_chat_services::context::{ChatStore, Workspaces};
+use ganbaru_chat_services::git as service;
+use ganbaru_chat_services::git::GitPushRequest;
 use tauri::State;
 
 #[tauri::command]

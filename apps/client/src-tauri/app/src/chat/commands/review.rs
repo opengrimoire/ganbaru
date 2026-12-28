@@ -1,14 +1,14 @@
-//! Commands over [`crate::chat::review`].
+//! Commands over [`ganbaru_chat_services::review`].
 
 pub mod engine;
 
-use crate::chat::context::{ChatStore, Workspaces};
-use crate::chat::review as service;
-use crate::chat::review::{
-    AttachChatReviewCommentRequest, ChatReviewCommentRead, CreateChatReviewCommentRequest,
-};
 use ganbaru_chat::repository::attachments::ChatAttachmentRead;
 use ganbaru_chat_contracts::models::{ChatResult, ChatThreadId};
+use ganbaru_chat_services::context::{ChatStore, Workspaces};
+use ganbaru_chat_services::review as service;
+use ganbaru_chat_services::review::{
+    AttachChatReviewCommentRequest, ChatReviewCommentRead, CreateChatReviewCommentRequest,
+};
 use tauri::State;
 
 #[tauri::command]

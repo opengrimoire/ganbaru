@@ -1,17 +1,17 @@
 //! The browser tabs beside a conversation, for the agent tools of Chat.
 
-use crate::chat::context::{BrowserAction, BrowserReply, ChatBrowser};
 use crate::chat::preview::{self, ChatBrowserManager, approvals, data_store, model_access};
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatResult, ChatThreadId, ProjectWorkingFolderId,
 };
+use ganbaru_chat_services::context::{BrowserAction, BrowserReply, ChatBrowser};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::SqlitePool;
 use std::path::Path;
 use tauri::{AppHandle, Manager};
 
-pub(super) struct AppBrowser(pub(super) AppHandle);
+pub(in crate::runtime) struct AppBrowser(pub(in crate::runtime) AppHandle);
 
 fn encode(value: impl Serialize, failure: &'static str) -> ChatResult<Value> {
     serde_json::to_value(value).map_err(|_| ChatError::new(ChatErrorCode::Internal, failure, true))

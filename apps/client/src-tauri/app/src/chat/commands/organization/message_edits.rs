@@ -1,9 +1,9 @@
-//! Commands over [`crate::chat::organization::message_edits`].
+//! Commands over [`ganbaru_chat_services::organization::message_edits`].
 
-use crate::chat::context::ChatStore;
-use crate::chat::organization::message_edits as service;
 use ganbaru_chat::coordination::contracts::EditChatMessageCommand;
 use ganbaru_chat_contracts::models::{ChatConversationItemId, ChatMessageRead, ChatResult};
+use ganbaru_chat_services::context::ChatStore;
+use ganbaru_chat_services::organization::message_edits as service;
 use tauri::State;
 
 #[tauri::command]

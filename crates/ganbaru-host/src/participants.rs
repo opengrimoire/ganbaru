@@ -119,7 +119,7 @@ fn background_pause_error(error: String) -> String {
     }
 }
 
-/// Scheduled messages pause and resume together with sync. Sync also seals the changes made
+/// The job timers pause and resume together with sync. Sync also seals the changes made
 /// before the pause, once nothing else can write.
 fn sync_participant(services: &Composed) -> TransitionParticipant {
     let (planning, pausing, resuming) = (services.clone(), services.clone(), services.clone());

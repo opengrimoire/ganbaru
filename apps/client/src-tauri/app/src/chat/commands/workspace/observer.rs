@@ -1,9 +1,9 @@
-//! Commands over [`crate::chat::workspace::observer`].
+//! Commands over [`ganbaru_chat_services::workspace::observer`].
 
-use crate::chat::context::Workspaces;
-use crate::chat::workspace::observer as service;
-use crate::chat::workspace::observer::ChatWorkspaceObserverStatusRead;
 use ganbaru_chat_contracts::models::{ChatResult, ProjectWorkingFolderId};
+use ganbaru_chat_services::context::Workspaces;
+use ganbaru_chat_services::workspace::observer as service;
+use ganbaru_chat_services::workspace::observer::ChatWorkspaceObserverStatusRead;
 use tauri::State;
 
 #[tauri::command]

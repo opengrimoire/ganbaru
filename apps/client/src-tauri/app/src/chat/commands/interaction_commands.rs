@@ -1,16 +1,16 @@
-//! Commands over [`crate::chat::interaction_commands`].
+//! Commands over [`ganbaru_chat_services::interaction_commands`].
 
-use crate::chat::context::{AgentRuns, ChatStore, Workspaces};
-use crate::chat::interaction_commands as service;
-use crate::chat::interaction_commands::{
-    ChatInteractionStateRead, ChatQueuedFollowupRead, ChatUserInputDraftRead,
-    PickChatImagesRequest, SaveQueuedFollowupRequest, SearchWorkingFolderPathsRequest,
-};
 use ganbaru_chat::composer::workspace_mentions::ProjectWorkingFolderPathPage;
 use ganbaru_chat::repository::attachments::ChatAttachmentRead;
 use ganbaru_chat_contracts::models::{
     ChatCommandId, ChatPromptCatalogEntry, ChatResult, ChatThreadId, DriverOperationReceipt,
     McpStatusRead, ProjectWorkingFolderId, ProviderInstanceId, VersionedJson,
+};
+use ganbaru_chat_services::context::{AgentRuns, ChatStore, Workspaces};
+use ganbaru_chat_services::interaction_commands as service;
+use ganbaru_chat_services::interaction_commands::{
+    ChatInteractionStateRead, ChatQueuedFollowupRead, ChatUserInputDraftRead,
+    PickChatImagesRequest, SaveQueuedFollowupRequest, SearchWorkingFolderPathsRequest,
 };
 use tauri::State;
 

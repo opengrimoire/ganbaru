@@ -1,7 +1,5 @@
-//! Commands over [`crate::chat::scratch::commands`].
+//! Commands over [`ganbaru_chat_services::scratch::commands`].
 
-use crate::chat::context::ChatStore;
-use crate::chat::scratch::commands as service;
 use ganbaru_chat::coordination::contracts::{
     BrowseChatScratchGenerationCommand, CleanupChatScratchCommand,
     PreviewChatScratchCleanupCommand, PromoteChatScratchFileCommand,
@@ -11,6 +9,8 @@ use ganbaru_chat_contracts::models::{
     ChatScratchCleanupResultRead, ChatScratchDirectoryPageRead, ChatScratchPromotionResultRead,
     ChatScratchReclaimReportRead, ChatScratchScopeRead,
 };
+use ganbaru_chat_services::context::ChatStore;
+use ganbaru_chat_services::scratch::commands as service;
 use tauri::State;
 
 #[tauri::command]

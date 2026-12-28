@@ -1,12 +1,12 @@
-//! Commands over [`crate::chat::restore_commands`].
+//! Commands over [`ganbaru_chat_services::restore_commands`].
 
-use crate::chat::context::AgentRuns;
-use crate::chat::restore_commands as service;
-use crate::chat::restore_commands::{
+use ganbaru_chat_contracts::models::ChatResult;
+use ganbaru_chat_services::context::AgentRuns;
+use ganbaru_chat_services::restore_commands as service;
+use ganbaru_chat_services::restore_commands::{
     ChatRestorePreviewRead, ChatRestoreResultRead, ExecuteChatRestoreRequest,
     PreviewChatRestoreRequest,
 };
-use ganbaru_chat_contracts::models::ChatResult;
 use tauri::State;
 
 #[tauri::command]

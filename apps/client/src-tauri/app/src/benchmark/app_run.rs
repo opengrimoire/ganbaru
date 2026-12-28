@@ -229,7 +229,7 @@ fn claim_in(
     if config_dir.join(BENCHMARK_STATE_FILE).exists() {
         return Err("an in-app benchmark run holds persisted state".to_string());
     }
-    let active = crate::vault::active_vault_id_in(config_dir)?;
+    let active = ganbaru_vault::active_vault_id_in(config_dir)?;
     if active != MEASUREMENT_VAULT_ID {
         return Err("the active vault is not a measurement vault".to_string());
     }
@@ -396,7 +396,7 @@ mod tests {
         let config = dir.path().join("config");
         let vault = dir.path().join("vault");
         std::fs::create_dir_all(&config).expect("config dir");
-        crate::vault::test_support::activate_test_vault(
+        ganbaru_vault::test_support::activate_test_vault(
             &config,
             &vault,
             vault_id,

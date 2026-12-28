@@ -5,5 +5,3 @@ pub mod commands;
 pub(crate) mod handles;
 #[cfg(desktop)]
 pub mod preview;
-
-pub(crate) use ganbaru_chat_services::*;

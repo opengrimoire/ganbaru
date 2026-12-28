@@ -1,11 +1,11 @@
-//! Commands over [`crate::chat::channels`].
+//! Commands over [`ganbaru_chat_services::channels`].
 
-use crate::chat::channels as service;
-use crate::chat::channels::{
+use ganbaru_chat_contracts::models::{ChatChannelId, ChatChannelRead, ChatResult};
+use ganbaru_chat_services::channels as service;
+use ganbaru_chat_services::channels::{
     ChatReferenceItems, CreateChatChannelCommand, UpdateChatChannelDetailsCommand,
 };
-use crate::chat::context::ChatStore;
-use ganbaru_chat_contracts::models::{ChatChannelId, ChatChannelRead, ChatResult};
+use ganbaru_chat_services::context::ChatStore;
 use tauri::State;
 
 #[tauri::command]

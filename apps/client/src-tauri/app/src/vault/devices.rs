@@ -1,15 +1,17 @@
 //! Device names for versions and recovery offers, from the enrolled devices this device knows.
 
 use ganbaru_sync::DeviceNames;
-use ganbaru_sync_network::pairing::PairingManager;
 pub(crate) use ganbaru_sync_replica::service::devices::read_with;
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Runtime};
 
 /// Reads the own device id and the labels of enrolled peers and the pinned coordinator. A device
 /// without pairing state knows no labels.
 pub(crate) fn read<R: Runtime>(app: &AppHandle<R>) -> Result<DeviceNames, String> {
     let own = stable_device_id(app)?;
-    Ok(read_with(own, &app.state::<PairingManager>()))
+    Ok(read_with(
+        own,
+        &crate::runtime::host(app)?.backups().pairing,
+    ))
 }
 
 /// The stable identifier of this installation, which keys device-scoped records such as usage

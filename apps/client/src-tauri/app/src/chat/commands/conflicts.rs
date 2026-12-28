@@ -1,9 +1,9 @@
-//! Commands over [`crate::chat::conflicts`].
+//! Commands over [`ganbaru_chat_services::conflicts`].
 
-use crate::chat::conflicts as service;
-use crate::chat::conflicts::{ChatConflict, ChatConflictResolution};
-use crate::chat::context::ChatStore;
 use ganbaru_chat_contracts::models::ChatResult;
+use ganbaru_chat_services::conflicts as service;
+use ganbaru_chat_services::conflicts::{ChatConflict, ChatConflictResolution};
+use ganbaru_chat_services::context::ChatStore;
 use tauri::State;
 
 #[tauri::command]

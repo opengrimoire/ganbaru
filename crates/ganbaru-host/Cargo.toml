@@ -19,15 +19,22 @@ ganbaru-calendar = { workspace = true }
 ganbaru-chat-services = { workspace = true }
 ganbaru-distractions-services = { workspace = true }
 ganbaru-focus-services = { workspace = true }
+ganbaru-music-library = { workspace = true }
 ganbaru-music-services = { workspace = true }
+ganbaru-notes = { workspace = true }
+ganbaru-notifications = { workspace = true }
 ganbaru-peers = { workspace = true }
 ganbaru-people = { workspace = true }
 ganbaru-pomodoro = { workspace = true }
+ganbaru-projects = { workspace = true }
+ganbaru-quick-notes = { workspace = true }
 ganbaru-sync = { workspace = true }
 ganbaru-sync-network = { workspace = true }
 ganbaru-sync-replica = { workspace = true }
 ganbaru-vault = { workspace = true }
 ganbaru-vault-backup = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
 tokio = { workspace = true }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
@@ -38,12 +45,8 @@ ganbaru-chat = { workspace = true, features = ["test-support"] }
 ganbaru-chat-contracts = { workspace = true }
 ganbaru-focus-services = { workspace = true, features = ["test-support"] }
 ganbaru-music-services = { workspace = true, features = ["test-support"] }
-ganbaru-notes = { workspace = true }
 ganbaru-peers = { workspace = true, features = ["test-support"] }
-ganbaru-projects = { workspace = true }
 ganbaru-vault = { workspace = true, features = ["test-support"] }
 chrono = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
-sqlx = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread"] }

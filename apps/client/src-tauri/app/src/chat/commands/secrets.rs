@@ -1,9 +1,9 @@
-//! Commands over [`crate::chat::secrets`].
+//! Commands over [`ganbaru_chat_services::secrets`].
 
-use crate::chat::context::{ChatStore, ProviderSettings};
-use crate::chat::secrets as service;
-use crate::chat::secrets::ChatSecretRequestRead;
 use ganbaru_chat_contracts::models::{ChatReplyThreadId, ChatResult};
+use ganbaru_chat_services::context::{ChatStore, ProviderSettings};
+use ganbaru_chat_services::secrets as service;
+use ganbaru_chat_services::secrets::ChatSecretRequestRead;
 use tauri::State;
 
 #[tauri::command]

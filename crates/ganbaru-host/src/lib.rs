@@ -4,10 +4,13 @@
 //! platform can do comes in through [`HostPlatform`].
 
 mod composed;
+mod job_timers;
 mod neighbors;
 mod participants;
+pub mod phone_notices;
 mod platform;
 mod reactions;
+mod vault_content;
 
 use composed::Composed;
 #[cfg(desktop)]
@@ -16,7 +19,7 @@ use ganbaru_chat_services::context::{AgentRuns, ChatHost};
 #[cfg(not(target_os = "ios"))]
 use ganbaru_distractions_services::service::{DistractionsHost, DistractionsService};
 #[cfg(desktop)]
-use ganbaru_distractions_services::usage_totals;
+use ganbaru_distractions_services::{state_files, usage_totals};
 use ganbaru_focus_services::{FocusHost, FocusService};
 #[cfg(not(target_os = "ios"))]
 use ganbaru_music_services::session::{MusicHost, MusicService};
@@ -37,15 +40,26 @@ use ganbaru_vault::quiescence::{
     RunningTerminals, SnapshotQuiescence, begin_reserved_quiescence, reserve_vault_transition,
 };
 use ganbaru_vault::transitions::VaultTransitions;
+use ganbaru_vault::vault_lock::process_vault_lock;
 #[cfg(desktop)]
 use ganbaru_vault::write_fence::VaultWriteFence;
+#[cfg(any(desktop, target_os = "android"))]
+use ganbaru_vault_backup::backup;
 use ganbaru_vault_backup::context::VaultBackups;
+use ganbaru_vault_backup::encrypted_backup;
 use ganbaru_vault_backup::vault_copies::LocalVaultCopies;
+use job_timers::JobTimers;
+pub use job_timers::QuickNotesChanged;
 use neighbors::{HostNeighbors, HostPhases};
 pub use platform::*;
 use reactions::HostReactions;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
+pub use vault_content::{SYNC_DOMAINS, rebuild_staged_vault, vault_pools};
+
+/// How long the exit waits for running agents.
+#[cfg(desktop)]
+const EXIT_CHAT_LIMIT: Duration = Duration::from_secs(4);
 
 /// The services of one process on one device.
 ///
@@ -103,7 +117,7 @@ impl Host {
         );
         let mut vault = VaultAccess::new(
             &platform.config_dir,
-            platform.pools,
+            vault_pools().clone(),
             write_fence,
             platform.runtime,
         );
@@ -128,7 +142,7 @@ impl Host {
             transitions: VaultTransitions::new(vault.clone(), participants.clone()),
             pairing: pairing.clone(),
             places: platform.backup_places,
-            rebuild: Some(platform.backup_rebuild),
+            rebuild: Some(rebuild_staged_vault),
             documents: platform.backup_documents,
             automatic_backup_changed: platform.automatic_backup_changed,
         };
@@ -145,7 +159,7 @@ impl Host {
             coordinator_port: platform.sync_port.unwrap_or_default(),
             pairing,
             participants: participants.clone(),
-            domains: platform.sync_domains,
+            domains: &SYNC_DOMAINS,
             reactions: Arc::new(HostReactions {
                 services: services.clone(),
                 preferences: preferences.clone(),
@@ -172,7 +186,15 @@ impl Host {
             remote_live_work: Some(sync::chat_live::remote_live_work(peers.sync())),
         });
         peers.serve_chat(chat.clone());
-        services.set(peers.clone(), chat.clone());
+        let timers = JobTimers::new(
+            &vault,
+            platform.quick_notes_changed,
+            #[cfg(desktop)]
+            &person,
+            #[cfg(desktop)]
+            chat.store().scheduled_dispatch().clone(),
+        );
+        services.set(peers.clone(), chat.clone(), timers);
         Self {
             vault,
             person,
@@ -246,7 +268,33 @@ impl Host {
         self.services.distractions()
     }
 
-    /// Starts the background work of every service. A second call does nothing.
+    /// The Focus phases of this host, before and after its Focus owner starts.
+    pub fn phases(&self) -> SharedFocusPhases {
+        Arc::new(HostPhases(self.services.clone()))
+    }
+
+    /// Finishes a vault replacement that an earlier process did not finish, and deletes what an
+    /// interrupted backup left. Runs before [`start`](Self::start), while no service has the vault
+    /// open.
+    ///
+    /// # Errors
+    ///
+    /// Fails on Android when an interrupted restore cannot be finished, because its only vault
+    /// may be incomplete then.
+    pub fn recover(&self) -> Result<(), String> {
+        #[cfg(desktop)]
+        if let Err(error) = backup::recover_interrupted_replacements_for_app(&self.backups) {
+            eprintln!("interrupted vault replacement is not recovered: {error}");
+        }
+        #[cfg(target_os = "android")]
+        backup::recover_interrupted_restore_for_app(&self.backups)?;
+        if let Err(error) = encrypted_backup::sweep_interrupted_backups(&self.backups) {
+            eprintln!("interrupted backup staging is not swept: {error}");
+        }
+        Ok(())
+    }
+
+    /// Starts the background work of every service except the timers. A second call does nothing.
     pub fn start(&self) {
         if self.services.started() {
             return;
@@ -260,10 +308,9 @@ impl Host {
             if self.listens
                 && let Err(error) = sync::lan::start_desktop(peers)
             {
-                eprintln!("start the sync coordinator: {error}");
+                eprintln!("sync coordinator is unavailable: {error}");
             }
             background::start(&self.chat);
-            self.chat.store().scheduled_dispatch().start();
         }
         #[cfg(mobile)]
         {
@@ -287,8 +334,36 @@ impl Host {
         contacts::requests::start_request_polling(peers);
     }
 
-    fn phases(&self) -> SharedFocusPhases {
-        Arc::new(HostPhases(self.services.clone()))
+    /// Starts the timed work of the active vault. A platform calls this once its first content is
+    /// ready. Another call runs one more pass.
+    pub fn start_timers(&self) {
+        if let Some(timers) = self.services.timers() {
+            timers.start();
+        }
+    }
+
+    /// Runs the timed work now, for a return to the app after a time in which the machine may have
+    /// slept or the clock may have moved.
+    #[cfg(desktop)]
+    pub fn wake_timers(&self) {
+        if let Some(timers) = self.services.timers() {
+            timers.wake();
+        }
+    }
+
+    /// Follows a change of the Quick notes trash, which can move the next expiry.
+    pub fn quick_notes_trash_changed(&self) {
+        if let Some(timers) = self.services.timers() {
+            timers.trash_changed();
+        }
+    }
+
+    /// Follows a committed Notes change whose project history checkpoint is due at `deadline`.
+    #[cfg(desktop)]
+    pub fn follow_notes_history(&self, deadline: &str) {
+        if let Some(timers) = self.services.timers() {
+            timers.follow_notes_history(deadline);
+        }
     }
 
     fn neighbors(&self) -> Arc<HostNeighbors> {
@@ -360,6 +435,93 @@ impl Host {
         begin_reserved_quiescence(&self.vault, &self.participants, transition, terminals).await
     }
 
+    /// Reaches the other devices again and lets the timed work run, when the app returns to the
+    /// foreground.
+    #[cfg(target_os = "android")]
+    pub fn enter_foreground(&self) {
+        let peers = self.peers.sync();
+        sync::lan::receiver::trigger_coordinator_reconciliation(peers);
+        sync::controls::sync_now(peers);
+        if let Some(distractions) = self.distractions() {
+            distractions.resumed();
+        }
+        if let Some(timers) = self.services.timers() {
+            timers.enter_foreground();
+        }
+    }
+
+    /// Holds the timed work and moves the usage totals of this device into the vault, because
+    /// Android may end the process without an exit event.
+    #[cfg(target_os = "android")]
+    pub fn enter_background(&self) {
+        if let Some(timers) = self.services.timers() {
+            timers.enter_background();
+        }
+        let Some(distractions) = self.distractions().cloned() else {
+            return;
+        };
+        self.vault.runtime().spawn(async move {
+            if let Err(error) = distractions.drain_and_flush_usage().await {
+                eprintln!("Distractions usage totals background flush failed: {error}");
+            }
+        });
+    }
+
+    /// Ends distraction enforcement and deletes the files that authorize browser and app closes.
+    /// Startup runs it before the blocker starts, so the files of an earlier process never
+    /// authorize a close.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a file cannot be deleted.
+    #[cfg(desktop)]
+    pub fn clear_distraction_enforcement(&self) -> Result<(), String> {
+        match self.distractions() {
+            Some(distractions) => distractions.stop_and_clear(),
+            None => state_files::clear_enforcement_state(self.vault.config_dir()),
+        }
+    }
+
+    /// Ends the work that must not outlive this process and saves what is due. The process exits
+    /// next, so loops that only wait are left to it. `close_browser_tabs` closes the tabs that
+    /// agents drive, once the agents ended.
+    #[cfg(desktop)]
+    pub async fn finish_before_exit(&self, close_browser_tabs: impl FnOnce()) {
+        if let Some(timers) = self.services.timers() {
+            timers.finish().await;
+        }
+        background::stop_agents(&self.chat, EXIT_CHAT_LIMIT).await;
+        close_browser_tabs();
+        if let Some(music) = self.music() {
+            music.finish_tabs().await;
+        }
+        let peers = self.peers.sync();
+        peers.coordinator().stop();
+        peers.member_listener().stop_now();
+        if let Err(error) = self.clear_distraction_enforcement() {
+            eprintln!("failed to clear distraction enforcement state before app exit: {error}");
+        }
+        if let Some(distractions) = self.distractions()
+            && let Err(error) = distractions.stop_for_vault_replacement().await
+        {
+            eprintln!("Distractions shutdown flush failed: {error}");
+        }
+        if let Err(error) = usage_totals::flush_active_vault(&self.vault).await {
+            eprintln!("Distractions usage totals exit flush failed: {error}");
+        }
+    }
+
+    /// Frees the vault for the next process, as the last step before this one ends. A restart
+    /// starts the next process earlier, and that process must find the vault free.
+    pub fn release(&self) {
+        sync::release_runtime_handle();
+        process_vault_lock().release();
+        #[cfg(target_os = "android")]
+        if let Some(distractions) = self.distractions() {
+            distractions.stop();
+        }
+    }
+
     /// Stops every service for good and closes the vault. Returns whether
     /// all work ended by itself. `limit` bounds Chat and sync each; the other services bound their
     /// own stop.
@@ -369,6 +531,10 @@ impl Host {
     /// Fails when the database pools cannot be closed.
     pub async fn stop(&self, limit: Duration) -> Result<bool, String> {
         self.services.set_started(false);
+        let timers = match self.services.timers() {
+            Some(timers) => timers.finish().await,
+            None => true,
+        };
         #[cfg(desktop)]
         let chat = background::stop(&self.chat, limit).await;
         #[cfg(mobile)]
@@ -376,7 +542,7 @@ impl Host {
         let owners = self.stop_owners().await;
         let peers = sync::stop(self.peers.sync(), limit).await;
         self.vault.close_pools().await?;
-        Ok(chat && owners && peers)
+        Ok(timers && chat && owners && peers)
     }
 
     /// Ends Focus first, because its last phase still goes to Music and the distraction blocker.

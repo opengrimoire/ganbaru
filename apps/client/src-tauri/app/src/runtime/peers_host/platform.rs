@@ -11,7 +11,7 @@ use ganbaru_peers::host::{BackgroundRestrictions, BackgroundSync};
 use std::path::Path;
 use tauri::{AppHandle, Manager};
 
-pub(super) struct AppPlatform(pub(super) AppHandle);
+pub(in crate::runtime) struct AppPlatform(pub(in crate::runtime) AppHandle);
 
 impl PeersPlatform for AppPlatform {
     fn reload_views(&self) -> Result<(), String> {
@@ -24,7 +24,7 @@ impl PeersPlatform for AppPlatform {
 
     #[cfg(any(mobile, test))]
     fn mark_notices_seen<'a>(&'a self, config_dir: &'a Path) -> HostAnswer<'a, Result<(), String>> {
-        Box::pin(crate::notifications::phone::mark_seen(config_dir))
+        Box::pin(ganbaru_host::phone_notices::mark_seen(config_dir))
     }
 
     #[cfg(any(mobile, test))]

@@ -1,8 +1,8 @@
-//! Commands over [`crate::chat::checkpoint_commands`].
+//! Commands over [`ganbaru_chat_services::checkpoint_commands`].
 
-use crate::chat::checkpoint_commands as service;
-use crate::chat::context::ProviderSettings;
 use ganbaru_chat_contracts::models::ChatResult;
+use ganbaru_chat_services::checkpoint_commands as service;
+use ganbaru_chat_services::context::ProviderSettings;
 use tauri::State;
 
 #[tauri::command]

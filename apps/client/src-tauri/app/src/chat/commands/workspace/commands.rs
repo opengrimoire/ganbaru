@@ -1,12 +1,14 @@
-//! Commands over [`crate::chat::workspace::commands`].
+//! Commands over [`ganbaru_chat_services::workspace::commands`].
 
-use crate::chat::context::{AgentRuns, ChatStore, Workspaces};
-use crate::chat::workspace::commands as service;
-use crate::chat::workspace::commands::{
+use ganbaru_chat_contracts::models::{ChatResult, ProjectWorkingFolderId};
+use ganbaru_chat_services::context::{AgentRuns, ChatStore, Workspaces};
+use ganbaru_chat_services::workspace::commands as service;
+use ganbaru_chat_services::workspace::commands::{
     ProjectWorkingFolderSelectionRead, WorkingFolderTrustPrompt,
 };
-use crate::chat::workspace::{CreateProjectWorkingFolderRequest, ProjectWorkingFolderRead};
-use ganbaru_chat_contracts::models::{ChatResult, ProjectWorkingFolderId};
+use ganbaru_chat_services::workspace::{
+    CreateProjectWorkingFolderRequest, ProjectWorkingFolderRead,
+};
 use tauri::State;
 
 #[tauri::command]

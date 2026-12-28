@@ -15,7 +15,6 @@ mod distractions;
 mod file_drops;
 #[cfg(all(test, desktop))]
 mod first_use_contracts;
-mod focus_phase;
 // Desktop test builds compile it with the mobile runtime root, which registers its commands.
 #[cfg(any(mobile, all(test, desktop)))]
 #[cfg_attr(not(mobile), allow(dead_code))]
@@ -28,7 +27,6 @@ mod navigation;
 mod navigation_guard;
 mod notes;
 mod notifications;
-mod peers;
 mod people;
 mod pomodoro;
 mod profile_images;

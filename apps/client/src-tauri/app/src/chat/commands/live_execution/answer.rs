@@ -1,9 +1,9 @@
-//! Commands over [`crate::chat::live_execution::answer`].
+//! Commands over [`ganbaru_chat_services::live_execution::answer`].
 
-use crate::chat::context::AgentRuns;
-use crate::chat::live_execution::answer as service;
-use crate::chat::live_execution::answer::ChatRemoteApprovalOutcome;
 use ganbaru_chat_contracts::models::ChatResult;
+use ganbaru_chat_services::context::AgentRuns;
+use ganbaru_chat_services::live_execution::answer as service;
+use ganbaru_chat_services::live_execution::answer::ChatRemoteApprovalOutcome;
 use ganbaru_sync_network::protocol::ChatRemoteApprovalDecision;
 use tauri::State;
 

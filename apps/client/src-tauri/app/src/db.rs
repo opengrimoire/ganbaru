@@ -1,11 +1,10 @@
 //! Database shorthands that resolve the vault of an app handle.
 
 use crate::vault;
-#[cfg(desktop)]
-use tauri::Manager;
 use tauri::{AppHandle, Runtime};
 
-pub(crate) use ganbaru_vault::db::*;
+#[cfg(desktop)]
+use ganbaru_vault::db::{DatabaseTarget, benchmark_file, vault_pools};
 
 /// Opens the database a command names, after checking it is the one this process selected.
 /// The URL is an assertion from the webview, never a choice: a mismatch fails instead of
@@ -39,11 +38,11 @@ pub(crate) async fn connect_vault<R: Runtime>(
 #[cfg(desktop)]
 pub(crate) async fn close_benchmark_database<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let path = benchmark_file(vault::access(app)?.config_dir())?;
-    app.state::<DatabaseState>().close_path(path).await
+    vault_pools().close_path(path).await
 }
 
 /// Closes every open database, so the vault files can be replaced.
 #[cfg(desktop)]
-pub async fn close_all_sqlite_pools<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    app.state::<DatabaseState>().close_all().await
+pub async fn close_all_sqlite_pools() -> Result<(), String> {
+    vault_pools().close_all().await
 }

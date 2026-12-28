@@ -66,7 +66,7 @@ fn write_benchmark_state_file(path: &Path, json: &str) -> Result<(), String> {
 /// is closed.
 fn benchmark_db_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let mut path = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    path.push(db::BENCHMARK_SQLITE_FILE);
+    path.push(ganbaru_vault::db::BENCHMARK_SQLITE_FILE);
     Ok(path)
 }
 
@@ -168,7 +168,7 @@ fn benchmark_relaunch_pending(app: &tauri::AppHandle) -> bool {
 /// requested and the persisted state names a pending benchmark relaunch.
 #[tauri::command]
 pub(crate) fn select_database_target(app: tauri::AppHandle, benchmark: bool) -> String {
-    db::select_database_target(benchmark, || benchmark_relaunch_pending(&app)).url()
+    ganbaru_vault::db::select_database_target(benchmark, || benchmark_relaunch_pending(&app)).url()
 }
 
 #[cfg(test)]

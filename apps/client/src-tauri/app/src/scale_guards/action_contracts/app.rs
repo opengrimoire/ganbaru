@@ -3,11 +3,11 @@
 use super::{Run, content, planning};
 use crate::benchmark::seeded_vault::SEEDED_VAULT_ID;
 use crate::scale_guards::actions::{done, week_view};
-use crate::vault::process_managers::ProcessManagers;
 use ganbaru_peers::sync::SyncRuntime;
 use ganbaru_peers::sync::host::HeadlessHost;
 use ganbaru_projects::workspace;
 use ganbaru_sync_replica::service::test_support::ServicePasses;
+use ganbaru_vault::process_managers::ProcessManagers;
 use std::path::Path;
 
 /// The backend calls of a desktop start that read the vault, in their order (`App.svelte` and
@@ -62,8 +62,8 @@ impl SyncPasses {
                 HeadlessHost::open_with(
                     config_dir,
                     &ProcessManagers::for_tests(),
-                    crate::runtime::vault_pools(),
-                    &crate::runtime::sync_domains::SYNC_DOMAINS,
+                    ganbaru_host::vault_pools(),
+                    &ganbaru_host::SYNC_DOMAINS,
                     env!("GANBARU_APP_VERSION"),
                 ),
             ),
@@ -155,7 +155,7 @@ pub(super) async fn sync_status(run: &mut Run) -> u64 {
 /// so the open counts toward the time only.
 pub(super) async fn vault_open(run: &mut Run) -> u64 {
     run.service = None;
-    let registry = crate::runtime::vault_pools();
+    let registry = ganbaru_host::vault_pools();
     done("close the vault", registry.close_path(&run.database).await);
     run.pool = run
         .calls

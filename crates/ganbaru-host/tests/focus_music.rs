@@ -3,43 +3,22 @@
 
 #![cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 
+mod focus_phases;
 mod platform;
 mod support;
 
+use focus_phases::{current, wait_for_phase};
 use ganbaru_focus_services::FocusClock;
 use ganbaru_focus_services::test_support::{RecordingSurroundings, pass, seed_short_rhythm_event};
 use ganbaru_host::{DistractionsPlatform, FocusPlatform, Host, HostPlatform, MusicPlatform};
 use ganbaru_music_services::session::models::SessionEffect;
 use ganbaru_music_services::test_support::{RecordingPlayback, SilentSurroundings};
-use ganbaru_pomodoro::{FocusMode, FocusPhase};
+use ganbaru_pomodoro::FocusPhase;
 use ganbaru_vault::quiescence::RunningTerminals;
 use std::sync::Arc;
 use std::time::Duration;
 use support::{DATABASE_URL, TemporaryDevice};
 use tokio::runtime::Handle;
-
-const WAIT_LIMIT: Duration = Duration::from_secs(20);
-
-async fn current(host: &Host) -> Option<(FocusMode, Option<FocusPhase>)> {
-    let snapshot = host.focus()?.snapshot().await.ok()?.snapshot?;
-    Some((
-        snapshot.mode.kind(),
-        snapshot.segment.as_ref().map(|segment| segment.phase),
-    ))
-}
-
-async fn wait_for_phase(host: &Host, phase: FocusPhase) {
-    let running = Some((FocusMode::Running, Some(phase)));
-    let waited = tokio::time::timeout(WAIT_LIMIT, async {
-        while current(host).await != running {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await;
-    if waited.is_err() {
-        panic!("{phase:?} did not start: {:?}", current(host).await);
-    }
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_phase_runs_through_a_vault_transition_with_music_and_blocking_beside_it() {

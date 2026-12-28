@@ -1,9 +1,9 @@
-//! Commands over [`crate::chat::provider_files`].
+//! Commands over [`ganbaru_chat_services::provider_files`].
 
-use crate::chat::context::{ChatStore, ProviderSettings};
-use crate::chat::provider_files as service;
-use crate::chat::provider_files::{ProviderFileRead, SaveProviderFileRequest};
 use ganbaru_chat_contracts::models::{ChatResult, ProviderInstanceId};
+use ganbaru_chat_services::context::{ChatStore, ProviderSettings};
+use ganbaru_chat_services::provider_files as service;
+use ganbaru_chat_services::provider_files::{ProviderFileRead, SaveProviderFileRequest};
 use tauri::State;
 
 #[tauri::command]

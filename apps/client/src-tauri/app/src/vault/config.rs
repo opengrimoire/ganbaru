@@ -5,7 +5,7 @@
 //! device settings live in the device preference file under a name the registry never routes,
 //! so generic patches cannot reach them.
 
-use super::preferences::VaultConfigPatch;
+use ganbaru_vault::preferences::VaultConfigPatch;
 
 /// Read the active vault's effective preference view as one JSON object. Missing stores read
 /// as defaults. A busy database fails as `{ "kind": "databaseBusy", "message" }` so launch can
@@ -23,11 +23,11 @@ pub async fn vault_read_config(app: tauri::AppHandle) -> Result<String, ConfigRe
 
 /// The error of [`vault_read_config`] as the frontend receives it.
 #[derive(Debug)]
-pub struct ConfigReadError(super::preferences::ViewReadError);
+pub struct ConfigReadError(ganbaru_vault::preferences::ViewReadError);
 
 impl serde::Serialize for ConfigReadError {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use super::preferences::ViewReadError;
+        use ganbaru_vault::preferences::ViewReadError;
         use serde::ser::SerializeStruct;
         match &self.0 {
             ViewReadError::Busy(message) => {
@@ -57,7 +57,7 @@ pub async fn vault_patch_config(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault::preferences::ViewReadError;
+    use ganbaru_vault::preferences::ViewReadError;
 
     #[test]
     fn a_busy_read_fails_as_a_typed_error_and_any_other_as_its_message() {

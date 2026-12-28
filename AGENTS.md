@@ -77,7 +77,7 @@ apps/
       src/main.rs, src/lib.rs: thin desktop entry and mobile library entry
       app/: ganbaru-tauri-app library with Tauri commands, managed state, and platform integrations
         build.rs: emits the `desktop` and `mobile` cfg aliases used for platform gating
-        src/runtime.rs, runtime/: desktop and mobile composition roots and handler registration tests
+        src/runtime.rs, runtime/: desktop and mobile roots, the platform abilities that they give to ganbaru-host, and handler registration tests
         src/db.rs, vault.rs, vault/: SQLite and vault command adapters, folder pickers, preference commands, document transfer, and the platform parts of backup and restore
         src/people.rs, people/: shorthands that resolve the local person of the running app
         src/calendar.rs, calendar/: Calendar command adapters and the platform device-date source
@@ -89,7 +89,6 @@ apps/
         src/music.rs, music/: Music command adapters, Android media inspection and playback services, and media controls
         src/notifications.rs, notifications/: desktop native notifications and Android notification capabilities
         src/system_command.rs: the executable that starts the app again
-        src/peers.rs: the sync and collaboration services of an app handle, which runtime/peers_host.rs composes from ganbaru-peers
         src/contacts.rs, contacts/: Contacts command adapters
         src/collaboration.rs, collaboration/: Collaboration command adapters
         src/sync.rs, sync/: sync, pairing, and server command adapters
@@ -118,7 +117,7 @@ crates/
   ganbaru-atomic-files/: Tauri-free atomic file replacement through exclusive random temporary files and symlink-refusing managed folder creation, bounded regular-file reads, and checks of picked text files
   ganbaru-peers/: Tauri-free sync, contacts, and collaboration services of a host: the sync service hosts, dialers, LAN pairing, enrollment, and snapshot copy, contact cards and requests, the person relay mailbox and the pass that polls it, and shared items
   ganbaru-vault-backup/: Tauri-free backup and restore of the active vault: encrypted and automatic backups, the swap journal with its recovery, kept folders, replaced vaults, and the staging and activation of received copies
-  ganbaru-host/: Tauri-free composition of the Chat, sync, contacts, collaboration, and backup services without a user interface runtime, with the headless tests that run them
+  ganbaru-host/: Tauri-free composition of every application service from the abilities of a platform: startup, vault transition, and exit order, reactions between domains, timed jobs, and the synced domain table, with the headless tests that run them
   ganbaru-image-metadata/: Tauri-free bounded image header parsing, type detection, and dimension limits shared by Notes and Quick notes
   ganbaru-pomodoro/: Tauri-free Focus persistence, validation, recovery, activity admission, transactional execution, and adaptive policy
   ganbaru-quick-notes/: Tauri-free Quick notes persistence, search, lifecycle and trash retention, ordering, tags, images, recordings, their vault files, and conflict resolution

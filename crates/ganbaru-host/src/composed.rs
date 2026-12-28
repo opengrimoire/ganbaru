@@ -1,6 +1,7 @@
 //! The services of a host, for the parts that exist before them: transition participants and the
 //! reactions to synced rows.
 
+use crate::job_timers::JobTimers;
 use ganbaru_chat_services::context::AgentRuns;
 #[cfg(not(target_os = "ios"))]
 use ganbaru_distractions_services::service::DistractionsService;
@@ -26,6 +27,7 @@ struct Services {
     runtime: Handle,
     peers: OnceLock<Collaboration>,
     chat: OnceLock<AgentRuns>,
+    timers: OnceLock<JobTimers>,
     focus: OnceLock<FocusService>,
     #[cfg(not(target_os = "ios"))]
     music: OnceLock<MusicService>,
@@ -47,6 +49,7 @@ impl Composed {
             runtime,
             peers: OnceLock::new(),
             chat: OnceLock::new(),
+            timers: OnceLock::new(),
             focus: OnceLock::new(),
             #[cfg(not(target_os = "ios"))]
             music: OnceLock::new(),
@@ -63,6 +66,7 @@ impl Composed {
         Self(Arc::new(Services {
             peers: OnceLock::new(),
             chat: OnceLock::new(),
+            timers: OnceLock::new(),
             focus: OnceLock::new(),
             #[cfg(not(target_os = "ios"))]
             music: OnceLock::new(),
@@ -73,9 +77,10 @@ impl Composed {
     }
 
     /// Keeps the services. Only the first call counts.
-    pub(crate) fn set(&self, peers: Collaboration, chat: AgentRuns) {
+    pub(crate) fn set(&self, peers: Collaboration, chat: AgentRuns, timers: JobTimers) {
         let _ = self.0.peers.set(peers);
         let _ = self.0.chat.set(chat);
+        let _ = self.0.timers.set(timers);
     }
 
     pub(crate) fn peers(&self) -> Option<&Collaboration> {
@@ -88,6 +93,10 @@ impl Composed {
 
     pub(crate) fn chat(&self) -> Option<&AgentRuns> {
         self.0.chat.get()
+    }
+
+    pub(crate) fn timers(&self) -> Option<&JobTimers> {
+        self.0.timers.get()
     }
 
     /// Keeps the Focus owner. Only the first call counts, as for the two below.
@@ -146,16 +155,14 @@ impl Composed {
 
     /// Stops the timers of the services until [`resume_timers`](Self::resume_timers).
     pub(crate) async fn pause_timers(&self) {
-        #[cfg(desktop)]
-        if let Some(runs) = self.chat() {
-            runs.store().scheduled_dispatch().pause().await;
+        if let Some(timers) = self.timers() {
+            timers.pause().await;
         }
     }
 
     pub(crate) fn resume_timers(&self) {
-        #[cfg(desktop)]
-        if let Some(runs) = self.chat() {
-            runs.store().scheduled_dispatch().resume();
+        if let Some(timers) = self.timers() {
+            timers.resume();
         }
     }
 }

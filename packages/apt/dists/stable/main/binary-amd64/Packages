@@ -1,14 +1,14 @@
 Package: ganbaru
-Version: 0.1.14
+Version: 0.1.15
 Architecture: amd64
 Maintainer: Ganbaru
-Installed-Size: 217033
+Installed-Size: 220093
 Depends: gstreamer1.0-plugins-base, libwebkit2gtk-4.1-0, libgtk-3-0
-Filename: pool/main/g/ganbaru/ganbaru_0.1.14_amd64.deb
-Size: 75990166
-MD5sum: 53c14be95c2655255a919d3b825bd7a6
-SHA1: a365f819d8a4e5d997a4f843de03ac81025b4f95
-SHA256: 649d46a5542193498e3f6195e1119b2aa942195749a4f1d5da93b4d0f5f2dcc6
+Filename: pool/main/g/ganbaru/ganbaru_0.1.15_amd64.deb
+Size: 77027408
+MD5sum: 313d65605e120cba6967e12690ba4e03
+SHA1: 27d063d0f523b7ab60caa1a3c1dad29ef545aa80
+SHA256: 1840663a89328452ece07955954cba50a40f44067ef2146e322021a3f8d1ad0d
 Priority: optional
 Description: Ganbaru Tauri application
  (none)

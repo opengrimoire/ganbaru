@@ -38,6 +38,7 @@ ganbaru-music-library = { workspace = true }
 ganbaru-music-services = { workspace = true }
 ganbaru-navigation = { workspace = true }
 ganbaru-notes = { workspace = true }
+ganbaru-notifications = { workspace = true }
 ganbaru-contacts = { workspace = true }
 ganbaru-focus-services = { workspace = true }
 ganbaru-people = { workspace = true }

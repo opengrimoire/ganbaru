@@ -740,7 +740,7 @@ mod tests {
                 |_| result.take().expect("one pass"),
                 |_| Ok(Vec::new()),
                 |_| {
-                    Some(crate::notifications::phone::PhoneNotices {
+                    Some(ganbaru_notifications::phone::PhoneNotices {
                         channel_name: "Messages".to_string(),
                         ..Default::default()
                     })

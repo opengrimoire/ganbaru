@@ -1,9 +1,19 @@
 //! Desktop native notifications for Calendar, Notes, Projects tasks, Chat, the notifications list, benchmarks, Focus, and the distraction blocker.
 
 #[cfg(target_os = "linux")]
+use ganbaru_notifications::replacing::ReplacingNotification;
+use ganbaru_notifications::targets::{
+    ChatNotificationTarget, ListNotificationOpen, ListNotificationTarget,
+    MAX_CHAT_NOTIFICATION_ACTION_CHARS, is_invitation_id, is_list_row_key,
+};
+use ganbaru_notifications::text::{
+    bounded_notification_text, distraction_notification_name, notification_body,
+    notification_summary,
+};
+#[cfg(target_os = "linux")]
 use notify_rust::Hint;
 use notify_rust::Notification;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tauri::{Emitter, Manager, State};
 
 use crate::sound_effects::{AppSound, AppSoundState};
@@ -55,9 +65,6 @@ const MAX_NOTIFICATION_ACTION_WAITS: usize = 16;
 /// How long a shown notification keeps listening for its action.
 #[cfg(any(target_os = "linux", test))]
 const NOTIFICATION_ACTION_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
-const MAX_NOTIFICATION_SUMMARY_CHARS: usize = 160;
-const MAX_NOTIFICATION_BODY_CHARS: usize = 1_000;
-const NOTIFICATION_TRUNCATION_MARK: char = '\u{2026}';
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 static NOTIFICATION_ACTION_WAITS: std::sync::LazyLock<std::sync::Arc<tokio::sync::Semaphore>> =
@@ -89,60 +96,6 @@ async fn listen_for_action(
     // An elapsed wait only stops listening; the notification server still owns the notification.
     let _elapsed = tokio::time::timeout(NOTIFICATION_ACTION_WAIT, wait).await;
     drop(slot);
-}
-
-/// One notification shown in place of the previous one from the same source while that is still
-/// on screen, as Linux notification servers allow, so a burst of Chat messages stays one
-/// notification. Only the latest shown notification acts on its buttons.
-#[cfg(any(target_os = "linux", test))]
-struct ReplacingNotification {
-    state: std::sync::Mutex<ReplacingState>,
-}
-
-#[cfg(any(target_os = "linux", test))]
-struct ReplacingState {
-    /// The server id of the latest shown notification.
-    shown_id: Option<u32>,
-    /// Counts notifications begun, so a late show or action of an older one is ignored.
-    turn: u64,
-}
-
-#[cfg(any(target_os = "linux", test))]
-impl ReplacingNotification {
-    const fn new() -> Self {
-        Self {
-            state: std::sync::Mutex::new(ReplacingState {
-                shown_id: None,
-                turn: 0,
-            }),
-        }
-    }
-
-    fn state(&self) -> std::sync::MutexGuard<'_, ReplacingState> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// Begins the next notification: returns its turn and the server id it replaces, if any.
-    fn begin(&self) -> (u64, Option<u32>) {
-        let mut state = self.state();
-        state.turn += 1;
-        (state.turn, state.shown_id)
-    }
-
-    /// Records the server id of the notification of `turn`, unless a newer one has begun.
-    fn shown(&self, turn: u64, id: u32) {
-        let mut state = self.state();
-        if state.turn == turn {
-            state.shown_id = Some(id);
-        }
-    }
-
-    /// Whether the notification of `turn` is still the latest, so its actions apply.
-    fn is_current(&self, turn: u64) -> bool {
-        self.state().turn == turn
-    }
 }
 
 /// The notification of messages that mention or write to the reader.
@@ -293,52 +246,6 @@ fn focus_main_window(app: tauri::AppHandle) {
     });
 }
 
-/// Whether the notification server may render body markup: the freedesktop servers notify-rust
-/// talks to on Linux and the BSDs. Windows shows text as given.
-const BODY_MARKUP: bool = cfg!(all(unix, not(target_os = "macos")));
-
-fn escape_notification_markup(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
-/// Shortens `value` to at most `max_chars` characters, marking any cut with an ellipsis.
-fn bounded_notification_text(value: &str, max_chars: usize) -> String {
-    if value.chars().count() <= max_chars {
-        return value.to_string();
-    }
-    let mut bounded = value
-        .chars()
-        .take(max_chars.saturating_sub(1))
-        .collect::<String>();
-    bounded.push(NOTIFICATION_TRUNCATION_MARK);
-    bounded
-}
-
-/// First line of `value`, bounded, or `fallback` when it is blank. Summaries are plain text in
-/// the notification specification, so they are not escaped.
-fn notification_summary(value: &str, fallback: &str) -> String {
-    let summary = value.lines().next().unwrap_or("").trim();
-    if summary.is_empty() {
-        fallback.to_string()
-    } else {
-        bounded_notification_text(summary, MAX_NOTIFICATION_SUMMARY_CHARS)
-    }
-}
-
-/// `value` bounded before it is escaped, so no entity is split, and escaped where the server
-/// may render body markup, so text never becomes a link, image, or style.
-fn notification_body(value: &str) -> String {
-    let bounded = bounded_notification_text(value, MAX_NOTIFICATION_BODY_CHARS);
-    if BODY_MARKUP {
-        escape_notification_markup(&bounded)
-    } else {
-        bounded
-    }
-}
-
 /// Sets the summary and optional body of `notification`. Every notification sets its text here
 /// and nowhere else.
 fn set_notification_text(
@@ -431,75 +338,6 @@ pub fn show_notes_notification(
     );
 }
 
-/// Longest identifier a Chat notification target may carry back to the frontend.
-const MAX_CHAT_NOTIFICATION_ID_BYTES: usize = 256;
-/// Longest action label a Chat notification shows.
-const MAX_CHAT_NOTIFICATION_ACTION_CHARS: usize = 64;
-
-/// Where a Chat notification leads when it is opened: the reply thread of one assignment, the
-/// review queue when the notification summarizes several, or a message that mentions or writes to
-/// the reader.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum ChatNotificationTarget {
-    #[serde(rename_all = "camelCase")]
-    Assignment {
-        project_id: String,
-        channel_id: String,
-        reply_thread_id: String,
-        assignment_id: String,
-    },
-    /// The notifications list, for a summary of several agent events.
-    Notifications,
-    /// A message in a channel or its reply thread, or in a direct conversation when
-    /// `channel_id` is `None`. `title` names a direct conversation until its pane reads it.
-    #[serde(rename_all = "camelCase")]
-    Message {
-        project_id: String,
-        conversation_id: String,
-        channel_id: Option<String>,
-        reply_thread_id: Option<String>,
-        item_id: String,
-        title: Option<String>,
-    },
-}
-
-impl ChatNotificationTarget {
-    /// Whether every identifier is present and bounded, so the open event carries only ids the
-    /// frontend could have sent.
-    fn is_valid(&self) -> bool {
-        match self {
-            Self::Assignment {
-                project_id,
-                channel_id,
-                reply_thread_id,
-                assignment_id,
-            } => [project_id, channel_id, reply_thread_id, assignment_id]
-                .iter()
-                .all(|id| !id.is_empty() && id.len() <= MAX_CHAT_NOTIFICATION_ID_BYTES),
-            Self::Notifications => true,
-            Self::Message {
-                project_id,
-                conversation_id,
-                channel_id,
-                reply_thread_id,
-                item_id,
-                title,
-            } => {
-                let bounded =
-                    |id: &String| !id.is_empty() && id.len() <= MAX_CHAT_NOTIFICATION_ID_BYTES;
-                [project_id, conversation_id, item_id].into_iter().all(bounded)
-                    && channel_id.iter().chain(reply_thread_id).all(bounded)
-                    // A reply thread lives in a channel.
-                    && (reply_thread_id.is_none() || channel_id.is_some())
-                    && title
-                        .as_ref()
-                        .is_none_or(|title| title.len() <= MAX_CHAT_NOTIFICATION_ID_BYTES)
-            }
-        }
-    }
-}
-
 /// Shows a Chat attention notification. Labels come from the frontend catalog; opening it emits
 /// `chat-notification-open` with the target and raises the main window. On Linux a message
 /// notification replaces the previous one, so the frontend sends every still unread message it covers.
@@ -559,14 +397,6 @@ struct CollaborationNotificationOpenPayload {
     invitation_id: String,
 }
 
-/// Whether `id` is a received invitation id: 32 lowercase hex digits.
-fn is_invitation_id(id: &str) -> bool {
-    id.len() == 32
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
 /// Shows a notice of one received invitation, claimed with
 /// `collaboration_claim_invitation_notices`. Labels come from the frontend catalog; opening it
 /// emits `collaboration-notification-open` with the invitation id and raises the main window.
@@ -608,66 +438,6 @@ pub fn show_collaboration_notification(
         },
     );
     Ok(())
-}
-
-/// Where a notification of the notifications list leads, as `show_list_notification` takes it
-/// and `list-notification-open` returns it.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum ListNotificationTarget {
-    /// The notifications list, for a summary of several rows.
-    List,
-    /// The invitations inbox, at one invitation when it names one.
-    #[serde(rename_all = "camelCase")]
-    Invitations { invitation_id: Option<String> },
-    /// The contacts list.
-    Contacts,
-    /// The install of the app update found by the last check.
-    AppUpdate,
-    /// A section of Settings.
-    Settings {
-        section: ListNotificationSettingsSection,
-    },
-}
-
-/// The Settings sections a list notification may open.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ListNotificationSettingsSection {
-    Data,
-    About,
-    Agents,
-}
-
-impl ListNotificationTarget {
-    /// Whether a named invitation is an invitation id, so the open event carries only ids the
-    /// frontend could have sent.
-    fn is_valid(&self) -> bool {
-        match self {
-            Self::Invitations {
-                invitation_id: Some(id),
-            } => is_invitation_id(id),
-            _ => true,
-        }
-    }
-}
-
-/// The longest notifications list row key a list notification carries back.
-const MAX_LIST_ROW_KEY_BYTES: usize = 512;
-
-/// Whether a row key is short printable text, so the open event carries back only keys the
-/// frontend could have sent.
-fn is_list_row_key(key: &str) -> bool {
-    !key.is_empty() && key.len() <= MAX_LIST_ROW_KEY_BYTES && !key.chars().any(char::is_control)
-}
-
-/// What `list-notification-open` carries: where to go, and the row the notification showed,
-/// which opening it marks as read. A summary of several rows names none.
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ListNotificationOpen {
-    target: ListNotificationTarget,
-    row_key: Option<String>,
 }
 
 /// Raises the main window and opens its notifications list, as a summary notification does.
@@ -858,18 +628,6 @@ pub fn show_benchmark_notification(
 }
 
 /// Longest app or limit name a distraction notification quotes.
-const MAX_DISTRACTION_NAME_CHARS: usize = 80;
-
-/// First line of a distraction app or limit name, bounded, or `fallback` when it is blank.
-fn distraction_notification_name(value: &str, fallback: &str) -> String {
-    let name = value.lines().next().unwrap_or("").trim();
-    if name.is_empty() {
-        fallback.to_string()
-    } else {
-        bounded_notification_text(name, MAX_DISTRACTION_NAME_CHARS)
-    }
-}
-
 pub(crate) fn show_distractions_desktop_block_notification(
     app: tauri::AppHandle,
     app_name: String,
@@ -1103,56 +861,7 @@ pub(crate) fn show_native_focus_alert(
 #[cfg(test)]
 mod notification_bounds_tests {
     use super::*;
-
-    #[test]
-    fn notification_text_is_bounded_before_markup_is_escaped() {
-        let long_title = format!(
-            "{}\nsecond line",
-            "<".repeat(MAX_NOTIFICATION_SUMMARY_CHARS * 4)
-        );
-        let summary = notification_summary(&long_title, "Calendar event");
-        assert_eq!(
-            summary,
-            format!(
-                "{}{NOTIFICATION_TRUNCATION_MARK}",
-                "<".repeat(MAX_NOTIFICATION_SUMMARY_CHARS - 1)
-            ),
-            "only the first line is kept, as plain text"
-        );
-        let markup = "<".repeat(MAX_NOTIFICATION_BODY_CHARS * 2);
-        let expected = format!(
-            "{}{NOTIFICATION_TRUNCATION_MARK}",
-            "<".repeat(MAX_NOTIFICATION_BODY_CHARS - 1)
-        );
-        assert_eq!(
-            notification_body(&markup),
-            if BODY_MARKUP {
-                escape_notification_markup(&expected)
-            } else {
-                expected
-            },
-            "the body is bounded before escaping, so no entity is split"
-        );
-        assert_eq!(
-            notification_summary(" \n title", "Task reminder"),
-            "Task reminder"
-        );
-
-        let body = notification_body(&"\u{e9}".repeat(MAX_NOTIFICATION_BODY_CHARS + 1));
-        assert_eq!(body.chars().count(), MAX_NOTIFICATION_BODY_CHARS);
-        assert!(body.ends_with(NOTIFICATION_TRUNCATION_MARK));
-        assert_eq!(
-            notification_body("a & b"),
-            if BODY_MARKUP { "a &amp; b" } else { "a & b" }
-        );
-        assert_eq!(
-            distraction_notification_name(&"x".repeat(200), "The app")
-                .chars()
-                .count(),
-            MAX_DISTRACTION_NAME_CHARS
-        );
-        assert_eq!(distraction_notification_name("\n", "The app"), "The app");
-    }
+    use ganbaru_notifications::text::BODY_MARKUP;
 
     #[test]
     fn every_notification_sets_its_text_through_the_escaping_builder() {
@@ -1180,143 +889,6 @@ mod notification_bounds_tests {
                 "{setter} is called only by set_notification_text"
             );
         }
-    }
-
-    #[test]
-    fn list_notification_targets_use_the_frontend_wire_shape_and_check_invitation_ids() {
-        let parse = |value: serde_json::Value| -> ListNotificationTarget {
-            serde_json::from_value(value).unwrap()
-        };
-        assert_eq!(
-            parse(serde_json::json!({ "kind": "list" })),
-            ListNotificationTarget::List
-        );
-        assert_eq!(
-            parse(serde_json::json!({ "kind": "appUpdate" })),
-            ListNotificationTarget::AppUpdate
-        );
-        assert_eq!(
-            parse(serde_json::json!({ "kind": "settings", "section": "about" })),
-            ListNotificationTarget::Settings {
-                section: ListNotificationSettingsSection::About
-            }
-        );
-        assert_eq!(
-            parse(serde_json::json!({ "kind": "settings", "section": "agents" })),
-            ListNotificationTarget::Settings {
-                section: ListNotificationSettingsSection::Agents
-            }
-        );
-        let invitation = parse(serde_json::json!({
-            "kind": "invitations",
-            "invitationId": "0123456789abcdef0123456789abcdef",
-        }));
-        assert!(invitation.is_valid());
-        assert!(
-            parse(serde_json::json!({ "kind": "invitations", "invitationId": null })).is_valid()
-        );
-        assert!(
-            !parse(serde_json::json!({ "kind": "invitations", "invitationId": "../x" })).is_valid()
-        );
-        assert!(
-            serde_json::from_value::<ListNotificationTarget>(
-                serde_json::json!({ "kind": "settings", "section": "chat" })
-            )
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn list_notification_open_carries_a_bounded_printable_row_key() {
-        assert!(is_list_row_key("message:mention:conversation-1"));
-        assert!(!is_list_row_key(""));
-        assert!(!is_list_row_key("message\nkey"));
-        assert!(!is_list_row_key(&"k".repeat(MAX_LIST_ROW_KEY_BYTES + 1)));
-        let opened = ListNotificationOpen {
-            target: ListNotificationTarget::Contacts,
-            row_key: Some("contact:1".to_owned()),
-        };
-        assert_eq!(
-            serde_json::to_value(opened).unwrap(),
-            serde_json::json!({ "target": { "kind": "contacts" }, "rowKey": "contact:1" })
-        );
-    }
-
-    #[test]
-    fn chat_notification_targets_use_the_frontend_wire_shape() {
-        let assignment: ChatNotificationTarget = serde_json::from_value(serde_json::json!({
-            "kind": "assignment",
-            "projectId": "project-1",
-            "channelId": "channel-1",
-            "replyThreadId": "thread-1",
-            "assignmentId": "assignment-1",
-        }))
-        .unwrap();
-        assert_eq!(
-            assignment,
-            ChatNotificationTarget::Assignment {
-                project_id: "project-1".to_owned(),
-                channel_id: "channel-1".to_owned(),
-                reply_thread_id: "thread-1".to_owned(),
-                assignment_id: "assignment-1".to_owned(),
-            }
-        );
-        assert_eq!(
-            serde_json::to_value(&assignment).unwrap()["replyThreadId"],
-            "thread-1"
-        );
-        let list: ChatNotificationTarget =
-            serde_json::from_value(serde_json::json!({ "kind": "notifications" })).unwrap();
-        assert_eq!(list, ChatNotificationTarget::Notifications);
-        assert!(
-            serde_json::from_value::<ChatNotificationTarget>(
-                serde_json::json!({ "kind": "thread" })
-            )
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn chat_notification_targets_refuse_empty_or_oversized_ids() {
-        let target = |assignment_id: String| ChatNotificationTarget::Assignment {
-            project_id: "project-1".to_owned(),
-            channel_id: "channel-1".to_owned(),
-            reply_thread_id: "thread-1".to_owned(),
-            assignment_id,
-        };
-        assert!(target("a".repeat(MAX_CHAT_NOTIFICATION_ID_BYTES)).is_valid());
-        assert!(!target("a".repeat(MAX_CHAT_NOTIFICATION_ID_BYTES + 1)).is_valid());
-        assert!(!target(String::new()).is_valid());
-        assert!(ChatNotificationTarget::Notifications.is_valid());
-    }
-
-    #[test]
-    fn a_message_target_reads_the_wire_shape_and_needs_a_channel_for_a_reply_thread() {
-        let direct: ChatNotificationTarget = serde_json::from_value(serde_json::json!({
-            "kind": "message",
-            "projectId": "project-1",
-            "conversationId": "conversation-1",
-            "channelId": null,
-            "replyThreadId": null,
-            "itemId": "item-1",
-            "title": "Bob",
-        }))
-        .unwrap();
-        assert!(direct.is_valid());
-        let message = |channel_id: Option<&str>, reply_thread_id: Option<&str>, item_id: &str| {
-            ChatNotificationTarget::Message {
-                project_id: "project-1".to_owned(),
-                conversation_id: "conversation-1".to_owned(),
-                channel_id: channel_id.map(str::to_owned),
-                reply_thread_id: reply_thread_id.map(str::to_owned),
-                item_id: item_id.to_owned(),
-                title: None,
-            }
-        };
-        assert!(message(Some("channel-1"), Some("thread-1"), "item-1").is_valid());
-        assert!(!message(None, Some("thread-1"), "item-1").is_valid());
-        assert!(!message(Some(""), None, "item-1").is_valid());
-        assert!(!message(Some("channel-1"), None, "").is_valid());
     }
 
     #[test]
@@ -1424,36 +996,5 @@ mod focus_alert_tests {
             response_action(&NotificationResponse::Closed(CloseReason::Dismissed)),
             None
         );
-    }
-}
-
-#[cfg(test)]
-mod replacing_notification_tests {
-    use super::*;
-
-    #[test]
-    fn each_notification_replaces_the_latest_shown_one_and_only_the_latest_acts() {
-        let replacing = ReplacingNotification::new();
-        let (first_turn, replaced) = replacing.begin();
-        assert_eq!(
-            replaced, None,
-            "nothing is shown yet, so nothing is replaced"
-        );
-        replacing.shown(first_turn, 41);
-
-        let (second_turn, replaced) = replacing.begin();
-        assert_eq!(replaced, Some(41));
-        assert!(!replacing.is_current(first_turn));
-        assert!(replacing.is_current(second_turn));
-
-        let (third_turn, _) = replacing.begin();
-        replacing.shown(second_turn, 52);
-        let (_, replaced) = replacing.begin();
-        assert_eq!(
-            replaced,
-            Some(41),
-            "a show that finished after a newer one began does not take its place"
-        );
-        assert!(!replacing.is_current(third_turn));
     }
 }

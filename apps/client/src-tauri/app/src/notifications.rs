@@ -15,12 +15,12 @@ pub(crate) mod phone;
 #[tauri::command]
 pub fn notifications_save_phone_labels<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
-    labels: phone::PhoneLabels,
+    labels: ganbaru_notifications::phone::PhoneLabels,
 ) -> Result<(), String> {
     use tauri::Manager;
     let config_dir = app
         .path()
         .app_config_dir()
         .map_err(|error| format!("find app config directory: {error}"))?;
-    phone::save_labels(&config_dir, &labels)
+    ganbaru_notifications::phone::save_labels(&config_dir, &labels)
 }

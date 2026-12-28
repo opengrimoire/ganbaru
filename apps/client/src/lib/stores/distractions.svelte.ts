@@ -59,7 +59,7 @@ function defaultRules(): DistractionsConfig {
 }
 
 let config = $state<DistractionsConfig>(defaultRules());
-/** Why the latest rule edit made outside a form was not saved; the next saved edit clears it. */
+/** Why the latest rule edit without an open form was not saved; the next saved edit clears it. */
 let editProblem = $state<DistractionsEditProblem | null>(null);
 
 /** Edits and reloads run one at a time, in the order they were made. */
@@ -277,6 +277,10 @@ export function getDistractions() {
     /** Why the latest rule edit was not saved, or `null` once an edit saves. */
     get editProblem(): DistractionsEditProblem | null {
       return editProblem;
+    },
+    /** Shows the problem of a save whose form closed before the answer arrived. */
+    reportEditProblem(problem: DistractionsEditProblem): void {
+      editProblem = problem;
     },
     get mode(): DistractionsMode {
       return config.mode;

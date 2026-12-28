@@ -551,7 +551,8 @@
     const problem = await distractions.saveUsageLimit(target.mode === "edit" ? target.limitId : null, draft);
     saving = false;
     if (problem) {
-      formError = problemMessage(problem);
+      if (destroyed) distractions.reportEditProblem(problem);
+      else formError = problemMessage(problem);
       return;
     }
     void usage.refresh();

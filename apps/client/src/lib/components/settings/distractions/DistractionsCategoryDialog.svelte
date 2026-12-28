@@ -111,9 +111,13 @@
       pending = null;
       return;
     }
+    if (destroyed) return;
     const problem = await distractions.saveCustomCategory(category?.id ?? null, name, hosts);
     pending = null;
-    if (destroyed) return;
+    if (destroyed) {
+      if (problem) distractions.reportEditProblem(problem);
+      return;
+    }
     if (problem) showProblem(problem);
     else onClose();
   }

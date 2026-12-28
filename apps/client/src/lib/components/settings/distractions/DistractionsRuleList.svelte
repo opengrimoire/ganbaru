@@ -58,8 +58,7 @@
     adding = true;
     const problem = await onAdd(submitted);
     adding = false;
-    if (draft !== submitted) return;
-    if (problem === null) draft = "";
+    if (problem === null && draft === submitted) draft = "";
     error = problem ?? "";
   }
 

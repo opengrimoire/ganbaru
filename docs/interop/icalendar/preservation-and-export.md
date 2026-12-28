@@ -129,7 +129,7 @@ Rendering loads only projected rows in the requested window and the slim recurre
 | --- | --- |
 | Plain `.ics` file and each zip entry | 25 MiB |
 | Zip archive | 1,024 entries and 64 MiB total, counted from decompressed bytes; entries larger than their declared size, unsafe paths, encrypted entries, and wrong extensions are rejected |
-| Parser | 2 MiB per unfolded line, 50,000 components, 500,000 properties, nesting depth 32, 1 MiB per inline binary `ATTACH` |
+| Parser | 2 MiB per unfolded line, 50,000 components, 500,000 properties, 1,000 parameters per line, nesting depth 32, 1 MiB per inline binary `ATTACH` |
 | Preserved jCal | Depth 32 and 64 MiB per import |
 | Native import | 250,000 events per import, or the import is rejected. An event with more than 10,000 attendees, 1,000 alarms, 50,000 overrides, or 50,000 excluded or added dates, or with dates that expansion cannot read, is skipped with a warning |
 | Export snapshot | 500,000 records and 64 MiB of text, checked before allocation |

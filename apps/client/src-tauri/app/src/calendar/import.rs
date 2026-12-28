@@ -76,10 +76,10 @@ pub async fn calendar_import_picked_ics<R: Runtime>(
     let import = async {
         let pool = connect_sqlite(app, db_url).await?;
         let file = IcsFileImport {
-            file_name: &file.name,
-            contents: &file.contents,
+            file_name: file.name,
+            contents: file.contents,
             source_kind,
-            device_zone: &device_zone,
+            device_zone,
         };
         import_ics(&pool, file).await
     };

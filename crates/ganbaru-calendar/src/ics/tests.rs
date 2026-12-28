@@ -72,10 +72,10 @@ fn meeting(uid: &str, lines: &[&str]) -> String {
 
 fn read_in(device_zone: &str, text: &str) -> Read {
     let file = IcsFileImport {
-        file_name: "test.ics",
-        contents: text,
+        file_name: "test.ics".to_string(),
+        contents: text.to_string(),
         source_kind: IcsSourceKind::File,
-        device_zone,
+        device_zone: device_zone.to_string(),
     };
     let (rows, warnings) =
         read_file(&file, &mut ImportIds::new("seed".to_string())).expect("read file");

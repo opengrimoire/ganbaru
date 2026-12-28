@@ -74,10 +74,10 @@ fn an_overlong_duration_is_refused_without_a_panic() {
             "DURATION:P99999999999999999999W",
         ])]);
         let file = IcsFileImport {
-            file_name: "test.ics",
-            contents: &text,
+            file_name: "test.ics".to_string(),
+            contents: text,
             source_kind: IcsSourceKind::File,
-            device_zone: "UTC",
+            device_zone: "UTC".to_string(),
         };
         assert!(read_file(&file, &mut ImportIds::new("seed".to_string())).is_err());
     }

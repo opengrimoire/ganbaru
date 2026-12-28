@@ -21,10 +21,10 @@ pub(in crate::ics) async fn pool() -> SqlitePool {
 
 async fn import(pool: &SqlitePool, file_name: &str, contents: &str) -> Result<Value, String> {
     let file = IcsFileImport {
-        file_name,
-        contents,
+        file_name: file_name.to_string(),
+        contents: contents.to_string(),
         source_kind: IcsSourceKind::ArchiveEntry,
-        device_zone: "UTC",
+        device_zone: "UTC".to_string(),
     };
     let imported = import_ics(pool, file).await?;
     Ok(serde_json::to_value(imported).unwrap())

@@ -64,6 +64,39 @@ fn a_line_that_is_only_overlong_after_unfolding_is_refused() {
 }
 
 #[test]
+fn a_line_folded_a_million_times_is_limited_by_its_characters() {
+    // Two bytes each, so the line is over the limit in bytes and under it in UTF-16 units.
+    let folds = 1_100_000;
+    let folded = format!("DESCRIPTION:{}", "\r\n é".repeat(folds));
+    let kept = read(&calendar(&[&meeting("line@example.com", &[&folded])]));
+    let source = &kept.rows.as_ref().expect("rows").preservation.objects[0].components[0];
+    assert_eq!(source.raw_jcal.matches('é').count(), folds);
+
+    let folded = format!("DESCRIPTION:{}", "\r\n é".repeat(2 * 1024 * 1024));
+    let refused = read(&calendar(&[&meeting("line@example.com", &[&folded])]));
+    assert!(refused.rows.is_none());
+    assert!(refused.has_warning("unfolded line limit"));
+}
+
+#[test]
+fn a_line_with_too_many_parameters_is_refused() {
+    let summary = |count: usize| {
+        let params: String = (0..count).map(|index| format!(";X-{index}=a")).collect();
+        read(&calendar(&[&meeting(
+            "params@example.com",
+            &[&format!("SUMMARY{params}:Kept")],
+        )]))
+    };
+    assert_eq!(summary(1_000).event().title, "Kept");
+    for count in [1_001, 150_000] {
+        let refused = summary(count);
+        assert!(refused.rows.is_none());
+        assert_eq!(refused.warnings.len(), 1);
+        assert!(refused.has_warning("more than 1000 parameters"));
+    }
+}
+
+#[test]
 fn excessive_nesting_is_refused() {
     let open: Vec<String> = (0..33)
         .map(|index| format!("BEGIN:X-NEST-{index}"))

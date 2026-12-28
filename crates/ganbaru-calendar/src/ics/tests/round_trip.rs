@@ -40,10 +40,10 @@ struct Stored {
 async fn store(contents: &str, device_zone: &str) -> Stored {
     let pool = pool().await;
     let file = IcsFileImport {
-        file_name: "fixture.ics",
-        contents,
+        file_name: "fixture.ics".to_string(),
+        contents: contents.to_string(),
         source_kind: IcsSourceKind::File,
-        device_zone,
+        device_zone: device_zone.to_string(),
     };
     let imported = serde_json::to_value(import_ics(&pool, file).await.unwrap()).unwrap();
     let id = imported["calendar"]["id"].as_str().unwrap().to_string();
@@ -211,10 +211,10 @@ fn an_event_without_a_source_reads_the_same_after_an_export() {
         for (name, contents) in [GOOGLE, OUTLOOK, EDGE_CASES] {
             let pool = pool().await;
             let file = IcsFileImport {
-                file_name: "fixture.ics",
-                contents,
+                file_name: "fixture.ics".to_string(),
+                contents: contents.to_string(),
                 source_kind: IcsSourceKind::File,
-                device_zone: "UTC",
+                device_zone: "UTC".to_string(),
             };
             let imported = serde_json::to_value(import_ics(&pool, file).await.unwrap()).unwrap();
             let id = imported["calendar"]["id"].as_str().unwrap().to_string();

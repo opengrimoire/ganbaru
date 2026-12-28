@@ -16,6 +16,8 @@ pub(super) const MAX_COMPONENT_COUNT: usize = 50_000;
 pub(super) const MAX_PROPERTY_COUNT: usize = 500_000;
 /// Deepest component nesting, counting the root as the first level.
 pub(super) const MAX_NESTING_DEPTH: usize = 32;
+/// Most parameters on one content line.
+pub(super) const MAX_PARAMETER_COUNT: usize = 1_000;
 /// Longest inline binary attachment value, in UTF-16 units.
 pub(super) const MAX_INLINE_BINARY_CHARS: usize = 1024 * 1024;
 
@@ -49,6 +51,7 @@ fn unfold(text: &str) -> Result<Vec<Cow<'_, str>>, IcsWarning> {
     let mut lines: Vec<Cow<'_, str>> = Vec::new();
     let body = text.strip_suffix('\n').unwrap_or(text);
     let mut current: Option<Cow<'_, str>> = None;
+    let mut current_units = 0usize;
     for piece in body.split('\n') {
         let piece = piece.strip_suffix('\r').unwrap_or(piece);
         let continuation = piece.strip_prefix(' ').or_else(|| piece.strip_prefix('\t'));
@@ -56,14 +59,16 @@ fn unfold(text: &str) -> Result<Vec<Cow<'_, str>>, IcsWarning> {
             (Some(_), None) => return Err(IcsWarning::ContinuationWithoutLine),
             (Some(rest), Some(mut line)) => {
                 line.to_mut().push_str(rest);
+                current_units += rest.encode_utf16().count();
                 line
             }
             (None, previous) => {
                 lines.extend(previous.filter(|line| !line.is_empty()));
+                current_units = piece.encode_utf16().count();
                 Cow::Borrowed(piece)
             }
         };
-        if exceeds_utf16(&line, MAX_UNFOLDED_LINE_CHARS) {
+        if current_units > MAX_UNFOLDED_LINE_CHARS {
             return Err(IcsWarning::LineTooLong);
         }
         current = Some(line);
@@ -233,11 +238,24 @@ fn read_params(text: &str) -> Result<(Params, Option<usize>), String> {
             .and_then(|rest| rest.find(needle))
             .map(|at| at + from)
     };
+    // The next `;` or `:`, whichever is first, so a far `:` is not searched again for each parameter.
+    let find_delimiter = |from: usize| {
+        text.get(from..)
+            .and_then(|rest| rest.find([';', ':']))
+            .map(|at| at + from)
+    };
+    let mut count = 0usize;
     let mut params: Params = Vec::new();
     let mut last_param = 0;
     let mut position = 0;
     let mut end = None;
     while let Some(equals) = find('=', position + 1) {
+        count += 1;
+        if count > MAX_PARAMETER_COUNT {
+            return Err(format!(
+                "a content line has more than {MAX_PARAMETER_COUNT} parameters"
+            ));
+        }
         let name = text.get(last_param + 1..equals).unwrap_or_default();
         if name.is_empty() {
             return Err(format!("Empty parameter name in '{text}'"));
@@ -256,20 +274,19 @@ fn read_params(text: &str) -> Result<(Params, Option<usize>), String> {
                     "invalid line (no matching double quote) \"{text}\""
                 ));
             };
-            let next = find(';', close)
-                .filter(|next| !matches!(find(':', close), Some(value) if *next > value));
+            let next = find_delimiter(close).filter(|at| text[*at..].starts_with(';'));
             if let Some(next) = next {
                 last_param = next;
             }
             (&text[start..close], close, next.map(|_| close))
         } else {
             let start = equals + 1;
-            let value = find(':', start);
-            let next = find(';', start).filter(|next| value.is_none_or(|value| *next <= value));
+            let delimiter = find_delimiter(start);
+            let next = delimiter.filter(|at| text[*at..].starts_with(';'));
             if let Some(next) = next {
                 last_param = next;
             }
-            let value_end = next.or(value).unwrap_or(text.len());
+            let value_end = delimiter.unwrap_or(text.len());
             (&text[start..value_end], value_end, next)
         };
         end = Some(value_end);

@@ -358,6 +358,7 @@ describe("vault notifications", () => {
     expect(later!.keys).toEqual(first!.keys);
     expect(other!.keys).not.toEqual(first!.keys);
     expect(appUpdateItems(t, "1.1.0")[0]!.keys).not.toEqual(appUpdateItems(t, "1.2.0")[0]!.keys);
+    expect(appUpdateItems(t, "1.2.0")[0]!.target).toEqual({ kind: "appUpdate" });
   });
 });
 

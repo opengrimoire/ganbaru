@@ -40,7 +40,7 @@ The list opens in these ways:
 | Mentions of the person in Notes | The block |
 | Sync conflicts, late changes, contested authority, and a recovery kit not saved yet | Settings > Sync |
 | A failed automatic backup | Settings > Sync |
-| A new version of the app | Settings > About |
+| A new version of the app | The install, after the person confirms it; Settings > About in a build that cannot install it |
 
 Linux, Windows, and Android list the same kinds, except the ones only the desktop that shares a space can act on. On Android the app update is listed only in the directly installed release APK, since other builds cannot install it.
 
@@ -61,7 +61,7 @@ On desktop, some kinds have no system notification of their own: join approvals,
 
 - Once per row on each device, and never for rows that were already there.
 - Held during Focus and quiet periods.
-- Grouped into one notification when several arrive together.
+- Grouped into one notification when several arrive together. An app update is always on its own, and on Linux a newer version replaces the notification of the older one.
 - Rows about another person follow the invitation notification switch. They name nobody unless notification content is allowed.
 - Sync, recovery, and backup rows follow a sync switch of each device.
 - Agent model rows follow the switch for failed agent work.

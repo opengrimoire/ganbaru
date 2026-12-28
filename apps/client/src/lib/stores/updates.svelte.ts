@@ -65,9 +65,12 @@ class UpdateManagerStore {
   autoNotifications = $state(loadAutoUpdateNotifications());
   /** When this device last checked for updates, automatically or on request. */
   lastCheckAt = $state<string | null>(loadLastCheckAt());
-  promptDismissed = $state(false);
+  /** The offered version whose prompt the person closed; a newer one shows again. */
+  private dismissedVersion = $state<string | null>(null);
   installContext = $state<UpdateInstallContext | null>(null);
   private automaticCheckPromise: Promise<void> | null = null;
+  /** Changes when a check or an install starts, so a silent recheck that lands after either is ignored. */
+  private offerRevision = 0;
   private installContextCheck: Promise<UpdateInstallContext> | null = null;
 
   constructor() {
@@ -105,7 +108,7 @@ class UpdateManagerStore {
   });
 
   showPrompt = $derived(
-    !this.promptDismissed
+    (this.dismissedVersion === null || this.dismissedVersion !== this.latestVersion)
       && (this.status === "available" || updateInProgress(this.status)),
   );
 
@@ -124,13 +127,11 @@ class UpdateManagerStore {
   setAutoNotifications(enabled: boolean): void {
     this.autoNotifications = enabled;
     setConfigKey(AUTO_UPDATE_NOTIFICATIONS_CONFIG_KEY, enabled);
-    if (!enabled) {
-      this.promptDismissed = true;
-    }
+    if (!enabled) this.dismissPrompt();
   }
 
   dismissPrompt(): void {
-    this.promptDismissed = true;
+    this.dismissedVersion = this.latestVersion;
   }
 
   resetUpdateState(): void {
@@ -160,7 +161,7 @@ class UpdateManagerStore {
 
   async checkAutomatically(options: CheckAutomaticallyOptions = {}): Promise<void> {
     if (import.meta.env.DEV || this.automaticCheckPromise) return;
-    if (this.status === "available" || updateInProgress(this.status)) return;
+    if (updateInProgress(this.status)) return;
     if (
       !shouldRunAutomaticUpdateCheck(
         this.autoNotifications,
@@ -172,10 +173,49 @@ class UpdateManagerStore {
       return;
     }
 
-    this.automaticCheckPromise = this.checkForUpdates({ automatic: true }).finally(() => {
+    const check = this.status === "available" ? this.recheckOffer() : this.checkForUpdates({ automatic: true });
+    this.automaticCheckPromise = check.finally(() => {
       this.automaticCheckPromise = null;
     });
     await this.automaticCheckPromise;
+  }
+
+  /**
+   * Looks for a release newer than the offered one without disturbing the offer: it stays installable while the check
+   * runs and when it fails, and only a different release replaces it.
+   */
+  private async recheckOffer(): Promise<void> {
+    this.recordCheck();
+    const revision = ++this.offerRevision;
+    try {
+      const update = parseAvailableUpdate(await invoke<unknown>("updates_check"));
+      if (revision !== this.offerRevision) return;
+      if (update) {
+        this.offer(update);
+        return;
+      }
+      this.resetUpdateState();
+      this.status = "current";
+    } catch (error: unknown) {
+      console.warn("The offered update could not be checked again:", error);
+    }
+  }
+
+  /** Offers `update`; one release replaces another, and the error of an earlier install goes with the old one. */
+  private offer(update: AvailableUpdate): void {
+    if (update.version !== this.latestVersion) this.errorMessage = null;
+    this.pendingUpdate = update;
+    this.currentVersion = update.currentVersion;
+    this.latestVersion = update.version;
+    this.releaseNotes = update.body ?? null;
+    this.status = "available";
+  }
+
+  /** Remembers when a check ran. A check on request also counts, so the daily one waits a full interval after it. */
+  private recordCheck(): void {
+    const checkedAt = new Date().toISOString();
+    this.lastCheckAt = checkedAt;
+    setConfigKey(LAST_UPDATE_CHECK_AT_CONFIG_KEY, checkedAt);
   }
 
   async checkForUpdates(options: CheckForUpdatesOptions = {}): Promise<void> {
@@ -184,16 +224,11 @@ class UpdateManagerStore {
     const automatic = options.automatic === true;
     if (automatic && !this.autoNotifications) return;
 
-    // A check on request also counts, so the daily automatic check waits a full interval after it.
-    const checkedAt = new Date().toISOString();
-    this.lastCheckAt = checkedAt;
-    setConfigKey(LAST_UPDATE_CHECK_AT_CONFIG_KEY, checkedAt);
-
+    this.recordCheck();
+    this.offerRevision += 1;
     this.resetUpdateState();
     this.status = "checking";
-    if (!automatic) {
-      this.promptDismissed = false;
-    }
+    if (!automatic) this.dismissedVersion = null;
 
     try {
       await this.loadInstallContext();
@@ -203,23 +238,16 @@ class UpdateManagerStore {
         return;
       }
 
-      this.pendingUpdate = update;
-      this.currentVersion = update.currentVersion;
-      this.latestVersion = update.version;
-      this.releaseNotes = update.body ?? null;
-      this.promptDismissed = false;
-      this.status = "available";
+      this.offer(update);
     } catch (error: unknown) {
       this.status = "error";
       this.errorMessage = updateCheckErrorMessage(error, this.localization.t);
-      if (automatic) {
-        this.promptDismissed = true;
-      }
     }
   }
 
   async installUpdate(): Promise<void> {
     if (!this.pendingUpdate || this.status !== "available") return;
+    this.offerRevision += 1;
     // The install claims the offer before any await, so a second press finds it taken.
     this.status = "downloading";
     const context = await this.loadInstallContext();
@@ -240,7 +268,8 @@ class UpdateManagerStore {
       this.status = "installed";
       void invoke("restart_app");
     } catch (error: unknown) {
-      this.status = "error";
+      // The offer stays, so the install can be retried from where it failed.
+      this.status = "available";
       console.warn("Update install failed:", error);
       this.errorMessage = userErrorMessage(error, this.localization.t("updates.installFailed"));
     }
@@ -265,6 +294,7 @@ class UpdateManagerStore {
   async installOffered(confirmed = false): Promise<void> {
     if (!this.canInstallUpdate || this.status !== "available") return;
     if (!confirmed && !(await this.confirmRestart())) return;
+    this.dismissedVersion = null;
     if (this.primaryAction === "package-update") await this.installPackageUpdate();
     else if (this.primaryAction === "self-updater") await this.installUpdate();
   }
@@ -272,6 +302,7 @@ class UpdateManagerStore {
   /** Upgrades a system package install through the system password prompt, then restarts into the new version. */
   async installPackageUpdate(): Promise<void> {
     if (this.status !== "available" || this.primaryAction !== "package-update") return;
+    this.offerRevision += 1;
     this.status = "installing";
     this.errorMessage = null;
     try {

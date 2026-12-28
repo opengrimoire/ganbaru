@@ -49,6 +49,10 @@ export const notifications = {
     hidden: "New notification",
     open: "Open",
   },
+  updateChannel: {
+    name: "App updates",
+    description: "New versions of Ganbaru",
+  },
   phoneChannel: {
     name: "Messages and mentions",
     description: "Direct messages and mentions for you in Chat and Notes",

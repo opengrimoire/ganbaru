@@ -295,6 +295,18 @@
       "type": "string",
       "oneOf": [
         {
+          "description": "Enables the clearNotice command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-clearNotice",
+          "markdownDescription": "Enables the clearNotice command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the clearNotice command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-clearNotice",
+          "markdownDescription": "Denies the clearNotice command without any pre-configured scope."
+        },
+        {
           "description": "Enables the fetch command without any pre-configured scope.",
           "type": "string",
           "const": "allow-fetch",
@@ -331,6 +343,18 @@
           "markdownDescription": "Denies the openInstallPermissionSettings command without any pre-configured scope."
         },
         {
+          "description": "Enables the postNotice command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-postNotice",
+          "markdownDescription": "Enables the postNotice command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the postNotice command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-postNotice",
+          "markdownDescription": "Denies the postNotice command without any pre-configured scope."
+        },
+        {
           "description": "Enables the prepareDownloads command without any pre-configured scope.",
           "type": "string",
           "const": "allow-prepareDownloads",
@@ -353,6 +377,18 @@
           "type": "string",
           "const": "deny-status",
           "markdownDescription": "Denies the status command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the takeNoticeTap command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-takeNoticeTap",
+          "markdownDescription": "Enables the takeNoticeTap command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the takeNoticeTap command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-takeNoticeTap",
+          "markdownDescription": "Denies the takeNoticeTap command without any pre-configured scope."
         }
       ]
     }

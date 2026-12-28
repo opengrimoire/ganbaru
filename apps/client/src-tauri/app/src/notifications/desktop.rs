@@ -149,6 +149,10 @@ impl ReplacingNotification {
 #[cfg(target_os = "linux")]
 static CHAT_MESSAGE_NOTIFICATION: ReplacingNotification = ReplacingNotification::new();
 
+/// The notification of a newer app version, so only the newest one is on screen.
+#[cfg(target_os = "linux")]
+static APP_UPDATE_NOTIFICATION: ReplacingNotification = ReplacingNotification::new();
+
 /// Shows a notification off the calling thread and runs `on_action` for the action the user picks.
 ///
 /// Each listening notification holds one of `MAX_NOTIFICATION_ACTION_WAITS` slots, so repeated
@@ -618,6 +622,8 @@ pub enum ListNotificationTarget {
     Invitations { invitation_id: Option<String> },
     /// The contacts list.
     Contacts,
+    /// The install of the app update found by the last check.
+    AppUpdate,
     /// A section of Settings.
     Settings {
         section: ListNotificationSettingsSection,
@@ -696,6 +702,7 @@ pub fn show_list_notification(
     if row_key.as_deref().is_some_and(|key| !is_list_row_key(key)) {
         return Err("List notification names an invalid row key".to_owned());
     }
+    let is_app_update = target == ListNotificationTarget::AppUpdate;
     let opened = ListNotificationOpen { target, row_key };
     if play_sound {
         app_sounds.play(AppSound::EventNotification);
@@ -712,16 +719,27 @@ pub fn show_list_notification(
         notification.action("open", &open_label);
     }
     apply_linux_notification_hints(&mut notification, None, true, true);
-    spawn_notification(
-        notification,
-        "Failed to show list notification",
-        move |action| {
-            if action == "open" || action == "default" {
-                let _ = app.emit("list-notification-open", opened);
-                focus_main_window(app);
-            }
-        },
-    );
+    let on_action = move |action: &str| {
+        if action == "open" || action == "default" {
+            let _ = app.emit("list-notification-open", opened);
+            focus_main_window(app);
+        }
+    };
+    let error_context = "Failed to show list notification";
+    // A newer version takes the place of the notification of an older one where the system allows it.
+    #[cfg(target_os = "linux")]
+    if is_app_update {
+        spawn_linux_notification(
+            notification,
+            Some(&APP_UPDATE_NOTIFICATION),
+            error_context,
+            on_action,
+        );
+        return Ok(());
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = is_app_update;
+    spawn_notification(notification, error_context, on_action);
     Ok(())
 }
 
@@ -1172,6 +1190,10 @@ mod notification_bounds_tests {
         assert_eq!(
             parse(serde_json::json!({ "kind": "list" })),
             ListNotificationTarget::List
+        );
+        assert_eq!(
+            parse(serde_json::json!({ "kind": "appUpdate" })),
+            ListNotificationTarget::AppUpdate
         );
         assert_eq!(
             parse(serde_json::json!({ "kind": "settings", "section": "about" })),

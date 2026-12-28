@@ -10,6 +10,32 @@
 <tr>
 <td>
 
+`ganbaru-mobile-updates:allow-clearNotice`
+
+</td>
+<td>
+
+Enables the clearNotice command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`ganbaru-mobile-updates:deny-clearNotice`
+
+</td>
+<td>
+
+Denies the clearNotice command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `ganbaru-mobile-updates:allow-fetch`
 
 </td>
@@ -88,6 +114,32 @@ Denies the openInstallPermissionSettings command without any pre-configured scop
 <tr>
 <td>
 
+`ganbaru-mobile-updates:allow-postNotice`
+
+</td>
+<td>
+
+Enables the postNotice command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`ganbaru-mobile-updates:deny-postNotice`
+
+</td>
+<td>
+
+Denies the postNotice command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `ganbaru-mobile-updates:allow-prepareDownloads`
 
 </td>
@@ -133,6 +185,32 @@ Enables the status command without any pre-configured scope.
 <td>
 
 Denies the status command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`ganbaru-mobile-updates:allow-takeNoticeTap`
+
+</td>
+<td>
+
+Enables the takeNoticeTap command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`ganbaru-mobile-updates:deny-takeNoticeTap`
+
+</td>
+<td>
+
+Denies the takeNoticeTap command without any pre-configured scope.
 
 </td>
 </tr>

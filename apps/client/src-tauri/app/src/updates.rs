@@ -25,11 +25,16 @@ const SIGNED_FILE_FIELD: &str = "file:";
 pub struct PendingUpdate(UpdateSlot<Update>);
 
 /// Lifecycle of the offered update. A check in flight carries its request number so an earlier
-/// check that lands late cannot replace a newer one, and an install owns its update until it ends.
+/// check that lands late cannot replace a newer one, and the earlier offer stays installable
+/// until a check answers. An install owns its update until it ends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum UpdatePhase<T> {
     Idle,
-    Checking { request: u64 },
+    /// A check in flight, with the offer it may confirm or replace.
+    Checking {
+        request: u64,
+        previous: Option<T>,
+    },
     Offered(T),
     Installing(T),
 }
@@ -58,7 +63,7 @@ impl<T: Clone> UpdateSlot<T> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Starts a check, dropping any earlier offer. Refused while an install runs.
+    /// Starts a check, keeping any earlier offer until it answers. Refused while an install runs.
     fn begin_check(&self) -> Result<u64, UpdateInstallError> {
         let mut state = self.lock();
         if matches!(state.phase, UpdatePhase::Installing(_)) {
@@ -66,7 +71,12 @@ impl<T: Clone> UpdateSlot<T> {
         }
         state.next_request += 1;
         let request = state.next_request;
-        state.phase = UpdatePhase::Checking { request };
+        let previous = match std::mem::replace(&mut state.phase, UpdatePhase::Idle) {
+            UpdatePhase::Offered(update) => Some(update),
+            UpdatePhase::Checking { previous, .. } => previous,
+            UpdatePhase::Idle | UpdatePhase::Installing(_) => None,
+        };
+        state.phase = UpdatePhase::Checking { request, previous };
         Ok(request)
     }
 
@@ -74,7 +84,7 @@ impl<T: Clone> UpdateSlot<T> {
     /// the slot meanwhile.
     fn finish_check(&self, request: u64, update: Option<T>) -> bool {
         let mut state = self.lock();
-        if !matches!(state.phase, UpdatePhase::Checking { request: current } if current == request)
+        if !matches!(state.phase, UpdatePhase::Checking { request: current, .. } if current == request)
         {
             return false;
         }
@@ -82,14 +92,33 @@ impl<T: Clone> UpdateSlot<T> {
         true
     }
 
+    /// Ends check `request` without an answer, which offers the earlier update again.
+    fn fail_check(&self, request: u64) {
+        let mut state = self.lock();
+        if let UpdatePhase::Checking {
+            request: current,
+            previous,
+        } = &mut state.phase
+            && *current == request
+        {
+            state.phase = previous
+                .take()
+                .map_or(UpdatePhase::Idle, UpdatePhase::Offered);
+        }
+    }
+
     /// Claims the offered update for one install. The claim puts the offer back when it is dropped
     /// without [`InstallClaim::complete`], so a failed or abandoned install can be retried.
     fn begin_install(&self) -> Result<InstallClaim<'_, T>, UpdateInstallError> {
         let mut state = self.lock();
         let update = match &state.phase {
-            UpdatePhase::Offered(update) => update.clone(),
+            UpdatePhase::Offered(update)
+            | UpdatePhase::Checking {
+                previous: Some(update),
+                ..
+            } => update.clone(),
             UpdatePhase::Installing(_) => return Err(UpdateInstallError::InstallInProgress),
-            UpdatePhase::Idle | UpdatePhase::Checking { .. } => {
+            UpdatePhase::Idle | UpdatePhase::Checking { previous: None, .. } => {
                 return Err(UpdateInstallError::NoPendingUpdate);
             }
         };
@@ -278,7 +307,7 @@ pub async fn updates_check(
     let update = match checked {
         Ok(update) => update,
         Err(error) => {
-            pending.0.finish_check(request, None);
+            pending.0.fail_check(request);
             return Err(error.to_string());
         }
     };
@@ -1102,11 +1131,31 @@ mod tests {
     }
 
     #[test]
-    fn a_new_check_drops_the_previous_offer() {
+    fn a_new_check_keeps_the_previous_offer_until_it_answers() {
         let slot = offered("0.3.0");
-        let request = slot.begin_check().expect("check starts");
-        assert_eq!(slot.phase(), UpdatePhase::Checking { request });
-        assert!(slot.finish_check(request, None));
+        let failing = slot.begin_check().expect("check starts");
+        slot.fail_check(failing);
+        assert_eq!(slot.phase(), UpdatePhase::Offered("0.3.0".to_owned()));
+
+        let newer = slot.begin_check().expect("check starts");
+        assert!(slot.finish_check(newer, Some("0.3.1".to_owned())));
+        assert_eq!(slot.phase(), UpdatePhase::Offered("0.3.1".to_owned()));
+
+        let withdrawn = slot.begin_check().expect("check starts");
+        assert!(slot.finish_check(withdrawn, None));
         assert_eq!(slot.phase(), UpdatePhase::Idle);
+    }
+
+    #[test]
+    fn an_install_during_a_check_takes_the_previous_offer() {
+        let slot = offered("0.3.0");
+        slot.begin_check().expect("earlier check starts");
+        let request = slot.begin_check().expect("check starts");
+        let claim = slot.begin_install().expect("install claims the offer");
+        assert_eq!(claim.update, "0.3.0");
+        assert!(!slot.finish_check(request, Some("0.3.1".to_owned())));
+        slot.fail_check(request);
+        drop(claim);
+        assert_eq!(slot.phase(), UpdatePhase::Offered("0.3.0".to_owned()));
     }
 }

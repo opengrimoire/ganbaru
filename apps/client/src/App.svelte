@@ -24,6 +24,7 @@
   import { openNotificationTarget } from "$lib/notifications/open";
   import {
     LIST_NOTIFICATION_OPEN_EVENT,
+    announcementGroups,
     announcedRows,
     createListAnnouncer,
     listNotificationText,
@@ -428,12 +429,14 @@
         };
         const shown = announcedRows(getNotifications().stillUnread(items), choices);
         if (shown.length === 0) return;
-        void showListNotification({
-          ...listNotificationText(t, shown, choices.includeContent),
-          playSound: true,
-        }).catch((error: unknown) => {
-          console.error("[notifications] list notification failed:", error);
-        });
+        for (const [index, group] of announcementGroups(shown).entries()) {
+          void showListNotification({
+            ...listNotificationText(t, group, choices.includeContent),
+            playSound: index === 0,
+          }).catch((error: unknown) => {
+            console.error("[notifications] list notification failed:", error);
+          });
+        }
       },
     });
     const releaseQuiet = quietStatus.use(() => announcer.reevaluate());

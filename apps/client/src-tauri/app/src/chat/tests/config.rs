@@ -1,4 +1,4 @@
-use crate::chat::configuration::{behavior_from_view, behavior_patches};
+use crate::vault::preferences::chat_behavior::{behavior_from_view, behavior_patches};
 use ganbaru_chat_contracts::config::{
     ChatBehaviorPreferences, ChatConfiguration, ChatDeviceConfig, ChatSendKey,
 };

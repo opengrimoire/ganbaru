@@ -2,10 +2,10 @@
 //! the installation, so every vault this installation knows has to release it.
 
 use super::{database_path, manifest_path, read_app_state_in, read_vault_manifest};
-use crate::sync::host::SYNC_DIRECTORY;
 use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_sync::Engine;
 use ganbaru_sync_network::pairing::IdentityReplacementGuard;
+use ganbaru_sync_replica::service::SYNC_DIRECTORY;
 use ganbaru_sync_replica::service::identity::{keeps_writers, release_identity};
 use ganbaru_sync_replica::writer::SyncFiles;
 use std::collections::BTreeSet;

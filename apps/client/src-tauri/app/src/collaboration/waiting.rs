@@ -8,9 +8,10 @@
 //! sent. The stored entry is untrusted input: a malformed, oversized, or other-version entry
 //! reads as empty.
 
+use super::CollaborationError;
 use super::codes::parse_code_id;
 use super::commands::invitation_id_text;
-use super::{CollaborationError, WAITING_DEVICE_ENTRY};
+use crate::vault::preferences::WAITING_DEVICE_ENTRY;
 use ganbaru_collaboration::limits::MAX_INVITATION_LIFETIME_MS;
 use ganbaru_collaboration::{CodeRefusalReason, CollaborationRecords, shows_name};
 use ganbaru_contacts::{MAX_DISPLAY_NAME_BYTES, PersonPublicKey};

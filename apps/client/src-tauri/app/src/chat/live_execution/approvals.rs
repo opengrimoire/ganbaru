@@ -55,7 +55,7 @@ struct OpenApproval {
 }
 
 async fn resolve(app: &AppHandle, query: ChatApprovalQuery) -> Result<ChatApprovalAnswer, String> {
-    let own_device_id = crate::sync::devices::stable_device_id(app)?;
+    let own_device_id = crate::vault::devices::stable_device_id(app)?;
     let pool = crate::db::connect_active_vault_for_sync(app).await?;
     let executing_device_id: Option<Option<String>> =
         sqlx::query_scalar("SELECT executing_device_id FROM chat_work_assignments WHERE id = ?")

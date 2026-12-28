@@ -8,31 +8,27 @@
 //! that key itself go, and the keys are created again. A removed device replaces a lost
 //! sync network key with a fresh identity on its own.
 
-use crate::sync::lan::pairing::{PairingManager, RemovalReason};
 use ganbaru_sync_network::key_wrap::WrapError;
 use ganbaru_sync_network::key_wrap::{self, KeyWrapper, ProtectedIdentityKeyStore};
+use ganbaru_sync_network::pairing::{PairingManager, RemovalReason};
+use ganbaru_sync_replica::service::SYNC_DIRECTORY;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+/// Directory under the app config directory that holds the sealed person key copies on mobile.
+pub(crate) const PERSON_KEY_DIRECTORY: &str = "contacts";
 /// Directory under the app config directory that holds the sealed sync network TLS key.
 const NETWORK_KEY_DIRECTORY: &str = "sync-network";
 
 /// Directories under the app config directory that hold sealed private key files: the sync
 /// keys, the person key, and the sync network key.
-const KEY_DIRECTORIES: [&str; 3] = [
-    super::host::SYNC_DIRECTORY,
-    crate::contacts::identity::KEY_DIRECTORY,
-    NETWORK_KEY_DIRECTORY,
-];
+const KEY_DIRECTORIES: [&str; 3] = [SYNC_DIRECTORY, PERSON_KEY_DIRECTORY, NETWORK_KEY_DIRECTORY];
 
 /// Directories under the app config directory that hold the key files a vault's platform key
 /// seals: the sync keys and the person key.
 #[cfg(any(mobile, test))]
-const VAULT_KEY_DIRECTORIES: [&str; 2] = [
-    super::host::SYNC_DIRECTORY,
-    crate::contacts::identity::KEY_DIRECTORY,
-];
+const VAULT_KEY_DIRECTORIES: [&str; 2] = [SYNC_DIRECTORY, PERSON_KEY_DIRECTORY];
 
 /// Platform key alias the health probe seals with and forgets again.
 const PROBE_ALIAS: &str = "ganbaru-key-probe";

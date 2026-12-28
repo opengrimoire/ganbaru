@@ -233,7 +233,7 @@ async fn hub_vault(
         &FileKeyStore::new(
             directory.join("keys"),
             coordinator.clone(),
-            crate::sync::key_protection::test_wrapper(),
+            crate::vault::key_protection::test_wrapper(),
         ),
         SuccessorPlan::default(),
         &anchor.device,
@@ -348,7 +348,7 @@ async fn phone_vault(
     registry.close_all().await.expect("close phone pools");
     let key_path = crate::contacts::identity::person_key_path_in(config_dir, VAULT_ID);
     crate::contacts::identity::write_key_file(
-        crate::sync::key_protection::test_wrapper().as_ref(),
+        crate::vault::key_protection::test_wrapper().as_ref(),
         &key_path,
         VAULT_ID,
         person_pkcs8,
@@ -751,7 +751,7 @@ async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
         &FileKeyStore::new(
             laptop_directory.path().join("keys"),
             LAPTOP_DEVICE.to_string(),
-            crate::sync::key_protection::test_wrapper(),
+            crate::vault::key_protection::test_wrapper(),
         ),
         SuccessorPlan::default(),
         &laptop_key,
@@ -1156,7 +1156,7 @@ async fn a_recorded_vault_key_loss_leaves_sync_and_removes_only_that_vaults_keys
     let lost_person = seal_vault_key(
         wrapper.as_ref(),
         config_dir,
-        crate::contacts::identity::KEY_DIRECTORY,
+        crate::vault::key_protection::PERSON_KEY_DIRECTORY,
         VAULT_ID,
         &format!("person-key:{VAULT_ID}"),
     );

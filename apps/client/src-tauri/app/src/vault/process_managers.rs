@@ -2,9 +2,9 @@
 //! headless sync passes.
 
 use super::write_fence::VaultWriteFence;
-use crate::sync::key_protection::KeyProtection;
-use crate::sync::lan::pairing::PairingManager;
+use crate::vault::key_protection::KeyProtection;
 use ganbaru_sync_network::key_wrap::KeyWrapper;
+use ganbaru_sync_network::pairing::PairingManager;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -24,7 +24,7 @@ pub(crate) struct ProcessManagers {
 
 impl Default for ProcessManagers {
     fn default() -> Self {
-        Self::with_key_wrapper(crate::sync::key_protection::platform_wrapper())
+        Self::with_key_wrapper(crate::vault::key_protection::platform_wrapper())
     }
 }
 
@@ -62,7 +62,7 @@ impl ProcessManagers {
     /// already loaded it or turned pairing off. A loaded state is kept: every write goes through
     /// it, so the file holds nothing newer. The sync network key is kept in a sealed file, and key
     /// files found unsealed remove the device from sync; see
-    /// [`crate::sync::key_protection::remove_unprotected_keys`]. The device id the pairing
+    /// [`crate::vault::key_protection::remove_unprotected_keys`]. The device id the pairing
     /// identity settles on is recorded in app state before this returns.
     pub(crate) fn load_pairing(&self, config_dir: &Path) -> Result<(), String> {
         let _loading = self.lock_loading()?;
@@ -75,13 +75,13 @@ impl ProcessManagers {
             };
         }
         self.pairing.set_identity_key_store(Arc::new(
-            crate::sync::key_protection::identity_key_store(config_dir, self.key_wrapper()),
+            crate::vault::key_protection::identity_key_store(config_dir, self.key_wrapper()),
         ))?;
         self.pairing.set_identity_replacement_guard(
             super::identity_guard::identity_replacement_guard(config_dir),
         )?;
         self.pairing.initialize(config_dir.to_path_buf())?;
-        crate::sync::key_protection::remove_unprotected_keys(config_dir, &self.pairing);
+        crate::vault::key_protection::remove_unprotected_keys(config_dir, &self.pairing);
         let device_id = self.pairing.replace_lost_identity()?;
         super::record_device_id_in(config_dir, &device_id)
     }

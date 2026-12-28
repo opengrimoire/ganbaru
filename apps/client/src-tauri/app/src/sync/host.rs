@@ -2,8 +2,6 @@
 //! directory runs a pass without a Tauri runtime, such as when Android wakes the app in the
 //! background. The trait itself is [`ganbaru_sync_replica::service::SyncHost`].
 
-#[cfg(any(mobile, test))]
-use super::key_protection::KeyProtection;
 use super::status::{DegradedReasons, SyncRole, SyncStatusView, emit_applied, emit_status};
 use super::transport::AppDialer;
 use super::vault_assets::ActiveVaultAssets;
@@ -12,6 +10,8 @@ use crate::db::DatabaseState;
 use crate::sync::lan::pairing::PairingManager;
 use crate::sync::lan::transport::CoordinatorDialReport;
 use crate::vault::WritableVaultPath;
+#[cfg(any(mobile, test))]
+use crate::vault::key_protection::KeyProtection;
 #[cfg(any(mobile, test))]
 use crate::vault::process_managers::ProcessManagers;
 use crate::vault::write_fence::VaultWriteFence;
@@ -24,8 +24,8 @@ use ganbaru_sync_network::pairing::{CoordinatorPin, PinnedCharter};
 use ganbaru_sync_network::protocol::decode_sync_charter;
 use ganbaru_sync_replica::assets::AssetStore;
 use ganbaru_sync_replica::recovery::RecoveryRestorers;
+pub(crate) use ganbaru_sync_replica::service::SyncHost;
 use ganbaru_sync_replica::service::transport::SyncDialer;
-pub(crate) use ganbaru_sync_replica::service::{SYNC_DIRECTORY, SyncHost};
 use sqlx::SqlitePool;
 #[cfg(desktop)]
 use std::collections::BTreeMap;
@@ -446,7 +446,7 @@ fn android_relay_metered() -> bool {
 
 /// Recovers after a failed pass when opening a sealed key file reported its platform key lost,
 /// so the device enrolls again with fresh keys instead of retrying a key it cannot recover; see
-/// [`super::key_protection::recover_after_key_loss`]. Only the losses the key wrapper recorded
+/// [`crate::vault::key_protection::recover_after_key_loss`]. Only the losses the key wrapper recorded
 /// count, never the pass error, whose text can come from a remote hub.
 #[cfg(any(mobile, test))]
 async fn recover_if_key_protection_lost<H: SyncHost>(host: &H, protection: Arc<KeyProtection>) {
@@ -458,7 +458,7 @@ async fn recover_if_key_protection_lost<H: SyncHost>(host: &H, protection: Arc<K
     let result = match host.config_dir() {
         Ok(config_dir) => {
             super::service::blocking(move || {
-                super::key_protection::recover_after_key_loss(
+                crate::vault::key_protection::recover_after_key_loss(
                     &config_dir,
                     &pairing,
                     protection.as_ref(),

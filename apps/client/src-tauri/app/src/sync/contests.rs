@@ -219,7 +219,7 @@ pub(crate) async fn read<R: Runtime>(
 ) -> Result<Option<ContestsDto>, String> {
     let pool = crate::db::connect_active_vault_for_sync(app).await?;
     let vault_id = AppHost::of(app).active_vault_id()?;
-    let own = super::devices::stable_device_id(app)?;
+    let own = crate::vault::devices::stable_device_id(app)?;
     let admin = own_admin_key(app, &vault_id).await?;
     let engine = Engine::vault();
     let mut conn = pool
@@ -257,7 +257,7 @@ pub(crate) async fn read<R: Runtime>(
         .map_err(|error| format!("read sync record storage: {error}"))?;
     drop(conn);
     let names = Names {
-        paired: super::devices::read(app)?,
+        paired: crate::vault::devices::read(app)?,
         enrollment_labels,
     };
     Ok(Some(contests_dto(

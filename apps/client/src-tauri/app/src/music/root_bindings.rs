@@ -143,7 +143,7 @@ fn bound_root_ids(state: &VaultAppState, vault_id: &str) -> Vec<String> {
 }
 
 fn link_time_ms() -> Result<i64, String> {
-    i64::try_from(crate::sync::now_ms()?)
+    i64::try_from(ganbaru_sync_replica::now_ms()?)
         .map_err(|_| "the device clock is outside the music root link range".to_string())
 }
 
@@ -270,7 +270,7 @@ pub async fn music_local_root_devices(
         .await
         .map_err(|error| format!("read music root links: {error}"))?;
     let own_id = crate::vault::ensure_device_id(&app)?;
-    let devices = crate::sync::devices::read(&app)?;
+    let devices = crate::vault::devices::read(&app)?;
     Ok(LocalRootDevicesRead {
         this_device: devices.describe(&own_id),
         links: links

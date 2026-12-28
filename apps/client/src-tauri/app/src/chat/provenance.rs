@@ -105,7 +105,7 @@ pub async fn chat_message_provenance(
     db_url: String,
     message_item_id: String,
 ) -> ChatResult<ChatMessageProvenance> {
-    let own_device_id = crate::sync::devices::stable_device_id(&app).map_err(|error| {
+    let own_device_id = crate::vault::devices::stable_device_id(&app).map_err(|error| {
         eprintln!("Read this device id: {error}");
         ChatError::new(ChatErrorCode::Persistence, "Read this device id", true)
     })?;

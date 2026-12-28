@@ -57,10 +57,6 @@ use tokio::time::Instant;
 /// changed through the mailbox pass or a collaboration command.
 pub(crate) const COLLABORATION_CHANGED_EVENT: &str = "collaboration://changed";
 
-/// The device preference entry that holds the codes this desktop redeemed and that wait for
-/// approval. It is native-owned on every platform, though only a desktop writes it.
-pub(crate) const WAITING_DEVICE_ENTRY: &str = "collaborationWaitingCodes";
-
 /// Stable collaboration failure codes the frontend branches on.
 #[cfg_attr(mobile, allow(dead_code))]
 #[derive(Debug, Serialize, PartialEq, Eq)]

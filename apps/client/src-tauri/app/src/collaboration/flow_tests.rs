@@ -68,7 +68,7 @@ pub(super) async fn coordinator(config_dir: &Path, person_pkcs8: &[u8], person: 
     drop(pool);
     registry.close_all().await.expect("close vault pools");
     crate::contacts::identity::write_key_file(
-        crate::sync::key_protection::test_wrapper().as_ref(),
+        crate::vault::key_protection::test_wrapper().as_ref(),
         &crate::contacts::identity::person_key_path_in(config_dir, VAULT_ID),
         VAULT_ID,
         person_pkcs8,

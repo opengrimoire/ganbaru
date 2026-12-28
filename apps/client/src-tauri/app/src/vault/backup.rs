@@ -728,7 +728,7 @@ async fn prepare_replacement<R: Runtime>(
         && staging.exists()
         && replaces_independent_vault(target, expected_vault_id)
     {
-        let now_ms = i64::try_from(crate::sync::now_ms()?)
+        let now_ms = i64::try_from(ganbaru_sync_replica::now_ms()?)
             .map_err(|_| "current time is out of range".to_string())?;
         super::replaced_vaults::write_replaced_vault_backup(root, target, now_ms).await?;
     }
@@ -762,7 +762,7 @@ async fn carry_forward_local_changes<R: Runtime>(
         target,
         &files,
         &crate::vault::ensure_device_id(app)?,
-        crate::sync::now_ms()?,
+        ganbaru_sync_replica::now_ms()?,
     )
     .await
 }

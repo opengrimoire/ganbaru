@@ -205,7 +205,7 @@ async fn replacement_carries_operations_and_device_state_through_failed_attempts
     let keys = MemoryKeys::default();
     let owner_files = SyncFiles::new(parent.join("owner-sync"), &vault_id).unwrap();
     let files = SyncFiles::new(parent.join("receiver-sync"), &vault_id).unwrap();
-    let now = crate::sync::now_ms().unwrap();
+    let now = ganbaru_sync_replica::now_ms().unwrap();
     let registry = DatabasePoolRegistry::default();
 
     let pool = registry.connect_path(database_path(&source)).await.unwrap();
@@ -378,7 +378,7 @@ async fn replacement_carries_the_anchors_unsent_authorization_entries() {
     let engine = Engine::vault();
     let keys = MemoryKeys::default();
     let owner_files = SyncFiles::new(parent.join("owner-sync"), &vault_id).unwrap();
-    let now = crate::sync::now_ms().unwrap();
+    let now = ganbaru_sync_replica::now_ms().unwrap();
     let registry = DatabasePoolRegistry::default();
 
     let pool = registry.connect_path(database_path(&source)).await.unwrap();
@@ -486,7 +486,7 @@ async fn failed_carry_keeps_the_live_vault() {
     let keys = MemoryKeys::default();
     let owner_files = SyncFiles::new(parent.join("owner-sync"), &vault_id).unwrap();
     let files = SyncFiles::new(parent.join("receiver-sync"), &vault_id).unwrap();
-    let now = crate::sync::now_ms().unwrap();
+    let now = ganbaru_sync_replica::now_ms().unwrap();
     let registry = DatabasePoolRegistry::default();
 
     let pool = registry.connect_path(database_path(&source)).await.unwrap();

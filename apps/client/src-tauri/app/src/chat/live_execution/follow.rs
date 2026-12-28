@@ -68,7 +68,7 @@ pub(super) async fn remote_executing_device(
     let Some(Some(executing_device_id)) = executing else {
         return Ok(None);
     };
-    let own_device_id = crate::sync::devices::stable_device_id(app).map_err(|_| {
+    let own_device_id = crate::vault::devices::stable_device_id(app).map_err(|_| {
         ChatError::new(ChatErrorCode::Internal, "read this device's identity", true)
     })?;
     Ok((executing_device_id != own_device_id).then_some(executing_device_id))

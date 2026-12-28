@@ -9,14 +9,12 @@
 
 use super::CollaborationError;
 use super::commands::{invitation_id_text, parse_invitation_id};
+use crate::vault::preferences::HIDDEN_DEVICE_ENTRY;
 use ganbaru_collaboration::limits::MAX_RECEIVED;
 use ganbaru_collaboration::{CollaborationRecords, ReceivedState};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use tauri::{AppHandle, Runtime};
-
-/// The device preference entry that holds the hidden invitation ids.
-pub(crate) const HIDDEN_DEVICE_ENTRY: &str = "collaborationHiddenInvitations";
 
 /// Version of the stored shape. A stored entry of another version is replaced.
 const HIDDEN_VERSION: u64 = 1;

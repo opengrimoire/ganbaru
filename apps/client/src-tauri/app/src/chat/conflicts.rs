@@ -459,7 +459,7 @@ pub async fn chat_conflicts(
     db_url: String,
 ) -> ChatResult<Vec<ChatConflict>> {
     let vault_id = crate::vault::active_vault_id(&app).map_err(vault_error)?;
-    let devices = crate::sync::devices::read(&app).map_err(vault_error)?;
+    let devices = crate::vault::devices::read(&app).map_err(vault_error)?;
     let pool = chat_pool(app, db_url).await?;
     conflicts_from_pool(&pool, &vault_id, &devices).await
 }
@@ -472,7 +472,7 @@ pub async fn chat_resolve_conflict(
     resolution: ChatConflictResolution,
 ) -> ChatResult<()> {
     let vault_id = crate::vault::active_vault_id(&app).map_err(vault_error)?;
-    let now_ms = crate::sync::now_ms().map_err(vault_error)?;
+    let now_ms = ganbaru_sync_replica::now_ms().map_err(vault_error)?;
     let device_id = crate::chat::space_guard::guard_device_id(&app)?;
     let pool = chat_pool(app, db_url).await?;
     crate::chat::space_guard::require_row_write(

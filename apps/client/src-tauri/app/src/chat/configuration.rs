@@ -6,18 +6,15 @@
 //! remembered selections, working folder provider preferences, and panel layout stay in this
 //! device's preference file under a native entry that generic preference patches never reach.
 
-use crate::vault::VaultConfigPatch;
+use crate::vault::preferences::chat_behavior::{behavior_from_view, behavior_patches};
 use crate::vault::preferences::{
     CHAT_DEVICE_ENTRY, apply_patches, effective_view, read_native_device_entry,
-    update_native_device_entry, value_at,
+    update_native_device_entry,
 };
 use ganbaru_chat_contracts::config::{
     ChatBehaviorPreferences, ChatConfiguration, ChatDeviceConfig,
 };
 use ganbaru_chat_contracts::models::{ChatError, ChatErrorCode, ChatResult};
-
-/// The registry path whose keys hold the Chat behavior preferences.
-pub(crate) const CHAT_BEHAVIOR_PREFERENCE_PATH: &str = "chat.behavior";
 
 /// Maps a storage failure to the public Chat error without exposing local paths.
 pub(crate) fn config_io_error(_error: String) -> ChatError {
@@ -80,31 +77,8 @@ pub(crate) async fn write_chat_behavior<R: tauri::Runtime>(
     behavior: &ChatBehaviorPreferences,
 ) -> ChatResult<()> {
     behavior.validate()?;
-    let patches = behavior_patches(behavior)?;
+    let patches = behavior_patches(behavior).map_err(config_io_error)?;
     apply_patches(app, patches).await.map_err(config_io_error)
-}
-
-/// One preference patch per field of `behavior`, at `chat.behavior.<field>`.
-pub(crate) fn behavior_patches(
-    behavior: &ChatBehaviorPreferences,
-) -> ChatResult<Vec<VaultConfigPatch>> {
-    let serialized = serde_json::to_value(behavior)
-        .map_err(|error| config_io_error(format!("encode Chat behavior: {error}")))?;
-    let serde_json::Value::Object(fields) = serialized else {
-        return Err(config_io_error("Chat behavior is not an object".to_owned()));
-    };
-    let base = CHAT_BEHAVIOR_PREFERENCE_PATH
-        .split('.')
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    Ok(fields
-        .into_iter()
-        .map(|(field, value)| VaultConfigPatch {
-            path: base.iter().cloned().chain(std::iter::once(field)).collect(),
-            remove: false,
-            value,
-        })
-        .collect())
 }
 
 /// The Chat behavior preferences of the active vault.
@@ -113,14 +87,6 @@ pub(crate) async fn read_chat_behavior<R: tauri::Runtime>(
 ) -> ChatResult<ChatBehaviorPreferences> {
     let view = effective_view(app).await.map_err(config_io_error)?;
     Ok(behavior_from_view(&view))
-}
-
-/// The Chat behavior preferences held in a composed preference view. The view holds only
-/// values the registry accepts, so a missing key reads as its default.
-pub(crate) fn behavior_from_view(view: &serde_json::Value) -> ChatBehaviorPreferences {
-    value_at(view, CHAT_BEHAVIOR_PREFERENCE_PATH)
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
-        .unwrap_or_default()
 }
 
 /// Applies `mutate` to the device Chat settings in the device preference file and stores them

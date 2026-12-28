@@ -273,7 +273,7 @@ pub(crate) async fn list<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<RecoveryE
         .await
         .map_err(|error| format!("read recovery offers: {error}"))?;
     drop(conn);
-    let devices = super::devices::read(app)?;
+    let devices = crate::vault::devices::read(app)?;
     let mut views: Vec<RecoveryEntryView> = entries
         .into_iter()
         .filter_map(|entry| {

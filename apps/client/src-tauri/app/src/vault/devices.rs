@@ -1,7 +1,7 @@
 //! Device names for versions and recovery offers, from the enrolled devices this device knows.
 
-use crate::sync::lan::pairing::PairingManager;
 use ganbaru_sync::DeviceNames;
+use ganbaru_sync_network::pairing::PairingManager;
 pub(crate) use ganbaru_sync_replica::service::devices::read_with;
 use tauri::{AppHandle, Manager, Runtime};
 

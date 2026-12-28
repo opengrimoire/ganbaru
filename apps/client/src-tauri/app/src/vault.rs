@@ -39,11 +39,15 @@ pub use documents::*;
 
 pub(crate) mod automatic_backup;
 pub(crate) mod backup;
+pub(crate) mod chat_device_state;
 pub(crate) mod database_rollback;
+pub(crate) mod devices;
 pub(crate) mod encrypted_backup;
 pub(crate) mod identity_guard;
 mod journal_file;
 pub(crate) mod kept_folders;
+pub(crate) mod key_protection;
+pub(crate) mod music_path_grants;
 pub(crate) mod preferences;
 #[cfg(any(mobile, test))]
 pub(crate) mod process_managers;
@@ -77,8 +81,8 @@ pub struct VaultAppState {
     pub recent_vault_paths: Vec<String>,
     pub music_root_bindings: BTreeMap<String, BTreeMap<String, String>>,
     pub project_working_folders: ganbaru_working_folders::WorkingFolderDeviceState,
-    pub chat: crate::chat::device_state::ChatDeviceState,
-    pub music_path_grants: crate::music::path_authority::MusicPathGrantState,
+    pub chat: chat_device_state::ChatDeviceState,
+    pub music_path_grants: music_path_grants::MusicPathGrantState,
     /// Local soundscape file paths by vault ID and sound ID; the vault keeps only the identities.
     pub music_soundscape_paths: BTreeMap<String, BTreeMap<String, String>>,
     /// Android starter vault this installation created and the user has not entered yet. Only

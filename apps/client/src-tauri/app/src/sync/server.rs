@@ -267,7 +267,7 @@ pub(super) async fn admin_context<R: Runtime>(
         .await?
         .ok_or(SyncServerError::NotSyncing)?;
     let vault_id = AppHost::of(app).active_vault_id()?;
-    let own = super::devices::stable_device_id(app)?;
+    let own = crate::vault::devices::stable_device_id(app)?;
     if !own_is_admin(app, &vault_id, &view, &own).await? {
         return Err(SyncServerError::NotAdmin);
     }
@@ -570,7 +570,7 @@ pub async fn sync_server_status<R: Runtime>(
         return Ok(None);
     };
     let vault_id = AppHost::of(&app).active_vault_id()?;
-    let own = super::devices::stable_device_id(&app)?;
+    let own = crate::vault::devices::stable_device_id(&app)?;
     let can_manage = own_is_admin(&app, &vault_id, &view, &own).await?;
     let probe = match RelayTarget::of(&view) {
         Some(target) => {

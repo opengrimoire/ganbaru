@@ -16,21 +16,17 @@
 use super::CollaborationError;
 use super::commands::{active_contact, invitation_id_text, scope_kind_name};
 use crate::contacts::collaboration as records_store;
+use crate::vault::preferences::{
+    NOTICE_CONTENT_PATH, NOTICES_DEVICE_ENTRY, NOTIFY_INVITATIONS_PATH,
+};
 use ganbaru_collaboration::{CollaborationRecords, Receipt, ReceivedInvitation, ReceivedState};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use tauri::{AppHandle, Runtime};
 
-/// The device preference entry that holds the announced invitation ids.
-pub(crate) const NOTICES_DEVICE_ENTRY: &str = "collaborationNotices";
-/// The portable preference that turns invitation notifications on or off.
-pub(crate) const NOTIFY_INVITATIONS_PATH: &str =
-    "preferences.collaborationInvitationNotificationsEnabled";
 /// Invitation notifications are on until turned off.
 const NOTIFY_INVITATIONS_DEFAULT: bool = true;
-/// The device preference that lets a notice show the scope title and the inviter's name.
-pub(crate) const INCLUDE_CONTENT_PATH: &str = "preferences.collaborationNotificationIncludeContent";
 /// A notice names nobody until this device opts in, so a locked screen never shows who invited.
 const INCLUDE_CONTENT_DEFAULT: bool = false;
 
@@ -250,7 +246,7 @@ pub async fn collaboration_claim_invitation_notices<R: Runtime>(
         NoticeGate::Focus
     } else {
         NoticeGate::Open {
-            include_content: preference(&view, INCLUDE_CONTENT_PATH, INCLUDE_CONTENT_DEFAULT),
+            include_content: preference(&view, NOTICE_CONTENT_PATH, INCLUDE_CONTENT_DEFAULT),
         }
     };
     crate::vault::preferences::update_native_device_entry(
@@ -314,21 +310,21 @@ mod tests {
         ));
         assert!(!preference(
             &unset,
-            INCLUDE_CONTENT_PATH,
+            NOTICE_CONTENT_PATH,
             INCLUDE_CONTENT_DEFAULT
         ));
         let malformed =
             json!({ "preferences": { "collaborationNotificationIncludeContent": "yes" } });
         assert!(!preference(
             &malformed,
-            INCLUDE_CONTENT_PATH,
+            NOTICE_CONTENT_PATH,
             INCLUDE_CONTENT_DEFAULT
         ));
         let opted_in =
             json!({ "preferences": { "collaborationNotificationIncludeContent": true } });
         assert!(preference(
             &opted_in,
-            INCLUDE_CONTENT_PATH,
+            NOTICE_CONTENT_PATH,
             INCLUDE_CONTENT_DEFAULT
         ));
     }

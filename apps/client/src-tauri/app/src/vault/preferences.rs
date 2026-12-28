@@ -15,6 +15,7 @@
 //! Focus caches its presentation preferences, so a change under `preferences` invalidates it.
 //! Music and Contacts read the view when they act, so they need no notice.
 
+pub(crate) mod chat_behavior;
 mod device;
 mod registry;
 mod view;
@@ -43,14 +44,27 @@ pub(crate) const CHAT_DEVICE_ENTRY: &str = "chat";
 /// The device file entry that holds this device's automatic backup schedule, destination, and
 /// last outcome for the vault. It never replicates.
 pub(crate) const AUTOMATIC_BACKUP_DEVICE_ENTRY: &str = "automaticBackup";
+/// The device file entry that holds the invitation ids this device announced.
+pub(crate) const NOTICES_DEVICE_ENTRY: &str = "collaborationNotices";
+/// The device file entry that holds the codes this desktop redeemed and that wait for approval.
+/// It is native-owned on every platform, though only a desktop writes it.
+pub(crate) const WAITING_DEVICE_ENTRY: &str = "collaborationWaitingCodes";
+/// The device file entry that holds the invitation ids hidden on this device.
+pub(crate) const HIDDEN_DEVICE_ENTRY: &str = "collaborationHiddenInvitations";
+/// The portable preference that turns invitation notifications on or off.
+pub(crate) const NOTIFY_INVITATIONS_PATH: &str =
+    "preferences.collaborationInvitationNotificationsEnabled";
+/// The device preference that lets an invitation notice show the scope title and the inviter's
+/// name.
+pub(crate) const NOTICE_CONTENT_PATH: &str = "preferences.collaborationNotificationIncludeContent";
 /// Device file entries that native commands own. The registry never routes a patch to them and
 /// the composed view leaves them out.
 const NATIVE_DEVICE_ENTRIES: &[&str] = &[
     CHAT_DEVICE_ENTRY,
     AUTOMATIC_BACKUP_DEVICE_ENTRY,
-    crate::collaboration::notices::NOTICES_DEVICE_ENTRY,
-    crate::collaboration::WAITING_DEVICE_ENTRY,
-    crate::collaboration::hidden::HIDDEN_DEVICE_ENTRY,
+    NOTICES_DEVICE_ENTRY,
+    WAITING_DEVICE_ENTRY,
+    HIDDEN_DEVICE_ENTRY,
 ];
 
 /// Managed cache of the active vault's effective preference view.
@@ -800,7 +814,7 @@ pub(crate) mod tests {
             notification_include_content: true,
             ..Default::default()
         };
-        let patches = crate::chat::configuration::behavior_patches(&behavior).unwrap();
+        let patches = super::chat_behavior::behavior_patches(&behavior).unwrap();
         let fields = patches.len();
 
         let plan = plan_patches(patches).unwrap();

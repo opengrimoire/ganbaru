@@ -566,7 +566,7 @@ pub extern "system" fn native_sync_register_keystore<'local>(
     keystore: jni::objects::JObject<'local>,
 ) {
     let result = catch_unwind(AssertUnwindSafe(|| {
-        if let Err(error) = super::key_protection::android::register(&mut env, &keystore) {
+        if let Err(error) = crate::vault::key_protection::android::register(&mut env, &keystore) {
             eprintln!("background sync: register the key store: {error}");
         }
     }));

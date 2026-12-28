@@ -169,7 +169,7 @@ async fn claim_access_choice(
     if !shared {
         return Ok(());
     }
-    let now_ms = crate::sync::now_ms().map_err(claim_error)?;
+    let now_ms = ganbaru_sync_replica::now_ms().map_err(claim_error)?;
     Engine::vault()
         .restate_group(connection, table, key, group, now_ms)
         .await

@@ -75,7 +75,7 @@ pub(crate) fn value_at<'a>(view: &'a Value, path: &str) -> Option<&'a Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat::configuration::behavior_from_view;
+    use crate::vault::preferences::chat_behavior::behavior_from_view;
     use serde_json::json;
 
     fn row(key: &str, value: &str) -> PortableRow {

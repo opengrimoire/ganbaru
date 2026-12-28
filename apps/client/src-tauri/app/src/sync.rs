@@ -17,11 +17,9 @@ pub(crate) mod commands;
 pub(crate) mod companion;
 pub(crate) mod connectivity;
 mod contests;
-pub(crate) mod devices;
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod headless;
 pub(crate) mod host;
-pub(crate) mod key_protection;
 pub(crate) mod lan;
 mod recovery;
 mod recovery_kit;

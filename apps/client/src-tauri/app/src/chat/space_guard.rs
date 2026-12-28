@@ -534,7 +534,7 @@ async fn standing_in_home(
 
 /// The stable id of this device, whose person the guards judge.
 pub(crate) fn guard_device_id<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> ChatResult<String> {
-    crate::sync::devices::stable_device_id(app).map_err(|_| {
+    crate::vault::devices::stable_device_id(app).map_err(|_| {
         ChatError::new(
             ChatErrorCode::Persistence,
             "This device's identity is unavailable",

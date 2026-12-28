@@ -23,7 +23,7 @@ pub async fn notes_conflicts<R: Runtime>(
     db_url: String,
     page_id: String,
 ) -> Result<NotesConflictRead, NotesConflictError> {
-    let devices = crate::sync::devices::read(&app)?;
+    let devices = crate::vault::devices::read(&app)?;
     let pool = connect_notes(app.clone(), db_url).await?;
     let people = super::people::for_page(&app, &pool, &page_id).await?;
     let label = |contact_id: &str| people.label(contact_id);
@@ -79,7 +79,7 @@ pub async fn notes_resolve_conflict<R: Runtime>(
     db_url: String,
     resolution: NotesConflictResolution,
 ) -> Result<Option<NotesBlockTextOutcome>, NotesConflictError> {
-    let now_ms = crate::sync::now_ms()?;
+    let now_ms = ganbaru_sync_replica::now_ms()?;
     let pool = connect_notes(app, db_url).await?;
     let (item, write) = resolution_write(&resolution);
     guard::require(&pool, &[item], write).await?;

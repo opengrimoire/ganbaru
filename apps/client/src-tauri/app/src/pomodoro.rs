@@ -62,9 +62,9 @@ pub async fn focus_device_activity<R: Runtime>(
     app: AppHandle<R>,
     db_url: String,
 ) -> Result<Vec<FocusOtherDeviceActivity>, String> {
-    let devices = crate::sync::devices::read(&app)?;
-    let local_device_id = crate::sync::devices::stable_device_id(&app)?;
-    let now_ms = i64::try_from(crate::sync::now_ms()?)
+    let devices = crate::vault::devices::read(&app)?;
+    let local_device_id = crate::vault::devices::stable_device_id(&app)?;
+    let now_ms = i64::try_from(ganbaru_sync_replica::now_ms()?)
         .map_err(|_| "The device clock is outside the Focus activity range".to_owned())?;
     let pool = connect_sqlite(app, db_url).await?;
     let mut connection = pool

@@ -7,212 +7,19 @@
 //! segments and device namespaces are rejected before any filesystem call. Network shares
 //! are reachable only through such a grant.
 
-use serde::{Deserialize, Serialize};
+#[cfg(desktop)]
+use crate::vault::music_path_grants::is_covered;
+#[cfg(desktop)]
+pub(crate) use crate::vault::music_path_grants::{
+    MusicPathError, MusicPathKind, PathKey, path_key,
+};
 #[cfg(desktop)]
 use std::{
-    ffi::OsStr,
     fs,
-    path::{Component, Path, PathBuf, Prefix},
+    path::{Path, PathBuf},
 };
 #[cfg(desktop)]
 use tauri::Runtime;
-
-/// Picker grants kept on this device before the oldest one is evicted.
-#[cfg(desktop)]
-pub(crate) const MAX_MUSIC_PATH_GRANTS: usize = 1_024;
-
-/// What a grant or an authorization request covers.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum MusicPathKind {
-    File,
-    Folder,
-}
-
-/// One path the user chose on this device.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MusicPathGrantRecord {
-    pub kind: MusicPathKind,
-    pub path: String,
-}
-
-/// Device-local Music path grants, oldest first.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(transparent)]
-pub struct MusicPathGrantState(Vec<MusicPathGrantRecord>);
-
-#[cfg(desktop)]
-impl MusicPathGrantState {
-    /// Records a user-chosen path. Invalid paths are ignored because later checks refuse them.
-    fn grant(&mut self, kind: MusicPathKind, path: &Path) {
-        let Ok(key) = path_key(path) else {
-            return;
-        };
-        let Some(text) = path.to_str() else {
-            return;
-        };
-        self.0.retain(|record| {
-            record.kind != kind || path_key(Path::new(&record.path)).ok().as_ref() != Some(&key)
-        });
-        self.0.push(MusicPathGrantRecord {
-            kind,
-            path: text.to_string(),
-        });
-        let excess = self.0.len().saturating_sub(MAX_MUSIC_PATH_GRANTS);
-        self.0.drain(..excess);
-    }
-
-    /// Valid grants, newest last, limited to the cap even when the stored file holds more.
-    fn keys(&self) -> impl Iterator<Item = (MusicPathKind, PathKey)> + '_ {
-        let skip = self.0.len().saturating_sub(MAX_MUSIC_PATH_GRANTS);
-        self.0.iter().skip(skip).filter_map(|record| {
-            path_key(Path::new(&record.path))
-                .ok()
-                .map(|key| (record.kind, key))
-        })
-    }
-}
-
-/// Path-free reasons a Music path was refused.
-#[cfg(desktop)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum MusicPathError {
-    /// Relative, `..`, NUL, or non-UTF-8 input.
-    Invalid,
-    /// A Windows device namespace that is never a library location.
-    DeviceNamespace,
-    /// No picker grant, confirmation, or root binding covers the path.
-    NotGranted,
-    /// The path does not exist or cannot be inspected.
-    Unavailable,
-    /// The path exists but is not the expected file or folder.
-    WrongKind,
-}
-
-#[cfg(desktop)]
-impl MusicPathError {
-    pub(crate) fn message(self) -> &'static str {
-        match self {
-            Self::Invalid => "music path must be an absolute local path",
-            Self::DeviceNamespace => "music path must not name a device namespace",
-            Self::NotGranted => "music path is outside the folders and files chosen on this device",
-            Self::Unavailable => "music path is unavailable",
-            Self::WrongKind => "music path is not the expected file or folder",
-        }
-    }
-}
-
-#[cfg(desktop)]
-impl From<MusicPathError> for String {
-    fn from(error: MusicPathError) -> Self {
-        error.message().to_string()
-    }
-}
-
-/// Comparable form of an absolute path. The first part names the root: empty on Unix,
-/// `c:` for a Windows drive, `\\server\share` for a network share, or `\\?\volume{id}`
-/// for a volume mounted without a drive letter.
-#[cfg(desktop)]
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub(crate) struct PathKey {
-    parts: Vec<String>,
-}
-
-#[cfg(desktop)]
-impl PathKey {
-    fn is_within(&self, root: &PathKey) -> bool {
-        self.parts.starts_with(&root.parts)
-    }
-}
-
-#[cfg(windows)]
-fn fold(value: &OsStr) -> Option<String> {
-    value.to_str().map(str::to_lowercase)
-}
-
-#[cfg(all(desktop, not(windows)))]
-fn fold(value: &OsStr) -> Option<String> {
-    value.to_str().map(str::to_string)
-}
-
-/// Accepts the `Volume{GUID}` form that canonicalization yields for drive-letterless
-/// volumes; every other verbatim prefix names a device object.
-#[cfg(desktop)]
-fn volume_root(name: &OsStr) -> Option<String> {
-    let name = name.to_str()?.to_ascii_lowercase();
-    let id = name.strip_prefix("volume{")?.strip_suffix('}')?;
-    (!id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
-        .then(|| format!("\\\\?\\{name}"))
-}
-
-/// Builds the comparison key, rejecting every input that is not a plain absolute path.
-/// Only drive, network share, and volume prefixes are accepted on Windows.
-#[cfg(desktop)]
-pub(crate) fn path_key(path: &Path) -> Result<PathKey, MusicPathError> {
-    let text = path.to_str().ok_or(MusicPathError::Invalid)?;
-    if text.contains('\0') {
-        return Err(MusicPathError::Invalid);
-    }
-    let mut parts = Vec::new();
-    for component in path.components() {
-        match component {
-            Component::Prefix(prefix) => match prefix.kind() {
-                Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) => {
-                    parts.push(format!("{}:", char::from(drive).to_ascii_lowercase()));
-                }
-                Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
-                    let (Some(server), Some(share)) = (fold(server), fold(share)) else {
-                        return Err(MusicPathError::Invalid);
-                    };
-                    if server.is_empty() || share.is_empty() {
-                        return Err(MusicPathError::Invalid);
-                    }
-                    parts.push(format!("\\\\{server}\\{share}"));
-                }
-                Prefix::Verbatim(name) => {
-                    parts.push(volume_root(name).ok_or(MusicPathError::DeviceNamespace)?);
-                }
-                Prefix::DeviceNS(_) => return Err(MusicPathError::DeviceNamespace),
-            },
-            Component::RootDir => {
-                if parts.is_empty() {
-                    parts.push(String::new());
-                }
-            }
-            Component::CurDir => {}
-            Component::ParentDir => return Err(MusicPathError::Invalid),
-            Component::Normal(name) => {
-                let name = fold(name).ok_or(MusicPathError::Invalid)?;
-                if name == "." || name == ".." {
-                    return Err(MusicPathError::Invalid);
-                }
-                parts.push(name);
-            }
-        }
-    }
-    if !path.is_absolute() || parts.is_empty() {
-        return Err(MusicPathError::Invalid);
-    }
-    Ok(PathKey { parts })
-}
-
-/// Reports whether a grant list or a bound root covers the requested path.
-#[cfg(desktop)]
-fn is_covered(
-    key: &PathKey,
-    kind: MusicPathKind,
-    grants: impl IntoIterator<Item = (MusicPathKind, PathKey)>,
-    roots: &[PathKey],
-) -> bool {
-    grants
-        .into_iter()
-        .any(|(granted_kind, granted)| match granted_kind {
-            MusicPathKind::File => kind == MusicPathKind::File && granted == *key,
-            MusicPathKind::Folder => key.is_within(&granted),
-        })
-        || roots.iter().any(|root| key.is_within(root))
-}
 
 /// Records a picker result in device-local app state. Callers must not hold
 /// an app state update, because this takes the same lock.
@@ -292,48 +99,6 @@ pub(crate) fn authorize<R: Runtime>(
 mod tests {
     use super::*;
 
-    fn key(path: &str) -> PathKey {
-        path_key(Path::new(path)).unwrap()
-    }
-
-    fn grants(records: &[(MusicPathKind, &str)]) -> MusicPathGrantState {
-        let mut state = MusicPathGrantState::default();
-        for (kind, path) in records {
-            state.grant(*kind, Path::new(path));
-        }
-        state
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn unix_keys_reject_relative_parent_and_nul_inputs() {
-        assert_eq!(key("/home/a/./Music").parts, ["", "home", "a", "Music"]);
-        for rejected in ["Music/a.mp3", "/home/a/../b", "/home/a\0b", ""] {
-            assert_eq!(
-                path_key(Path::new(rejected)),
-                Err(MusicPathError::Invalid),
-                "{rejected:?}"
-            );
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn folder_grants_cover_descendants_and_file_grants_cover_one_file() {
-        let state = grants(&[
-            (MusicPathKind::Folder, "/music/library"),
-            (MusicPathKind::File, "/downloads/loop.ogg"),
-        ]);
-        let covered = |path: &str, kind| is_covered(&key(path), kind, state.keys(), &[]);
-        assert!(covered("/music/library/a/b.mp3", MusicPathKind::File));
-        assert!(covered("/music/library", MusicPathKind::Folder));
-        assert!(covered("/downloads/loop.ogg", MusicPathKind::File));
-        assert!(!covered("/music/library-other/b.mp3", MusicPathKind::File));
-        assert!(!covered("/downloads/loop.ogg", MusicPathKind::Folder));
-        assert!(!covered("/downloads/other.ogg", MusicPathKind::File));
-        assert!(!covered("/music", MusicPathKind::Folder));
-    }
-
     #[cfg(unix)]
     #[test]
     fn bound_roots_of_the_active_vault_cover_paths_without_any_grant() {
@@ -342,6 +107,7 @@ mod tests {
             "vault-1".to_string(),
             [("root".to_string(), "/mnt/nas/Music".to_string())].into(),
         );
+        let key = |path: &str| path_key(Path::new(path)).unwrap();
         let file = key("/mnt/nas/Music/a.flac");
         let roots = bound_roots(&state, Some("vault-1"));
         assert!(is_covered(&file, MusicPathKind::File, [], &roots));
@@ -354,37 +120,6 @@ mod tests {
         let other_vault = bound_roots(&state, Some("vault-2"));
         assert!(!is_covered(&file, MusicPathKind::File, [], &other_vault));
         assert!(bound_roots(&state, None).is_empty());
-    }
-
-    #[test]
-    fn grants_survive_a_round_trip_and_evict_the_oldest_entry_at_the_limit() {
-        let root = std::env::temp_dir();
-        let mut state = MusicPathGrantState::default();
-        for index in 0..=MAX_MUSIC_PATH_GRANTS {
-            state.grant(MusicPathKind::File, &root.join(format!("{index}.mp3")));
-        }
-        state.grant(MusicPathKind::File, &root.join("5.mp3"));
-        assert_eq!(state.0.len(), MAX_MUSIC_PATH_GRANTS);
-
-        let json = serde_json::to_string(&state).unwrap();
-        let restored: MusicPathGrantState = serde_json::from_str(&json).unwrap();
-        assert_eq!(restored, state);
-        let first = path_key(&root.join("0.mp3")).unwrap();
-        let last = path_key(&root.join(format!("{MAX_MUSIC_PATH_GRANTS}.mp3"))).unwrap();
-        let regranted = path_key(&root.join("5.mp3")).unwrap();
-        assert!(!is_covered(
-            &first,
-            MusicPathKind::File,
-            restored.keys(),
-            &[]
-        ));
-        assert!(is_covered(&last, MusicPathKind::File, restored.keys(), &[]));
-        assert!(is_covered(
-            &regranted,
-            MusicPathKind::File,
-            restored.keys(),
-            &[]
-        ));
     }
 
     #[cfg(unix)]
@@ -411,46 +146,5 @@ mod tests {
         );
         assert_eq!(require_kind(&root, MusicPathKind::Folder), Ok(()));
         fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_keys_accept_drives_shares_and_volumes_and_reject_device_namespaces() {
-        assert_eq!(key(r"C:\Music\a.mp3"), key(r"\\?\c:\music\A.MP3"));
-        assert_eq!(key(r"\\host\share\a.mp3"), key(r"\\?\UNC\HOST\share\a.mp3"));
-        assert_eq!(
-            key(r"\\?\Volume{0a1b2c3d-0000-1111-2222-333344445555}\Music").parts[0],
-            r"\\?\volume{0a1b2c3d-0000-1111-2222-333344445555}"
-        );
-        for rejected in [
-            r"\\.\pipe\x",
-            r"\\?\GLOBALROOT\Device\Mup\host\a.mp3",
-            r"\\?\Volume{x}\a.mp3",
-        ] {
-            assert_eq!(
-                path_key(Path::new(rejected)),
-                Err(MusicPathError::DeviceNamespace),
-                "{rejected}"
-            );
-        }
-        assert_eq!(
-            path_key(Path::new(r"C:Music\a.mp3")),
-            Err(MusicPathError::Invalid)
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_shares_need_a_grant_and_a_granted_share_covers_its_files() {
-        let share = key(r"\\host\share\a.mp3");
-        assert!(!is_covered(&share, MusicPathKind::File, [], &[]));
-        let state = grants(&[(MusicPathKind::Folder, r"\\host\share\Music")]);
-        assert!(is_covered(
-            &key(r"\\host\share\Music\a.mp3"),
-            MusicPathKind::File,
-            state.keys(),
-            &[]
-        ));
-        assert!(!is_covered(&share, MusicPathKind::File, state.keys(), &[]));
     }
 }

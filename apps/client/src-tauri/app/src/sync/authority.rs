@@ -162,11 +162,11 @@ pub(crate) async fn read<R: Runtime>(app: &AppHandle<R>) -> Result<Option<Author
         return Ok(None);
     };
     let vault_id = AppHost::of(app).active_vault_id()?;
-    let own = super::devices::stable_device_id(app)?;
+    let own = crate::vault::devices::stable_device_id(app)?;
     let own_is_admin = own_is_admin(app, &vault_id, &view, &own).await?;
     let path = AppHost::of(app).sync_files(&vault_id)?.quarantine_path();
     let quarantined = blocking(move || Quarantine::load(&path)).await?;
-    let names = super::devices::read(app)?;
+    let names = crate::vault::devices::read(app)?;
     let own_label = blocking(|| Ok(super::lan::suggested_device_label())).await?;
     Ok(Some(authority_view(
         &view,
@@ -180,7 +180,7 @@ pub(crate) async fn read<R: Runtime>(app: &AppHandle<R>) -> Result<Option<Author
 /// The proposals of this device's outbox, newest first.
 pub(crate) async fn outbox<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<OutboxEntryView>, String> {
     let entries = load_outbox(app).await?;
-    let names = super::devices::read(app)?;
+    let names = crate::vault::devices::read(app)?;
     Ok(outbox_views(entries.entries(), &names))
 }
 
@@ -208,7 +208,7 @@ pub(crate) async fn late_changes<R: Runtime>(
         .map_err(|error| format!("read late changes: {error}"))?;
     drop(conn);
     let outbox = load_outbox(app).await?;
-    let names = super::devices::read(app)?;
+    let names = crate::vault::devices::read(app)?;
     Ok(late_views(
         &engine,
         changes,

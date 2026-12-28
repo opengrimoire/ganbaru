@@ -19,8 +19,6 @@ use tauri::{AppHandle, Manager, Runtime};
 #[cfg(desktop)]
 const KEYRING_SERVICE: &str = "com.ganbaru.contacts";
 const KEY_REFERENCE_PREFIX: &str = "person-key:";
-/// Directory under the app config directory that holds the sealed person key copies on mobile.
-pub(crate) const KEY_DIRECTORY: &str = "contacts";
 #[cfg(desktop)]
 const KEY_UNAVAILABLE_CODE: &str = "key_unavailable";
 
@@ -311,7 +309,7 @@ pub(crate) fn person_key_path_in(
     vault_id: &str,
 ) -> std::path::PathBuf {
     config_dir
-        .join(KEY_DIRECTORY)
+        .join(crate::vault::key_protection::PERSON_KEY_DIRECTORY)
         .join(format!("{}.key", key_reference(vault_id).replace(':', "-")))
 }
 

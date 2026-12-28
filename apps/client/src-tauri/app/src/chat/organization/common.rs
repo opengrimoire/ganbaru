@@ -701,7 +701,7 @@ pub(super) fn serialization_error<E>(_error: E) -> ChatError {
 
 /// The stable id of this device, which decides where assignments and scheduled messages run.
 pub(super) fn this_device_id<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> ChatResult<String> {
-    crate::sync::devices::stable_device_id(app).map_err(|_| {
+    crate::vault::devices::stable_device_id(app).map_err(|_| {
         ChatError::new(
             ChatErrorCode::Persistence,
             "This device's identity is unavailable",

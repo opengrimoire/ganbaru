@@ -2,7 +2,7 @@ import { getCalendars } from "$lib/stores/calendars.svelte";
 import {
   buildBulkImportPayload,
   type CalendarBulkImportResult,
-} from "$lib/stores/calendar/bulk-import";
+} from "../bulk-import";
 import { generateDenseCalendarEvents } from "../dense";
 import { requireScenarioMetadata } from "../registry";
 import {

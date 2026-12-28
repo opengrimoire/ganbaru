@@ -34,7 +34,7 @@ The schema accepts `lossless`, `partial`, `unsupported`, `needs-review`, `regene
 ## Import flow
 
 1. Read the `.ics` file or the `.ics.zip` entries through the native size and path checks.
-2. Parse with `ical.js` into jCal within the parser limits below.
+2. Parse the text natively within the parser limits below. The same transaction then finds or creates the calendar and writes steps 3 and 4. File text does not reach the frontend.
 3. Store the accepted object and component tree in the preservation tables.
 4. Project supported `VEVENT` components into linked calendar rows. Preserve other components without projecting them.
 5. Emit warnings for narrowed projections, unsupported semantics, and repaired input.

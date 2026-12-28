@@ -16,6 +16,7 @@ commands.allow = [
   "calendar_count_events",
   "calendar_dismiss_delete_undo",
   "calendar_find_imported_calendar",
+  "calendar_import_picked_ics",
   "calendar_list_calendars",
   "calendar_load_export_snapshot",
   "calendar_load_full_event",

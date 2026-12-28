@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use ganbaru_db::impl_sqlite_from_row;
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqliteExecutor, SqlitePool};
 
 use crate::events::archive_or_delete_calendar_events_for_calendar;
 use crate::events::scope::DeviceDate;
@@ -39,6 +39,13 @@ pub struct CalendarRead {
     created_at: String,
     updated_at: String,
 }
+
+impl CalendarRead {
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+}
+
 impl_sqlite_from_row!(CalendarRead {
     id,
     name,
@@ -71,7 +78,7 @@ pub async fn list_calendars(pool: &SqlitePool) -> Result<Vec<CalendarRead>, Stri
 
 /// Finds the calendar imported from an iCalendar file name.
 pub async fn find_imported_calendar(
-    pool: &SqlitePool,
+    executor: impl SqliteExecutor<'_>,
     filename: String,
 ) -> Result<Option<CalendarRead>, String> {
     require_non_empty(&filename, "filename")?;
@@ -80,9 +87,43 @@ pub async fn find_imported_calendar(
          FROM calendars WHERE source = 'ics' AND source_url = ? LIMIT 1",
     )
     .bind(filename)
-    .fetch_optional(pool)
+    .fetch_optional(executor)
     .await
     .map_err(|e| format!("find imported calendar: {e}"))
+}
+
+/// Finds the calendar imported from an iCalendar file name, or creates it with `id`.
+pub(crate) async fn find_or_add_imported_calendar(
+    conn: &mut SqliteConnection,
+    filename: &str,
+    id: String,
+    now: &str,
+) -> Result<CalendarRead, String> {
+    const EXTENSION: &str = ".ics";
+    if let Some(calendar) = find_imported_calendar(&mut *conn, filename.to_string()).await? {
+        return Ok(calendar);
+    }
+    let name = filename
+        .len()
+        .checked_sub(EXTENSION.len())
+        .and_then(|at| filename.split_at_checked(at))
+        .filter(|(_, extension)| extension.eq_ignore_ascii_case(EXTENSION))
+        .map_or(filename, |(name, _)| name);
+    let calendar = CalendarWrite {
+        id,
+        name: name.to_string(),
+        color: String::new(),
+        source: "ics".to_string(),
+        visible: true,
+        read_only: false,
+        source_url: Some(filename.to_string()),
+        created_at: now.to_string(),
+        updated_at: now.to_string(),
+    };
+    add_calendar(&mut *conn, calendar).await?;
+    find_imported_calendar(&mut *conn, filename.to_string())
+        .await?
+        .ok_or_else(|| "imported calendar was not stored".to_string())
 }
 
 /// Counts the events stored in one calendar.
@@ -99,7 +140,10 @@ pub async fn count_events(pool: &SqlitePool, calendar_id: String) -> Result<i64,
 }
 
 /// Creates a calendar.
-pub async fn add_calendar(pool: &SqlitePool, calendar: CalendarWrite) -> Result<(), String> {
+pub async fn add_calendar(
+    executor: impl SqliteExecutor<'_>,
+    calendar: CalendarWrite,
+) -> Result<(), String> {
     validate_calendar_write(&calendar)?;
     sqlx::query(
         "INSERT INTO calendars
@@ -115,7 +159,7 @@ pub async fn add_calendar(pool: &SqlitePool, calendar: CalendarWrite) -> Result<
     .bind(calendar.source_url)
     .bind(calendar.created_at)
     .bind(calendar.updated_at)
-    .execute(pool)
+    .execute(executor)
     .await
     .map_err(|e| format!("insert calendar: {e}"))?;
     Ok(())

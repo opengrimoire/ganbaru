@@ -33,7 +33,7 @@ The relational model keeps decoded values and multiplicity. Serialization emits 
 | `PERIOD` | Preserved, including `VFREEBUSY` passthrough; not projected. |
 | `RECUR` | Projected for the supported rule subset. |
 | `TEXT` | Projected for common fields; escaped on export. |
-| `TIME` | Preserved when accepted by `ical.js`; not projected. |
+| `TIME` | Preserved; not projected. |
 | `URI` | Projected for `URL`; other URI values are inert preservation data. |
 | `UTC-OFFSET` | Preserved in timezone definitions. |
 

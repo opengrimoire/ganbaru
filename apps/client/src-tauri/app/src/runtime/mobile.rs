@@ -44,6 +44,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .manage(crate::sync::SyncSubscribers::default())
         .manage(notes::notion_api_import::NotionApiImportCancellations::default())
         .manage(ganbaru_navigation::NavigationSessions::default())
+        .manage(calendar::import::PickedIcsFiles::default())
         .invoke_handler(tauri::generate_handler![
             vault::vault_default_location,
             vault::vault_use_default,
@@ -300,6 +301,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             calendar::events::commit::calendar_commit_edit,
             pomodoro::native_runtime::calendar_edit::calendar_dismiss_delete_undo,
             calendar::import::calendar_bulk_import,
+            calendar::import::calendar_import_picked_ics,
             calendar::calendars::calendar_list_calendars,
             calendar::calendars::calendar_find_imported_calendar,
             calendar::calendars::calendar_count_events,

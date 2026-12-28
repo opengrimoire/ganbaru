@@ -2,6 +2,9 @@
 
 #[cfg(desktop)]
 use super::{FileAccess, dialog_path, require_absolute_path, write_text_file_atomically};
+use crate::calendar::import::PickedIcsFile;
+#[cfg(any(desktop, target_os = "android"))]
+use crate::calendar::import::{IcsFile, PickedIcsFiles};
 #[cfg(desktop)]
 use crate::native_dialogs::{on_dialog_thread, with_file_dialog};
 #[cfg(target_os = "android")]
@@ -162,7 +165,7 @@ struct IcsZipLimits {
     /// thousands of events (text-only iCalendar averages about 1 KiB per event).
     max_entry_bytes: u64,
     /// Decompressed bytes across all entries, counted from bytes actually read,
-    /// and sized for what the import comfortably sends over IPC.
+    /// and sized for what the import comfortably holds in memory.
     max_total_bytes: u64,
 }
 
@@ -225,16 +228,6 @@ impl ThemeJsonWriteOutcome {
     }
 }
 
-#[derive(Debug, serde::Serialize)]
-pub struct IcsZipEntry {
-    /// File-name-only basename (no directory components) so an entry path
-    /// like `personal/work.ics` is exposed as `work.ics` to the frontend.
-    pub name: String,
-    /// UTF-8-decoded entry contents. RFC 5545 mandates UTF-8, so a decode
-    /// failure is reported as an error rather than silently lossy-replaced.
-    pub contents: String,
-}
-
 /// Read every `.ics` entry inside the zip at `path` and return their decoded
 /// contents. Used by the calendar import flow so a Google or Apple export
 /// (which always arrives as a `.ics.zip` bundle) can be imported in one
@@ -254,7 +247,7 @@ pub struct IcsZipEntry {
 ///   else (`__MACOSX/`, `.DS_Store`, signature files, archived metadata)
 ///   is silently skipped so the importer never sees them.
 #[cfg(desktop)]
-fn read_ics_zip_entries_from_path(path: &Path) -> Result<Vec<IcsZipEntry>, String> {
+fn read_ics_zip_entries_from_path(path: &Path) -> Result<Vec<IcsFile>, String> {
     read_ics_zip_entries_with_limits(path, ICS_ZIP_LIMITS)
 }
 
@@ -262,7 +255,7 @@ fn read_ics_zip_entries_from_path(path: &Path) -> Result<Vec<IcsZipEntry>, Strin
 fn read_ics_zip_entries_with_limits(
     path: &Path,
     limits: IcsZipLimits,
-) -> Result<Vec<IcsZipEntry>, String> {
+) -> Result<Vec<IcsFile>, String> {
     require_extension(path, &["zip"], "ICS zip import")?;
 
     let file = fs::File::open(path).map_err(|e| format!("failed to open zip: {e}"))?;
@@ -277,7 +270,7 @@ fn read_ics_zip_entries_with_limits(
         ));
     }
 
-    let mut entries: Vec<IcsZipEntry> = Vec::new();
+    let mut entries: Vec<IcsFile> = Vec::new();
     let mut total_declared: u64 = 0;
     let mut total_read: u64 = 0;
 
@@ -360,7 +353,7 @@ fn read_ics_zip_entries_with_limits(
         let contents = String::from_utf8(bytes)
             .map_err(|e| format!("failed to read zip entry '{display_name}' as UTF-8: {e}"))?;
 
-        entries.push(IcsZipEntry {
+        entries.push(IcsFile {
             name: display_name,
             contents,
         });
@@ -378,24 +371,26 @@ fn aggregate_limit_error(limits: IcsZipLimits) -> String {
 }
 
 #[cfg(desktop)]
-fn read_plain_ics_entry_from_path(path: &Path) -> Result<IcsZipEntry, String> {
+fn read_plain_ics_entry_from_path(path: &Path) -> Result<IcsFile, String> {
     require_extension(path, &["ics"], "ICS import")?;
     let contents = read_text_file_capped(path, ICS_PLAIN_MAX_BYTES, "ICS import")?;
     let name = path
         .file_name()
         .map(|value| value.to_string_lossy().into_owned())
         .unwrap_or_else(|| "calendar.ics".to_string());
-    Ok(IcsZipEntry { name, contents })
+    Ok(IcsFile { name, contents })
 }
 
 /// Open a native file picker and read one `.ics` file or every `.ics` entry
-/// inside one `.zip` bundle. The selected path never crosses the IPC
-/// boundary, and Rust re-validates the extension before reading.
+/// inside one `.zip` bundle, which then wait for import. The selected path
+/// and the contents never cross the IPC boundary, and Rust re-validates the
+/// extension before reading.
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn vault_pick_and_read_ics_import(
     app: tauri::AppHandle,
-) -> Result<Option<Vec<IcsZipEntry>>, String> {
+    picked: tauri::State<'_, PickedIcsFiles>,
+) -> Result<Option<Vec<PickedIcsFile>>, String> {
     let start_directory = existing_downloads_directory(&app);
     let Some(path) = on_dialog_thread(move || {
         pick_open_path(
@@ -416,11 +411,12 @@ pub async fn vault_pick_and_read_ics_import(
         .extension()
         .and_then(|value| value.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"));
-    if is_zip {
-        read_ics_zip_entries_from_path(&path).map(Some)
+    let files = if is_zip {
+        read_ics_zip_entries_from_path(&path)?
     } else {
-        read_plain_ics_entry_from_path(&path).map(|entry| Some(vec![entry]))
-    }
+        vec![read_plain_ics_entry_from_path(&path)?]
+    };
+    Ok(Some(picked.replace(files)))
 }
 
 /// Open a native save dialog and write a calendar `.ics` export. The
@@ -453,12 +449,13 @@ pub async fn vault_pick_and_write_ics_export(
     Ok(true)
 }
 
-/// Ask Android to select and read one bounded iCalendar document.
+/// Ask Android to select and read one bounded iCalendar document, which then waits for import.
 #[cfg(target_os = "android")]
 #[tauri::command]
 pub async fn vault_pick_and_read_ics_import(
     app: tauri::AppHandle,
-) -> Result<Option<Vec<IcsZipEntry>>, String> {
+    picked: tauri::State<'_, PickedIcsFiles>,
+) -> Result<Option<Vec<PickedIcsFile>>, String> {
     app.mobile_documents()
         .pick_utf8_document_matching(
             ICS_PLAIN_MAX_BYTES,
@@ -468,10 +465,10 @@ pub async fn vault_pick_and_read_ics_import(
         )
         .map(|selected| {
             selected.map(|contents| {
-                vec![IcsZipEntry {
+                picked.replace(vec![IcsFile {
                     name: "calendar.ics".to_string(),
                     contents,
-                }]
+                }])
             })
         })
 }
@@ -500,7 +497,7 @@ pub async fn vault_pick_and_write_ics_export(
 #[tauri::command]
 pub async fn vault_pick_and_read_ics_import(
     _app: tauri::AppHandle,
-) -> Result<Option<Vec<IcsZipEntry>>, String> {
+) -> Result<Option<Vec<PickedIcsFile>>, String> {
     Err("calendar document import is not available on iOS yet".to_string())
 }
 

@@ -21,11 +21,7 @@ mod presentation;
 mod subscriptions;
 #[cfg(desktop)]
 pub(crate) use authority::overlay_context_is_current;
-pub(crate) use authority::{
-    allows_existing_lease, current_effect, effect_is_current, presentation_is_current,
-};
-#[cfg(not(target_os = "ios"))]
-pub(crate) use authority::{capture_music_delivery, music_delivery_is_current};
+pub(crate) use authority::presentation_is_current;
 #[cfg(mobile)]
 use mobile::FocusNotificationCopy as NotificationCopy;
 #[cfg(desktop)]
@@ -56,7 +52,6 @@ const FREEZE_REQUEST_TIMEOUT: Duration =
 /// The Android ongoing notification action that resumes a manual pause.
 #[cfg(target_os = "android")]
 const NOTIFICATION_RESUME_ACTION: &str = "resume";
-pub(crate) const EFFECT_LEASE_MS: i64 = 15_000;
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Debug, Deserialize)]
@@ -573,6 +568,34 @@ impl<R: Runtime> FocusPhaseReader for FocusPhases<R> {
                 }
             }
         })
+    }
+
+    fn current_effect(&self, wall_ms: i64) -> Result<Option<CommittedFocusEffect>, String> {
+        authority::current_effect(&self.0, wall_ms)
+    }
+
+    fn effect_is_current(
+        &self,
+        effect: &CommittedFocusEffect,
+        wall_ms: i64,
+    ) -> Result<bool, String> {
+        authority::effect_is_current(&self.0, effect, wall_ms)
+    }
+
+    fn presentation_is_current(&self, generation: u64, revision: i64) -> bool {
+        authority::presentation_is_current(&self.0, generation, revision)
+    }
+
+    fn capture_music_delivery(&self) -> Option<(CommittedFocusEffect, Instant)> {
+        authority::capture_music_delivery(&self.0)
+    }
+
+    fn music_delivery_is_current(
+        &self,
+        candidate: &CommittedFocusEffect,
+        expires_at: Instant,
+    ) -> bool {
+        authority::music_delivery_is_current(&self.0, candidate, expires_at)
     }
 }
 

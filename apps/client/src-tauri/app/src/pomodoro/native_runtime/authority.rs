@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use ganbaru_pomodoro::{CommittedFocusEffect, FocusMode};
+use ganbaru_pomodoro::{CommittedFocusEffect, FocusMode, allows_existing_lease};
 use tauri::{Manager, Runtime};
 
 use super::FocusRuntimeState;
@@ -49,7 +49,7 @@ impl EffectAuthority {
 
 /// Read fresh canonical authority rather than the last effect a consumer received.
 /// A civil-clock rollback cannot extend this owner's monotonic publication lease.
-pub(crate) fn current_effect<R: Runtime>(
+pub(super) fn current_effect<R: Runtime>(
     app: &tauri::AppHandle<R>,
     wall_ms: i64,
 ) -> Result<Option<CommittedFocusEffect>, String> {
@@ -101,7 +101,7 @@ fn canonical_effect<R: Runtime>(
 }
 
 /// Require the exact committed revision when admitting an asynchronous effect.
-pub(crate) fn effect_is_current<R: Runtime>(
+pub(super) fn effect_is_current<R: Runtime>(
     app: &tauri::AppHandle<R>,
     effect: &CommittedFocusEffect,
     wall_ms: i64,
@@ -179,8 +179,7 @@ pub(crate) fn overlay_context_is_current<R: Runtime>(
 /// Check a queued Music effect against current cached phase authority without vault IO.
 /// Heartbeats can renew the phase, but a different phase/mode or an expired original
 /// lease cannot authorize an older queued start or asynchronous source resolution.
-#[cfg(not(target_os = "ios"))]
-pub(crate) fn music_delivery_is_current<R: Runtime>(
+pub(super) fn music_delivery_is_current<R: Runtime>(
     app: &tauri::AppHandle<R>,
     candidate: &CommittedFocusEffect,
     expires_at: Instant,
@@ -207,8 +206,7 @@ pub(crate) fn music_delivery_is_current<R: Runtime>(
 
 /// Capture the owner's actual monotonic deadline, rather than deriving a new
 /// lease from wall time after clock rollback or a later heartbeat.
-#[cfg(not(target_os = "ios"))]
-pub(crate) fn capture_music_delivery<R: Runtime>(
+pub(super) fn capture_music_delivery<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Option<(CommittedFocusEffect, Instant)> {
     let state = app.try_state::<FocusRuntimeState>()?;
@@ -219,30 +217,8 @@ pub(crate) fn capture_music_delivery<R: Runtime>(
         .then_some((candidate, authority.expires_at))
 }
 
-#[cfg(any(not(target_os = "ios"), test))]
 fn allows_music_delivery(current: &CommittedFocusEffect, candidate: &CommittedFocusEffect) -> bool {
     same_revision(current, candidate) && allows_existing_lease(current, candidate)
-}
-
-/// Active transitions retain the consumer's original bounded lease until reconciliation.
-/// A stop, another run, or a changed vault revokes it immediately. Keeping the
-/// original lease avoids imposing a pause before the new phase's Music policy runs.
-pub(crate) fn allows_existing_lease(
-    current: &CommittedFocusEffect,
-    candidate: &CommittedFocusEffect,
-) -> bool {
-    current.vault_id == candidate.vault_id
-        && current.vault_generation == candidate.vault_generation
-        && current.execution_revision >= candidate.execution_revision
-        && current.run_id == candidate.run_id
-        && current.run_id.is_some()
-        && matches!(
-            current.mode,
-            FocusMode::Running
-                | FocusMode::ManualPause
-                | FocusMode::IdlePause
-                | FocusMode::Suspended
-        )
 }
 
 #[cfg(test)]

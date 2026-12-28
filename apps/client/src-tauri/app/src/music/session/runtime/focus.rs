@@ -144,7 +144,7 @@ impl Owner {
         }
         let app = self.app.clone();
         let current = tauri::async_runtime::spawn_blocking(move || {
-            crate::pomodoro::native_runtime::current_effect(&app, now_ms())
+            crate::focus_phase::of(&app).current_effect(now_ms())
         })
         .await
         .map_err(|error| MusicLibraryError::runtime("read current Focus authority", error))?
@@ -153,7 +153,7 @@ impl Owner {
             lease.effect.effective_valid_until_ms() <= now_ms()
                 || Instant::now() >= lease.expires_at
                 || current.as_ref().is_none_or(|current| {
-                    !crate::pomodoro::native_runtime::allows_existing_lease(current, &lease.effect)
+                    !ganbaru_pomodoro::allows_existing_lease(current, &lease.effect)
                 })
         });
         if !expired {
@@ -248,7 +248,7 @@ impl Owner {
         let app = self.app.clone();
         let effect = effect.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            crate::pomodoro::native_runtime::effect_is_current(&app, &effect, now_ms())
+            crate::focus_phase::of(&app).effect_is_current(&effect, now_ms())
         })
         .await
         .map_err(|error| MusicLibraryError::runtime("read Focus revision", error))?
@@ -271,7 +271,7 @@ fn lease_deadline(effect: &CommittedFocusEffect, wall_ms: i64, monotonic: Instan
     let remaining_ms = effect
         .effective_valid_until_ms()
         .saturating_sub(wall_ms)
-        .clamp(0, crate::pomodoro::native_runtime::EFFECT_LEASE_MS);
+        .clamp(0, ganbaru_pomodoro::EFFECT_LEASE_MS);
     monotonic + Duration::from_millis(remaining_ms as u64)
 }
 

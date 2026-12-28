@@ -1423,8 +1423,10 @@ impl Owner {
             crate::music::media_controls::publish_session(&snapshot).map_err(|error| {
                 MusicLibraryError::runtime("publish native media controls", error)
             })?;
-            crate::tray::publish_music_session(&self.app, &snapshot)
-                .map_err(|error| MusicLibraryError::runtime("publish Music tray", error))?;
+            if let Some(host) = crate::music::surroundings::of(&self.app) {
+                host.show_session(&snapshot)
+                    .map_err(|error| MusicLibraryError::runtime("publish Music tray", error))?;
+            }
         }
         #[cfg(not(target_os = "ios"))]
         self.push_soundscape_master();

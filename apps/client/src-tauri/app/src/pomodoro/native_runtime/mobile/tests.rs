@@ -41,7 +41,15 @@ fn snapshot(mode: FocusMode) -> FocusExecutionSnapshot {
 }
 
 fn encoded(snapshot: &FocusExecutionSnapshot, now: i64) -> Option<Value> {
-    accepted_notification(snapshot, now, copy())
+    encoded_with(snapshot, now, false)
+}
+
+fn encoded_with(
+    snapshot: &FocusExecutionSnapshot,
+    now: i64,
+    pause_lifts_blocking: bool,
+) -> Option<Value> {
+    accepted_notification(snapshot, now, copy(), pause_lifts_blocking)
         .unwrap()
         .map(|value| serde_json::to_value(value).unwrap())
 }
@@ -76,10 +84,12 @@ fn paused_android_phases_keep_fixed_work_remaining_and_expire_at_the_event_end()
         let notification = encoded(&snapshot, 300_000).unwrap();
         assert_eq!(notification["isRunning"], false);
         assert_eq!(notification["isResumable"], mode == FocusMode::ManualPause);
-        assert_eq!(
-            notification["pauseLiftsBlocking"],
-            mode == FocusMode::ManualPause
-        );
+        for lifts in [false, true] {
+            assert_eq!(
+                encoded_with(&snapshot, 300_000, lifts).unwrap()["pauseLiftsBlocking"],
+                lifts
+            );
+        }
         assert_eq!(notification["remainingSeconds"], 120);
         assert_eq!(notification["phases"][0]["endsAtEpochMs"], 500_000);
         assert_eq!(encoded(&snapshot, 499_999).unwrap()["remainingSeconds"], 1);
@@ -106,11 +116,11 @@ fn waiting_failed_stopped_and_expired_modes_cannot_publish_successor_phases() {
 fn malformed_accepted_phase_identity_and_future_evidence_are_rejected() {
     let mut snapshot = snapshot(FocusMode::Running);
     snapshot.segment.as_mut().unwrap().run_id = "other-run".into();
-    assert!(accepted_notification(&snapshot, 100_000, copy()).is_err());
+    assert!(accepted_notification(&snapshot, 100_000, copy(), false).is_err());
     snapshot.segment.as_mut().unwrap().run_id = "run".into();
-    assert!(accepted_notification(&snapshot, 99_999, copy()).is_err());
+    assert!(accepted_notification(&snapshot, 99_999, copy(), false).is_err());
     snapshot.phase_deadline_ms = None;
-    assert!(accepted_notification(&snapshot, 100_000, copy()).is_err());
+    assert!(accepted_notification(&snapshot, 100_000, copy(), false).is_err());
 }
 
 #[test]

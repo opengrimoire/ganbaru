@@ -6,6 +6,7 @@ use notify_rust::Notification;
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
 
+use crate::pomodoro::surroundings::NativeFocusAlert;
 use crate::sound_effects::{AppSound, AppSoundState};
 
 #[derive(Clone, Serialize)]
@@ -909,21 +910,6 @@ pub(crate) fn show_distractions_desktop_limit_notification(
             }
         },
     );
-}
-
-/// Desktop alerts are emitted only from an accepted native Focus presentation.
-pub(crate) enum NativeFocusAlert {
-    Ending {
-        title: String,
-        extend_label: Option<String>,
-        remaining_ms: i64,
-    },
-    Paused {
-        title: String,
-        body: String,
-        resume_label: String,
-        dismiss_label: String,
-    },
 }
 
 /// Focus alerts that may listen for an action at once; further ones show without action buttons.

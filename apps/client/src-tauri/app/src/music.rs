@@ -25,8 +25,6 @@ use tauri_plugin_dialog::{DialogExt, FilePath};
 #[cfg(not(target_os = "ios"))]
 pub(crate) mod library;
 #[cfg(desktop)]
-pub(crate) mod library_changes;
-#[cfg(desktop)]
 pub(crate) mod media_controls;
 #[cfg(desktop)]
 pub(crate) mod media_server;
@@ -58,6 +56,8 @@ pub(crate) mod soundscape_paths;
 pub(crate) mod soundscape_service;
 #[cfg(not(target_os = "ios"))]
 pub(crate) mod spotify;
+#[cfg(desktop)]
+pub(crate) mod surroundings;
 pub(crate) mod sync;
 #[cfg(not(target_os = "ios"))]
 pub(crate) mod youtube;

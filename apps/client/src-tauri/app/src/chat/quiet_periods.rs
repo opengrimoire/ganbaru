@@ -11,11 +11,11 @@ use ganbaru_chat::scheduling::{
     validate_quiet_preferences,
 };
 use ganbaru_chat_contracts::models::{ChatError, ChatErrorCode, ChatResult, UtcTimestamp};
-use ganbaru_pomodoro::{FocusPhaseActivity, SharedFocusPhases};
+use ganbaru_pomodoro::FocusPhaseActivity;
 use jiff::tz::TimeZone;
 use serde::Serialize;
 use std::time::SystemTime;
-use tauri::{Manager, Runtime};
+use tauri::Runtime;
 
 /// The quiet state of this device at one instant, with the end as an instant.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -107,8 +107,7 @@ fn reading_in_zone(
 pub(crate) async fn focus_phase_activity<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Option<FocusPhaseActivity> {
-    let phases = app.try_state::<SharedFocusPhases>()?.inner().clone();
-    phases.activity().await
+    crate::focus_phase::of(app).activity().await
 }
 
 /// This device's quiet state at `now_ms`: its quiet windows in the device zone, captured once,

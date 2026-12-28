@@ -36,6 +36,8 @@ mod foreground;
 #[cfg(desktop)]
 pub(crate) mod limits_read;
 #[cfg(desktop)]
+pub(crate) mod notices;
+#[cfg(desktop)]
 mod process_control;
 #[cfg(desktop)]
 mod processes;

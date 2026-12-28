@@ -128,6 +128,7 @@ impl FocusEffects {
                 .to_owned()
                 .into());
         }
+        let host = crate::pomodoro::surroundings::of(app)?;
         // Renew at one third of the lease, rather than fsyncing a device snapshot
         // or enqueueing the same Music state on every visual second.
         let fresh = !self.pending
@@ -142,9 +143,14 @@ impl FocusEffects {
         } else {
             let effect = committed_effect(projection, now_ms)
                 .ok_or_else(|| "Focus effects have no canonical execution snapshot".to_owned())?;
-            let music_result =
-                crate::music::session::reconcile_committed_focus(app, effect.clone());
-            let rules_result = publish_rules(app, effect.clone(), now_ms).await;
+            let music_result = host.reconcile_music(effect.clone());
+            #[cfg(desktop)]
+            let rules_result = host
+                .publish_rules(effect.clone(), now_ms)
+                .await
+                .map_err(FocusExecutionError::from);
+            #[cfg(mobile)]
+            let rules_result: Result<(), FocusExecutionError> = Ok(());
             self.last = Some(effect);
             self.pending = music_result.is_err() || rules_result.is_err();
             if music_result.is_err()
@@ -157,19 +163,15 @@ impl FocusEffects {
                 .and(rules_result)
         };
         #[cfg(desktop)]
-        let presentation_result = crate::tray::reconcile_committed_focus(
-            app,
-            projection.vault_generation,
-            snapshot,
-            now_ms,
-        )
-        .await
-        .map_err(FocusExecutionError::from)
-        .and(
-            self.desktop
-                .apply(app, projection.vault_generation, snapshot, now_ms, pool)
-                .await,
-        );
+        let presentation_result = host
+            .show_status(projection.vault_generation, snapshot, now_ms)
+            .await
+            .map_err(FocusExecutionError::from)
+            .and(
+                self.desktop
+                    .apply(app, projection.vault_generation, snapshot, now_ms, pool)
+                    .await,
+            );
         #[cfg(mobile)]
         let _ = pool;
         #[cfg(target_os = "android")]
@@ -191,7 +193,7 @@ impl FocusEffects {
         if let Some(effect) = &self.last {
             let mut revoked = effect.clone();
             revoked.valid_until_ms = 0;
-            crate::music::session::reconcile_committed_focus(app, revoked)?;
+            crate::pomodoro::surroundings::of(app)?.reconcile_music(revoked)?;
             self.last = None;
             self.pending = false;
         }
@@ -230,29 +232,4 @@ impl FocusEffects {
         #[cfg(desktop)]
         self.desktop.invalidate_preferences();
     }
-}
-
-#[cfg(desktop)]
-async fn publish_rules(
-    app: &tauri::AppHandle,
-    effect: CommittedFocusEffect,
-    now_ms: i64,
-) -> Result<(), FocusExecutionError> {
-    let generation = crate::distractions::runtime::capture_publication_generation(app);
-    let app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        crate::distractions::state_files::publish_committed_focus(&app, &effect, generation, now_ms)
-    })
-    .await
-    .map_err(|error| format!("Publish accepted Focus rules: {error}"))??;
-    Ok(())
-}
-
-#[cfg(mobile)]
-async fn publish_rules(
-    _app: &tauri::AppHandle,
-    _effect: CommittedFocusEffect,
-    _now_ms: i64,
-) -> Result<(), FocusExecutionError> {
-    Ok(())
 }

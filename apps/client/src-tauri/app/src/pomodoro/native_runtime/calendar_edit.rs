@@ -475,7 +475,7 @@ impl Owner {
         } else {
             request
                 .prepare(
-                    crate::calendar::device_date::source(&self.app),
+                    crate::pomodoro::surroundings::of(&self.app)?.device_date(),
                     &mut tx,
                     now,
                 )
@@ -496,7 +496,10 @@ impl Owner {
             self.logical_now(now_ms().map_err(|error| error.message)?)
         };
         clock_fence
-            .verify(crate::calendar::device_date::source(&self.app), now)
+            .verify(
+                crate::pomodoro::surroundings::of(&self.app)?.device_date(),
+                now,
+            )
             .await?;
         let mut change = prepared.active_change(&before)?;
         let retarget_expiry = change
@@ -605,7 +608,7 @@ impl Owner {
         }
         clock_fence
             .verify(
-                crate::calendar::device_date::source(&self.app),
+                crate::pomodoro::surroundings::of(&self.app)?.device_date(),
                 accepted_now,
             )
             .await?;

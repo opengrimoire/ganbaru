@@ -31,7 +31,7 @@ impl FocusPhaseHold {
 
     /// Whether the `pauseDuringFocusPause` setting lifts phase blocking for this hold. Only the
     /// Android notification bridge sends it; desktop applies the rule inside its authority.
-    #[cfg_attr(not(mobile), allow(dead_code))]
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub(crate) fn pause_lifts_blocking(self) -> bool {
         matches!(self, Self::Paused(reason) if reason.lifts_phase_blocking())
     }

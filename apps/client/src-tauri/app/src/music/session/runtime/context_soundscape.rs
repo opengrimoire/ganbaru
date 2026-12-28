@@ -339,11 +339,13 @@ impl Owner {
         let deadline = Instant::now() + DELIVERY_TIMEOUT;
         let focus_proof = match &activation.authority {
             super::context::AssignmentAuthority::Focus(_) => Some(
-                crate::pomodoro::native_runtime::capture_music_delivery(&app).ok_or_else(|| {
-                    MusicLibraryError::conflict(
-                        "Committed background Focus authority is unavailable",
-                    )
-                })?,
+                crate::focus_phase::of(&app)
+                    .capture_music_delivery()
+                    .ok_or_else(|| {
+                        MusicLibraryError::conflict(
+                            "Committed background Focus authority is unavailable",
+                        )
+                    })?,
             ),
             #[cfg(desktop)]
             super::context::AssignmentAuthority::Calendar { .. } => None,
@@ -353,6 +355,7 @@ impl Owner {
             let _write_permit = permit;
             let _delivery_permit = delivery_permit;
             let guard_app = app.clone();
+            let phases = crate::focus_phase::of(&app);
             crate::music::soundscape::apply_automatic(
                 &app,
                 request,
@@ -372,9 +375,7 @@ impl Owner {
                         }
                     }
                     if focus_proof.as_ref().is_some_and(|(proof, deadline)| {
-                        !crate::pomodoro::native_runtime::music_delivery_is_current(
-                            &guard_app, proof, *deadline,
-                        )
+                        !phases.music_delivery_is_current(proof, *deadline)
                     }) {
                         return false;
                     }

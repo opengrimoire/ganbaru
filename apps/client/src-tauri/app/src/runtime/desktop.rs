@@ -1,5 +1,5 @@
+use crate::system_command::{is_valid_relaunch_target, relaunch_target_path};
 use crate::*;
-use std::path::PathBuf;
 use std::process::Stdio;
 use tauri::Manager;
 
@@ -204,23 +204,6 @@ fn spawn_delayed_relaunch_helper(delay_ms: u64) -> Result<(), String> {
         .spawn()
         .map_err(|e| e.to_string())?;
     Ok(())
-}
-
-/// Executable that starts the app again: the AppImage file when the app runs from one, because its
-/// mounted contents go away with the app, and `fallback` otherwise.
-pub(crate) fn relaunch_target_path(fallback: &std::path::Path) -> PathBuf {
-    #[cfg(target_os = "linux")]
-    if let Ok(appimage) = std::env::var("APPIMAGE") {
-        let candidate = PathBuf::from(appimage);
-        if is_valid_relaunch_target(&candidate) {
-            return candidate;
-        }
-    }
-    fallback.to_path_buf()
-}
-
-fn is_valid_relaunch_target(path: &std::path::Path) -> bool {
-    path.is_absolute() && path.file_name().is_some() && path.exists()
 }
 
 fn parse_delayed_relaunch_ms(raw: &str) -> Option<u64> {

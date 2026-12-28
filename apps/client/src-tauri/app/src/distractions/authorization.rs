@@ -206,7 +206,8 @@ pub(super) fn load_close_authorization<R: Runtime>(
         DistractionsDesktopRuleIdentity::DesktopApp { .. }
     )
     .then(|| {
-        crate::pomodoro::native_runtime::current_effect(app, checked_at.timestamp_millis())?
+        crate::focus_phase::of(app)
+            .current_effect(checked_at.timestamp_millis())?
             .map(|effect| {
                 state_files::committed_focus_state(&effect, checked_at.timestamp_millis())
             })

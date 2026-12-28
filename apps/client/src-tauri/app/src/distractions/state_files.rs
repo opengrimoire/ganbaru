@@ -192,7 +192,7 @@ pub(crate) fn publish_committed_focus(
     let json = serde_json::to_string(&state)
         .map_err(|error| format!("Encode native Focus rules: {error}"))?;
     runtime::publish(app, publication_generation, || {
-        if !crate::pomodoro::native_runtime::effect_is_current(app, effect, now_ms)? {
+        if !crate::focus_phase::of(app).effect_is_current(effect, now_ms)? {
             return Err("Native Focus rule publication was superseded or expired".into());
         }
         write_text_file_atomically(&path, &json)

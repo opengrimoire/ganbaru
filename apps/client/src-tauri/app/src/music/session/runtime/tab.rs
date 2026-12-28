@@ -434,7 +434,7 @@ impl Owner {
         if !changed {
             return Ok(());
         }
-        crate::music::library_changes::publish(&self.app, music::ITEMS.name);
+        crate::music::surroundings::library_changed(&self.app, music::ITEMS.name);
         if described {
             self.refresh(None).await?;
         }

@@ -6,8 +6,6 @@ use ganbaru_pomodoro::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::distractions::focus_pause::FocusPhaseHold;
-
 const MAX_TEXT_UTF16_UNITS: usize = 160;
 const MILLIS_PER_SECOND: i64 = 1000;
 
@@ -97,6 +95,7 @@ fn accepted_notification(
     snapshot: &FocusExecutionSnapshot,
     now: i64,
     copy: FocusNotificationCopy,
+    pause_lifts_blocking: bool,
 ) -> Result<Option<AcceptedNotification>, FocusExecutionError> {
     copy.validate()?;
     if !matches!(
@@ -157,7 +156,7 @@ fn accepted_notification(
             remaining_ms,
             running,
             resumable: snapshot.mode == FocusMode::ManualPause,
-            pause_lifts_blocking: FocusPhaseHold::of(snapshot.mode.kind()).pause_lifts_blocking(),
+            pause_lifts_blocking,
         },
         copy,
     )
@@ -402,6 +401,7 @@ impl AndroidPresentation {
                 self.copy
                     .clone()
                     .ok_or_else(|| "Focus notification language is not ready".to_owned())?,
+                crate::pomodoro::surroundings::of(app)?.pause_lifts_blocking(snapshot.mode.kind()),
             )?
         } else {
             None

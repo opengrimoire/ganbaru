@@ -1,22 +1,153 @@
 //! What the domains tell each other through the composition root, so none names another.
 
 use crate::chat::sync::RevocationWake;
+#[cfg(desktop)]
+use crate::music::surroundings::{self as music_surroundings, MusicSurroundings};
+use crate::pomodoro::surroundings::{self as focus_surroundings, FocusSurroundings};
+#[cfg(desktop)]
+use crate::pomodoro::{
+    FocusNativeContext,
+    surroundings::{Delivery, NativeFocusAlert},
+};
 use crate::projects::authority_changes::{self, AuthorityChanges};
+use ganbaru_calendar::events::scope::DeviceDate;
+use ganbaru_pomodoro::CommittedFocusEffect;
 use sqlx::SqlitePool;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use tauri::AppHandle;
+#[cfg(desktop)]
+use tauri::Manager;
 
 /// Registers every listener. Runs during setup, before commands.
 pub(super) fn register(app: &AppHandle) {
     authority_changes::register(app, Arc::new(ChatAuthority(app.clone())));
+    focus_surroundings::register(app, Arc::new(FocusHost(app.clone())));
     #[cfg(desktop)]
     {
-        let listening = app.clone();
-        crate::music::library_changes::register(app, move |table| {
-            crate::sync::emit_applied(&listening, vec![table.to_string()]);
+        music_surroundings::register(app, Arc::new(MusicHost(app.clone())));
+        let notified = app.clone();
+        crate::distractions::notices::register(app, move |notice| {
+            deliver_closed_app(&notified, notice);
         });
+    }
+}
+
+/// Shows the notice of an app that the distraction blocker closed.
+#[cfg(desktop)]
+fn deliver_closed_app(app: &AppHandle, notice: crate::distractions::notices::ClosedAppNotice) {
+    use crate::notifications::desktop::{
+        show_distractions_desktop_block_notification, show_distractions_desktop_limit_notification,
+    };
+    let sounds = app.state::<crate::sound_effects::AppSoundState>();
+    match notice.limit_name {
+        Some(limit) => {
+            show_distractions_desktop_limit_notification(
+                app.clone(),
+                notice.app_name,
+                limit,
+                sounds,
+            );
+        }
+        None => {
+            show_distractions_desktop_block_notification(app.clone(), notice.app_name, sounds);
+        }
+    }
+}
+
+/// The app around the Focus owner.
+struct FocusHost(AppHandle);
+
+impl FocusSurroundings for FocusHost {
+    fn device_date(&self) -> Arc<dyn DeviceDate> {
+        crate::calendar::device_date::source(&self.0)
+    }
+
+    fn reconcile_music(&self, effect: CommittedFocusEffect) -> Result<(), String> {
+        crate::music::session::reconcile_committed_focus(&self.0, effect)
+    }
+
+    #[cfg(target_os = "android")]
+    fn pause_lifts_blocking(&self, mode: ganbaru_pomodoro::FocusMode) -> bool {
+        crate::distractions::focus_pause::FocusPhaseHold::of(mode).pause_lifts_blocking()
+    }
+
+    #[cfg(desktop)]
+    fn publish_rules(&self, effect: CommittedFocusEffect, now_ms: i64) -> Delivery<'_> {
+        use crate::distractions::{runtime::capture_publication_generation, state_files};
+        let generation = capture_publication_generation(&self.0);
+        let app = self.0.clone();
+        Box::pin(async move {
+            tauri::async_runtime::spawn_blocking(move || {
+                state_files::publish_committed_focus(&app, &effect, generation, now_ms)
+            })
+            .await
+            .map_err(|error| format!("Publish accepted Focus rules: {error}"))?
+        })
+    }
+
+    #[cfg(desktop)]
+    fn show_status<'a>(
+        &'a self,
+        generation: u64,
+        snapshot: &'a ganbaru_pomodoro::FocusExecutionSnapshot,
+        now_ms: i64,
+    ) -> Delivery<'a> {
+        Box::pin(crate::tray::reconcile_committed_focus(
+            &self.0, generation, snapshot, now_ms,
+        ))
+    }
+
+    #[cfg(desktop)]
+    fn show_alert(
+        &self,
+        context: FocusNativeContext,
+        alert: NativeFocusAlert,
+    ) -> Result<(), String> {
+        crate::notifications::desktop::show_native_focus_alert(self.0.clone(), context, alert)
+    }
+
+    #[cfg(desktop)]
+    fn play_completion(
+        &self,
+        scope: (u64, i64),
+        sound: crate::sound_effects::AppSound,
+    ) -> Delivery<'_> {
+        Box::pin(crate::music::session::runtime::play_focus_completion(
+            &self.0, scope, sound,
+        ))
+    }
+}
+
+/// The app around the Music owner.
+#[cfg(desktop)]
+struct MusicHost(AppHandle);
+
+#[cfg(desktop)]
+impl MusicSurroundings for MusicHost {
+    fn library_changed(&self, table: &'static str) {
+        crate::sync::emit_applied(&self.0, vec![table.to_string()]);
+    }
+
+    fn show_session(
+        &self,
+        session: &crate::music::session::SessionProjection,
+    ) -> Result<(), String> {
+        crate::tray::publish_music_session(&self.0, session)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn raise_window(&self) {
+        crate::app_windows::raise_app_window(&self.0);
+    }
+
+    fn extension_contact(&self) -> Option<music_surroundings::ExtensionContact> {
+        let contact = crate::distractions::state_files::last_extension_contact(&self.0)?;
+        Some(music_surroundings::ExtensionContact {
+            at: contact.at,
+            message_type: contact.message_type,
+        })
     }
 }
 

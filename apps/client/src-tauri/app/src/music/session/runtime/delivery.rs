@@ -263,10 +263,11 @@ impl Owner {
             if *volume == 0.0 || !self.state.autoplay_requested);
         let lifecycle = self.lifecycle.clone();
         let admitted = lifecycle.current();
-        let app = self.app.clone();
+        let phases = crate::focus_phase::of(&self.app);
         let vault_id = self.vault_id.clone();
         let focus = if !draining && self.state.owner == SessionOwner::Pomodoro {
-            let (proof, deadline) = crate::pomodoro::native_runtime::capture_music_delivery(&app)
+            let (proof, deadline) = phases
+                .capture_music_delivery()
                 .ok_or("Committed Focus music authority is unavailable")?;
             let key = super::focus::activation_key(&proof);
             if self
@@ -293,9 +294,7 @@ impl Owner {
             // A vault replacement freezes Music first, which revokes this lifecycle.
             vault_id.is_some()
                 && focus.as_ref().is_none_or(|(proof, deadline)| {
-                    crate::pomodoro::native_runtime::music_delivery_is_current(
-                        &app, proof, *deadline,
-                    )
+                    phases.music_delivery_is_current(proof, *deadline)
                 })
                 && lifecycle.matches(admitted.revision, admitted.intent)
         }))

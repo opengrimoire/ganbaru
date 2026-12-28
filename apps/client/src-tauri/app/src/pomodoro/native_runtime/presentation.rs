@@ -9,6 +9,7 @@ use sqlx::SqlitePool;
 use tauri::Manager;
 
 use crate::pomodoro::overlay::PomodoroOverlayState;
+use crate::pomodoro::surroundings::{self, NativeFocusAlert};
 use crate::sound_effects::{AppSound, AppSoundState};
 
 const IDLE_ALERT_INTERVAL_MS: i64 = 10_000;
@@ -399,25 +400,19 @@ impl DesktopPresentation {
                     DesktopAlert::Ending {
                         remaining_ms,
                         allow_extension,
-                    } => crate::notifications::desktop::NativeFocusAlert::Ending {
+                    } => NativeFocusAlert::Ending {
                         title: copy.ending_warning_title,
                         extend_label: allow_extension.then_some(copy.extend_focus_label),
                         remaining_ms,
                     },
-                    DesktopAlert::Paused => {
-                        crate::notifications::desktop::NativeFocusAlert::Paused {
-                            title: copy.paused_reminder_title,
-                            body: copy.paused_reminder_body,
-                            resume_label: copy.resume_focus_label,
-                            dismiss_label: copy.dismiss_prompts_label,
-                        }
-                    }
+                    DesktopAlert::Paused => NativeFocusAlert::Paused {
+                        title: copy.paused_reminder_title,
+                        body: copy.paused_reminder_body,
+                        resume_label: copy.resume_focus_label,
+                        dismiss_label: copy.dismiss_prompts_label,
+                    },
                 };
-                crate::notifications::desktop::show_native_focus_alert(
-                    app.clone(),
-                    context,
-                    alert,
-                )?;
+                surroundings::of(&app)?.show_alert(context, alert)?;
             }
             match surface {
                 Some(Surface::Close) => crate::pomodoro::overlay::close_pomodoro_overlay(
@@ -493,7 +488,8 @@ impl DesktopPresentation {
         .await
         .map_err(|error| format!("Present accepted native Focus: {error}"))??;
         if let Some(sound) = completion_sound {
-            crate::music::session::runtime::play_focus_completion(&completion_app, scope, sound)
+            surroundings::of(&completion_app)?
+                .play_completion(scope, sound)
                 .await?;
         }
         self.state = plan.next;

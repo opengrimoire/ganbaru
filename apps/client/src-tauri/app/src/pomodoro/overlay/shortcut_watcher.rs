@@ -57,7 +57,7 @@ impl ShortcutWatcher {
 /// because a memory-pressure kill ends every process in the app's cgroup.
 fn watcher_command() -> Command {
     let target = std::env::current_exe()
-        .map(|executable| crate::runtime::relaunch_target_path(&executable))
+        .map(|executable| crate::system_command::relaunch_target_path(&executable))
         .ok()
         .filter(|target| target.is_file());
     match (target, scope_launcher()) {

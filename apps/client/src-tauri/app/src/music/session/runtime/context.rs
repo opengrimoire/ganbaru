@@ -129,15 +129,18 @@ impl ContextActivation {
                 if effect.effective_valid_until_ms() <= now_ms() {
                     return Ok(false);
                 }
-                crate::pomodoro::native_runtime::effect_is_current(app, effect, now_ms()).map_err(
-                    |error| MusicLibraryError::runtime("check soundtrack Focus authority", error),
-                )
+                crate::focus_phase::of(app)
+                    .effect_is_current(effect, now_ms())
+                    .map_err(|error| {
+                        MusicLibraryError::runtime("check soundtrack Focus authority", error)
+                    })
             }
             #[cfg(desktop)]
             AssignmentAuthority::Calendar { start_ms, end_ms } => {
                 let now = now_ms();
-                let focus =
-                    crate::pomodoro::native_runtime::current_effect(app, now).map_err(|error| {
+                let focus = crate::focus_phase::of(app)
+                    .current_effect(now)
+                    .map_err(|error| {
                         MusicLibraryError::runtime("check soundtrack Focus priority", error)
                     })?;
                 Ok(now >= *start_ms
@@ -170,7 +173,7 @@ impl Owner {
             SessionOwner::Pomodoro => {
                 let app = self.app.clone();
                 let effect = tauri::async_runtime::spawn_blocking(move || {
-                    crate::pomodoro::native_runtime::current_effect(&app, now_ms())
+                    crate::focus_phase::of(&app).current_effect(now_ms())
                 })
                 .await
                 .map_err(|error| {

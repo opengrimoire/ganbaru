@@ -154,7 +154,7 @@ impl Owner {
         if self.state.owner == SessionOwner::Pomodoro {
             let app = self.app.clone();
             let effect = tauri::async_runtime::spawn_blocking(move || {
-                crate::pomodoro::native_runtime::current_effect(&app, now_ms())
+                crate::focus_phase::of(&app).current_effect(now_ms())
             })
             .await
             .map_err(|error| MusicLibraryError::runtime("read automatic start authority", error))?

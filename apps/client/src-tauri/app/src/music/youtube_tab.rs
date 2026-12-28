@@ -10,7 +10,7 @@ pub(crate) mod tests;
 
 pub(crate) use link::{Hub, Link, LinkEvent, Presence};
 
-use crate::distractions::state_files::{ExtensionContact, last_extension_contact};
+use super::surroundings::{self, ExtensionContact};
 use chrono::{DateTime, TimeDelta, Utc};
 use ganbaru_music_library::session::models::TabService;
 use ganbaru_youtube_tab::{
@@ -244,7 +244,7 @@ pub(crate) async fn open(app: &tauri::AppHandle) -> Result<(), String> {
             .ok_or_else(|| "the Music tab player is not installed".to_string())?;
         let contacts = app.clone();
         tab.open(tauri::async_runtime::handle().inner(), move || {
-            last_extension_contact(&contacts)
+            surroundings::of(&contacts)?.extension_contact()
         })
         .map_err(|error| error.to_string())
     })

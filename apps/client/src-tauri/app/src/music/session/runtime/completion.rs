@@ -50,7 +50,7 @@ impl Owner {
         scope: (u64, i64),
         sound: AppSound,
     ) -> MusicLibraryResult<()> {
-        if !crate::pomodoro::native_runtime::presentation_is_current(&self.app, scope.0, scope.1) {
+        if !crate::focus_phase::of(&self.app).presentation_is_current(scope.0, scope.1) {
             return Err(MusicLibraryError::conflict(
                 "Focus completion was superseded",
             ));

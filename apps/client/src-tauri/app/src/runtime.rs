@@ -16,8 +16,6 @@ mod vault_participants;
 use crate::db::DatabaseState;
 use tauri::AppHandle;
 
-#[cfg(target_os = "linux")]
-pub(crate) use desktop::relaunch_target_path;
 #[cfg(desktop)]
 pub use desktop::run;
 #[cfg(mobile)]

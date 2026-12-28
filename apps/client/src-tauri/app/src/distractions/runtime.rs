@@ -982,20 +982,13 @@ impl Owner {
             return;
         }
         self.notifications.push(Instant::now());
-        if let Some(limit) = limit {
-            crate::notifications::desktop::show_distractions_desktop_limit_notification(
-                self.app.clone(),
-                label,
-                limit,
-                self.app.state(),
-            );
-        } else {
-            crate::notifications::desktop::show_distractions_desktop_block_notification(
-                self.app.clone(),
-                label,
-                self.app.state(),
-            );
-        }
+        super::notices::closed_app(
+            &self.app,
+            super::notices::ClosedAppNotice {
+                app_name: label,
+                limit_name: limit,
+            },
+        );
     }
 }
 

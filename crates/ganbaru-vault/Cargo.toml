@@ -1,0 +1,42 @@
+[package]
+name = "ganbaru-vault"
+version = "0.1.0"
+description = "Access to the active Ganbaru vault: device state, database pools, preferences, locks, and transitions"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+
+[lib]
+doctest = false
+
+[features]
+# Throwaway vaults, folders, and key stand-ins for the tests of dependent crates.
+test-support = ["ganbaru-sync-network/test-support"]
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono = { workspace = true }
+ganbaru-atomic-files = { workspace = true }
+ganbaru-chat-contracts = { workspace = true }
+ganbaru-contacts = { workspace = true }
+ganbaru-db = { workspace = true }
+ganbaru-sync = { workspace = true }
+ganbaru-sync-contracts = { workspace = true }
+ganbaru-sync-network = { workspace = true }
+ganbaru-sync-replica = { workspace = true }
+ganbaru-working-folders = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+ganbaru-db = { workspace = true, features = ["test-support"] }
+ganbaru-notes = { workspace = true }
+ganbaru-sync-network = { workspace = true, features = ["test-support"] }
+ganbaru-sync-replica = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }

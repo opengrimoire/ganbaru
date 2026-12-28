@@ -2375,6 +2375,7 @@ dependencies = [
  "ganbaru-sync-network",
  "ganbaru-sync-replica",
  "ganbaru-themes",
+ "ganbaru-vault",
  "ganbaru-voice-capture",
  "ganbaru-working-folders",
  "ganbaru-youtube-tab",
@@ -2434,6 +2435,27 @@ dependencies = [
  "ganbaru-sync-contracts",
  "ring",
  "serde",
+ "sqlx",
+ "tokio",
+]
+
+[[package]]
+name = "ganbaru-vault"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "ganbaru-atomic-files",
+ "ganbaru-chat-contracts",
+ "ganbaru-contacts",
+ "ganbaru-db",
+ "ganbaru-notes",
+ "ganbaru-sync",
+ "ganbaru-sync-contracts",
+ "ganbaru-sync-network",
+ "ganbaru-sync-replica",
+ "ganbaru-working-folders",
+ "serde",
+ "serde_json",
  "sqlx",
  "tokio",
 ]

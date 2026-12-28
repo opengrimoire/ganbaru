@@ -3,10 +3,7 @@
 use crate::vault;
 use tauri::{AppHandle, Manager, Runtime};
 
-pub(crate) mod pools;
-pub(crate) mod resolved_vault;
-
-pub(crate) use pools::*;
+pub(crate) use ganbaru_vault::db::*;
 
 /// Opens the database a command names, after checking it is the one this process selected.
 /// The URL is an assertion from the webview, never a choice: a mismatch fails instead of

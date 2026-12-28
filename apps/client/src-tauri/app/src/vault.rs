@@ -18,37 +18,17 @@ mod documents;
 use access::VaultAccess;
 pub use config::*;
 pub use documents::*;
-pub(crate) use state::*;
+pub(crate) use ganbaru_vault::*;
 
-pub(crate) mod access;
 pub(crate) mod automatic_backup;
 pub(crate) mod backup;
 pub(crate) mod backup_keys;
-pub(crate) mod chat_device_state;
 pub(crate) mod database_rollback;
 pub(crate) mod devices;
 pub(crate) mod encrypted_backup;
-pub(crate) mod identity_guard;
-mod journal_file;
 pub(crate) mod kept_folders;
-pub(crate) mod key_protection;
-pub(crate) mod music_path_grants;
-pub(crate) mod participants;
-pub(crate) mod preferences;
-#[cfg(any(mobile, test))]
-pub(crate) mod process_managers;
-pub(crate) mod quiescence;
 pub(crate) mod replaced_vaults;
-pub(crate) mod rollbacks;
-pub(crate) mod runtime_lifecycle;
-pub(crate) mod state;
-pub(crate) mod sync_state;
-#[cfg(test)]
-pub(crate) mod test_support;
-pub(crate) mod transition_order;
-pub(crate) mod vault_lock;
 pub(crate) mod working_folders;
-pub(crate) mod write_fence;
 
 #[cfg(target_os = "android")]
 const MOBILE_VAULT_IMPORT_MAX_FILES: u32 = 100_000;

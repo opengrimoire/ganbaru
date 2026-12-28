@@ -77,7 +77,6 @@ pub(crate) mod sync;
 #[cfg(desktop)]
 pub mod terminal;
 #[cfg(desktop)]
-#[cfg(desktop)]
 pub mod terminal_commands;
 #[cfg(desktop)]
 pub mod threads;

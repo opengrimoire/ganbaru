@@ -15,7 +15,12 @@ import { getMobileTabPreviews } from "./tab-previews.svelte";
 
 vi.hoisted(() => {
   // Builds run with the Android platform injected, so the shell takes its Android paths.
-  (globalThis as Record<string, unknown>).__GANBARU_BUILD_PLATFORM__ = "android";
+  // The shell also loads the updates module, which reads the build reference and repository.
+  Object.assign(globalThis, {
+    __GANBARU_BUILD_PLATFORM__: "android",
+    __GANBARU_BUILD_REF__: "0.0.0+test",
+    __GANBARU_GITHUB_REPOSITORY__: "test/test",
+  });
 });
 
 let visibility: DocumentVisibilityState = "visible";

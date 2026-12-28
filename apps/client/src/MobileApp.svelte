@@ -3,7 +3,6 @@
   import { onMount, untrack } from "svelte";
   import { notesHeldEditNotice, reportNotesHeldEditFailure } from "$lib/stores/notes/held-edit-notice.svelte";
   import MobileTopBar, { type MobileSearchFieldComponent } from "$lib/components/mobile/MobileTopBar.svelte";
-  import MobileBreakScreen from "$lib/components/mobile/MobileBreakScreen.svelte";
   import MobileBottomBar, { type MobileBarDestination } from "$lib/components/mobile/MobileBottomBar.svelte";
   import MobileNotifications from "$lib/components/mobile/MobileNotifications.svelte";
   import MobilePomodoroMenu from "$lib/components/mobile/MobilePomodoroMenu.svelte";
@@ -43,8 +42,6 @@
   import { mobileProjectsStartSettled, mobileWorkspaceSurface, type MobileProjectContentState } from "$lib/mobile/project-content";
   import { MOBILE_KEPT_PLACE_LIMIT, isMobileKeptPlace, nextMobilePlaces, type MobileKeptPlaceName, type MobilePlaceEntry } from "$lib/mobile/kept-places";
   import { availableAppViews, type View } from "$lib/navigation";
-  import { breakScreenShown, breakScreenView } from "$lib/pomodoro/break-screen";
-  import type { FocusIntent } from "$lib/pomodoro/native-focus";
   import { keepProjectPicturesReady, useReadyProjectPictures } from "$lib/projects/ready-pictures.svelte";
   import { BUILD_PLATFORM, BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { flushQuickNoteEditors } from "$lib/quick-notes/persistence";
@@ -268,38 +265,8 @@
 
   const suspendInfo = $derived(pomodoro.suspendedAway);
   const suspendDecisionOpen = $derived(suspendInfo !== null);
-  /** Whether the break screen covers the shell; it changes only with the accepted phase, never with the running time. */
-  const breakShown = $derived.by(() => {
-    const snapshot = pomodoro.nativeSnapshot;
-    return snapshot !== null && snapshot.segment !== null && breakScreenShown({ phase: snapshot.segment.phase, mode: snapshot.mode });
-  });
-  const breakRemainingSeconds = $derived(breakShown ? pomodoro.remainingSeconds : 0);
-  const breakOvertimeSeconds = $derived(breakShown ? pomodoro.breakOvertimeSeconds : 0);
-  const breakView = $derived.by(() => {
-    const snapshot = pomodoro.nativeSnapshot;
-    if (!breakShown || !snapshot?.run || !snapshot.segment) return null;
-    return breakScreenView({
-      phase: snapshot.segment.phase,
-      mode: snapshot.mode,
-      phaseDeadlineMs: snapshot.phaseDeadlineMs,
-      runDeadlineMs: snapshot.run.plannedEndMs,
-      remainingSeconds: breakRemainingSeconds,
-      overtimeSeconds: breakOvertimeSeconds,
-      breakExtensionMs: snapshot.breakExtensionMs,
-      extensionLimitMinutes: preferences.focusBreakExtensionLimit,
-      endPresses: preferences.focusBreakEndEscPresses,
-    });
-  });
-
-  /** Sends an intent bound to the break on screen, so a late tap cannot act on the phase after it. */
-  async function sendBreakIntent(intent: FocusIntent): Promise<void> {
-    const snapshot = pomodoro.nativeSnapshot;
-    const vault = pomodoro.vaultContext;
-    if (!vault || !snapshot?.run || !snapshot.segment) throw new Error("There is no Focus break to control");
-    await pomodoro.controlOverlay(intent, {
-      vaultGeneration: vault.vaultGeneration, runId: snapshot.run.id, segmentId: snapshot.segment.id,
-    });
-  }
+  /** Whether the break screen covers the shell. */
+  let breakShown = $state(false);
 
   /** The section stays mounted under a page, but out of reach until the page closes. */
   const sectionCovered = $derived(page !== null || suspendDecisionOpen || breakShown);
@@ -1546,6 +1513,10 @@
       {@const SyncHealthToastHost = module.default}
       <SyncHealthToastHost />
     {/await}
+    {#await import("$lib/components/mobile/MobileBreakLayer.svelte") then module}
+      {@const MobileBreakLayer = module.default}
+      <MobileBreakLayer bind:shown={breakShown} />
+    {/await}
     {#await import("$lib/components/mobile/MobileUpdatePrompt.svelte") then module}
       {@const MobileUpdatePrompt = module.default}
       <MobileUpdatePrompt offerFits={updateOfferFits} settingsOpen={page === "settings"} inert={suspendDecisionOpen} />
@@ -1565,7 +1536,4 @@
     {/await}
   {/if}
   <ConfirmationHost />
-  {#if breakView}
-    <MobileBreakScreen view={breakView} onIntent={sendBreakIntent} />
-  {/if}
 </div>

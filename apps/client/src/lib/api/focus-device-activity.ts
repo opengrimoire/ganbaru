@@ -30,15 +30,14 @@ export async function requestRemoteFocusControl(request: RemoteFocusRequest): Pr
 }
 
 /**
- * Follows the runs of other devices until the returned function is called.
- * @param onRuns Receives the lookup of every newer read. A failed read finds no run.
+ * Follows the Focus activity of other devices until it is stopped.
+ * @param onActivities Receives every newer read. A failed read finds no activity.
  * @param onChanged Runs when sync applied Focus changes, before the read that follows them.
- * @returns A function that stops following.
  */
-export function followOtherDeviceRuns(
-  onRuns: (lookup: OtherDeviceRunLookup) => void,
-  onChanged: () => void,
-): () => void {
+export function followFocusActivities(
+  onActivities: (activities: FocusOtherDeviceActivity[]) => void,
+  onChanged: () => void = () => {},
+): { refresh: () => Promise<void>; stop: () => void } {
   let stopped = false;
   let newestRead = 0;
   let stopListening: (() => void) | null = null;
@@ -52,7 +51,7 @@ export function followOtherDeviceRuns(
       console.warn("Failed to read Focus activity of other devices:", error);
     }
     if (stopped || current !== newestRead) return;
-    onRuns((events, nowMs) => otherDevicePomodoroState(activities, events, nowMs));
+    onActivities(activities);
   }
 
   async function start(): Promise<void> {
@@ -71,8 +70,28 @@ export function followOtherDeviceRuns(
   }
 
   void start();
-  return () => {
-    stopped = true;
-    stopListening?.();
+  return {
+    refresh: read,
+    stop: () => {
+      stopped = true;
+      stopListening?.();
+    },
   };
+}
+
+/**
+ * Follows the runs of other devices until the returned function is called.
+ * @param onRuns Receives the lookup of every newer read. A failed read finds no run.
+ * @param onChanged Runs when sync applied Focus changes, before the read that follows them.
+ * @returns A function that stops following.
+ */
+export function followOtherDeviceRuns(
+  onRuns: (lookup: OtherDeviceRunLookup) => void,
+  onChanged: () => void,
+): () => void {
+  const { stop } = followFocusActivities(
+    (activities) => onRuns((events, nowMs) => otherDevicePomodoroState(activities, events, nowMs)),
+    onChanged,
+  );
+  return stop;
 }

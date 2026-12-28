@@ -202,8 +202,8 @@ where
 /// Recheck runtime authority, the session guard, and the `config` rules immediately before each
 /// process signal.
 #[cfg(target_os = "linux")]
-pub(super) fn close_desktop_process_checked<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(super) fn close_desktop_process_checked(
+    service: &DistractionsService,
     config: &Value,
     request: DistractionsCloseDesktopAppRequest,
     mut before_close: impl FnMut() -> Result<(), String>,
@@ -211,14 +211,14 @@ pub(super) fn close_desktop_process_checked<R: Runtime>(
     let mut controller = SystemDesktopProcessController;
     close_desktop_process_with(&request, &mut controller, |observed| {
         before_close()?;
-        let authorization = load_close_authorization(app, config, &request.rule_identity)?;
+        let authorization = load_close_authorization(service, config, &request.rule_identity)?;
         validate_names_authorized(observed.match_names.clone(), &authorization)
     })
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(super) fn close_desktop_process_checked<R: Runtime>(
-    _app: &tauri::AppHandle<R>,
+pub(super) fn close_desktop_process_checked(
+    _service: &DistractionsService,
     _config: &Value,
     _request: DistractionsCloseDesktopAppRequest,
     _before_close: impl FnMut() -> Result<(), String>,

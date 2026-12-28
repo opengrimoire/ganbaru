@@ -123,26 +123,22 @@ impl ContextActivation {
     }
 
     /// Check cached committed authority without querying or locking a writer.
-    pub(super) fn current(&self, app: &tauri::AppHandle) -> MusicLibraryResult<bool> {
+    pub(super) fn current(&self, phases: &SharedFocusPhases) -> MusicLibraryResult<bool> {
         match &self.authority {
             AssignmentAuthority::Focus(effect) => {
                 if effect.effective_valid_until_ms() <= now_ms() {
                     return Ok(false);
                 }
-                crate::focus_phase::of(app)
-                    .effect_is_current(effect, now_ms())
-                    .map_err(|error| {
-                        MusicLibraryError::runtime("check soundtrack Focus authority", error)
-                    })
+                phases.effect_is_current(effect, now_ms()).map_err(|error| {
+                    MusicLibraryError::runtime("check soundtrack Focus authority", error)
+                })
             }
             #[cfg(desktop)]
             AssignmentAuthority::Calendar { start_ms, end_ms } => {
                 let now = now_ms();
-                let focus = crate::focus_phase::of(app)
-                    .current_effect(now)
-                    .map_err(|error| {
-                        MusicLibraryError::runtime("check soundtrack Focus priority", error)
-                    })?;
+                let focus = phases.current_effect(now).map_err(|error| {
+                    MusicLibraryError::runtime("check soundtrack Focus priority", error)
+                })?;
                 Ok(now >= *start_ms
                     && now < *end_ms
                     && focus.is_none_or(|effect| {
@@ -171,19 +167,17 @@ impl Owner {
             .ok_or_else(|| MusicLibraryError::conflict("The soundtrack no longer needs a retry"))?;
         match self.state.owner {
             SessionOwner::Pomodoro => {
-                let app = self.app.clone();
-                let effect = tauri::async_runtime::spawn_blocking(move || {
-                    crate::focus_phase::of(&app).current_effect(now_ms())
-                })
-                .await
-                .map_err(|error| {
-                    MusicLibraryError::runtime("read soundtrack retry authority", error)
-                })?
-                .map_err(|error| {
-                    MusicLibraryError::runtime("resolve soundtrack retry authority", error)
-                })?
-                .filter(|effect| effect.mode == ganbaru_pomodoro::FocusMode::Running)
-                .ok_or_else(|| MusicLibraryError::conflict("Focus is no longer running"))?;
+                let phases = self.host.phases.clone();
+                let effect = tokio::task::spawn_blocking(move || phases.current_effect(now_ms()))
+                    .await
+                    .map_err(|error| {
+                        MusicLibraryError::runtime("read soundtrack retry authority", error)
+                    })?
+                    .map_err(|error| {
+                        MusicLibraryError::runtime("resolve soundtrack retry authority", error)
+                    })?
+                    .filter(|effect| effect.mode == ganbaru_pomodoro::FocusMode::Running)
+                    .ok_or_else(|| MusicLibraryError::conflict("Focus is no longer running"))?;
                 let key = super::focus::activation_key(&effect);
                 if key != context.activation_key {
                     return Err(MusicLibraryError::conflict(
@@ -219,9 +213,9 @@ impl Owner {
         let Some(assignment) =
             resolve_assignment(&mut transaction, &activation.event_id, activation.phase).await?
         else {
-            let app = self.app.clone();
+            let phases = self.host.phases.clone();
             let check = activation.clone();
-            if !tauri::async_runtime::spawn_blocking(move || check.current(&app))
+            if !tokio::task::spawn_blocking(move || check.current(&phases))
                 .await
                 .map_err(|error| {
                     MusicLibraryError::runtime("check absent soundtrack authority", error)
@@ -429,10 +423,10 @@ impl Owner {
         }
         #[cfg(not(target_os = "ios"))]
         let soundscape_paths = {
-            let app = self.app.clone();
+            let vault = self.host.vault.clone();
             let vault_id = self.vault_id.clone().unwrap_or_default();
-            tauri::async_runtime::spawn_blocking(move || {
-                crate::music::soundscape_paths::paths(&app, &vault_id)
+            tokio::task::spawn_blocking(move || {
+                crate::music::soundscape_paths::paths(&vault, &vault_id)
             })
             .await
             .map_err(|error| MusicLibraryError::runtime("read soundscape paths", error))?
@@ -455,9 +449,9 @@ impl Owner {
         {
             context.issue = Some("deleted-soundscape".into());
         }
-        let app = self.app.clone();
+        let phases = self.host.phases.clone();
         let check = activation.clone();
-        let current = tauri::async_runtime::spawn_blocking(move || check.current(&app))
+        let current = tokio::task::spawn_blocking(move || check.current(&phases))
             .await
             .map_err(|error| MusicLibraryError::runtime("check accepted soundtrack", error))??;
         if !current || self.lifecycle.is_revoked() {

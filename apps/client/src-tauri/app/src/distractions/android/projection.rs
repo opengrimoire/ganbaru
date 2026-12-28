@@ -18,7 +18,7 @@ const MAX_SAFE_SECONDS: i64 = 9_007_199_254_740_991;
 /// Localized notification text is the only frontend input to native policy publication.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct NotificationCopy {
+pub struct NotificationCopy {
     pub channel_name: String,
     pub channel_description: String,
     pub blocked_message: String,

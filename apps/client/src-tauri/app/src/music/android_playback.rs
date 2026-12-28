@@ -3,15 +3,23 @@
 //! Initial capture needs the Activity class loader. Later dispatch attaches the worker
 //! to its JavaVM and uses a global class reference, without the Activity or WebView.
 
-use super::super::{models::*, runtime};
-use super::delivery::{DeliveryKind, Registry};
+use super::{
+    handles,
+    session::{
+        backend::{
+            BackendFuture, DeliveryAuthority, Failure, PlaybackBackend,
+            delivery::{DeliveryKind, Registry},
+        },
+        models::*,
+    },
+};
 use ganbaru_mobile_media::MobileMediaExt;
 use std::{
     sync::{Arc, OnceLock},
     time::Duration,
 };
 use tauri::{
-    Manager,
+    AppHandle, Manager,
     ipc::Channel,
     wry::prelude::jni::{
         JavaVM,
@@ -35,6 +43,41 @@ enum BridgeCall {
     Active,
     Dispatch(String),
     Cancel(i64),
+}
+
+/// The Media3 service that plays music on Android.
+pub(crate) struct AndroidPlayback(pub AppHandle);
+
+impl PlaybackBackend for AndroidPlayback {
+    fn apply(
+        &self,
+        effect: SessionEffect,
+        authority: DeliveryAuthority,
+    ) -> BackendFuture<'_, Result<(), Failure>> {
+        Box::pin(async move { apply(effect, authority).await.map_err(Failure::from) })
+    }
+
+    /// The service reports its state by itself.
+    fn observe(
+        &self,
+        _session_id: &str,
+        _generation: u64,
+        _sequence: u64,
+    ) -> BackendFuture<'_, Result<Option<SessionObservation>, String>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn attach(&self) -> BackendFuture<'_, Result<(), String>> {
+        Box::pin(attach(&self.0))
+    }
+
+    fn is_active(&self) -> BackendFuture<'_, Result<bool, String>> {
+        Box::pin(is_active())
+    }
+
+    fn restart_for_play(&self) -> BackendFuture<'_, Result<bool, String>> {
+        Box::pin(restart_for_play(&self.0))
+    }
 }
 
 fn deliveries() -> &'static Arc<Registry> {
@@ -66,7 +109,7 @@ enum ServiceEvent {
     },
 }
 
-pub(in super::super) async fn is_active() -> Result<bool, String> {
+async fn is_active() -> Result<bool, String> {
     call_bridge(BridgeCall::Active).await
 }
 
@@ -121,7 +164,7 @@ async fn call_bridge(call: BridgeCall) -> Result<bool, String> {
 }
 
 /// Explicit playback can reattach a stopped service through the available platform host.
-pub(in super::super) async fn restart_for_play(app: &tauri::AppHandle) -> Result<bool, String> {
+async fn restart_for_play(app: &AppHandle) -> Result<bool, String> {
     if is_active().await? {
         return Ok(false);
     }
@@ -129,7 +172,7 @@ pub(in super::super) async fn restart_for_play(app: &tauri::AppHandle) -> Result
     Ok(true)
 }
 
-pub(in super::super) async fn attach(app: &tauri::AppHandle) -> Result<(), String> {
+async fn attach(app: &AppHandle) -> Result<(), String> {
     AUTHORITY
         .get_or_init(|| {
             let registry = Arc::clone(deliveries());
@@ -144,7 +187,7 @@ pub(in super::super) async fn attach(app: &tauri::AppHandle) -> Result<(), Strin
         return attach_channel(app).await;
     }
     let webview = app
-        .get_webview_window(&runtime::primary_window_label(app))
+        .get_webview_window(&handles::primary_window_label(app))
         .ok_or_else(|| "Music bridge requires its initial platform window".to_string())?;
     let (sender, receiver) = oneshot::channel();
     webview
@@ -181,20 +224,21 @@ pub(in super::super) async fn attach(app: &tauri::AppHandle) -> Result<(), Strin
     attach_channel(app).await
 }
 
-async fn attach_channel(app: &tauri::AppHandle) -> Result<(), String> {
+async fn attach_channel(app: &AppHandle) -> Result<(), String> {
     let handle = app.clone();
     let channel = Channel::new(move |payload| {
         let event: ServiceEvent = payload.deserialize()?;
         let result = match event {
-            ServiceEvent::Observation { observation } => {
-                runtime::native_observation(&handle, observation)
-            }
-            ServiceEvent::Control { intent } => runtime::dispatch_control(&handle, intent),
+            ServiceEvent::Observation { observation } => handles::service(&handle)
+                .and_then(|service| service.native_observation(observation)),
+            ServiceEvent::Control { intent } => handles::dispatch_control(&handle, intent),
             ServiceEvent::Unavailable {
                 session_id,
                 generation,
                 reason,
-            } => runtime::native_backend_unavailable(&handle, session_id, generation, reason),
+            } => handles::service(&handle).and_then(|service| {
+                service.native_backend_unavailable(session_id, generation, reason)
+            }),
             ServiceEvent::Applied { delivery_id, error } => {
                 let result = match error {
                     Some(error) if error.len() <= 4096 => Err(error),
@@ -218,10 +262,7 @@ async fn attach_channel(app: &tauri::AppHandle) -> Result<(), String> {
     app.mobile_media().attach_session(channel).await
 }
 
-pub(in super::super) async fn apply(
-    effect: SessionEffect,
-    authority: Arc<dyn Fn() -> bool + Send + Sync>,
-) -> Result<(), String> {
+async fn apply(effect: SessionEffect, authority: DeliveryAuthority) -> Result<(), String> {
     if let Some(id) = deliveries().canceled_pending()? {
         if !call_bridge(BridgeCall::Cancel(id)).await? {
             return Err("Earlier Android Music SDK delivery is still executing".into());

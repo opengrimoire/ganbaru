@@ -152,15 +152,15 @@ impl Owner {
             return Ok(());
         }
         if self.state.owner == SessionOwner::Pomodoro {
-            let app = self.app.clone();
-            let effect = tauri::async_runtime::spawn_blocking(move || {
-                crate::focus_phase::of(&app).current_effect(now_ms())
-            })
-            .await
-            .map_err(|error| MusicLibraryError::runtime("read automatic start authority", error))?
-            .map_err(|error| {
-                MusicLibraryError::runtime("check automatic start authority", error)
-            })?;
+            let phases = self.host.phases.clone();
+            let effect = tokio::task::spawn_blocking(move || phases.current_effect(now_ms()))
+                .await
+                .map_err(|error| {
+                    MusicLibraryError::runtime("read automatic start authority", error)
+                })?
+                .map_err(|error| {
+                    MusicLibraryError::runtime("check automatic start authority", error)
+                })?;
             // Authority is briefly unreadable while a newer revision commits.
             let Some(effect) = effect else {
                 return Ok(());

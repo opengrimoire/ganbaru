@@ -139,19 +139,24 @@ fn refresh_desktop_catalog_index() {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((Instant::now(), index));
 }
 
-#[tauri::command]
-pub async fn distractions_list_desktop_apps() -> Result<Vec<DistractionsDesktopAppCandidate>, String>
-{
-    let generation = DESKTOP_APP_LIST_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
-    tauri::async_runtime::spawn_blocking(move || {
-        refresh_desktop_catalog_index();
-        let apps = sort_and_deduplicate_candidates(list_installed_desktop_apps());
-        if DESKTOP_APP_LIST_GENERATION.load(Ordering::Acquire) != generation {
-            Vec::new()
-        } else {
-            apps
-        }
-    })
-    .await
-    .map_err(|error| format!("desktop app worker failed: {error}"))
+/// The installed apps a person can block, sorted by name. Rescans them on the calling thread,
+/// which must be off the async runtime. A scan that a newer request overtook returns nothing.
+pub fn list_desktop_apps(request: DesktopAppListRequest) -> Vec<DistractionsDesktopAppCandidate> {
+    refresh_desktop_catalog_index();
+    let apps = sort_and_deduplicate_candidates(list_installed_desktop_apps());
+    if DESKTOP_APP_LIST_GENERATION.load(Ordering::Acquire) != request.0 {
+        Vec::new()
+    } else {
+        apps
+    }
+}
+
+/// One request for the installed apps, which supersedes the earlier ones.
+pub struct DesktopAppListRequest(u64);
+
+impl DesktopAppListRequest {
+    /// Takes the next place in the request order. Call it before queueing the scan.
+    pub fn begin() -> Self {
+        Self(DESKTOP_APP_LIST_GENERATION.fetch_add(1, Ordering::AcqRel) + 1)
+    }
 }

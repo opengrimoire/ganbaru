@@ -309,9 +309,7 @@ fn handle_root_method(app: &tauri::AppHandle, method_name: &str) {
     if method_name != "Raise" {
         return;
     }
-    if let Some(host) = crate::music::surroundings::of(app) {
-        host.raise_window();
-    }
+    crate::app_windows::raise_app_window(app);
 }
 
 fn handle_player_method(app: &tauri::AppHandle, method_name: &str, parameters: &glib::Variant) {

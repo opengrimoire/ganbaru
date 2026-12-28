@@ -11,7 +11,7 @@ type Authority = dyn Fn() -> bool + Send + Sync;
 type DeliveryResult = Result<(), String>;
 
 #[derive(Clone, Copy)]
-pub(super) enum DeliveryKind {
+pub(crate) enum DeliveryKind {
     Load,
     Control,
     Stop,
@@ -45,7 +45,7 @@ struct Inner {
 }
 
 #[derive(Default)]
-pub(super) struct Registry {
+pub(crate) struct Registry {
     inner: Mutex<Inner>,
 }
 
@@ -155,7 +155,7 @@ impl Registry {
     }
 }
 
-pub(super) struct Delivery {
+pub(crate) struct Delivery {
     registry: Arc<Registry>,
     scope: Scope,
     response: Option<oneshot::Receiver<DeliveryResult>>,

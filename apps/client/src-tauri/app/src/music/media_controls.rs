@@ -73,7 +73,7 @@ fn clamp_playback_rate(value: f64) -> f64 {
 }
 
 fn emit_control(app: &tauri::AppHandle, payload: MusicHardwareControlPayload) {
-    use crate::music::session::{PlaybackOrder, SessionIntent, dispatch_control};
+    use crate::music::session::{PlaybackOrder, SessionIntent};
     let intent = match payload.action {
         "play" => SessionIntent::Play,
         "pause" => SessionIntent::Pause,
@@ -105,7 +105,7 @@ fn emit_control(app: &tauri::AppHandle, payload: MusicHardwareControlPayload) {
             return;
         }
     };
-    if let Err(error) = dispatch_control(app, intent) {
+    if let Err(error) = crate::music::handles::dispatch_control(app, intent) {
         eprintln!("native media control failed: {error}");
     }
 }

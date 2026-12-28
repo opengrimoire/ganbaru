@@ -1,7 +1,7 @@
 //! Connects the Music owner to the browser tabs that play YouTube and Spotify.
 
 use super::*;
-use crate::music::youtube_tab::{self, Hub, Link, LinkEvent, Presence, protocol_service};
+use crate::music::youtube_tab::{Hub, Link, LinkEvent, Presence, TabPlayback, protocol_service};
 use ganbaru_music_library::{
     MusicSpotifyTrackWrite, MusicYouTubeResolutionState, MusicYouTubeVideoWrite,
 };
@@ -434,7 +434,7 @@ impl Owner {
         if !changed {
             return Ok(());
         }
-        crate::music::surroundings::library_changed(&self.app, music::ITEMS.name);
+        self.host.surroundings.library_changed(music::ITEMS.name);
         if described {
             self.refresh(None).await?;
         }
@@ -449,7 +449,7 @@ impl Owner {
             .iter()
             .any(|entry| entry.backend.tab_service().is_some())
         {
-            youtube_tab::open_or_log(&self.app).await;
+            self.tab_player.open_or_log().await;
         }
     }
 
@@ -463,7 +463,7 @@ impl Owner {
             result => result,
         };
         match needed {
-            Ok(true) => youtube_tab::open_or_log(&self.app).await,
+            Ok(true) => self.tab_player.open_or_log().await,
             Ok(false) => {}
             Err(error) => eprintln!("music session: look for browser music: {error}"),
         }
@@ -492,17 +492,15 @@ impl Owner {
     }
 }
 
-/// Installs the tab player and passes its events to the owner one at a time, so that reports
-/// cannot fill the queue that the user's own requests go through.
-pub(super) fn setup(app: &tauri::AppHandle, sender: mpsc::Sender<Message>) -> TabDriver {
-    let mut events = match youtube_tab::setup(app) {
-        Ok(events) => events,
-        Err(error) => {
-            eprintln!("music session: install the Music tab player: {error}");
-            return TabDriver::new(None);
-        }
-    };
-    tauri::async_runtime::spawn(async move {
+/// Passes the events of the tab player to the owner one at a time, so that reports cannot fill the
+/// queue that the user's own requests go through.
+pub(super) fn follow(
+    tab: &TabPlayback,
+    mut events: mpsc::Receiver<LinkEvent>,
+    runtime: &tokio::runtime::Handle,
+    sender: mpsc::Sender<Message>,
+) -> TabDriver {
+    runtime.spawn(async move {
         while let Some(event) = events.recv().await {
             let (reply, response) = oneshot::channel();
             let message = Message {
@@ -518,30 +516,5 @@ pub(super) fn setup(app: &tauri::AppHandle, sender: mpsc::Sender<Message>) -> Ta
             }
         }
     });
-    TabDriver::new(youtube_tab::hub(app))
-}
-
-/// Brings the managed browser tab of a service to the front.
-pub(crate) async fn show_tab(
-    app: &tauri::AppHandle,
-    service: TabService,
-) -> MusicLibraryResult<()> {
-    request(app, Request::ShowTab(service)).await.map(|_| ())
-}
-
-/// Closes the managed browser tabs because the app exits.
-pub(crate) async fn release_tabs(app: &tauri::AppHandle) {
-    let Some(runtime) = app.try_state::<MusicSessionState>() else {
-        return;
-    };
-    let (reply, response) = oneshot::channel();
-    let message = Message {
-        request: Request::CloseTabs,
-        expected_vault: None,
-        reply: Some(reply),
-    };
-    if runtime.sender.send(message).await.is_ok() {
-        // The connection reports the end, so an owner that is gone changes nothing here.
-        let _ = response.await;
-    }
+    TabDriver::new(Some(tab.hub()))
 }

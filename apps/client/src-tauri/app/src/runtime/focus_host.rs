@@ -74,7 +74,7 @@ impl FocusSurroundings for AppSurroundings {
     }
 
     fn reconcile_music(&self, effect: CommittedFocusEffect) -> Result<(), String> {
-        crate::music::session::reconcile_committed_focus(&self.0, effect)
+        crate::music::handles::reconcile_committed_focus(&self.0, effect)
     }
 
     #[cfg(target_os = "android")]
@@ -267,12 +267,16 @@ impl FocusSurroundings for AppSurroundings {
 
     #[cfg(desktop)]
     fn publish_rules(&self, effect: CommittedFocusEffect, now_ms: i64) -> Delivery<'_> {
-        use crate::distractions::{runtime::capture_publication_generation, state_files};
-        let generation = capture_publication_generation(&self.0);
-        let app = self.0.clone();
+        let captured = crate::distractions::handles::service(&self.0).map(|distractions| {
+            (
+                distractions.clone(),
+                distractions.capture_publication_generation(),
+            )
+        });
         Box::pin(async move {
+            let (distractions, generation) = captured?;
             tauri::async_runtime::spawn_blocking(move || {
-                state_files::publish_committed_focus(&app, &effect, generation, now_ms)
+                distractions.publish_committed_focus(&effect, generation, now_ms)
             })
             .await
             .map_err(|error| format!("Publish accepted Focus rules: {error}"))?
@@ -302,10 +306,18 @@ impl FocusSurroundings for AppSurroundings {
 
     #[cfg(desktop)]
     fn play_completion(&self, scope: (u64, i64), sound: FocusSound) -> Delivery<'_> {
-        Box::pin(crate::music::session::runtime::play_focus_completion(
-            &self.0,
-            scope,
-            app_sound(sound),
-        ))
+        let app = self.0.clone();
+        Box::pin(async move {
+            let music = crate::music::handles::service(&app)?.clone();
+            let enqueue = move |scope, expires_at| {
+                app.state::<AppSoundState>().play_focus_completion(
+                    app_sound(sound),
+                    app.clone(),
+                    scope,
+                    expires_at,
+                )
+            };
+            music.play_focus_completion(scope, Box::new(enqueue)).await
+        })
     }
 }

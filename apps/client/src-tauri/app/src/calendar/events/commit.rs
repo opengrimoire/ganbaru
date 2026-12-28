@@ -15,7 +15,7 @@ pub(crate) async fn calendar_commit_edit(
         .await?;
     // An event that covers now should start its music without waiting for the Calendar poll.
     #[cfg(desktop)]
-    if let Err(error) = crate::music::session::calendar_changed(&app) {
+    if let Err(error) = crate::music::handles::calendar_changed(&app) {
         eprintln!("Calendar Save: {error}");
     }
     Ok(reply)

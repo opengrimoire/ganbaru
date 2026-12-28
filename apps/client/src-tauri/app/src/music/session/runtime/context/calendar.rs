@@ -127,7 +127,7 @@ impl Owner {
         self.calendar
             .schedule(CALENDAR_REFRESH_INTERVAL, captured_now);
         // Resolve the local day before taking the shared write connection.
-        let window = tauri::async_runtime::spawn_blocking(move || {
+        let window = tokio::task::spawn_blocking(move || {
             let zone = civil_time::system_zone()?;
             let date = civil_time::instant_to_local(captured_now, &zone)?
                 .date()
@@ -427,7 +427,7 @@ async fn expand(
                 "An earlier Calendar soundtrack expansion is still draining",
             )
         })?;
-    let worker = tauri::async_runtime::spawn_blocking(move || {
+    let worker = tokio::task::spawn_blocking(move || {
         let _permit = worker_permit;
         source.expand(&window)
     });

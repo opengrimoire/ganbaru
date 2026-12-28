@@ -5,10 +5,9 @@ use super::{
     projection::{GuardianCapture, LastGoodUsage, NotificationCopy, fallback_sources},
     retry_until, synchronize_locked,
 };
-use crate::{distractions::limits, vault, vault::quiescence::RUNTIME_PAUSE_LIMIT};
+use crate::distractions::{limits, service::DistractionsService};
 use ganbaru_distractions::device_apps::{self, PublishSchedule};
-use ganbaru_mobile_distractions::MobileDistractionsExt;
-use ganbaru_sync::domains::distractions::DeviceApp;
+use ganbaru_vault::quiescence::RUNTIME_PAUSE_LIMIT;
 use serde_json::Value;
 use std::{
     sync::{
@@ -17,7 +16,6 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tauri::{Manager, Runtime};
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 const MAX_VIEW_AGE: Duration = Duration::from_secs(10);
@@ -39,20 +37,13 @@ struct UsageReadState {
     diagnostics: limits::UsageReadDiagnostics,
 }
 
-struct Control {
+/// What the publisher shares with its callers.
+pub(in crate::distractions) struct Control {
     frame: Mutex<Frame>,
     usage: Mutex<UsageReadState>,
     device_apps: Mutex<PublishSchedule>,
     wake: tokio::sync::Notify,
     stopped: AtomicBool,
-}
-
-#[derive(Clone)]
-struct AndroidUsageState(Arc<Control>);
-
-fn control<R: Runtime>(app: &tauri::AppHandle<R>) -> Option<Arc<Control>> {
-    app.try_state::<AndroidUsageState>()
-        .map(|state| Arc::clone(&state.0))
 }
 
 /// Avoid waiting for a Guardian IPC call while reading, editing, or invalidating native context.
@@ -72,9 +63,9 @@ fn revise(frame: &mut Frame) -> Result<(), String> {
     Ok(())
 }
 
-/// Start one serialized native loop. Guardian continues observing when the application process is absent.
-pub(crate) fn setup<R: Runtime>(app: &tauri::AppHandle<R>) {
-    let control = Arc::new(Control {
+/// The state of a new publisher.
+pub(in crate::distractions) fn state() -> Arc<Control> {
+    Arc::new(Control {
         frame: Mutex::new(Frame {
             generation: 1,
             active: true,
@@ -85,10 +76,14 @@ pub(crate) fn setup<R: Runtime>(app: &tauri::AppHandle<R>) {
         device_apps: Mutex::new(PublishSchedule::default()),
         wake: tokio::sync::Notify::new(),
         stopped: AtomicBool::new(false),
-    });
-    app.manage(AndroidUsageState(Arc::clone(&control)));
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
+    })
+}
+
+/// Start one serialized native loop. Guardian continues observing when the application process is absent.
+pub(in crate::distractions) fn start(service: DistractionsService) {
+    let control = Arc::clone(service.control());
+    let runtime = service.vault().runtime().clone();
+    runtime.spawn(async move {
         let mut previous_error = None;
         loop {
             if control.stopped.load(Ordering::Acquire) {
@@ -107,20 +102,20 @@ pub(crate) fn setup<R: Runtime>(app: &tauri::AppHandle<R>) {
                 continue;
             };
             if active {
-                let result = refresh(&app, &control, generation).await;
+                let result = refresh(&service, &control, generation).await;
                 if let Err(error) = result {
                     if previous_error.as_ref() != Some(&error) {
                         eprintln!("native Guardian publication deferred: {error}");
                     }
                     previous_error = Some(error);
-                    if let Err(error) = revoke_failed_publication(&app, &control, generation).await
+                    if let Err(error) = revoke_failed_publication(&service, &control, generation).await
                     {
                         eprintln!("native Guardian publication could not be revoked: {error}");
                     }
                 } else {
                     previous_error = None;
                 }
-                if let Err(error) = publish_device_apps(&app, &control.device_apps).await {
+                if let Err(error) = publish_device_apps(&service, &control.device_apps).await {
                     eprintln!("phone app list was not shared: {error}");
                 }
             }
@@ -130,40 +125,43 @@ pub(crate) fn setup<R: Runtime>(app: &tauri::AppHandle<R>) {
 }
 
 /// Revoke a failed generation without clearing a newer policy or the stopped owner's background rules.
-async fn revoke_failed_publication<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+async fn revoke_failed_publication(
+    service: &DistractionsService,
     control: &Arc<Control>,
     generation: u64,
 ) -> Result<(), String> {
-    let app = app.clone();
+    let guardian = service.guardian().clone();
     let control = Arc::clone(control);
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut frame = current_frame(&control)?;
-        if frame.generation == generation
-            && frame.active
-            && !control.stopped.load(Ordering::Acquire)
-        {
-            frame.view = None;
-            app.mobile_distractions().invalidate_rules()?;
-        }
-        Ok(())
-    })
-    .await
-    .map_err(|error| format!("Guardian invalidation worker: {error}"))?
+    service
+        .vault()
+        .runtime()
+        .spawn_blocking(move || {
+            let mut frame = current_frame(&control)?;
+            if frame.generation == generation
+                && frame.active
+                && !control.stopped.load(Ordering::Acquire)
+            {
+                frame.view = None;
+                guardian.invalidate_rules()?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|error| format!("Guardian invalidation worker: {error}"))?
 }
 
 /// Shares this phone's launchable apps with the devices in sync when a listing is due. The apps
 /// are read before the vault write is admitted, because asking Android for them is slow.
-async fn publish_device_apps<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+async fn publish_device_apps(
+    service: &DistractionsService,
     schedule: &Mutex<PublishSchedule>,
 ) -> Result<(), String> {
-    let vault_id = vault::active_vault_id(app)?;
+    let vault_id = service.vault().vault_id()?;
     let started = Instant::now();
     if !device_apps_schedule(schedule).is_due(&vault_id, started) {
         return Ok(());
     }
-    let result = store_device_apps(app, &vault_id).await;
+    let result = store_device_apps(service, &vault_id).await;
     let mut schedule = device_apps_schedule(schedule);
     match result {
         Ok(()) => schedule.succeeded(&vault_id, started),
@@ -172,29 +170,19 @@ async fn publish_device_apps<R: Runtime>(
     result
 }
 
-async fn store_device_apps<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-    vault_id: &str,
-) -> Result<(), String> {
-    let list_app = app.clone();
-    let apps: Vec<DeviceApp> = tauri::async_runtime::spawn_blocking(move || {
-        list_app.mobile_distractions().list_launchable_apps()
-    })
-    .await
-    .map_err(|error| format!("phone app list worker: {error}"))??
-    .into_iter()
-    .map(|app| DeviceApp {
-        name: app.name,
-        package_name: app.package_name,
-    })
-    .collect();
-    let device_id = vault::ensure_device_id(app)?;
+async fn store_device_apps(service: &DistractionsService, vault_id: &str) -> Result<(), String> {
+    let vault = service.vault();
+    let guardian = service.guardian().clone();
+    let apps = vault
+        .runtime()
+        .spawn_blocking(move || guardian.launchable_apps())
+        .await
+        .map_err(|error| format!("phone app list worker: {error}"))??;
+    let device_id = vault.device_id()?;
     let _sync = GUARDIAN_SYNC.lock().await;
-    let _permit = app
-        .state::<vault::write_fence::VaultWriteFence>()
-        .acquire_managed_write()?;
-    let pool = crate::db::connect_vault(app).await?;
-    if vault::active_vault_id(app)? != vault_id {
+    let _permit = vault.write_fence().acquire_managed_write()?;
+    let pool = vault.connect().await?;
+    if vault.vault_id()? != vault_id {
         return Err("vault changed before the phone app list was stored".into());
     }
     device_apps::publish(&pool, &device_id, &apps).await?;
@@ -209,35 +197,27 @@ fn device_apps_schedule(schedule: &Mutex<PublishSchedule>) -> MutexGuard<'_, Pub
 }
 
 /// Native lifecycle and persisted configuration changes wake the existing owner.
-pub(crate) fn wake<R: Runtime>(app: &tauri::AppHandle<R>) {
-    if let Some(control) = control(app) {
-        control.wake.notify_one();
-    }
+pub(crate) fn wake(service: &DistractionsService) {
+    service.control().wake.notify_one();
 }
 
 /// The app came back to the foreground, so its rules are published again and the phone's apps
 /// may have changed.
-pub(crate) fn resumed<R: Runtime>(app: &tauri::AppHandle<R>) {
-    if let Some(control) = control(app) {
-        device_apps_schedule(&control.device_apps).request();
-        control.wake.notify_one();
-    }
+pub(crate) fn resumed(service: &DistractionsService) {
+    let control = service.control();
+    device_apps_schedule(&control.device_apps).request();
+    control.wake.notify_one();
 }
 
 /// Revoke old publication and Guardian enforcement before a configuration write can become visible.
-pub(crate) fn commit_configuration<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) fn commit_configuration(
+    service: &DistractionsService,
     write: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
-    let Some(control) = control(app) else {
-        return write();
-    };
-    let mut frame = current_frame(&control)?;
+    let control = service.control();
+    let mut frame = current_frame(control)?;
     revise(&mut frame)?;
-    let result = app
-        .mobile_distractions()
-        .invalidate_rules()
-        .and_then(|()| write());
+    let result = service.guardian().invalidate_rules().and_then(|()| write());
     drop(frame);
     control.wake.notify_one();
     result
@@ -245,16 +225,14 @@ pub(crate) fn commit_configuration<R: Runtime>(
 
 /// Freeze native publication and revoke Guardian rules before a vault pointer change. Publication
 /// stays frozen between attempts, so the refresh loop cannot compete with a slow Guardian start.
-fn freeze_until<R: Runtime>(app: &tauri::AppHandle<R>, deadline: Instant) -> Result<(), String> {
-    let Some(control) = control(app) else {
-        return Ok(());
-    };
-    let mut frame = retry_until(deadline, PAUSE_RETRY_INTERVAL, || current_frame(&control))?;
+fn freeze_until(service: &DistractionsService, deadline: Instant) -> Result<(), String> {
+    let control = service.control();
+    let mut frame = retry_until(deadline, PAUSE_RETRY_INTERVAL, || current_frame(control))?;
     revise(&mut frame)?;
     let previously_active = frame.active;
     frame.active = false;
     let result = retry_until(deadline, PAUSE_RETRY_INTERVAL, || {
-        app.mobile_distractions().invalidate_rules()
+        service.guardian().invalidate_rules()
     });
     if result.is_err() {
         frame.active = previously_active;
@@ -265,12 +243,15 @@ fn freeze_until<R: Runtime>(app: &tauri::AppHandle<R>, deadline: Instant) -> Res
 }
 
 /// Wait for the sole capture/import operation before SQLite is fenced for a vault replacement.
-pub(crate) async fn stop_for_vault_replacement<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) async fn stop_for_vault_replacement(
+    service: &DistractionsService,
 ) -> Result<(), String> {
     let deadline = Instant::now() + RUNTIME_PAUSE_LIMIT;
-    let freeze_app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || freeze_until(&freeze_app, deadline))
+    let freezing = service.clone();
+    service
+        .vault()
+        .runtime()
+        .spawn_blocking(move || freeze_until(&freezing, deadline))
         .await
         .map_err(|error| format!("Guardian vault replacement invalidation worker: {error}"))??;
     let guard = tokio::time::timeout_at(deadline.into(), GUARDIAN_SYNC.lock())
@@ -281,14 +262,10 @@ pub(crate) async fn stop_for_vault_replacement<R: Runtime>(
 }
 
 /// Reactivate from the newly selected native context after database/write fences release.
-pub(crate) fn resume_after_vault_replacement<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> Result<(), String> {
-    let Some(control) = control(app) else {
-        return Ok(());
-    };
+pub(crate) fn resume_after_vault_replacement(service: &DistractionsService) -> Result<(), String> {
+    let control = service.control();
     let mut frame = retry_until(Instant::now() + RESUME_WAIT, PAUSE_RETRY_INTERVAL, || {
-        current_frame(&control)
+        current_frame(control)
     })?;
     if !control.stopped.load(Ordering::Acquire) {
         revise(&mut frame)?;
@@ -300,25 +277,24 @@ pub(crate) fn resume_after_vault_replacement<R: Runtime>(
 }
 
 /// Stop application publication while retaining Guardian's independent background policy.
-pub(crate) fn stop<R: Runtime>(app: &tauri::AppHandle<R>) {
-    if let Some(control) = control(app) {
-        control.stopped.store(true, Ordering::Release);
-        if let Ok(mut frame) = current_frame(&control) {
-            frame.active = false;
-            frame.view = None;
-        }
-        control.wake.notify_one();
+pub(crate) fn stop(service: &DistractionsService) {
+    let control = service.control();
+    control.stopped.store(true, Ordering::Release);
+    if let Ok(mut frame) = current_frame(control) {
+        frame.active = false;
+        frame.view = None;
     }
+    control.wake.notify_one();
 }
 
 /// Accept localized notification copy without accepting frontend rules, totals, clocks, or vault IDs.
-pub(super) fn update_copy<R: Runtime>(
-    app: tauri::AppHandle<R>,
+pub(super) fn update_copy(
+    service: &DistractionsService,
     copy: NotificationCopy,
 ) -> Result<(), String> {
     copy.validate()?;
-    let control = control(&app).ok_or("native Guardian publisher is unavailable")?;
-    let mut frame = current_frame(&control)?;
+    let control = service.control();
+    let mut frame = current_frame(control)?;
     if frame.copy.as_ref() != Some(&copy) {
         revise(&mut frame)?;
         frame.copy = Some(copy);
@@ -329,9 +305,9 @@ pub(super) fn update_copy<R: Runtime>(
 }
 
 /// Read only the last native projection; presentation cannot schedule policy calculation or enforcement.
-pub(super) fn usage_projection<R: Runtime>(app: tauri::AppHandle<R>) -> Result<Value, String> {
-    let control = control(&app).ok_or("native Guardian publisher is unavailable")?;
-    let frame = current_frame(&control)?;
+pub(super) fn usage_projection(service: &DistractionsService) -> Result<Value, String> {
+    let control = service.control();
+    let frame = current_frame(control)?;
     if !frame.active || control.stopped.load(Ordering::Acquire) {
         return Err("native Guardian publisher is frozen".into());
     }
@@ -341,7 +317,7 @@ pub(super) fn usage_projection<R: Runtime>(app: tauri::AppHandle<R>) -> Result<V
         .filter(|(at, _)| at.elapsed() <= MAX_VIEW_AGE)
         .ok_or("native Guardian usage is not ready or has expired")?;
     let _ = at;
-    if view["vaultId"].as_str() != Some(vault::active_vault_id(&app)?.as_str()) {
+    if view["vaultId"].as_str() != Some(service.vault().vault_id()?.as_str()) {
         return Err("native Guardian usage belongs to another vault".into());
     }
     Ok(view.clone())
@@ -354,6 +330,7 @@ async fn read_usage_window(
     device_id: &str,
     capture: &GuardianCapture,
     config: limits::LimitsConfig,
+    runtime: &tokio::runtime::Handle,
 ) -> Result<limits::UsageWindow, String> {
     let mut tx = pool
         .begin()
@@ -378,12 +355,13 @@ async fn read_usage_window(
         sources: merged.sources,
     };
     let local_date = capture.local_date.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        window.truncated |= limits::totals(&config, &window.sources, &local_date)?.truncated;
-        Ok(window)
-    })
-    .await
-    .map_err(|error| format!("Guardian accounting worker: {error}"))?
+    runtime
+        .spawn_blocking(move || {
+            window.truncated |= limits::totals(&config, &window.sources, &local_date)?.truncated;
+            Ok(window)
+        })
+        .await
+        .map_err(|error| format!("Guardian accounting worker: {error}"))?
 }
 
 /// Chooses the sources to publish so a failed usage read keeps Guardian's rules enforcing.
@@ -428,14 +406,14 @@ fn settle_usage_read(
     }
 }
 
-async fn refresh<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+async fn refresh(
+    service: &DistractionsService,
     control: &Arc<Control>,
     generation: u64,
 ) -> Result<(), String> {
     let _sync = GUARDIAN_SYNC.lock().await;
     for _ in 0..MAX_DRAIN_BATCHES {
-        match synchronize_locked(app.clone(), false).await {
+        match synchronize_locked(service, false).await {
             Ok(result) if result.full_batch => continue,
             Ok(_) => break,
             Err(error) => {
@@ -444,30 +422,31 @@ async fn refresh<R: Runtime>(
             }
         }
     }
-    let vault_id = vault::active_vault_id(app)?;
-    let path = vault::active_vault_path(app)?;
-    let device_id = vault::ensure_device_id(app)?;
-    let rules = crate::distractions::rule_store::snapshot(app).await?;
+    let access = service.vault();
+    let vault_id = access.vault_id()?;
+    let path = access.vault_path()?;
+    let device_id = access.device_id()?;
+    let rules = crate::distractions::rule_store::snapshot(access).await?;
     if rules.vault_id != vault_id {
         return Err("Guardian vault changed while its rules were read".into());
     }
     let rules_revision = rules.revision;
     let root = rules.root;
-    let capture_app = app.clone();
+    let guardian = service.guardian().clone();
     let capture_vault = vault_id.clone();
-    let capture = tauri::async_runtime::spawn_blocking(move || {
-        let encoded = capture_app
-            .mobile_distractions()
-            .accounting_snapshot(&capture_vault)?;
-        let capture = GuardianCapture::decode(
-            &encoded,
-            &capture_vault,
-            jiff::Timestamp::now().as_millisecond(),
-        )?;
-        Ok::<_, String>(capture)
-    })
-    .await
-    .map_err(|error| format!("Guardian capture worker: {error}"))??;
+    let capture = access
+        .runtime()
+        .spawn_blocking(move || {
+            let encoded = guardian.accounting_snapshot(&capture_vault)?;
+            let capture = GuardianCapture::decode(
+                &encoded,
+                &capture_vault,
+                jiff::Timestamp::now().as_millisecond(),
+            )?;
+            Ok::<_, String>(capture)
+        })
+        .await
+        .map_err(|error| format!("Guardian capture worker: {error}"))??;
     let copy = current_frame(control)?
         .copy
         .clone()
@@ -476,36 +455,38 @@ async fn refresh<R: Runtime>(
     let config = crate::distractions::limits_or_phase_only(&root);
     // Other devices' replicated totals, this device's own journal, and Guardian events not yet
     // imported form one bounded source window; a read needs no write permit.
-    let pool = crate::db::connect_vault(app).await?;
-    if vault::active_vault_path(app)? != path {
+    let pool = access.connect().await?;
+    if access.vault_path()? != path {
         return Err("Guardian vault changed before accounting".into());
     }
-    let read = read_usage_window(&pool, &device_id, &capture, config).await;
+    let read = read_usage_window(&pool, &device_id, &capture, config, access.runtime()).await;
     let sources = settle_usage_read(control, read, &capture, generation, rules_revision)?;
     // The pure engine enforces the bounded source window, including newly pending rows.
-    let publication_app = app.clone();
+    let publication_access = access.clone();
+    let guardian = service.guardian().clone();
     let publication_control = Arc::clone(control);
-    tauri::async_runtime::spawn_blocking(move || {
-        let revision = format!("{}-{generation}", capture.observed_at_epoch_ms);
-        let (rules, view) = super::projection::build(&root, &capture, &sources, &copy, &revision)?;
-        let mut frame = current_frame(&publication_control)?;
-        if !frame.active
-            || publication_control.stopped.load(Ordering::Acquire)
-            || frame.generation != generation
-            || vault::active_vault_path(&publication_app)? != path
-            || vault::active_vault_id(&publication_app)? != vault_id
-            || !crate::distractions::rule_store::is_current(rules_revision)
-        {
-            return Err("Guardian publication context changed during accounting".into());
-        }
-        capture.ensure_current(&vault_id, jiff::Timestamp::now().as_millisecond())?;
-        let encoded = serde_json::to_string(&rules).map_err(|error| error.to_string())?;
-        publication_app
-            .mobile_distractions()
-            .apply_rules(&encoded)?;
-        frame.view = Some((Instant::now(), view));
-        Ok(())
-    })
-    .await
-    .map_err(|error| format!("Guardian publication worker: {error}"))?
+    access
+        .runtime()
+        .spawn_blocking(move || {
+            let revision = format!("{}-{generation}", capture.observed_at_epoch_ms);
+            let (rules, view) =
+                super::projection::build(&root, &capture, &sources, &copy, &revision)?;
+            let mut frame = current_frame(&publication_control)?;
+            if !frame.active
+                || publication_control.stopped.load(Ordering::Acquire)
+                || frame.generation != generation
+                || publication_access.vault_path()? != path
+                || publication_access.vault_id()? != vault_id
+                || !crate::distractions::rule_store::is_current(rules_revision)
+            {
+                return Err("Guardian publication context changed during accounting".into());
+            }
+            capture.ensure_current(&vault_id, jiff::Timestamp::now().as_millisecond())?;
+            let encoded = serde_json::to_string(&rules).map_err(|error| error.to_string())?;
+            guardian.apply_rules(&encoded)?;
+            frame.view = Some((Instant::now(), view));
+            Ok(())
+        })
+        .await
+        .map_err(|error| format!("Guardian publication worker: {error}"))?
 }

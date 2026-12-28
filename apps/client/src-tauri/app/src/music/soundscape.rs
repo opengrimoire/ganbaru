@@ -13,7 +13,6 @@ use rodio::{
     mixer::Mixer,
 };
 use serde::{Deserialize, Serialize};
-use tauri::Manager;
 
 const OUTPUT_SAMPLE_RATE: u32 = 48_000;
 const OUTPUT_CHANNELS: u16 = 2;
@@ -103,7 +102,7 @@ pub(crate) struct SoundscapeError {
 }
 
 impl SoundscapeError {
-    fn validation(message: impl Into<String>) -> Self {
+    pub(crate) fn validation(message: impl Into<String>) -> Self {
         Self {
             code: "validation".into(),
             message: message.into(),
@@ -124,7 +123,7 @@ impl SoundscapeError {
         }
     }
 
-    fn backend() -> Self {
+    pub(crate) fn backend() -> Self {
         Self {
             code: "backend".into(),
             message: "The soundscape engine is unavailable.".into(),
@@ -967,12 +966,12 @@ impl Drop for EngineController {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct SoundscapeEngineState {
-    controller: EngineController,
-}
+/// Whether a playback order is still wanted, checked right before output becomes audible.
+pub(crate) type OutputGuard = Box<dyn Fn() -> bool + Send>;
 
-type OutputGuard = Box<dyn Fn() -> bool + Send>;
+/// Refuses a loop path that nothing on this device covers. It may read files, so it runs on
+/// blocking threads only.
+pub(crate) type LoopAuthority = Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 
 fn check_output_guard(guard: Option<&OutputGuard>) -> Result<(), SoundscapeError> {
     if guard.is_some_and(|guard| !guard()) {
@@ -983,232 +982,172 @@ fn check_output_guard(guard: Option<&OutputGuard>) -> Result<(), SoundscapeError
     Ok(())
 }
 
-/// Refuses a local loop that no grant or root binding on this device covers, so a webview
-/// request or a vault-sourced location cannot open a path the user never chose here.
-fn authorize_request(
-    app: &tauri::AppHandle,
-    request: &SoundscapeStartRequest,
-) -> Result<(), SoundscapeError> {
-    let paths = std::iter::once(request.local_path.as_deref())
-        .chain(
-            request
-                .extra_sources
+/// Extensions of the audio files that a soundscape loop can play.
+pub(crate) const SOUNDSCAPE_AUDIO_EXTENSIONS: &[&str] =
+    &["flac", "m4a", "mp3", "mp4", "oga", "ogg", "wav"];
+
+/// Whether the extension of `path` is one that a soundscape loop can play.
+pub(crate) fn is_soundscape_audio_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            SOUNDSCAPE_AUDIO_EXTENSIONS
                 .iter()
-                .map(|layer| layer.local_path.as_deref()),
-        )
-        .flatten();
-    for path in paths {
-        if !crate::music::is_soundscape_audio_path(Path::new(path)) {
-            return Err(SoundscapeError::local_file());
+                .any(|allowed| extension.eq_ignore_ascii_case(allowed))
+        })
+}
+
+/// The soundscape engine of this process with the authority over the files it opens. Clones
+/// drive the same engine.
+#[derive(Clone)]
+pub(crate) struct Soundscape(std::sync::Arc<Engine>);
+
+struct Engine {
+    controller: EngineController,
+    authorize_loop: LoopAuthority,
+}
+
+impl Soundscape {
+    /// Starts an engine that plays only the loops that a grant or root binding of this device
+    /// covers.
+    #[cfg(desktop)]
+    pub(crate) fn new(vault: crate::vault::access::VaultAccess) -> Self {
+        use crate::music::path_authority::{MusicPathKind, authorize};
+        Self::with_loop_authority(Box::new(move |path| {
+            authorize(&vault, path, MusicPathKind::File)
+                .map(|_| ())
+                .map_err(String::from)
+        }))
+    }
+
+    /// Starts an engine that plays only the loops that `authorize_loop` accepts.
+    pub(crate) fn with_loop_authority(authorize_loop: LoopAuthority) -> Self {
+        Self(std::sync::Arc::new(Engine {
+            controller: EngineController::default(),
+            authorize_loop,
+        }))
+    }
+
+    fn dispatch(&self, command: EngineCommand) -> Result<SoundscapeSnapshot, SoundscapeError> {
+        self.0.controller.dispatch(command)
+    }
+
+    /// Refuses a local loop that no grant or root binding on this device covers, so a webview
+    /// request or a vault-sourced location cannot open a path the user never chose here.
+    fn authorize_request(&self, request: &SoundscapeStartRequest) -> Result<(), SoundscapeError> {
+        let paths = std::iter::once(request.local_path.as_deref())
+            .chain(
+                request
+                    .extra_sources
+                    .iter()
+                    .map(|layer| layer.local_path.as_deref()),
+            )
+            .flatten();
+        for path in paths {
+            if !is_soundscape_audio_path(Path::new(path)) {
+                return Err(SoundscapeError::local_file());
+            }
+            (self.0.authorize_loop)(path).map_err(|_| SoundscapeError::local_file())?;
         }
-        authorize_loop_path(app, path)?;
+        Ok(())
     }
-    Ok(())
-}
 
-#[cfg(desktop)]
-fn authorize_loop_path(app: &tauri::AppHandle, path: &str) -> Result<(), SoundscapeError> {
-    crate::music::path_authority::authorize(
-        app,
-        path,
-        crate::music::path_authority::MusicPathKind::File,
-    )
-    .map(|_| ())
-    .map_err(|_| SoundscapeError::local_file())
-}
-
-/// On Android a loop plays only from the copy this device made of a picked document.
-#[cfg(target_os = "android")]
-fn authorize_loop_path(app: &tauri::AppHandle, path: &str) -> Result<(), SoundscapeError> {
-    crate::music::soundscape_loops::authorize(app, Path::new(path))
-        .map(|_| ())
-        .map_err(|_| SoundscapeError::local_file())
-}
-
-/// Runs engine work off the main thread; the worker may open files and audio devices.
-async fn run_engine<T, F>(app: tauri::AppHandle, work: F) -> Result<T, SoundscapeError>
-where
-    T: Send + 'static,
-    F: FnOnce(&tauri::AppHandle, &EngineController) -> Result<T, SoundscapeError> + Send + 'static,
-{
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<SoundscapeEngineState>();
-        work(&app, &state.controller)
-    })
-    .await
-    .map_err(|_| SoundscapeError::backend())?
-}
-
-/// Execute a persisted automatic effect, checking its authority before audible output.
-pub(crate) fn apply_automatic(
-    app: &tauri::AppHandle,
-    request: Option<SoundscapeStartRequest>,
-    guard: OutputGuard,
-) -> Result<SoundscapeSnapshot, SoundscapeError> {
-    if let Some(request) = &request {
-        authorize_request(app, request)?;
+    /// Execute a persisted automatic effect, checking its authority before audible output.
+    pub(crate) fn apply_automatic(
+        &self,
+        request: Option<SoundscapeStartRequest>,
+        guard: OutputGuard,
+    ) -> Result<SoundscapeSnapshot, SoundscapeError> {
+        if let Some(request) = &request {
+            self.authorize_request(request)?;
+        }
+        self.dispatch(EngineCommand::Automatic(request, guard))
     }
-    app.state::<SoundscapeEngineState>()
-        .controller
-        .dispatch(EngineCommand::Automatic(request, guard))
-}
 
-/// Stops background output from a blocking context.
-pub(crate) fn stop_blocking(app: &tauri::AppHandle) -> Result<SoundscapeSnapshot, SoundscapeError> {
-    app.state::<SoundscapeEngineState>()
-        .controller
-        .dispatch(EngineCommand::Stop)
-}
-
-/// Makes the soundscape follow the Music volume setting, where `master` is zero while Music is muted.
-///
-/// The command is queued without waiting so a Music session publish never blocks on the audio worker.
-pub(crate) fn set_master(app: &tauri::AppHandle, master: f64) {
-    if let Some(state) = app.try_state::<SoundscapeEngineState>() {
-        state.controller.notify(EngineCommand::SetMaster(master));
+    /// Plays what the listener chose. `guard` is asked for after the paths are authorized.
+    pub(crate) fn start(
+        &self,
+        request: SoundscapeStartRequest,
+        guard: impl FnOnce() -> Result<OutputGuard, String>,
+    ) -> Result<SoundscapeSnapshot, SoundscapeError> {
+        self.authorize_request(&request)?;
+        let guard = guard().map_err(SoundscapeError::validation)?;
+        self.dispatch(EngineCommand::Automatic(Some(request), guard))
     }
-}
 
-/// Pauses a playing soundscape because Music paused, and remembers that Music paused it.
-pub(crate) fn pause_with_music(app: &tauri::AppHandle) {
-    if let Some(state) = app.try_state::<SoundscapeEngineState>() {
-        state.controller.notify(EngineCommand::PauseWithMusic);
+    /// Pauses at the listener's request.
+    pub(crate) fn pause(&self) -> Result<SoundscapeSnapshot, SoundscapeError> {
+        self.dispatch(EngineCommand::Pause)
     }
-}
 
-/// Resumes the soundscape because Music resumed, only when a Music pause paused it.
-pub(crate) fn resume_with_music(app: &tauri::AppHandle, guard: OutputGuard) {
-    if let Some(state) = app.try_state::<SoundscapeEngineState>() {
-        state
+    /// Resumes at the listener's request.
+    pub(crate) fn resume(
+        &self,
+        guard: impl FnOnce() -> Result<OutputGuard, String>,
+    ) -> Result<SoundscapeSnapshot, SoundscapeError> {
+        let guard = guard().map_err(SoundscapeError::validation)?;
+        self.dispatch(EngineCommand::ResumeGuarded(guard))
+    }
+
+    /// Opens the audio output again after it failed.
+    pub(crate) fn recover(
+        &self,
+        guard: impl FnOnce() -> Result<OutputGuard, String>,
+    ) -> Result<SoundscapeSnapshot, SoundscapeError> {
+        let guard = guard().map_err(SoundscapeError::validation)?;
+        self.dispatch(EngineCommand::RecoverGuarded(guard))
+    }
+
+    /// Stops background output from a blocking context.
+    pub(crate) fn stop(&self) -> Result<SoundscapeSnapshot, SoundscapeError> {
+        self.dispatch(EngineCommand::Stop)
+    }
+
+    /// Sets the level of the whole preset.
+    pub(crate) fn set_preset_level(
+        &self,
+        level: f64,
+    ) -> Result<SoundscapeSnapshot, SoundscapeError> {
+        self.dispatch(EngineCommand::SetPresetLevel(level))
+    }
+
+    /// Sets the level of each sound, in play order.
+    pub(crate) fn set_levels(
+        &self,
+        levels: Vec<f64>,
+    ) -> Result<SoundscapeSnapshot, SoundscapeError> {
+        self.dispatch(EngineCommand::SetLevels(levels))
+    }
+
+    /// What the engine plays now.
+    pub(crate) fn snapshot(&self) -> Result<SoundscapeSnapshot, SoundscapeError> {
+        self.dispatch(EngineCommand::Snapshot)
+    }
+
+    /// Makes the soundscape follow the Music volume setting, where `master` is zero while Music is muted.
+    ///
+    /// The command is queued without waiting so a Music session publish never blocks on the audio worker.
+    pub(crate) fn set_master(&self, master: f64) {
+        self.0.controller.notify(EngineCommand::SetMaster(master));
+    }
+
+    /// Pauses a playing soundscape because Music paused, and remembers that Music paused it.
+    pub(crate) fn pause_with_music(&self) {
+        self.0.controller.notify(EngineCommand::PauseWithMusic);
+    }
+
+    /// Resumes the soundscape because Music resumed, only when a Music pause paused it.
+    pub(crate) fn resume_with_music(&self, guard: OutputGuard) {
+        self.0
             .controller
             .notify(EngineCommand::ResumeWithMusic(guard));
     }
-}
 
-/// Installs the observer that hears each change of soundscape playback status.
-#[cfg(target_os = "android")]
-pub(crate) fn observe_status(app: &tauri::AppHandle, observer: StatusObserver) {
-    if let Some(state) = app.try_state::<SoundscapeEngineState>() {
-        state.controller.observe_status(observer);
+    /// Installs the observer that hears each change of soundscape playback status.
+    #[cfg(target_os = "android")]
+    pub(crate) fn observe_status(&self, observer: StatusObserver) {
+        self.0.controller.observe_status(observer);
     }
-}
-
-/// A listener's playback choice made outside the webview, such as from the soundscape notification.
-#[cfg(target_os = "android")]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum NativeControl {
-    Pause,
-    Resume,
-    Stop,
-}
-
-/// Applies a listener's choice from outside the webview from a blocking context.
-#[cfg(target_os = "android")]
-pub(crate) fn apply_native_control(
-    app: &tauri::AppHandle,
-    control: NativeControl,
-) -> Result<SoundscapeSnapshot, SoundscapeError> {
-    let command = match control {
-        NativeControl::Pause => EngineCommand::Pause,
-        NativeControl::Stop => EngineCommand::Stop,
-        NativeControl::Resume => EngineCommand::ResumeGuarded(
-            crate::music::session::runtime::background_output_guard(app)
-                .map_err(SoundscapeError::validation)?,
-        ),
-    };
-    app.state::<SoundscapeEngineState>()
-        .controller
-        .dispatch(command)
-}
-
-#[tauri::command]
-pub(crate) async fn music_soundscape_start(
-    app: tauri::AppHandle,
-    request: SoundscapeStartRequest,
-) -> Result<SoundscapeSnapshot, SoundscapeError> {
-    run_engine(app, move |app, controller| {
-        authorize_request(app, &request)?;
-        let guard = crate::music::session::runtime::background_output_guard(app)
-            .map_err(SoundscapeError::validation)?;
-        controller.dispatch(EngineCommand::Automatic(Some(request), guard))
-    })
-    .await
-}
-
-#[tauri::command]
-pub(crate) async fn music_soundscape_pause(
-    app: tauri::AppHandle,
-) -> Result<SoundscapeSnapshot, SoundscapeError> {
-    run_engine(app, |_, controller| {
-        controller.dispatch(EngineCommand::Pause)
-    })
-    .await
-}
-
-#[tauri::command]
-pub(crate) async fn music_soundscape_resume(
-    app: tauri::AppHandle,
-) -> Result<SoundscapeSnapshot, SoundscapeError> {
-    run_engine(app, |app, controller| {
-        let guard = crate::music::session::runtime::background_output_guard(app)
-            .map_err(SoundscapeError::validation)?;
-        controller.dispatch(EngineCommand::ResumeGuarded(guard))
-    })
-    .await
-}
-
-#[tauri::command]
-pub(crate) async fn music_soundscape_stop(
-    app: tauri::AppHandle,
-) -> Result<SoundscapeSnapshot, SoundscapeError> {
-    run_engine(app, |_, controller| {
-        controller.dispatch(EngineCommand::Stop)
-    })
-    .await
-}
-
-#[tauri::command]
-pub(crate) async fn music_soundscape_set_preset_level(
-    app: tauri::AppHandle,
-    level: f64,
-) -> Result<SoundscapeSnapshot, SoundscapeError> {
-    run_engine(app, move |_, controller| {
-        controller.dispatch(EngineCommand::SetPresetLevel(level))
-    })
-    .await
-}
-
-#[tauri::command]
-pub(crate) async fn music_soundscape_set_levels(
-    app: tauri::AppHandle,
-    levels: Vec<f64>,
-) -> Result<SoundscapeSnapshot, SoundscapeError> {
-    run_engine(app, move |_, controller| {
-        controller.dispatch(EngineCommand::SetLevels(levels))
-    })
-    .await
-}
-
-#[tauri::command]
-pub(crate) async fn music_soundscape_recover(
-    app: tauri::AppHandle,
-) -> Result<SoundscapeSnapshot, SoundscapeError> {
-    run_engine(app, |app, controller| {
-        let guard = crate::music::session::runtime::background_output_guard(app)
-            .map_err(SoundscapeError::validation)?;
-        controller.dispatch(EngineCommand::RecoverGuarded(guard))
-    })
-    .await
-}
-
-#[tauri::command]
-pub(crate) async fn music_soundscape_snapshot(
-    app: tauri::AppHandle,
-) -> Result<SoundscapeSnapshot, SoundscapeError> {
-    run_engine(app, |_, controller| {
-        controller.dispatch(EngineCommand::Snapshot)
-    })
-    .await
 }
 
 fn validate_request(request: &SoundscapeStartRequest) -> Result<(), SoundscapeError> {

@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
-use tauri::{AppHandle, Manager, Runtime};
 use tokio::sync::{Mutex, Semaphore};
 
 const MAX_CACHE_AGE: Duration = Duration::from_secs(28 * 24 * 60 * 60);
@@ -53,18 +52,15 @@ impl PictureCache {
     }
 
     /// Returns a picture as a data URL, from the cache or else from the first address that has
-    /// one. The caller validates `stem`, which becomes a file name.
-    pub(crate) async fn data_url<R: Runtime>(
+    /// one. `cache_dir` is the app cache directory. The caller validates `stem`, which becomes a file
+    /// name.
+    pub(crate) async fn data_url(
         &self,
-        app: &AppHandle<R>,
+        cache_dir: &Path,
         stem: &str,
         urls: Vec<Url>,
     ) -> Result<Option<String>, String> {
-        let directory = app
-            .path()
-            .app_cache_dir()
-            .map_err(|error| format!("find app cache directory: {error}"))?
-            .join(self.directory);
+        let directory = cache_dir.join(self.directory);
         tokio::fs::create_dir_all(&directory)
             .await
             .map_err(|error| self.error("create the cache of", error))?;

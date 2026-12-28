@@ -94,7 +94,8 @@ struct Freeze {
     reply: oneshot::Sender<Result<(), String>>,
 }
 
-struct RuntimeState {
+/// What the owner shares with its callers.
+pub(super) struct RuntimeState {
     control: Arc<Control>,
     sender: mpsc::Sender<Freeze>,
     foreground: Arc<Mutex<(Instant, DistractionsForegroundDesktopAppStatus)>>,
@@ -117,26 +118,24 @@ struct Context {
 }
 
 impl Context {
-    fn validate_binding(&self, app: &tauri::AppHandle) -> Result<(), String> {
-        if vault::active_vault_id(app)? != self.vault_id
-            || vault::active_vault_path(app)? != self.root_path
-        {
+    fn validate_binding(&self, vault: &VaultAccess) -> Result<(), String> {
+        if vault.vault_id()? != self.vault_id || vault.vault_path()? != self.root_path {
             return Err("Distractions vault context changed".into());
         }
         Ok(())
     }
 
     /// Guard process-closing actions, which must act on a recent foreground and process scan.
-    fn validate(&self, app: &tauri::AppHandle) -> Result<(), String> {
+    fn validate(&self, vault: &VaultAccess) -> Result<(), String> {
         if Instant::now().saturating_duration_since(self.observation.monotonic) > MAX_ACTION_AGE {
             return Err("Distractions observation is stale".into());
         }
-        self.validate_configuration(app)
+        self.validate_configuration(vault)
     }
 
     /// Guard projection publication, which stays valid while the vault and rules are unchanged.
-    fn validate_configuration(&self, app: &tauri::AppHandle) -> Result<(), String> {
-        self.validate_binding(app)?;
+    fn validate_configuration(&self, vault: &VaultAccess) -> Result<(), String> {
+        self.validate_binding(vault)?;
         if !rule_store::is_current(self.rules_revision) {
             return Err("Distractions configuration changed".into());
         }
@@ -144,27 +143,34 @@ impl Context {
     }
 }
 
-/// Install exactly one serialized owner with bounded control requests and blocking work.
-pub(crate) fn setup(app: &tauri::AppHandle) {
-    if app.try_state::<RuntimeState>().is_some() {
-        return;
-    }
+/// The state of a new owner and the requests it answers.
+pub(super) fn state() -> (RuntimeState, Requests) {
     let control = Arc::new(Control::new(1));
     let foreground = Arc::new(Mutex::new((
         Instant::now(),
         unavailable_foreground_desktop_app_status("native observation has not run"),
     )));
-    let (sender, mut receiver) = mpsc::channel::<Freeze>(4);
-    app.manage(RuntimeState {
-        control: control.clone(),
+    let (sender, receiver) = mpsc::channel::<Freeze>(4);
+    let state = RuntimeState {
+        control,
         sender,
-        foreground: foreground.clone(),
+        foreground,
         projection: Mutex::new(None),
-    });
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
+    };
+    (state, Requests(receiver))
+}
+
+/// The control requests of the one owner.
+pub(super) struct Requests(mpsc::Receiver<Freeze>);
+
+/// Starts the one serialized owner with bounded control requests and blocking work.
+pub(super) fn start(service: DistractionsService, Requests(mut receiver): Requests) {
+    let state = service.runtime_state();
+    let (control, foreground) = (state.control.clone(), state.foreground.clone());
+    let runtime = service.vault().runtime().clone();
+    runtime.spawn(async move {
         let mut owner = Owner {
-            app,
+            service,
             control,
             foreground,
             accounting: accounting::Accounting::default(),
@@ -199,12 +205,10 @@ pub(crate) fn setup(app: &tauri::AppHandle) {
 }
 
 /// UI reads cannot race the accounting worker for query admission or trigger publication.
-pub(super) fn usage_projection<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(super) fn usage_projection(
+    service: &DistractionsService,
 ) -> Result<limits_read::UsageProjection, String> {
-    let runtime = app
-        .try_state::<RuntimeState>()
-        .ok_or("native Distractions runtime is unavailable")?;
+    let runtime = service.runtime_state();
     let generation = runtime.control.generation.load(Ordering::Acquire);
     let _guard = runtime.control.current(generation)?;
     let cached = runtime
@@ -226,42 +230,34 @@ fn usage_is_stale(observed_at: Instant, now: Instant) -> bool {
 }
 
 /// Capture the publication generation before any asynchronous snapshot work begins.
-pub(crate) fn capture_publication_generation<R: Runtime>(app: &tauri::AppHandle<R>) -> Option<u64> {
-    app.try_state::<RuntimeState>()
-        .map(|runtime| runtime.control.generation.load(Ordering::Acquire))
+pub(super) fn capture_publication_generation(service: &DistractionsService) -> u64 {
+    service
+        .runtime_state()
+        .control
+        .generation
+        .load(Ordering::Acquire)
 }
 
 /// Check a synchronous caller's current publication authority.
-pub(crate) fn publication_token<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> Result<Option<u64>, String> {
-    let Some(runtime) = app.try_state::<RuntimeState>() else {
-        return Ok(None);
-    };
+pub(super) fn publication_token(service: &DistractionsService) -> Result<u64, String> {
+    let runtime = service.runtime_state();
     let generation = runtime.control.generation.load(Ordering::Acquire);
     drop(runtime.control.current(generation)?);
-    Ok(Some(generation))
+    Ok(generation)
 }
 
 /// Serialize file publication with revocation so old reads cannot republish after shutdown.
-pub(super) fn publish<R: Runtime, T>(
-    app: &tauri::AppHandle<R>,
-    expected: Option<u64>,
+pub(super) fn publish<T>(
+    service: &DistractionsService,
+    expected: u64,
     action: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
-    let Some(runtime) = app.try_state::<RuntimeState>() else {
-        return action();
-    };
-    let generation = expected.ok_or("Distractions publication predates runtime initialization")?;
-    let _guard = runtime.control.current(generation)?;
+    let _guard = service.runtime_state().control.current(expected)?;
     action()
 }
 
-fn invalidate<R: Runtime>(app: &tauri::AppHandle<R>, stop: bool) -> Result<u64, String> {
-    let Some(runtime) = app.try_state::<RuntimeState>() else {
-        state_files::clear_enforcement_state_files(&state_path(app)?, &limit_state_path(app)?)?;
-        return Ok(0);
-    };
+fn invalidate(service: &DistractionsService, stop: bool) -> Result<u64, String> {
+    let runtime = service.runtime_state();
     let mut frame = runtime
         .control
         .frame
@@ -273,7 +269,7 @@ fn invalidate<R: Runtime>(app: &tauri::AppHandle<R>, stop: bool) -> Result<u64, 
         FrameState::Frozen
     };
     let generation = runtime.control.advance(&mut frame, requested);
-    state_files::clear_enforcement_state_files(&state_path(app)?, &limit_state_path(app)?)?;
+    state_files::clear_enforcement_state(service.vault().config_dir())?;
     if let Ok(mut foreground) = runtime.foreground.lock() {
         *foreground = (
             Instant::now(),
@@ -285,18 +281,16 @@ fn invalidate<R: Runtime>(app: &tauri::AppHandle<R>, stop: bool) -> Result<u64, 
 }
 
 /// Cancel destructive work and file publication before an irreversible process exit.
-pub(crate) fn stop_and_clear<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String> {
-    invalidate(app, true).map(|_| ())
+pub(super) fn stop_and_clear(service: &DistractionsService) -> Result<(), String> {
+    invalidate(service, true).map(|_| ())
 }
 
 /// Preserve already captured interval batches before a vault replacement closes the vault database.
-pub(crate) async fn stop_for_vault_replacement<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(super) async fn stop_for_vault_replacement(
+    service: &DistractionsService,
 ) -> Result<(), String> {
-    let Some(runtime) = app.try_state::<RuntimeState>() else {
-        return Ok(());
-    };
-    let generation = invalidate(app, false)?;
+    let runtime = service.runtime_state();
+    let generation = invalidate(service, false)?;
     let (reply, result) = oneshot::channel();
     tokio::time::timeout(FREEZE_TIMEOUT, async {
         runtime
@@ -315,12 +309,8 @@ pub(crate) async fn stop_for_vault_replacement<R: Runtime>(
 }
 
 /// Reactivate only after vault activation or snapshot rollback has finished.
-pub(crate) fn resume_after_vault_replacement<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> Result<(), String> {
-    let Some(runtime) = app.try_state::<RuntimeState>() else {
-        return Ok(());
-    };
+pub(super) fn resume_after_vault_replacement(service: &DistractionsService) -> Result<(), String> {
+    let runtime = service.runtime_state();
     let mut frame = runtime
         .control
         .frame
@@ -330,19 +320,17 @@ pub(crate) fn resume_after_vault_replacement<R: Runtime>(
         return Ok(());
     }
     runtime.control.advance(&mut frame, FrameState::Active);
-    state_files::clear_enforcement_state_files(&state_path(app)?, &limit_state_path(app)?)?;
+    state_files::clear_enforcement_state(service.vault().config_dir())?;
     runtime.control.wake.notify_one();
     Ok(())
 }
 
 /// Serialize persisted rule edits with the final close boundary and revoke old observations.
-pub(crate) fn commit_configuration<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(super) fn commit_configuration(
+    service: &DistractionsService,
     write: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
-    let Some(runtime) = app.try_state::<RuntimeState>() else {
-        return write();
-    };
+    let runtime = service.runtime_state();
     let mut frame = runtime
         .control
         .frame
@@ -355,12 +343,10 @@ pub(crate) fn commit_configuration<R: Runtime>(
     result
 }
 
-pub(super) fn foreground_projection<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(super) fn foreground_projection(
+    service: &DistractionsService,
 ) -> DistractionsForegroundDesktopAppStatus {
-    let Some(runtime) = app.try_state::<RuntimeState>() else {
-        return unavailable_foreground_desktop_app_status("native runtime is unavailable");
-    };
+    let runtime = service.runtime_state();
     let generation = runtime.control.generation.load(Ordering::Acquire);
     let Ok(_guard) = runtime.control.current(generation) else {
         return unavailable_foreground_desktop_app_status("native runtime is frozen");
@@ -489,7 +475,7 @@ impl SpoolRetry {
 }
 
 struct Owner {
-    app: tauri::AppHandle,
+    service: DistractionsService,
     control: Arc<Control>,
     foreground: Arc<Mutex<(Instant, DistractionsForegroundDesktopAppStatus)>>,
     accounting: accounting::Accounting,
@@ -508,10 +494,17 @@ struct Owner {
 }
 
 impl Owner {
+    fn spawn_blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> tokio::task::JoinHandle<T> {
+        self.service.vault().runtime().spawn_blocking(work)
+    }
+
     async fn flush_pending(&mut self) -> Result<(), String> {
         if let Some(pending) = &self.pending {
             crate::distractions::spool::enqueue_native_samples(
-                &self.app,
+                self.service.vault().config_dir(),
                 &pending.vault_id,
                 &pending.device_id,
                 &pending.rows,
@@ -548,12 +541,14 @@ impl Owner {
             self.accounting.clear();
             return Ok(());
         }
-        let app = self.app.clone();
-        let available = tauri::async_runtime::spawn_blocking(move || {
-            vault::available_active_vault_path(&app).map(|path| path.is_some())
-        })
-        .await
-        .map_err(|error| format!("desktop vault check worker: {error}"))??;
+        let access = self.service.vault().clone();
+        let available = self
+            .spawn_blocking(move || {
+                vault::available_active_vault_path_in(access.config_dir())
+                    .map(|path| path.is_some())
+            })
+            .await
+            .map_err(|error| format!("desktop vault check worker: {error}"))??;
         if !available {
             self.accounting.clear();
             self.binding = None;
@@ -561,76 +556,81 @@ impl Owner {
         }
         let rules = self.rules(generation).await?;
         let usage_rules = rules.clone();
-        let app = self.app.clone();
+        let access = self.service.vault().clone();
         let control = self.control.clone();
-        let context = tauri::async_runtime::spawn_blocking(move || {
-            let Some(root_path) = vault::available_active_vault_path(&app)? else {
-                return Ok(None);
-            };
-            let vault_id = vault::active_vault_id(&app)?;
-            if vault_id != rules.vault_id {
-                return Err("Distractions vault changed while its rules were read".into());
-            }
-            let device_id = vault::ensure_device_id(&app)?;
-            let config = rules.root;
-            let limits = limits_or_phase_only(&config);
-            let phase = read_fresh_runtime_state(&state_path(&app)?, now_utc());
-            let catalog = desktop_catalog_index();
-            let phase_rules = policy::phase_rules(&config, phase.as_ref(), &catalog)?;
-            let usage_rules = policy::usage_rules(&limits, &catalog);
-            let monotonic = Instant::now();
-            let wall_ms = now_epoch_ms();
-            let foreground = if usage_rules.is_empty() {
-                unavailable_foreground_desktop_app_status("no desktop usage source is configured")
-            } else {
-                foreground_desktop_app_status()
-            };
-            let cancelled = || {
-                control.generation.load(Ordering::Acquire) != generation
-                    || monotonic.elapsed() > MAX_ACTION_AGE
-            };
-            let phase_matches = list_blocked_desktop_app_matches(phase_rules, cancelled);
-            let open_matches = if !foreground.available
-                && foreground
-                    .reason
-                    .as_deref()
-                    .is_some_and(|reason| reason.to_ascii_lowercase().contains("wayland"))
-            {
-                list_blocked_desktop_app_matches(usage_rules, cancelled)
-            } else {
-                Vec::new()
-            };
-            let sources = if let Some(source) = policy::foreground_source(&limits, &foreground) {
-                vec![source]
-            } else {
-                policy::open_sources(&open_matches)
-            };
-            let observation = accounting::Observation {
-                wall_ms,
-                monotonic,
-                sources,
-                zone: ganbaru_civil_time::system_zone()?,
-            };
-            let context = Context {
-                generation,
-                vault_id,
-                root_path,
-                device_id,
-                rules_revision: rules.revision,
-                config,
-                limits,
-                observation,
-                foreground,
-                phase,
-                phase_matches,
-                open_matches,
-            };
-            drop(control.current(generation)?);
-            context.validate(&app)?;
-            Ok::<_, String>(Some(context))
-        })
-        .await
-        .map_err(|error| format!("desktop observation worker: {error}"))??;
+        let context = self
+            .spawn_blocking(move || {
+                let Some(root_path) = vault::available_active_vault_path_in(access.config_dir())?
+                else {
+                    return Ok(None);
+                };
+                let vault_id = access.vault_id()?;
+                if vault_id != rules.vault_id {
+                    return Err("Distractions vault changed while its rules were read".into());
+                }
+                let device_id = access.device_id()?;
+                let config = rules.root;
+                let limits = limits_or_phase_only(&config);
+                let phase = read_fresh_runtime_state(&state_path(access.config_dir())?, now_utc());
+                let catalog = desktop_catalog_index();
+                let phase_rules = policy::phase_rules(&config, phase.as_ref(), &catalog)?;
+                let usage_rules = policy::usage_rules(&limits, &catalog);
+                let monotonic = Instant::now();
+                let wall_ms = now_epoch_ms();
+                let foreground = if usage_rules.is_empty() {
+                    unavailable_foreground_desktop_app_status(
+                        "no desktop usage source is configured",
+                    )
+                } else {
+                    foreground_desktop_app_status()
+                };
+                let cancelled = || {
+                    control.generation.load(Ordering::Acquire) != generation
+                        || monotonic.elapsed() > MAX_ACTION_AGE
+                };
+                let phase_matches = list_blocked_desktop_app_matches(phase_rules, cancelled);
+                let open_matches = if !foreground.available
+                    && foreground
+                        .reason
+                        .as_deref()
+                        .is_some_and(|reason| reason.to_ascii_lowercase().contains("wayland"))
+                {
+                    list_blocked_desktop_app_matches(usage_rules, cancelled)
+                } else {
+                    Vec::new()
+                };
+                let sources = if let Some(source) = policy::foreground_source(&limits, &foreground)
+                {
+                    vec![source]
+                } else {
+                    policy::open_sources(&open_matches)
+                };
+                let observation = accounting::Observation {
+                    wall_ms,
+                    monotonic,
+                    sources,
+                    zone: ganbaru_civil_time::system_zone()?,
+                };
+                let context = Context {
+                    generation,
+                    vault_id,
+                    root_path,
+                    device_id,
+                    rules_revision: rules.revision,
+                    config,
+                    limits,
+                    observation,
+                    foreground,
+                    phase,
+                    phase_matches,
+                    open_matches,
+                };
+                drop(control.current(generation)?);
+                context.validate(&access)?;
+                Ok::<_, String>(Some(context))
+            })
+            .await
+            .map_err(|error| format!("desktop observation worker: {error}"))??;
         let Some(context) = context else {
             self.accounting.clear();
             self.binding = None;
@@ -681,7 +681,7 @@ impl Owner {
         if let Ok(mut foreground) = self.foreground.lock() {
             *foreground = (context.observation.monotonic, context.foreground.clone());
         }
-        let read = limits_read::derive_usage_projection(self.app.clone(), usage_rules).await;
+        let read = limits_read::derive_usage_projection(self.service.clone(), usage_rules).await;
         let read_at = Instant::now();
         self.log_usage_read(&read);
         let read_failed = read.is_err();
@@ -699,7 +699,7 @@ impl Owner {
             read_at,
         );
         // A slow SQLite read must not discard accepted totals; close actions recheck their age.
-        context.validate_configuration(&self.app)?;
+        context.validate_configuration(self.service.vault())?;
         let Some(SettledUsage {
             observed_at,
             projection,
@@ -707,9 +707,10 @@ impl Owner {
         else {
             return late.into_result(self.enforce(context, Vec::new()).await);
         };
-        publish(&self.app, Some(generation), || {
-            let runtime = self.app.state::<RuntimeState>();
-            let mut cached = runtime
+        publish(&self.service, generation, || {
+            let mut cached = self
+                .service
+                .runtime_state()
                 .projection
                 .lock()
                 .map_err(|_| "native usage projection is unavailable")?;
@@ -726,7 +727,7 @@ impl Owner {
     /// The rules of the active vault. They are read again only after a published rule change,
     /// a vault replacement, or a vault switch; every rule writer publishes through one of them.
     async fn rules(&mut self, generation: u64) -> Result<rule_store::RulesSnapshot, String> {
-        let vault_id = vault::active_vault_id(&self.app)?;
+        let vault_id = self.service.vault().vault_id()?;
         if let Some((read_generation, rules)) = &self.rules
             && rules_reusable(
                 *read_generation,
@@ -738,7 +739,7 @@ impl Owner {
         {
             return Ok(rules.clone());
         }
-        let rules = rule_store::snapshot(&self.app).await?;
+        let rules = rule_store::snapshot(self.service.vault()).await?;
         self.rules = Some((generation, rules.clone()));
         Ok(rules)
     }
@@ -747,7 +748,8 @@ impl Owner {
     /// logged once per message and only refuses limit closes, so phase enforcement still runs.
     async fn republish_limit_state(&mut self, generation: u64, state: DistractionsLimitState) {
         let result =
-            limits_read::republish_last_good_limit_state(self.app.clone(), generation, state).await;
+            limits_read::republish_last_good_limit_state(self.service.clone(), generation, state)
+                .await;
         match result {
             Ok(()) => self.limit_state_diagnostics.record_success(),
             Err(error) => {
@@ -787,7 +789,7 @@ impl Owner {
     async fn ingest_block_events(&self, context: &Context) -> Result<(), String> {
         let device_id = &context.device_id;
         if !crate::distractions::spool::has_pending_block_events(
-            &self.app,
+            self.service.vault().config_dir(),
             &context.vault_id,
             device_id,
         )
@@ -795,15 +797,12 @@ impl Owner {
         {
             return Ok(());
         }
-        let _permit = self
-            .app
-            .state::<vault::write_fence::VaultWriteFence>()
-            .acquire_managed_write()?;
-        context.validate_binding(&self.app)?;
-        let pool = crate::db::connect_vault(&self.app).await?;
-        context.validate_binding(&self.app)?;
+        let _permit = self.service.vault().write_fence().acquire_managed_write()?;
+        context.validate_binding(self.service.vault())?;
+        let pool = self.service.vault().connect().await?;
+        context.validate_binding(self.service.vault())?;
         crate::distractions::spool::ingest_block_events(
-            &self.app,
+            self.service.vault().config_dir(),
             &pool,
             &context.vault_id,
             device_id,
@@ -820,15 +819,19 @@ impl Owner {
         if self.published_rules.as_ref() == Some(&published) {
             return;
         }
-        let app = self.app.clone();
+        let access = self.service.vault().clone();
         let (root_path, config) = published.clone();
-        let result = tauri::async_runtime::spawn_blocking(move || {
-            let contents = state_files::rules_file_contents(&root_path, &config)?;
-            state_files::write_text_file_atomically(&state_files::rules_path(&app)?, &contents)
-        })
-        .await
-        .map_err(|error| format!("browser rules file worker: {error}"))
-        .and_then(|result| result);
+        let result = self
+            .spawn_blocking(move || {
+                let contents = state_files::rules_file_contents(&root_path, &config)?;
+                state_files::write_text_file_atomically(
+                    &state_files::rules_path(access.config_dir())?,
+                    &contents,
+                )
+            })
+            .await
+            .map_err(|error| format!("browser rules file worker: {error}"))
+            .and_then(|result| result);
         match result {
             Ok(()) => self.published_rules = Some(published),
             Err(error) => eprintln!("native Distractions browser rules file: {error}"),
@@ -874,30 +877,31 @@ impl Owner {
         let context = Arc::new(context);
         let mut closed = Vec::new();
         for (observed, limit_name) in targets.into_iter().take(MAX_CLOSES_PER_OBSERVATION) {
-            let app = self.app.clone();
+            let service = self.service.clone();
             let control = self.control.clone();
             let context = context.clone();
-            let result = tauri::async_runtime::spawn_blocking(move || {
-                let mut guard = None;
-                let signalled = process_control::close_desktop_process_checked(
-                    &app,
-                    &context.config,
-                    DistractionsCloseDesktopAppRequest {
-                        process_id: observed.process_id,
-                        process_name: observed.process_name.clone(),
-                        process_identity: observed.process_identity.clone(),
-                        rule_identity: observed.rule_identity.clone(),
-                    },
-                    || {
-                        guard = None;
-                        guard = Some(control.current(context.generation)?);
-                        context.validate(&app)
-                    },
-                )?;
-                Ok::<_, String>(signalled.then_some((observed, limit_name)))
-            })
-            .await
-            .map_err(|error| format!("desktop close worker: {error}"))?;
+            let result = self
+                .spawn_blocking(move || {
+                    let mut guard = None;
+                    let signalled = process_control::close_desktop_process_checked(
+                        &service,
+                        &context.config,
+                        DistractionsCloseDesktopAppRequest {
+                            process_id: observed.process_id,
+                            process_name: observed.process_name.clone(),
+                            process_identity: observed.process_identity.clone(),
+                            rule_identity: observed.rule_identity.clone(),
+                        },
+                        || {
+                            guard = None;
+                            guard = Some(control.current(context.generation)?);
+                            context.validate(service.vault())
+                        },
+                    )?;
+                    Ok::<_, String>(signalled.then_some((observed, limit_name)))
+                })
+                .await
+                .map_err(|error| format!("desktop close worker: {error}"))?;
             match result {
                 Ok(Some(value)) => closed.push(value),
                 Ok(None) => {}
@@ -908,33 +912,35 @@ impl Owner {
             }
         }
         if let Some((source, (identity, limit_name))) = foreground_limit {
-            let app = self.app.clone();
+            let service = self.service.clone();
             let control = self.control.clone();
             let context = context.clone();
-            let result = tauri::async_runtime::spawn_blocking(move || {
-                let status = &context.foreground;
-                let expected = DistractionsForegroundDesktopAppExpectation {
-                    app_name: status.app_name.clone(),
-                    process_name: status.process_name.clone(),
-                    process_id: status.process_id,
-                    process_identity: status.process_identity.clone(),
-                    match_names: status.match_names.clone(),
-                };
-                let mut guard = None;
-                close_current_foreground_desktop_app(expected, &mut |current| {
-                    guard = None;
-                    guard = Some(control.current(context.generation)?);
-                    context.validate(&app)?;
-                    let authorization = load_close_authorization(&app, &context.config, &identity)?;
-                    validate_names_authorized(
-                        foreground_status_match_names(current),
-                        &authorization,
-                    )
-                })?;
-                Ok::<_, String>((source.label, limit_name))
-            })
-            .await
-            .map_err(|error| format!("foreground close worker: {error}"))?;
+            let result = self
+                .spawn_blocking(move || {
+                    let status = &context.foreground;
+                    let expected = DistractionsForegroundDesktopAppExpectation {
+                        app_name: status.app_name.clone(),
+                        process_name: status.process_name.clone(),
+                        process_id: status.process_id,
+                        process_identity: status.process_identity.clone(),
+                        match_names: status.match_names.clone(),
+                    };
+                    let mut guard = None;
+                    close_current_foreground_desktop_app(expected, &mut |current| {
+                        guard = None;
+                        guard = Some(control.current(context.generation)?);
+                        context.validate(service.vault())?;
+                        let authorization =
+                            load_close_authorization(&service, &context.config, &identity)?;
+                        validate_names_authorized(
+                            foreground_status_match_names(current),
+                            &authorization,
+                        )
+                    })?;
+                    Ok::<_, String>((source.label, limit_name))
+                })
+                .await
+                .map_err(|error| format!("foreground close worker: {error}"))?;
             match result {
                 Ok((label, limit_name)) => {
                     self.notify(label, Some(limit_name));
@@ -943,13 +949,10 @@ impl Owner {
             }
         }
         for (observed, limit_name) in closed {
-            let _permit = self
-                .app
-                .state::<vault::write_fence::VaultWriteFence>()
-                .acquire_managed_write()?;
-            context.validate_binding(&self.app)?;
-            let pool = crate::db::connect_vault(&self.app).await?;
-            context.validate_binding(&self.app)?;
+            let _permit = self.service.vault().write_fence().acquire_managed_write()?;
+            context.validate_binding(self.service.vault())?;
+            let pool = self.service.vault().connect().await?;
+            context.validate_binding(self.service.vault())?;
             let event = usage::normalize_desktop_block_event(DistractionsDesktopBlockEventInput {
                 app_name: observed.app_name.clone(),
                 process_name: Some(observed.process_name),
@@ -982,13 +985,10 @@ impl Owner {
             return;
         }
         self.notifications.push(Instant::now());
-        super::notices::closed_app(
-            &self.app,
-            super::notices::ClosedAppNotice {
-                app_name: label,
-                limit_name: limit,
-            },
-        );
+        self.service.closed_app(super::notices::ClosedAppNotice {
+            app_name: label,
+            limit_name: limit,
+        });
     }
 }
 

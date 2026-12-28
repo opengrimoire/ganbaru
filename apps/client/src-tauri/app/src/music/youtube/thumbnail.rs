@@ -90,7 +90,7 @@ pub async fn music_youtube_thumbnail<R: Runtime>(
     }
     THUMBNAILS
         .data_url(
-            &app,
+            &crate::music::handles::cache_dir(&app)?,
             &cache_stem(&video_id, size),
             thumbnail_urls(&video_id, size)?,
         )

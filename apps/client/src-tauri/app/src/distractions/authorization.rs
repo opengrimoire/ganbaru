@@ -195,8 +195,8 @@ pub(super) fn validate_names_authorized(
 
 /// Authorizes closing apps for `rule_identity` under `config`, the rules snapshot the caller
 /// observed with and has checked is still current.
-pub(super) fn load_close_authorization<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(super) fn load_close_authorization(
+    service: &DistractionsService,
     config: &Value,
     rule_identity: &DistractionsDesktopRuleIdentity,
 ) -> Result<DesktopCloseAuthorization, String> {
@@ -206,7 +206,8 @@ pub(super) fn load_close_authorization<R: Runtime>(
         DistractionsDesktopRuleIdentity::DesktopApp { .. }
     )
     .then(|| {
-        crate::focus_phase::of(app)
+        service
+            .phases()
             .current_effect(checked_at.timestamp_millis())?
             .map(|effect| {
                 state_files::committed_focus_state(&effect, checked_at.timestamp_millis())
@@ -221,9 +222,9 @@ pub(super) fn load_close_authorization<R: Runtime>(
     )
     .then(|| {
         read_fresh_limit_state(
-            &limit_state_path(app).ok()?,
+            &limit_state_path(service.vault().config_dir()).ok()?,
             checked_at,
-            &vault::active_database_path(app).ok()?,
+            &service.database_path().ok()?,
         )
     })
     .flatten();

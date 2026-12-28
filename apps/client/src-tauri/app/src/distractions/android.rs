@@ -1,14 +1,9 @@
+//! The Android side: the journal of the independent Guardian observer and the rules it enforces.
+
 #[cfg(target_os = "android")]
-use crate::vault;
-#[cfg(target_os = "android")]
-use ganbaru_mobile_distractions::{MobileDistractionsExt, PendingEvent};
-use ganbaru_sync::domains::distractions::is_android_package_name;
-#[cfg(not(target_os = "android"))]
-use serde::Deserialize;
-use serde::Serialize;
-#[cfg(target_os = "android")]
-use tauri::Manager;
-use tauri::Runtime;
+use super::service::DistractionsService;
+use ganbaru_sync::domains::distractions::{DeviceApp, is_android_package_name};
+use serde::{Deserialize, Serialize};
 
 const MAX_BATCH: usize = 200;
 const MAX_JOURNAL_EVENTS: usize = 2_000;
@@ -17,41 +12,9 @@ const MAX_DRAIN_BATCHES: usize = MAX_JOURNAL_EVENTS / MAX_BATCH + 1;
 
 mod journal;
 mod projection;
+pub use projection::NotificationCopy;
 #[cfg(target_os = "android")]
 pub(crate) mod runtime;
-
-/// Update localized notification text without accepting frontend enforcement policy.
-#[tauri::command]
-pub fn distractions_mobile_update_copy<R: Runtime>(
-    app: tauri::AppHandle<R>,
-    copy: projection::NotificationCopy,
-) -> Result<(), String> {
-    #[cfg(target_os = "android")]
-    {
-        runtime::update_copy(app, copy)
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        let _ = (app, copy);
-        Err("Guardian is available only on Android".into())
-    }
-}
-
-/// Read the independent native owner's last accepted, bounded usage projection.
-#[tauri::command]
-pub fn distractions_mobile_load_usage_projection<R: Runtime>(
-    app: tauri::AppHandle<R>,
-) -> Result<serde_json::Value, String> {
-    #[cfg(target_os = "android")]
-    {
-        runtime::usage_projection(app)
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        let _ = app;
-        Err("Guardian is available only on Android".into())
-    }
-}
 
 #[cfg(target_os = "android")]
 static GUARDIAN_SYNC: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -74,28 +37,44 @@ fn retry_until<T>(
     }
 }
 
-#[cfg(not(target_os = "android"))]
+/// The independent Android observer that enforces the last published rules. Every call blocks.
+pub trait Guardian: Send + Sync {
+    /// Drops the published rules, so nothing is blocked until new ones arrive.
+    fn invalidate_rules(&self) -> Result<(), String>;
+    /// Enforces the encoded rules from now on.
+    fn apply_rules(&self, rules_json: &str) -> Result<(), String>;
+    /// The apps of this phone that a person can open.
+    fn launchable_apps(&self) -> Result<Vec<DeviceApp>, String>;
+    /// The encoded usage that Guardian counted for `vault_id` and still holds.
+    fn accounting_snapshot(&self, vault_id: &str) -> Result<String, String>;
+    /// The oldest journal events of `vault_id` that were not acknowledged.
+    fn pending_events(&self, vault_id: &str) -> Result<Vec<PendingEvent>, String>;
+    /// Drops journal events that the vault holds.
+    fn acknowledge_events(&self, ids: &[String]) -> Result<(), String>;
+}
+
+/// One event of the Guardian journal, before validation.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct PendingEvent {
-    id: String,
-    kind: String,
-    package_name: String,
-    display_name: String,
-    started_at_ms: i64,
-    elapsed_seconds: i64,
-    local_date: String,
-    occurred_at_ms: i64,
-    reason: Option<String>,
-    rule_id: Option<String>,
-    run_id: Option<String>,
-    phase: Option<String>,
-    vault_id: String,
+pub struct PendingEvent {
+    pub id: String,
+    pub kind: String,
+    pub package_name: String,
+    pub display_name: String,
+    pub started_at_ms: i64,
+    pub elapsed_seconds: i64,
+    pub local_date: String,
+    pub occurred_at_ms: i64,
+    pub reason: Option<String>,
+    pub rule_id: Option<String>,
+    pub run_id: Option<String>,
+    pub phase: Option<String>,
+    pub vault_id: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MobileDistractionsSyncResult {
+struct MobileDistractionsSyncResult {
     imported: usize,
     full_batch: bool,
 }
@@ -195,12 +174,10 @@ async fn canonical_pending_ids(
 /// Imports the whole bounded Guardian journal and forces this device's stale usage totals into
 /// the vault, before a vault snapshot or when the app moves to the background.
 #[cfg(target_os = "android")]
-pub(crate) async fn drain_and_flush_usage<R: Runtime>(
-    app: tauri::AppHandle<R>,
-) -> Result<(), String> {
+pub(super) async fn drain_and_flush_usage(service: &DistractionsService) -> Result<(), String> {
     let _sync = GUARDIAN_SYNC.lock().await;
     for _ in 0..MAX_DRAIN_BATCHES {
-        if !synchronize_locked(app.clone(), true).await?.full_batch {
+        if !synchronize_locked(service, true).await?.full_batch {
             return Ok(());
         }
     }
@@ -211,33 +188,30 @@ pub(crate) async fn drain_and_flush_usage<R: Runtime>(
 /// totals; `force` flushes every stale total. Usage and block history both replicate, so every
 /// enrolled device imports both.
 #[cfg(target_os = "android")]
-async fn synchronize_locked<R: Runtime>(
-    app: tauri::AppHandle<R>,
+async fn synchronize_locked(
+    service: &DistractionsService,
     force: bool,
 ) -> Result<MobileDistractionsSyncResult, String> {
-    let active_vault_id = vault::active_vault_id(&app)?;
-    let device_id = vault::ensure_device_id(&app)?;
-    let pending_app = app.clone();
+    let vault = service.vault();
+    let active_vault_id = vault.vault_id()?;
+    let device_id = vault.device_id()?;
+    let guardian = service.guardian().clone();
     let pending_vault = active_vault_id.clone();
-    let events = tauri::async_runtime::spawn_blocking(move || {
-        pending_app
-            .mobile_distractions()
-            .pending_events(&pending_vault)
-    })
-    .await
-    .map_err(|error| format!("Guardian pending worker: {error}"))??;
+    let events = vault
+        .runtime()
+        .spawn_blocking(move || guardian.pending_events(&pending_vault))
+        .await
+        .map_err(|error| format!("Guardian pending worker: {error}"))??;
     if events.len() > MAX_BATCH {
         return Err("mobile Distractions journal batch is too large".to_string());
     }
     let full_batch = events.len() == MAX_BATCH;
-    let _permit = app
-        .state::<vault::write_fence::VaultWriteFence>()
-        .acquire_managed_write()?;
-    if vault::active_vault_id(&app)? != active_vault_id {
+    let _permit = vault.write_fence().acquire_managed_write()?;
+    if vault.vault_id()? != active_vault_id {
         return Err("mobile Distractions vault changed before import".into());
     }
-    let pool = crate::db::connect_vault(&app).await?;
-    if vault::active_vault_id(&app)? != active_vault_id {
+    let pool = vault.connect().await?;
+    if vault.vault_id()? != active_vault_id {
         return Err("mobile Distractions vault changed while connecting".into());
     }
     let imported = if events.is_empty() {
@@ -245,7 +219,7 @@ async fn synchronize_locked<R: Runtime>(
     } else {
         let window = crate::distractions::usage_totals::current_usage_date_window();
         match journal::import_journal_batch(&pool, events, &active_vault_id, &window).await {
-            Ok(import) => acknowledge_guardian(&app, &import.processed_ids)
+            Ok(import) => acknowledge_guardian(service, &import.processed_ids)
                 .await
                 .map(|()| import.processed_ids.len()),
             Err(error) => Err(error),
@@ -264,13 +238,13 @@ async fn synchronize_locked<R: Runtime>(
 
 /// Await one blocking Guardian acknowledgement without occupying an async runtime worker.
 #[cfg(target_os = "android")]
-async fn acknowledge_guardian<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-    ids: &[String],
-) -> Result<(), String> {
-    let app = app.clone();
+async fn acknowledge_guardian(service: &DistractionsService, ids: &[String]) -> Result<(), String> {
+    let guardian = service.guardian().clone();
     let ids = ids.to_vec();
-    tauri::async_runtime::spawn_blocking(move || app.mobile_distractions().acknowledge_events(&ids))
+    service
+        .vault()
+        .runtime()
+        .spawn_blocking(move || guardian.acknowledge_events(&ids))
         .await
         .map_err(|error| format!("Guardian acknowledgement worker: {error}"))?
 }

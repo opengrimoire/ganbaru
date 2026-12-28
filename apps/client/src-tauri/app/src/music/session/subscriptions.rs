@@ -9,7 +9,6 @@ use super::models::{SessionEffect, SessionProjection, SessionQueueEntry};
 use ganbaru_music_library::{MusicLibraryError, MusicLibraryResult};
 use serde::Serialize;
 use std::{collections::BTreeMap, sync::Arc};
-use tauri::ipc::Channel;
 
 const MAX_SUBSCRIBERS: usize = 8;
 pub(super) const MAX_PENDING_EFFECTS: usize = 32;
@@ -30,7 +29,10 @@ pub(crate) struct SessionFrame {
     pub effects: Vec<SessionEffect>,
 }
 
-/// Small channel notices never enqueue a full queue in Tauri's large-payload cache.
+/// Delivers notices to one window. An error means that the window no longer listens.
+pub(crate) type NoticeSink = Box<dyn Fn(SessionNotice) -> Result<(), String> + Send + Sync>;
+
+/// Small notices never put a full queue in the large-payload cache of the window channel.
 #[derive(Clone, Debug, Serialize)]
 #[serde(
     tag = "kind",
@@ -49,7 +51,7 @@ pub(crate) enum SessionNotice {
 
 struct Subscriber {
     id: String,
-    channel: Channel<SessionNotice>,
+    sink: NoticeSink,
     sequence: u64,
     in_flight: Option<RetainedFrame>,
     dirty: bool,
@@ -114,7 +116,7 @@ impl Subscriptions {
     /// Revokes retained data and interrupts browser work without waiting for an old frame ACK.
     pub(super) fn invalidate_context(&mut self) {
         for (window, subscriber) in &self.subscribers {
-            if let Err(error) = subscriber.channel.send(SessionNotice::Invalidate {
+            if let Err(error) = (subscriber.sink)(SessionNotice::Invalidate {
                 subscription_id: subscriber.id.clone(),
             }) {
                 eprintln!("invalidate Music subscription {window}: {error}");
@@ -130,7 +132,7 @@ impl Subscriptions {
         &mut self,
         window: String,
         id: String,
-        channel: Channel<SessionNotice>,
+        sink: NoticeSink,
         now: i64,
     ) -> MusicLibraryResult<()> {
         self.expire(now);
@@ -146,7 +148,7 @@ impl Subscriptions {
             window,
             Subscriber {
                 id,
-                channel,
+                sink,
                 sequence: 0,
                 in_flight: None,
                 dirty: true,
@@ -311,7 +313,7 @@ impl Subscriptions {
                 // The client reads a repeated notice once and acknowledges a repeat without
                 // applying it again.
                 retained.notified_at = now;
-                if let Err(error) = subscriber.channel.send(SessionNotice::Update {
+                if let Err(error) = (subscriber.sink)(SessionNotice::Update {
                     subscription_id: subscriber.id.clone(),
                     sequence: retained.frame.sequence,
                 }) {
@@ -321,7 +323,7 @@ impl Subscriptions {
         }
         for window in gone {
             if let Some(subscriber) = self.subscribers.get(&window)
-                && let Err(error) = subscriber.channel.send(SessionNotice::Invalidate {
+                && let Err(error) = (subscriber.sink)(SessionNotice::Invalidate {
                     subscription_id: subscriber.id.clone(),
                 })
             {
@@ -417,7 +419,7 @@ impl Subscriptions {
                 subscription_id: subscriber.id.clone(),
                 sequence: subscriber.sequence,
             };
-            match subscriber.channel.send(notice) {
+            match (subscriber.sink)(notice) {
                 Ok(()) => {
                     subscriber.in_flight = Some(RetainedFrame {
                         frame,
@@ -450,20 +452,16 @@ mod tests {
     use crate::music::session::{models::SessionStatus, policy::SessionPolicy};
     use serde_json::Value;
     use std::sync::Mutex;
-    use tauri::ipc::InvokeResponseBody;
 
-    fn channel() -> (Channel<SessionNotice>, Arc<Mutex<Vec<Value>>>) {
+    fn channel() -> (NoticeSink, Arc<Mutex<Vec<Value>>>) {
         let frames = Arc::new(Mutex::new(Vec::new()));
         let received = frames.clone();
         (
-            Channel::new(move |body| {
-                let InvokeResponseBody::Json(json) = body else {
-                    panic!("expected JSON frame")
-                };
+            Box::new(move |notice| {
                 received
                     .lock()
                     .unwrap()
-                    .push(serde_json::from_str(&json).unwrap());
+                    .push(serde_json::to_value(notice).unwrap());
                 Ok(())
             }),
             frames,
@@ -907,7 +905,7 @@ mod tests {
     fn native_music_stream_delivery_failure_disconnects_the_host_without_failing_native_publication()
      {
         let mut subscriptions = Subscriptions::new("primary".into());
-        let channel = Channel::new(|_| Err(tauri::Error::AssetNotFound("closed".into())));
+        let channel = Box::new(|_| Err("closed".into()));
         subscriptions
             .subscribe("primary".into(), "id".into(), channel, 100)
             .unwrap();

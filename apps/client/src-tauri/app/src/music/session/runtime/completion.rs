@@ -1,8 +1,12 @@
 //! Temporary completion attenuation belongs to the serialized Music owner, never user settings.
 
 use super::*;
-use crate::sound_effects::{AppSound, AppSoundState};
 use std::time::Instant;
+
+/// Queues the completion sound of a Focus phase until a deadline. The receiver tells when it ended.
+pub(crate) type CompletionSound = Box<
+    dyn FnOnce((u64, i64), Instant) -> Result<oneshot::Receiver<Result<(), String>>, String> + Send,
+>;
 
 const COMPLETION_ATTENUATION: f64 = 0.0;
 const COMPLETION_MAX_LIFETIME: Duration = Duration::from_secs(30);
@@ -48,9 +52,9 @@ impl Owner {
     pub(super) async fn begin_completion(
         &mut self,
         scope: (u64, i64),
-        sound: AppSound,
+        sound: CompletionSound,
     ) -> MusicLibraryResult<()> {
-        if !crate::focus_phase::of(&self.app).presentation_is_current(scope.0, scope.1) {
+        if !self.host.phases.presentation_is_current(scope.0, scope.1) {
             return Err(MusicLibraryError::conflict(
                 "Focus completion was superseded",
             ));
@@ -103,13 +107,7 @@ impl Owner {
                 return Err(error);
             }
         }
-        let queued = self.app.state::<AppSoundState>().play_focus_completion(
-            sound,
-            self.app.clone(),
-            scope,
-            expires_at,
-        );
-        match queued {
+        match sound(scope, expires_at) {
             Ok(response) if should_duck => {
                 self.completion_duck
                     .as_mut()

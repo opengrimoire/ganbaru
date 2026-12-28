@@ -124,8 +124,12 @@ pub(super) async fn release_automatic(
 
 /// Whether the accepted soundscape state still has the version an effect was prepared for, so a
 /// later explicit choice supersedes the effect.
-fn accepted_version_is_current(pool: &SqlitePool, accepted_version: Option<i64>) -> bool {
-    match tauri::async_runtime::block_on(async {
+fn accepted_version_is_current(
+    runtime: &tokio::runtime::Handle,
+    pool: &SqlitePool,
+    accepted_version: Option<i64>,
+) -> bool {
+    match runtime.block_on(async {
         sqlx::query_scalar::<_, i64>(
             "SELECT version FROM music_soundscape_state WHERE singleton = 1",
         )
@@ -237,14 +241,12 @@ impl Owner {
                 "Background output is still draining before vault replacement",
             )
         })?;
-        let app = self.app.clone();
-        let worker = tauri::async_runtime::spawn_blocking(move || {
+        let soundscape = self.host.soundscape.clone();
+        let worker = tokio::task::spawn_blocking(move || {
             let _delivery_permit = delivery_permit;
-            crate::music::soundscape::stop_blocking(&app)
-                .map(|_| ())
-                .map_err(|error| {
-                    MusicLibraryError::runtime("stop vault background output", format!("{error:?}"))
-                })
+            soundscape.stop().map(|_| ()).map_err(|error| {
+                MusicLibraryError::runtime("stop vault background output", format!("{error:?}"))
+            })
         });
         tokio::time::timeout(DELIVERY_TIMEOUT, worker)
             .await
@@ -287,24 +289,25 @@ impl Owner {
                 .map_err(|error| {
                     MusicLibraryError::runtime("wait for soundscape delivery", error)
                 })?;
-        let app = self.app.clone();
+        let soundscape = self.host.soundscape.clone();
+        let runtime = self.host.vault.runtime().clone();
         let pool = self.pool.as_ref().expect("initialized music pool").clone();
         let lifecycle = self.lifecycle.clone();
         let revision = lifecycle.current().revision;
-        let worker = tauri::async_runtime::spawn_blocking(move || {
+        let worker = tokio::task::spawn_blocking(move || {
             let _delivery_permit = delivery_permit;
-            crate::music::soundscape::apply_automatic(
-                &app,
-                None,
-                Box::new(move || {
-                    lifecycle.matches(revision, LifecycleIntent::Active)
-                        && accepted_version_is_current(&pool, Some(version))
-                }),
-            )
-            .map(|_| ())
-            .map_err(|error| {
-                MusicLibraryError::runtime("silence released soundscape", format!("{error:?}"))
-            })
+            soundscape
+                .apply_automatic(
+                    None,
+                    Box::new(move || {
+                        lifecycle.matches(revision, LifecycleIntent::Active)
+                            && accepted_version_is_current(&runtime, &pool, Some(version))
+                    }),
+                )
+                .map(|_| ())
+                .map_err(|error| {
+                    MusicLibraryError::runtime("silence released soundscape", format!("{error:?}"))
+                })
         });
         match tokio::time::timeout(DELIVERY_TIMEOUT, worker).await {
             Ok(result) => result.map_err(|error| {
@@ -332,59 +335,57 @@ impl Owner {
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = cancelled.clone();
         let accepted_version = prepared.version;
-        let app = self.app.clone();
+        let soundscape = self.host.soundscape.clone();
+        let runtime = self.host.vault.runtime().clone();
+        let phases = self.host.phases.clone();
         let pool = self.pool.as_ref().expect("initialized music pool").clone();
         let lifecycle = self.lifecycle.clone();
         let revision = lifecycle.current().revision;
         let deadline = Instant::now() + DELIVERY_TIMEOUT;
         let focus_proof = match &activation.authority {
-            super::context::AssignmentAuthority::Focus(_) => Some(
-                crate::focus_phase::of(&app)
-                    .capture_music_delivery()
-                    .ok_or_else(|| {
-                        MusicLibraryError::conflict(
-                            "Committed background Focus authority is unavailable",
-                        )
-                    })?,
-            ),
+            super::context::AssignmentAuthority::Focus(_) => {
+                Some(phases.capture_music_delivery().ok_or_else(|| {
+                    MusicLibraryError::conflict(
+                        "Committed background Focus authority is unavailable",
+                    )
+                })?)
+            }
             #[cfg(desktop)]
             super::context::AssignmentAuthority::Calendar { .. } => None,
         };
-        let worker = tauri::async_runtime::spawn_blocking(move || {
+        let worker = tokio::task::spawn_blocking(move || {
             // Keep both permits through actual engine acknowledgement, even after a timeout.
             let _write_permit = permit;
             let _delivery_permit = delivery_permit;
-            let guard_app = app.clone();
-            let phases = crate::focus_phase::of(&app);
-            crate::music::soundscape::apply_automatic(
-                &app,
-                request,
-                Box::new(move || {
-                    if worker_cancelled.load(Ordering::Acquire)
-                        || Instant::now() >= deadline
-                        || !lifecycle.matches(revision, LifecycleIntent::Active)
-                    {
-                        return false;
-                    }
-                    match activation.current(&guard_app) {
-                        Ok(true) => {}
-                        Ok(false) => return false,
-                        Err(error) => {
-                            eprintln!("soundscape authority: {error}");
+            soundscape
+                .apply_automatic(
+                    request,
+                    Box::new(move || {
+                        if worker_cancelled.load(Ordering::Acquire)
+                            || Instant::now() >= deadline
+                            || !lifecycle.matches(revision, LifecycleIntent::Active)
+                        {
                             return false;
                         }
-                    }
-                    if focus_proof.as_ref().is_some_and(|(proof, deadline)| {
-                        !phases.music_delivery_is_current(proof, *deadline)
-                    }) {
-                        return false;
-                    }
-                    accepted_version_is_current(&pool, accepted_version)
-                }),
-            )
-            .map_err(|error| {
-                MusicLibraryError::runtime("execute accepted soundscape", format!("{error:?}"))
-            })
+                        match activation.current(&phases) {
+                            Ok(true) => {}
+                            Ok(false) => return false,
+                            Err(error) => {
+                                eprintln!("soundscape authority: {error}");
+                                return false;
+                            }
+                        }
+                        if focus_proof.as_ref().is_some_and(|(proof, deadline)| {
+                            !phases.music_delivery_is_current(proof, *deadline)
+                        }) {
+                            return false;
+                        }
+                        accepted_version_is_current(&runtime, &pool, accepted_version)
+                    }),
+                )
+                .map_err(|error| {
+                    MusicLibraryError::runtime("execute accepted soundscape", format!("{error:?}"))
+                })
         });
         let result = match tokio::time::timeout(DELIVERY_TIMEOUT, worker).await {
             Ok(result) => result.map_err(|error| {

@@ -1,4 +1,3 @@
-use super::super::extension_install::*;
 use super::*;
 
 const SOURCE_FOLDER: &str = concat!(

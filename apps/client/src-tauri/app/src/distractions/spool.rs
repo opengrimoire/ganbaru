@@ -16,7 +16,6 @@ use sha2::{Digest, Sha256};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row, SqliteConnection, SqlitePool};
 use std::path::{Path, PathBuf};
-use tauri::{Manager, Runtime};
 
 const SPOOL_FILE: &str = "distractions-device-spool.sqlite";
 const MAX_PENDING_SAMPLES: i64 = 4_000;
@@ -28,11 +27,8 @@ const ACCOUNTING_SESSION_BYTES: usize = 16;
 /// Longest elapsed time one compacted sample carries.
 const MAX_COMPACTED_SECONDS: i64 = 86_400;
 
-fn spool_path<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
-    app.path()
-        .app_config_dir()
-        .map(|path| path.join(SPOOL_FILE))
-        .map_err(|error| format!("find Distractions spool directory: {error}"))
+fn spool_path(config_dir: &Path) -> PathBuf {
+    config_dir.join(SPOOL_FILE)
 }
 
 /// Replaces the spool tables when their schema version is not the current one, inside one
@@ -82,13 +78,13 @@ pub(crate) fn new_accounting_session() -> Result<String, String> {
 }
 
 /// Persist a native interval batch before publishing totals or attempting limit enforcement.
-pub(crate) async fn enqueue_native_samples<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) async fn enqueue_native_samples(
+    config_dir: &Path,
     vault_id: &str,
     device_id: &str,
     samples: &[DistractionsUsageSampleRow],
 ) -> Result<(), String> {
-    enqueue_native_samples_at(&spool_path(app)?, vault_id, device_id, samples).await
+    enqueue_native_samples_at(&spool_path(config_dir), vault_id, device_id, samples).await
 }
 
 /// The serialized native owner retries its pending batch before producing another batch; a
@@ -372,14 +368,14 @@ async fn read_pending(
 
 /// Moves this device's pending samples into the vault's usage journal. Returns how many samples
 /// left the spool.
-pub(crate) async fn drain<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) async fn drain(
+    config_dir: &Path,
     pool: &SqlitePool,
     vault_id: &str,
     device_id: &str,
     window: &UsageDateWindow,
 ) -> Result<usize, String> {
-    drain_at(&spool_path(app)?, pool, vault_id, device_id, window).await
+    drain_at(&spool_path(config_dir), pool, vault_id, device_id, window).await
 }
 
 /// Each batch is claimed in the spool, commits to the vault, and only then leaves the spool. The
@@ -463,12 +459,12 @@ async fn drain_at(
 }
 
 /// Whether the browser host left block events of this device in `vault_id` for the vault.
-pub(crate) async fn has_pending_block_events<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) async fn has_pending_block_events(
+    config_dir: &Path,
     vault_id: &str,
     device_id: &str,
 ) -> Result<bool, String> {
-    has_pending_block_events_at(&spool_path(app)?, vault_id, device_id).await
+    has_pending_block_events_at(&spool_path(config_dir), vault_id, device_id).await
 }
 
 /// [`has_pending_block_events`] against the spool at `path`.
@@ -498,13 +494,13 @@ pub(crate) async fn has_pending_block_events_at(
 
 /// Moves the block events the browser host spooled for this device into the vault. Returns how
 /// many events left the spool.
-pub(crate) async fn ingest_block_events<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) async fn ingest_block_events(
+    config_dir: &Path,
     pool: &SqlitePool,
     vault_id: &str,
     device_id: &str,
 ) -> Result<usize, String> {
-    ingest_block_events_at(&spool_path(app)?, pool, vault_id, device_id).await
+    ingest_block_events_at(&spool_path(config_dir), pool, vault_id, device_id).await
 }
 
 async fn read_pending_block_events(

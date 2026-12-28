@@ -1,22 +1,55 @@
 //! Platform effects contain playback mechanisms, never queue decisions.
 
 use super::models::*;
-#[cfg(desktop)]
-use tauri::Manager;
+use crate::vault::access::VaultAccess;
+use std::{future::Future, pin::Pin, sync::Arc};
 
-#[cfg(target_os = "android")]
-mod android;
 #[cfg(any(target_os = "android", test))]
-mod delivery;
+pub(crate) mod delivery;
+#[cfg(desktop)]
+pub(crate) mod desktop;
 
-#[cfg(target_os = "android")]
-pub(super) use android::attach;
-#[cfg(target_os = "android")]
-pub(super) use android::{is_active, restart_for_play};
+/// Whether the committed state that produced an effect still allows it.
+pub(crate) type DeliveryAuthority = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// A call of a [`PlaybackBackend`] that runs until the player answers.
+pub(crate) type BackendFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// The native player of this device. It decodes what the session tells it to and decides nothing.
+pub(crate) trait PlaybackBackend: Send + Sync {
+    /// Applies one committed effect while `authority` allows it. On desktop, a local file in
+    /// `effect` is already checked against the grants of this device.
+    fn apply(
+        &self,
+        effect: SessionEffect,
+        authority: DeliveryAuthority,
+    ) -> BackendFuture<'_, Result<(), Failure>>;
+
+    /// The state of the player, or `None` when it holds no source or reports by itself.
+    fn observe(
+        &self,
+        session_id: &str,
+        generation: u64,
+        sequence: u64,
+    ) -> BackendFuture<'_, Result<Option<SessionObservation>, String>>;
+
+    /// Connects the platform service that plays music.
+    #[cfg(target_os = "android")]
+    fn attach(&self) -> BackendFuture<'_, Result<(), String>>;
+
+    /// Whether the platform service runs.
+    #[cfg(target_os = "android")]
+    fn is_active(&self) -> BackendFuture<'_, Result<bool, String>>;
+
+    /// Connects a stopped platform service again for explicit playback, and tells whether it had
+    /// to.
+    #[cfg(target_os = "android")]
+    fn restart_for_play(&self) -> BackendFuture<'_, Result<bool, String>>;
+}
 
 /// Failed media and uncertain transport have different queue recovery semantics.
 #[derive(Debug)]
-pub(super) enum Failure {
+pub(crate) enum Failure {
     #[cfg(any(desktop, test))]
     Source(String),
     Interrupted(String),
@@ -54,77 +87,49 @@ impl From<&str> for Failure {
     }
 }
 
-#[cfg(desktop)]
-impl From<crate::music::player::MediaPlayerError> for Failure {
-    fn from(error: crate::music::player::MediaPlayerError) -> Self {
-        if error.is_source_failure() {
-            Self::Source(error.message)
-        } else {
-            Self::Interrupted(error.message)
-        }
-    }
-}
-
 /// Applies effects only after durable transition success.
 pub(super) async fn apply(
-    app: &tauri::AppHandle,
-    backend: Option<SessionBackend>,
+    vault: &VaultAccess,
+    backend: &dyn PlaybackBackend,
+    target: Option<SessionBackend>,
     effect: SessionEffect,
-    #[cfg(not(target_os = "ios"))] authority: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
+    authority: DeliveryAuthority,
 ) -> Result<(), Failure> {
-    if backend.is_some_and(|backend| backend != SessionBackend::NativeAudio) {
+    if target.is_some_and(|target| target != SessionBackend::NativeAudio) {
         // Their own channels carry the effect. Only the native decoder has to give way here.
         if matches!(effect, SessionEffect::Load { .. }) {
-            stop_native(
-                app,
-                effect_generation(&effect),
-                #[cfg(not(target_os = "ios"))]
-                authority.clone(),
-            )
-            .await?;
+            let generation = effect_generation(&effect);
+            backend
+                .apply(SessionEffect::Stop { generation }, authority)
+                .await?;
         }
         return Ok(());
     }
     #[cfg(desktop)]
-    {
-        let app = app.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            authorize_local_source(&app, &effect)?;
-            crate::music::player::apply_session_effect(
-                app.state::<crate::music::player::MediaPlayerState>()
-                    .inner(),
-                &effect,
-                authority,
-            )
-            .map(|_| ())
-            .map_err(Failure::from)
+    let effect = {
+        let vault = vault.clone();
+        tokio::task::spawn_blocking(move || {
+            authorize_local_source(&vault, &effect)?;
+            Ok::<_, Failure>(effect)
         })
         .await
-        .map_err(|error| Failure::Interrupted(error.to_string()))?
-    }
-    #[cfg(target_os = "android")]
-    {
-        android::apply(effect, authority)
-            .await
-            .map_err(Failure::from)
-    }
-    #[cfg(target_os = "ios")]
-    {
-        let _ = effect;
-        Err("Native Music sessions are not supported on iOS".into())
-    }
+        .map_err(|error| Failure::Interrupted(error.to_string()))??
+    };
+    #[cfg(mobile)]
+    let _ = vault;
+    backend.apply(effect, authority).await
 }
 
 /// Refuses a local file that no grant or root binding on this device covers. Every native
 /// load passes here, so a webview queue, a restored checkpoint, or an automatic Focus context
 /// cannot open a path the user never chose. A refusal skips the source like a missing file.
 #[cfg(desktop)]
-fn authorize_local_source(app: &tauri::AppHandle, effect: &SessionEffect) -> Result<(), Failure> {
+fn authorize_local_source(vault: &VaultAccess, effect: &SessionEffect) -> Result<(), Failure> {
     let Some(path) = local_file_to_authorize(effect) else {
         return Ok(());
     };
     crate::music::path_authority::authorize(
-        app,
+        vault,
         path,
         crate::music::path_authority::MusicPathKind::File,
     )
@@ -153,123 +158,9 @@ pub(super) fn effect_generation(effect: &SessionEffect) -> u64 {
     }
 }
 
-async fn stop_native(
-    app: &tauri::AppHandle,
-    generation: u64,
-    #[cfg(not(target_os = "ios"))] authority: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
-) -> Result<(), Failure> {
-    #[cfg(desktop)]
-    {
-        let app = app.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            crate::music::player::apply_session_effect(
-                app.state::<crate::music::player::MediaPlayerState>()
-                    .inner(),
-                &SessionEffect::Stop { generation },
-                authority,
-            )
-            .map(|_| ())
-            .map_err(Failure::from)
-        })
-        .await
-        .map_err(|error| Failure::Interrupted(error.to_string()))?
-    }
-    #[cfg(target_os = "android")]
-    {
-        let _ = app;
-        android::apply(SessionEffect::Stop { generation }, authority)
-            .await
-            .map_err(Failure::from)
-    }
-    #[cfg(target_os = "ios")]
-    {
-        let _ = (app, generation);
-        Ok(())
-    }
-}
-
-pub(super) async fn observe(
-    app: &tauri::AppHandle,
-    session_id: &str,
-    generation: u64,
-    sequence: u64,
-) -> Result<Option<SessionObservation>, String> {
-    #[cfg(desktop)]
-    {
-        let app = app.clone();
-        let snapshot = tauri::async_runtime::spawn_blocking(move || {
-            crate::music::player::session_snapshot(
-                app.state::<crate::music::player::MediaPlayerState>()
-                    .inner(),
-            )
-            .map_err(|error| error.message)
-        })
-        .await
-        .map_err(|error| error.to_string())??;
-        let Some(source_identity) = snapshot.source_identity else {
-            return Ok(None);
-        };
-        use crate::music::player::PlayerStatus;
-        let status = match snapshot.status {
-            PlayerStatus::Idle => SessionStatus::Idle,
-            PlayerStatus::Ready => SessionStatus::Ready,
-            PlayerStatus::Playing => SessionStatus::Playing,
-            PlayerStatus::Paused => SessionStatus::Paused,
-            PlayerStatus::Ended => SessionStatus::Ended,
-            PlayerStatus::Error => SessionStatus::Error,
-        };
-        Ok(Some(SessionObservation {
-            session_id: session_id.into(),
-            generation,
-            sequence,
-            source_identity,
-            status,
-            position_ms: snapshot.position_ms,
-            duration_ms: snapshot.duration_ms,
-            error: snapshot.error,
-            ad: false,
-        }))
-    }
-    #[cfg(mobile)]
-    {
-        let _ = (app, session_id, generation, sequence);
-        Ok(None)
-    }
-}
-
 #[cfg(all(test, desktop))]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_proven_source_failures_allow_failed_track_advancement() {
-        for code in ["invalidSource", "decodeFailed"] {
-            let failure = Failure::from(crate::music::player::MediaPlayerError {
-                code: code.into(),
-                message: format!("context for {code}"),
-            });
-            assert!(failure.is_source_failure());
-            assert_eq!(failure.to_string(), format!("context for {code}"));
-        }
-        for code in [
-            "backendUnavailable",
-            "audioDevice",
-            "seekFailed",
-            "backendThread",
-            "backendBusy",
-            "backendTimeout",
-            "deliveryRevoked",
-            "noPreparedSource",
-            "unknown",
-        ] {
-            let failure = Failure::from(crate::music::player::MediaPlayerError {
-                code: code.into(),
-                message: format!("context for {code}"),
-            });
-            assert!(!failure.is_source_failure(), "{code}");
-            assert_eq!(failure.to_string(), format!("context for {code}"));
-        }
-    }
 
     fn load(kind: SourceKind, path: Option<&str>) -> SessionEffect {
         SessionEffect::Load {
@@ -320,21 +211,62 @@ mod tests {
         );
     }
 
-    #[test]
-    fn native_desktop_effects_are_authorized_before_the_player_applies_them() {
-        let source = include_str!("backend.rs");
-        let start = source
-            .find("pub(super) async fn apply(")
-            .expect("apply exists");
-        let end = start + source[start..].find("\n}\n").expect("apply ends");
-        let desktop = &source[start..end];
-        let desktop = &desktop[desktop.find("#[cfg(desktop)]").expect("desktop branch")..];
-        let check = desktop
-            .find("authorize_local_source(&app, &effect)?;")
-            .expect("the desktop branch authorizes local sources");
-        let player = desktop
-            .find("apply_session_effect(")
-            .expect("the desktop branch applies the effect");
-        assert!(check < player);
+    #[derive(Default)]
+    struct RecordingBackend(std::sync::Mutex<Vec<SessionEffect>>);
+
+    impl PlaybackBackend for RecordingBackend {
+        fn apply(
+            &self,
+            effect: SessionEffect,
+            _authority: DeliveryAuthority,
+        ) -> BackendFuture<'_, Result<(), Failure>> {
+            self.0.lock().unwrap().push(effect);
+            Box::pin(async { Ok(()) })
+        }
+
+        fn observe(
+            &self,
+            _session_id: &str,
+            _generation: u64,
+            _sequence: u64,
+        ) -> BackendFuture<'_, Result<Option<SessionObservation>, String>> {
+            Box::pin(async { Ok(None) })
+        }
+    }
+
+    #[tokio::test]
+    async fn native_desktop_effects_are_authorized_before_the_player_applies_them() {
+        let directory = ganbaru_vault::test_support::TestDirectory::new("music-backend");
+        let track = directory.path().join("track.flac");
+        std::fs::write(&track, b"audio").unwrap();
+        let vault = VaultAccess::new(
+            directory.path(),
+            Default::default(),
+            Default::default(),
+            tokio::runtime::Handle::current(),
+        );
+        let backend = RecordingBackend::default();
+        let refused = apply(
+            &vault,
+            &backend,
+            Some(SessionBackend::NativeAudio),
+            load(SourceKind::LocalFile, track.to_str()),
+            Arc::new(|| true),
+        )
+        .await
+        .unwrap_err();
+        assert!(refused.is_source_failure());
+        assert!(backend.0.lock().unwrap().is_empty());
+
+        apply(
+            &vault,
+            &backend,
+            Some(SessionBackend::NativeAudio),
+            SessionEffect::Play { generation: 3 },
+            Arc::new(|| true),
+        )
+        .await
+        .unwrap();
+        assert_eq!(backend.0.lock().unwrap().len(), 1);
     }
 }

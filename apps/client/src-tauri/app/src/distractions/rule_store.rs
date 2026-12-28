@@ -4,13 +4,13 @@
 //! enforce, and check its revision before acting, so an edit from Settings or a sync apply
 //! revokes decisions made from older rules.
 
-use crate::vault;
+use super::service::DistractionsService;
 use ganbaru_distractions::config::store;
 use ganbaru_sync::domains::distractions::{RULES_TOPIC, is_rule_table};
 use ganbaru_sync::manifest::vault::distractions::DOMAIN;
+use ganbaru_vault::access::VaultAccess;
 use serde_json::Value;
 use std::sync::atomic::{AtomicU64, Ordering};
-use tauri::{AppHandle, Runtime};
 
 /// Counts rule changes in this process. Readers capture it before reading the rules.
 static REVISION: AtomicU64 = AtomicU64::new(0);
@@ -27,13 +27,13 @@ pub(crate) struct RulesSnapshot {
 }
 
 /// Reads the active vault's rules. The vault must stay active through the read.
-pub(crate) async fn snapshot<R: Runtime>(app: &AppHandle<R>) -> Result<RulesSnapshot, String> {
+pub(crate) async fn snapshot(vault: &VaultAccess) -> Result<RulesSnapshot, String> {
     let revision = REVISION.load(Ordering::Acquire);
-    let active = vault::access(app)?.connect_active().await?;
+    let active = vault.connect_active().await?;
     let config = store::read(&active.pool)
         .await
         .map_err(|error| error.to_string())?;
-    if !active.is_current() && vault::active_vault_id(app)? != active.vault_id {
+    if !active.is_current() && vault.vault_id()? != active.vault_id {
         return Err("vault changed while reading distraction rules".into());
     }
     Ok(RulesSnapshot {
@@ -50,20 +50,24 @@ pub(crate) fn is_current(revision: u64) -> bool {
 
 /// Publishes a committed rule change: revokes snapshots read before it and wakes the blockers,
 /// which reread the rules and republish what browser, desktop, and Android enforcement read.
-pub(crate) fn after_rules_changed<R: Runtime>(app: &AppHandle<R>) {
+/// Without a composed owner no blocker holds rules yet.
+pub fn after_rules_changed(service: Option<&DistractionsService>) {
     revoke_snapshots();
+    let Some(service) = service else {
+        return;
+    };
     #[cfg(desktop)]
-    if let Err(error) = super::runtime::commit_configuration(app, || Ok(())) {
+    if let Err(error) = super::runtime::commit_configuration(service, || Ok(())) {
         eprintln!("publish distraction rule change: {error}");
     }
     #[cfg(target_os = "android")]
-    if let Err(error) = super::android::runtime::commit_configuration(app, || Ok(())) {
+    if let Err(error) = super::android::runtime::commit_configuration(service, || Ok(())) {
         // The publisher's own revision check revokes Guardian rules on its next pass.
         eprintln!("publish distraction rule change: {error}");
-        super::android::runtime::wake(app);
+        super::android::runtime::wake(service);
     }
     #[cfg(not(any(desktop, target_os = "android")))]
-    let _ = app;
+    let _ = service;
 }
 
 /// Makes every snapshot read before this call stale.
@@ -79,9 +83,9 @@ pub(crate) fn revision() -> u64 {
 
 /// Publishes rules a sync pass changed, by apply or recovery restore, through the same path
 /// local edits take. `changed` holds the table names and notice topics the pass reported.
-pub(crate) fn on_sync_changes<R: Runtime>(app: &AppHandle<R>, changed: &[String]) {
+pub fn on_sync_changes(service: Option<&DistractionsService>, changed: &[String]) {
     if rules_changed(changed) {
-        after_rules_changed(app);
+        after_rules_changed(service);
     }
 }
 

@@ -168,10 +168,10 @@ impl Owner {
             };
         if browser {
             backend::apply(
-                &self.app,
+                &self.host.vault,
+                self.host.backend.as_ref(),
                 Some(SessionBackend::Browser),
                 effect.clone(),
-                #[cfg(not(target_os = "ios"))]
                 authority,
             )
             .await?;
@@ -211,10 +211,10 @@ impl Owner {
                 None => None,
             };
             backend::apply(
-                &self.app,
+                &self.host.vault,
+                self.host.backend.as_ref(),
                 target,
                 effect,
-                #[cfg(not(target_os = "ios"))]
                 authority,
             )
             .await?;
@@ -240,7 +240,8 @@ impl Owner {
         let effect = SessionEffect::Stop { generation };
         let authority = self.native_delivery_authority(&effect)?;
         backend::apply(
-            &self.app,
+            &self.host.vault,
+            self.host.backend.as_ref(),
             Some(SessionBackend::NativeAudio),
             effect,
             authority,
@@ -255,7 +256,7 @@ impl Owner {
     fn native_delivery_authority(
         &self,
         effect: &SessionEffect,
-    ) -> Result<std::sync::Arc<dyn Fn() -> bool + Send + Sync>, String> {
+    ) -> Result<backend::DeliveryAuthority, String> {
         let draining = matches!(
             effect,
             SessionEffect::Pause { .. } | SessionEffect::Stop { .. }
@@ -263,7 +264,7 @@ impl Owner {
             if *volume == 0.0 || !self.state.autoplay_requested);
         let lifecycle = self.lifecycle.clone();
         let admitted = lifecycle.current();
-        let phases = crate::focus_phase::of(&self.app);
+        let phases = self.host.phases.clone();
         let vault_id = self.vault_id.clone();
         let focus = if !draining && self.state.owner == SessionOwner::Pomodoro {
             let (proof, deadline) = phases

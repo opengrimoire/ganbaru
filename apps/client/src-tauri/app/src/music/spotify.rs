@@ -30,7 +30,11 @@ pub async fn music_spotify_cover<R: Runtime>(
         return Err("The Spotify image id is invalid.".to_string());
     }
     COVERS
-        .data_url(&app, &image_id, vec![cover_url(&image_id)?])
+        .data_url(
+            &super::handles::cache_dir(&app)?,
+            &image_id,
+            vec![cover_url(&image_id)?],
+        )
         .await
 }
 

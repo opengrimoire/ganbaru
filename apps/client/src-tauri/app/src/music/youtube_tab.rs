@@ -10,14 +10,15 @@ pub(crate) mod tests;
 
 pub(crate) use link::{Hub, Link, LinkEvent, Presence};
 
-use super::surroundings::{self, ExtensionContact};
+use super::surroundings::{ExtensionContact, MusicSurroundings};
 use chrono::{DateTime, TimeDelta, Utc};
 use ganbaru_music_library::session::models::TabService;
 use ganbaru_youtube_tab::{
     endpoint::{self, Endpoint},
     protocol::{MediaId, PlaylistId, ReadEnd, Service},
 };
-use link::{PageRequest, ReadError, ReadLimits, ReadProgress};
+use link::{PageRequest, ReadLimits};
+pub(crate) use link::{ReadError, ReadProgress};
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -28,8 +29,8 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
-use tauri::{Manager, ipc::Channel};
 use tokio::{
+    runtime::Handle,
     sync::{mpsc, oneshot},
     task::AbortHandle,
     time::timeout,
@@ -101,7 +102,7 @@ impl RunningReads {
 }
 
 impl YoutubeTab {
-    fn new(config_dir: PathBuf) -> (Self, mpsc::Receiver<LinkEvent>) {
+    pub(crate) fn new(config_dir: PathBuf) -> (Self, mpsc::Receiver<LinkEvent>) {
         let (events, receiver) = mpsc::channel(EVENT_CAPACITY);
         (
             Self {
@@ -118,7 +119,7 @@ impl YoutubeTab {
     /// Opens the endpoint unless it is open. This writes a file, so call it on a blocking thread.
     fn open(
         &self,
-        runtime: &tokio::runtime::Handle,
+        runtime: &Handle,
         contact: impl Fn() -> Option<ExtensionContact> + Clone + Send + 'static,
     ) -> io::Result<()> {
         let mut state = self.endpoint.lock().unwrap_or_else(PoisonError::into_inner);
@@ -191,7 +192,7 @@ async fn watch_contacts(
                 continue;
             }
             let contact = contact.clone();
-            let contact = tauri::async_runtime::spawn_blocking(contact).await;
+            let contact = tokio::task::spawn_blocking(contact).await;
             if let Ok(Some(contact)) = contact
                 && proves_outdated(&contact, since, Utc::now())
             {
@@ -210,77 +211,151 @@ fn proves_outdated(contact: &ExtensionContact, since: DateTime<Utc>, now: DateTi
     contact.message_type == STATE_POLL && contact.at >= since && now - contact.at >= CONNECT_GRACE
 }
 
-/// Installs the endpoint owner and returns the events for the Music owner.
-pub(crate) fn setup(app: &tauri::AppHandle) -> Result<mpsc::Receiver<LinkEvent>, String> {
-    let config_dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|error| error.to_string())?;
-    let (tab, events) = YoutubeTab::new(config_dir);
-    if !app.manage(tab) {
-        return Err("the Music tab player is already installed".to_string());
-    }
-    let app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        if let Err(error) = app.state::<YoutubeTab>().remove_stale() {
-            eprintln!("Music tab player: remove an old endpoint file: {error}");
+/// The endpoint with what the app supplies to it. Clones reach the same endpoint.
+#[derive(Clone)]
+pub(crate) struct TabPlayback {
+    tab: Arc<YoutubeTab>,
+    runtime: Handle,
+    surroundings: Arc<dyn MusicSurroundings>,
+}
+
+impl TabPlayback {
+    pub(crate) fn new(
+        tab: YoutubeTab,
+        runtime: Handle,
+        surroundings: Arc<dyn MusicSurroundings>,
+    ) -> Self {
+        Self {
+            tab: Arc::new(tab),
+            runtime,
+            surroundings,
         }
-    });
-    Ok(events)
-}
-
-/// Returns the connection state, or `None` before [`setup`].
-pub(crate) fn hub(app: &tauri::AppHandle) -> Option<Arc<Hub>> {
-    app.try_state::<YoutubeTab>()
-        .map(|tab| Arc::clone(&tab.hub))
-}
-
-/// Opens the endpoint so that a browser can connect. An open endpoint stays as it is.
-pub(crate) async fn open(app: &tauri::AppHandle) -> Result<(), String> {
-    let app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let tab = app
-            .try_state::<YoutubeTab>()
-            .ok_or_else(|| "the Music tab player is not installed".to_string())?;
-        let contacts = app.clone();
-        tab.open(tauri::async_runtime::handle().inner(), move || {
-            surroundings::of(&contacts)?.extension_contact()
-        })
-        .map_err(|error| error.to_string())
-    })
-    .await
-    .map_err(|error| error.to_string())?
-}
-
-/// Opens the endpoint for work that goes on without it when that fails.
-pub(crate) async fn open_or_log(app: &tauri::AppHandle) {
-    if let Err(error) = open(app).await {
-        eprintln!("Music tab player: open the endpoint: {error}");
     }
-}
 
-/// Closes the managed tabs and the endpoint before the app exits, within a short time.
-pub(crate) async fn finish(app: &tauri::AppHandle) {
-    let Some(hub) = hub(app) else {
-        return;
-    };
-    let mut presence = hub.subscribe();
-    if matches!(hub.presence(), Presence::Linked(_)) {
-        let closed = async {
-            super::session::runtime::release_tabs(app).await;
-            // The connection frees playback only after its last command went out.
-            while matches!(hub.presence(), Presence::Linked(_)) {
-                if presence.changed().await.is_err() {
-                    break;
-                }
+    /// Removes the file of a launch that did not exit cleanly, on a blocking thread.
+    pub(crate) fn remove_stale_in_background(&self) {
+        let tab = Arc::clone(&self.tab);
+        self.runtime.spawn_blocking(move || {
+            if let Err(error) = tab.remove_stale() {
+                eprintln!("Music tab player: remove an old endpoint file: {error}");
             }
-        };
-        if timeout(FINISH_LIMIT, closed).await.is_err() {
-            eprintln!("Music tab player: the browser did not take the last command in time");
+        });
+    }
+
+    /// The connection state.
+    pub(crate) fn hub(&self) -> Arc<Hub> {
+        Arc::clone(&self.tab.hub)
+    }
+
+    /// Opens the endpoint so that a browser can connect. An open endpoint stays as it is.
+    async fn open(&self) -> Result<(), String> {
+        let player = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let surroundings = player.surroundings;
+            player
+                .tab
+                .open(&player.runtime, move || surroundings.extension_contact())
+                .map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Opens the endpoint for work that goes on without it when that fails.
+    pub(crate) async fn open_or_log(&self) {
+        if let Err(error) = self.open().await {
+            eprintln!("Music tab player: open the endpoint: {error}");
         }
     }
-    if let Err(error) = app.state::<YoutubeTab>().finish() {
-        eprintln!("Music tab player: remove the endpoint file: {error}");
+
+    /// Closes the managed tabs with `release_tabs` and then the endpoint, within a short time.
+    pub(crate) async fn finish(&self, release_tabs: impl Future<Output = ()>) {
+        let hub = &self.tab.hub;
+        let mut presence = hub.subscribe();
+        if matches!(hub.presence(), Presence::Linked(_)) {
+            let closed = async {
+                release_tabs.await;
+                // The connection frees playback only after its last command went out.
+                while matches!(hub.presence(), Presence::Linked(_)) {
+                    if presence.changed().await.is_err() {
+                        break;
+                    }
+                }
+            };
+            if timeout(FINISH_LIMIT, closed).await.is_err() {
+                eprintln!("Music tab player: the browser did not take the last command in time");
+            }
+        }
+        if let Err(error) = self.tab.finish() {
+            eprintln!("Music tab player: remove the endpoint file: {error}");
+        }
+    }
+
+    /// Reads the songs or videos of a playlist page through the browser extension. `on_progress`
+    /// tells how far the read is, and [`Self::cancel_read`] stops it.
+    ///
+    /// # Errors
+    ///
+    /// Returns one of the codes of [`ReadError::code`].
+    pub(crate) async fn read_playlist(
+        &self,
+        service: TabService,
+        playlist_id: String,
+        read_id: &str,
+        on_progress: impl FnMut(ReadProgress) + Send,
+    ) -> Result<TabPage, &'static str> {
+        let playlist_id =
+            PlaylistId::try_from(playlist_id).map_err(|_| ReadError::NotFound.code())?;
+        let request = PageRequest::Playlist(playlist_id);
+        self.read_page(service, request, read_id, on_progress)
+            .await
+            .map_err(ReadError::code)
+    }
+
+    /// Reads the name of one song or video through the browser extension, without playing it.
+    ///
+    /// # Errors
+    ///
+    /// Returns one of the codes of [`ReadError::code`].
+    pub(crate) async fn read_song(
+        &self,
+        service: TabService,
+        media_id: String,
+        read_id: &str,
+    ) -> Result<TabPage, &'static str> {
+        let media_id = MediaId::try_from(media_id).map_err(|_| ReadError::NotFound.code())?;
+        self.read_page(service, PageRequest::Song(media_id), read_id, |_| {})
+            .await
+            .map_err(ReadError::code)
+    }
+
+    /// Stops a read and closes its page. A read that already ended stays as it is.
+    pub(crate) fn cancel_read(&self, read_id: &str) {
+        self.tab.reads.cancel(read_id);
+    }
+
+    async fn read_page(
+        &self,
+        service: TabService,
+        request: PageRequest,
+        read_id: &str,
+        on_progress: impl FnMut(ReadProgress) + Send,
+    ) -> Result<TabPage, ReadError> {
+        let read = async {
+            if let Err(error) = self.open().await {
+                eprintln!("Music tab player: open the endpoint: {error}");
+                return Err(ReadError::Unavailable);
+            }
+            let limits = ReadLimits {
+                connect: CONNECT_LIMIT,
+                silence: READ_SILENCE_LIMIT,
+            };
+            self.tab
+                .hub
+                .read_page(protocol_service(service), request, limits, on_progress)
+                .await
+        };
+        self.tab.reads.run(read_id, read).await.map(TabPage::from)
     }
 }
 
@@ -333,87 +408,4 @@ pub(crate) const fn protocol_service(service: TabService) -> Service {
         TabService::Youtube => Service::Youtube,
         TabService::Spotify => Service::Spotify,
     }
-}
-
-async fn read_page(
-    app: &tauri::AppHandle,
-    service: TabService,
-    request: PageRequest,
-    read_id: &str,
-    on_progress: impl FnMut(ReadProgress) + Send,
-) -> Result<TabPage, ReadError> {
-    let tab = app
-        .try_state::<YoutubeTab>()
-        .ok_or(ReadError::Unavailable)?;
-    let read = async {
-        if let Err(error) = open(app).await {
-            eprintln!("Music tab player: open the endpoint: {error}");
-            return Err(ReadError::Unavailable);
-        }
-        let limits = ReadLimits {
-            connect: CONNECT_LIMIT,
-            silence: READ_SILENCE_LIMIT,
-        };
-        tab.hub
-            .read_page(protocol_service(service), request, limits, on_progress)
-            .await
-    };
-    tab.reads.run(read_id, read).await.map(TabPage::from)
-}
-
-/// Reads the songs or videos of a playlist page through the browser extension. The channel tells how
-/// far the read is, and [`music_tab_cancel_read`] stops it.
-///
-/// # Errors
-///
-/// Returns one of the codes of [`ReadError::code`].
-#[tauri::command]
-pub(crate) async fn music_tab_read_playlist(
-    app: tauri::AppHandle,
-    service: TabService,
-    playlist_id: String,
-    read_id: String,
-    on_progress: Channel<ReadProgress>,
-) -> Result<TabPage, &'static str> {
-    let playlist_id = PlaylistId::try_from(playlist_id).map_err(|_| ReadError::NotFound.code())?;
-    let request = PageRequest::Playlist(playlist_id);
-    read_page(&app, service, request, &read_id, |progress| {
-        // A window that closed no longer listens.
-        let _ = on_progress.send(progress);
-    })
-    .await
-    .map_err(ReadError::code)
-}
-
-/// Reads the name of one song or video through the browser extension, without playing it.
-///
-/// # Errors
-///
-/// Returns one of the codes of [`ReadError::code`].
-#[tauri::command]
-pub(crate) async fn music_tab_read_song(
-    app: tauri::AppHandle,
-    service: TabService,
-    media_id: String,
-    read_id: String,
-) -> Result<TabPage, &'static str> {
-    let media_id = MediaId::try_from(media_id).map_err(|_| ReadError::NotFound.code())?;
-    read_page(&app, service, PageRequest::Song(media_id), &read_id, |_| {})
-        .await
-        .map_err(ReadError::code)
-}
-
-/// Stops a read and closes its page. A read that already ended stays as it is.
-#[tauri::command]
-pub(crate) fn music_tab_cancel_read(tab: tauri::State<'_, YoutubeTab>, read_id: String) {
-    tab.reads.cancel(&read_id);
-}
-
-/// Brings the managed tab of a service to the front, for a click that only the user can make.
-#[tauri::command]
-pub(crate) async fn music_tab_show(
-    app: tauri::AppHandle,
-    service: TabService,
-) -> ganbaru_music_library::MusicLibraryResult<()> {
-    super::session::runtime::show_tab(&app, service).await
 }

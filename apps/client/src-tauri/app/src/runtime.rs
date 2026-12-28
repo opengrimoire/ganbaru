@@ -12,8 +12,12 @@ mod desktop;
 mod mobile;
 
 mod chat_host;
+#[cfg(any(desktop, target_os = "android"))]
+mod distractions_host;
 mod domain_events;
 mod focus_host;
+#[cfg(not(target_os = "ios"))]
+mod music_host;
 pub(crate) mod sync_domains;
 mod vault_participants;
 

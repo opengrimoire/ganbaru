@@ -172,15 +172,15 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::commands::organization::chat_steer_assignment_input,
             chat::commands::organization::chat_reorder_assignment_inputs,
             music::player::media_player_probe,
-            music::session::runtime::music_session_start,
-            music::session::runtime::music_session_command,
-            music::session::runtime::music_session_snapshot,
-            music::session::runtime::music_session_observe,
-            music::session::runtime::music_session_host,
-            music::session::runtime::music_session_subscribe,
-            music::session::runtime::music_session_read_frame,
-            music::session::runtime::music_session_acknowledge,
-            music::session::runtime::music_session_unsubscribe,
+            music::commands::music_session_start,
+            music::commands::music_session_command,
+            music::commands::music_session_snapshot,
+            music::commands::music_session_observe,
+            music::commands::music_session_host,
+            music::commands::music_session_subscribe,
+            music::commands::music_session_read_frame,
+            music::commands::music_session_acknowledge,
+            music::commands::music_session_unsubscribe,
             music::music_pick_media_folder,
             music::music_detect_default_folder,
             music::music_pick_root_binding_folder,
@@ -208,33 +208,33 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             #[cfg(target_os = "android")]
             music::soundscape_service::music_soundscape_watch,
             #[cfg(target_os = "android")]
-            music::soundscape::music_soundscape_start,
+            music::commands::music_soundscape_start,
             #[cfg(target_os = "android")]
-            music::soundscape::music_soundscape_pause,
+            music::commands::music_soundscape_pause,
             #[cfg(target_os = "android")]
-            music::soundscape::music_soundscape_resume,
+            music::commands::music_soundscape_resume,
             #[cfg(target_os = "android")]
-            music::soundscape::music_soundscape_stop,
+            music::commands::music_soundscape_stop,
             #[cfg(target_os = "android")]
-            music::soundscape::music_soundscape_set_preset_level,
+            music::commands::music_soundscape_set_preset_level,
             #[cfg(target_os = "android")]
-            music::soundscape::music_soundscape_set_levels,
+            music::commands::music_soundscape_set_levels,
             #[cfg(target_os = "android")]
-            music::soundscape::music_soundscape_recover,
+            music::commands::music_soundscape_recover,
             #[cfg(target_os = "android")]
-            music::soundscape::music_soundscape_snapshot,
+            music::commands::music_soundscape_snapshot,
             music::music_pick_and_read_interchange_file,
             music::music_artwork_data_url,
             music::music_artwork_asset_data_url,
             music::music_embedded_artwork_data_url,
-            music::media_server::music_retain_hosted_media,
+            music::commands::music_retain_hosted_media,
             music::youtube::metadata::music_youtube_metadata,
             music::youtube::thumbnail::music_youtube_thumbnail,
             music::spotify::music_spotify_cover,
-            music::root_bindings::music_local_root_bindings,
-            music::root_bindings::music_local_root_devices,
-            music::root_bindings::music_set_local_root_binding,
-            music::root_bindings::music_clear_local_root_binding,
+            music::commands::music_local_root_bindings,
+            music::commands::music_local_root_devices,
+            music::commands::music_set_local_root_binding,
+            music::commands::music_clear_local_root_binding,
             music::library::commands::music_library_start_local_refresh,
             music::library::commands::music_library_refresh_progress,
             music::library::commands::music_library_cancel_refresh,
@@ -321,8 +321,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             pomodoro::commands::focus_subscribe,
             pomodoro::commands::focus_renew_subscription,
             pomodoro::commands::focus_unsubscribe,
-            crate::distractions::android::distractions_mobile_update_copy,
-            crate::distractions::android::distractions_mobile_load_usage_projection,
+            crate::distractions::mobile_commands::distractions_mobile_update_copy,
+            crate::distractions::mobile_commands::distractions_mobile_load_usage_projection,
             crate::distractions::rule_commands::distractions_rules_load,
             crate::distractions::rule_commands::distractions_rules_set_mode,
             crate::distractions::rule_commands::distractions_rules_set_enabled,
@@ -751,17 +751,16 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::sync::setup(app.handle());
             crate::collaboration::forward_sync_changes(app.handle());
             vault::automatic_backup::start(app.handle());
-            #[cfg(target_os = "android")]
-            {
-                tauri::Manager::manage(app, music::soundscape::SoundscapeEngineState::default());
-                music::soundscape_service::setup(app.handle());
+            if let Err(error) = super::music_host::compose(app.handle()) {
+                eprintln!("{error}");
             }
-            music::session::setup(app.handle());
             if let Err(error) = super::focus_host::compose(app.handle()) {
                 eprintln!("{error}");
             }
             #[cfg(target_os = "android")]
-            crate::distractions::android::runtime::setup(app.handle());
+            if let Err(error) = super::distractions_host::compose(app.handle()) {
+                eprintln!("{error}");
+            }
             #[cfg(target_os = "android")]
             crate::sync::lan::receiver::start_enrollment_reconciliation(app.handle().clone());
             contacts::requests::start_request_polling(app.handle().clone());
@@ -779,7 +778,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         if matches!(event, tauri::RunEvent::Resumed) {
             crate::sync::lan::receiver::trigger_coordinator_reconciliation(_app.clone());
             tauri::Manager::state::<crate::sync::SyncRuntime>(_app).sync_now();
-            crate::distractions::android::runtime::resumed(_app);
+            if let Some(distractions) = crate::distractions::handles::try_service(_app) {
+                distractions.resumed();
+            }
         }
         // Moving to the background forces this device's usage totals into the vault, because
         // Android may end the process without an exit event.
@@ -793,14 +794,20 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         ) {
             let app = _app.clone();
             tauri::async_runtime::spawn(async move {
-                if let Err(error) = crate::distractions::android::drain_and_flush_usage(app).await {
+                let flushed = match crate::distractions::handles::service(&app) {
+                    Ok(distractions) => distractions.drain_and_flush_usage().await,
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = flushed {
                     eprintln!("Distractions usage totals background flush failed: {error}");
                 }
             });
         }
         #[cfg(target_os = "android")]
         if matches!(event, tauri::RunEvent::Exit) {
-            crate::distractions::android::runtime::stop(_app);
+            if let Some(distractions) = crate::distractions::handles::try_service(_app) {
+                distractions.stop();
+            }
         }
     });
 }

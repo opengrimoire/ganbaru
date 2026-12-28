@@ -5,9 +5,9 @@
 //! usage totals, so budgets count every enrolled device.
 
 #[cfg(desktop)]
-use crate::vault;
-#[cfg(desktop)]
 use chrono::{DateTime, SecondsFormat, Utc};
+#[cfg(desktop)]
+use ganbaru_vault::{self as vault, access::VaultAccess};
 #[cfg(desktop)]
 use serde_json::Value;
 #[cfg(all(desktop, target_os = "linux"))]
@@ -18,8 +18,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 #[cfg(desktop)]
 use std::sync::atomic::{AtomicU64, Ordering};
-#[cfg(desktop)]
-use tauri::{Manager, Runtime};
 
 #[cfg(any(target_os = "android", all(test, not(target_os = "ios"))))]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -29,12 +27,17 @@ mod authorization;
 #[cfg(desktop)]
 pub(crate) mod catalog;
 #[cfg(desktop)]
+pub(crate) mod commands;
+#[cfg(desktop)]
 pub(crate) mod extension_install;
 pub(crate) mod focus_pause;
 #[cfg(desktop)]
 mod foreground;
+pub(crate) mod handles;
 #[cfg(desktop)]
 pub(crate) mod limits_read;
+#[cfg(any(test, mobile))]
+pub(crate) mod mobile_commands;
 #[cfg(desktop)]
 pub(crate) mod notices;
 #[cfg(desktop)]
@@ -45,6 +48,7 @@ pub(crate) mod rule_commands;
 pub(crate) mod rule_store;
 #[cfg(desktop)]
 pub(crate) mod runtime;
+pub(crate) mod service;
 #[cfg(all(desktop, target_os = "linux"))]
 mod session_anchors;
 #[cfg(desktop)]
@@ -123,12 +127,12 @@ use rules::{
     normalize_process_match_names, trusted_process_match_names,
     unavailable_foreground_desktop_app_status, validate_foreground_status_is_closeable,
 };
+#[cfg(desktop)]
+use service::DistractionsService;
 #[cfg(all(desktop, target_os = "linux"))]
 use session_anchors::{
     SessionAnchors, current_session_anchors, drop_anchored_matches, refuse_anchored_close,
 };
-#[cfg(desktop)]
-pub use state_files::clear_distractions_enforcement_state;
 #[cfg(desktop)]
 use state_files::{limit_state_path, read_fresh_limit_state, read_fresh_runtime_state, state_path};
 

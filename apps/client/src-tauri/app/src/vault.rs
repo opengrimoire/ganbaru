@@ -462,15 +462,6 @@ fn active_vault<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(PathBuf, Vault
     active_vault_in(&app_config_dir(app)?)
 }
 
-/// Background observation waits during onboarding or after a selected folder was deleted.
-/// Invalid manifests and filesystem access errors remain explicit failures.
-#[cfg(desktop)]
-pub(crate) fn available_active_vault_path<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> Result<Option<PathBuf>, String> {
-    available_active_vault_path_in(&app_config_dir(app)?)
-}
-
 pub(crate) fn active_writable_vault_path<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<WritableVaultPath, String> {

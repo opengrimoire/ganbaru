@@ -85,7 +85,7 @@ struct DomainReactions(AppHandle);
 
 impl AppliedReactions for DomainReactions {
     fn tables_applied(&self, tables: &[String]) {
-        crate::distractions::rule_store::on_sync_changes(&self.0, tables);
+        crate::distractions::handles::on_sync_changes(&self.0, tables);
         if let Some(store) = crate::chat::handles::try_store(&self.0) {
             crate::chat::authority_epoch::on_sync_changes(store, tables);
         }
@@ -107,7 +107,9 @@ impl AppliedReactions for DomainReactions {
                 crate::pomodoro::invalidate_calendar(app);
             }
             #[cfg(desktop)]
-            crate::music::sync::on_sync_notices(app, notices).await;
+            if let Some(music) = crate::music::handles::try_service(app) {
+                crate::music::sync::on_sync_notices(music, notices);
+            }
             #[cfg(desktop)]
             if let Some(runs) = crate::chat::handles::try_runs(app) {
                 crate::chat::sync::on_sync_notices(runs, notices);
@@ -117,9 +119,7 @@ impl AppliedReactions for DomainReactions {
 
     #[cfg(desktop)]
     fn before_snapshot(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
-        Box::pin(crate::distractions::usage_totals::flush_active_vault(
-            &self.0,
-        ))
+        Box::pin(crate::distractions::handles::flush_active_vault(&self.0))
     }
 }
 

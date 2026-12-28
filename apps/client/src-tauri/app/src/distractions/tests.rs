@@ -36,6 +36,5 @@ fn focus_state() -> DistractionsRuntimeState {
 mod catalog;
 mod close_authorization;
 mod contract;
-mod extension_install;
 mod rules;
 mod state_files;

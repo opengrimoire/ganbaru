@@ -1,12 +1,13 @@
 use ganbaru_music_library::root_links::{linked_root_devices, reconcile_root_links};
+use ganbaru_sync::DeviceNames;
 use ganbaru_sync::devices::DeviceRef;
 use serde::Serialize;
 use std::collections::BTreeMap;
 #[cfg(desktop)]
 use std::{fs, path::Path};
-use tauri::Runtime;
 
-use crate::vault::{VaultAppState, active_vault_id, read_app_state, update_app_state};
+use crate::vault::VaultAppState;
+use crate::vault::access::VaultAccess;
 
 const MAX_ROOT_IDS_PER_REQUEST: usize = 1_000;
 const MAX_ROOT_ID_BYTES: usize = 200;
@@ -57,15 +58,12 @@ fn validate_root_id(root_id: &str) -> Result<&str, String> {
     Ok(root_id)
 }
 
-fn require_active_vault<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-    requested_vault_id: &str,
-) -> Result<String, String> {
+fn require_active_vault(vault: &VaultAccess, requested_vault_id: &str) -> Result<String, String> {
     let requested_vault_id = requested_vault_id.trim();
     if requested_vault_id.is_empty() {
         return Err("vault id is required".to_string());
     }
-    let active_vault_id = active_vault_id(app)?;
+    let active_vault_id = vault.vault_id()?;
     if requested_vault_id != active_vault_id {
         return Err("music root bindings can only be changed for the active vault".to_string());
     }
@@ -150,11 +148,11 @@ fn link_time_ms() -> Result<i64, String> {
 /// Records in the vault which of its roots this device has a folder bound to, so other devices
 /// can tell whose folder each local source comes from. Fails without writing when the active
 /// vault is no longer `vault_id`.
-async fn record_root_links(app: &tauri::AppHandle, vault_id: &str) -> Result<(), String> {
-    let device_id = crate::vault::ensure_device_id(app)?;
-    let bound = bound_root_ids(&*read_app_state(app)?, vault_id);
-    let pool = crate::db::connect_vault(app).await?;
-    if active_vault_id(app)? != vault_id {
+async fn record_root_links(vault: &VaultAccess, vault_id: &str) -> Result<(), String> {
+    let device_id = vault.device_id()?;
+    let bound = bound_root_ids(&*vault.app_state()?, vault_id);
+    let pool = vault.connect().await?;
+    if vault.vault_id()? != vault_id {
         return Err("the active vault changed before music root links were recorded".to_string());
     }
     reconcile_root_links(&pool, &device_id, &bound, link_time_ms()?)
@@ -165,8 +163,8 @@ async fn record_root_links(app: &tauri::AppHandle, vault_id: &str) -> Result<(),
 /// Records this device's root links after a binding changed. The binding is already saved, so
 /// a failure is reported here and the links are recorded again when Music opens the vault or
 /// lists root devices.
-async fn record_root_links_after_binding(app: &tauri::AppHandle, vault_id: &str) {
-    if let Err(error) = record_root_links(app, vault_id).await {
+async fn record_root_links_after_binding(vault: &VaultAccess, vault_id: &str) {
+    if let Err(error) = record_root_links(vault, vault_id).await {
         eprintln!("music root links: {error}");
     }
 }
@@ -192,19 +190,19 @@ fn clear_binding(state: &mut VaultAppState, vault_id: &str, root_id: &str) {
     }
 }
 
-#[tauri::command]
-pub fn music_local_root_bindings(
-    app: tauri::AppHandle,
-    vault_id: String,
+/// The folders this device links to `root_ids` of the active vault.
+pub(crate) fn read_bindings(
+    vault: &VaultAccess,
+    vault_id: &str,
     root_ids: Vec<String>,
 ) -> Result<Vec<LocalRootBindingRead>, String> {
-    let vault_id = require_active_vault(&app, &vault_id)?;
+    let vault_id = require_active_vault(vault, vault_id)?;
     if root_ids.len() > MAX_ROOT_IDS_PER_REQUEST {
         return Err(format!(
             "music root binding request exceeds the {MAX_ROOT_IDS_PER_REQUEST} item limit"
         ));
     }
-    let state = read_app_state(&app)?;
+    let state = vault.app_state()?;
     root_ids
         .into_iter()
         .map(|root_id| {
@@ -214,63 +212,64 @@ pub fn music_local_root_bindings(
         .collect()
 }
 
-#[tauri::command]
-pub async fn music_set_local_root_binding(
-    app: tauri::AppHandle,
-    vault_id: String,
-    root_id: String,
-    folder_path: String,
+/// Links a folder of this device to a local root of the active vault.
+pub(crate) async fn set_root_binding(
+    vault: &VaultAccess,
+    vault_id: &str,
+    root_id: &str,
+    folder_path: &str,
 ) -> Result<LocalRootBindingRead, String> {
-    let vault_id = require_active_vault(&app, &vault_id)?;
-    let root_id = validate_root_id(&root_id)?.to_string();
+    let vault_id = require_active_vault(vault, vault_id)?;
+    let root_id = validate_root_id(root_id)?.to_string();
     // Only a folder chosen on this device may become a root; this runs before the app state
     // update because both take the same lock.
     #[cfg(desktop)]
     super::path_authority::authorize(
-        &app,
+        vault,
         folder_path.trim(),
         super::path_authority::MusicPathKind::Folder,
     )?;
-    let folder_path = canonical_existing_directory(&folder_path)?;
-    let read = update_app_state(&app, |state| {
+    let folder_path = canonical_existing_directory(folder_path)?;
+    let read = vault.update_app_state(|state| {
         set_binding(state, &vault_id, &root_id, folder_path);
         Ok(binding_read(state, &vault_id, &root_id))
     })?;
-    record_root_links_after_binding(&app, &vault_id).await;
+    record_root_links_after_binding(vault, &vault_id).await;
     Ok(read)
 }
 
-#[tauri::command]
-pub async fn music_clear_local_root_binding(
-    app: tauri::AppHandle,
-    vault_id: String,
-    root_id: String,
+/// Unlinks the folder of this device from a local root of the active vault.
+pub(crate) async fn clear_root_binding(
+    vault: &VaultAccess,
+    vault_id: &str,
+    root_id: &str,
 ) -> Result<LocalRootBindingRead, String> {
-    let vault_id = require_active_vault(&app, &vault_id)?;
-    let root_id = validate_root_id(&root_id)?.to_string();
-    let read = update_app_state(&app, |state| {
+    let vault_id = require_active_vault(vault, vault_id)?;
+    let root_id = validate_root_id(root_id)?.to_string();
+    let read = vault.update_app_state(|state| {
         clear_binding(state, &vault_id, &root_id);
         Ok(binding_read(state, &vault_id, &root_id))
     })?;
-    record_root_links_after_binding(&app, &vault_id).await;
+    record_root_links_after_binding(vault, &vault_id).await;
     Ok(read)
 }
 
 /// This device and every device with a folder linked to a local root of the active vault, after
-/// recording this device's own links from its bindings.
-#[tauri::command]
-pub async fn music_local_root_devices(
-    app: tauri::AppHandle,
-    vault_id: String,
+/// recording this device's own links from its bindings. `device_names` reads the names of the
+/// known devices, given the own device id.
+pub(crate) async fn root_devices(
+    vault: &VaultAccess,
+    vault_id: &str,
+    device_names: impl FnOnce(String) -> DeviceNames,
 ) -> Result<LocalRootDevicesRead, String> {
-    let vault_id = require_active_vault(&app, &vault_id)?;
-    record_root_links(&app, &vault_id).await?;
-    let pool = crate::db::connect_vault(&app).await?;
+    let vault_id = require_active_vault(vault, vault_id)?;
+    record_root_links(vault, &vault_id).await?;
+    let pool = vault.connect().await?;
     let links = linked_root_devices(&pool)
         .await
         .map_err(|error| format!("read music root links: {error}"))?;
-    let own_id = crate::vault::ensure_device_id(&app)?;
-    let devices = crate::vault::devices::read(&app)?;
+    let own_id = vault.device_id()?;
+    let devices = device_names(own_id.clone());
     Ok(LocalRootDevicesRead {
         this_device: devices.describe(&own_id),
         links: links

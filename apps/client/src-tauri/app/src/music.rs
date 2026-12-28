@@ -3,7 +3,9 @@ use crate::native_dialogs::with_file_dialog;
 #[cfg(desktop)]
 use base64::{Engine as _, engine::general_purpose};
 #[cfg(desktop)]
-use path_authority::{MusicPathKind, authorize, grant_path};
+use handles::{authorize, grant_path};
+#[cfg(desktop)]
+use path_authority::MusicPathKind;
 #[cfg(not(target_os = "ios"))]
 use serde::{Deserialize, Serialize};
 #[cfg(desktop)]
@@ -22,20 +24,18 @@ use tauri::Manager;
 #[cfg(desktop)]
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
+#[cfg(target_os = "android")]
+pub(crate) mod android_playback;
+#[cfg(not(target_os = "ios"))]
+pub(crate) mod commands;
+#[cfg(not(target_os = "ios"))]
+pub(crate) mod handles;
 #[cfg(not(target_os = "ios"))]
 pub(crate) mod library;
 #[cfg(desktop)]
 pub(crate) mod media_controls;
 #[cfg(desktop)]
 pub(crate) mod media_server;
-/// Phones play media without a loopback host, so the shared command has nothing to release there.
-#[cfg(target_os = "android")]
-pub(crate) mod media_server {
-    #[tauri::command]
-    pub fn music_retain_hosted_media(media_urls: Vec<String>, generation: u64) {
-        let _ = (media_urls, generation);
-    }
-}
 pub(crate) mod path_authority;
 #[cfg(not(target_os = "ios"))]
 mod picture_cache;
@@ -82,20 +82,6 @@ const MAX_ARTWORK_BYTES: u64 = 12 * 1024 * 1024;
 const MAX_INTERCHANGE_BYTES: u64 = 8 * 1024 * 1024;
 #[cfg(desktop)]
 static MEDIA_FOLDER_SCAN_GENERATION: AtomicU64 = AtomicU64::new(0);
-#[cfg(not(target_os = "ios"))]
-const SOUNDSCAPE_AUDIO_EXTENSIONS: &[&str] = &["flac", "m4a", "mp3", "mp4", "oga", "ogg", "wav"];
-
-/// Reports whether a background audio path has an extension the soundscape engine accepts.
-#[cfg(not(target_os = "ios"))]
-pub(crate) fn is_soundscape_audio_path(path: &std::path::Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            SOUNDSCAPE_AUDIO_EXTENSIONS
-                .iter()
-                .any(|allowed| extension.eq_ignore_ascii_case(allowed))
-        })
-}
 
 #[cfg(desktop)]
 fn replace_music_export_file(path: &Path, contents: &[u8]) -> Result<(), String> {
@@ -342,7 +328,7 @@ pub async fn music_pick_soundscape_file(app: tauri::AppHandle) -> Result<Option<
             .dialog()
             .file()
             .set_title("Select background audio loop")
-            .add_filter("Supported audio", SOUNDSCAPE_AUDIO_EXTENSIONS);
+            .add_filter("Supported audio", soundscape::SOUNDSCAPE_AUDIO_EXTENSIONS);
         if let Some(directory) = music_folder_start_directory(&app) {
             picker = picker.set_directory(directory);
         }
@@ -902,8 +888,8 @@ mod tests {
     fn music_file_commands_inspect_media_off_the_main_thread() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/music");
         for (file, command) in [
-            ("media_server.rs", "music_register_media_file"),
-            ("media_server.rs", "music_register_track_artwork"),
+            ("commands.rs", "music_register_media_file"),
+            ("commands.rs", "music_register_track_artwork"),
             ("player.rs", "media_player_probe"),
         ] {
             let source =

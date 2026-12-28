@@ -7,39 +7,38 @@
 
 use std::collections::BTreeMap;
 
-use tauri::Runtime;
-
-use crate::vault::{VaultAppState, read_app_state, update_app_state};
+use crate::vault::VaultAppState;
+use crate::vault::access::VaultAccess;
 
 /// Paths this device uses for the vault's local loops, keyed by sound ID.
-pub(crate) fn paths<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) fn paths(
+    vault: &VaultAccess,
     vault_id: &str,
 ) -> Result<BTreeMap<String, String>, String> {
-    let state = read_app_state(app)?;
+    let state = vault.app_state()?;
     Ok(paths_for_vault(&state, vault_id))
 }
 
 /// Records the file a local loop uses on this device.
-pub(crate) fn set_path<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) fn set_path(
+    vault: &VaultAccess,
     vault_id: &str,
     soundscape_id: &str,
     path: &str,
 ) -> Result<(), String> {
-    update_app_state(app, |state| {
+    vault.update_app_state(|state| {
         insert_path(state, vault_id, soundscape_id, path);
         Ok(())
     })
 }
 
 /// Forgets the file of a removed local loop.
-pub(crate) fn clear_path<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) fn clear_path(
+    vault: &VaultAccess,
     vault_id: &str,
     soundscape_id: &str,
 ) -> Result<(), String> {
-    update_app_state(app, |state| {
+    vault.update_app_state(|state| {
         remove_path(state, vault_id, soundscape_id);
         Ok(())
     })

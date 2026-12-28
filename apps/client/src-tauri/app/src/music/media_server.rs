@@ -7,16 +7,15 @@ use std::{
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, MutexGuard,
         atomic::{AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant},
 };
 
-use tauri::{Manager, State};
-
 use super::path_authority::{MusicPathKind, authorize};
+use crate::vault::access::VaultAccess;
 use ganbaru_music_library::artwork::{ArtworkImage, extract_embedded_artwork, read_artwork_file};
 use ganbaru_music_library::managed_artwork;
 use sha2::{Digest, Sha256};
@@ -305,66 +304,76 @@ const MUSIC_HOST_MAX_MEDIA_URLS_PER_COMMAND: usize = 128;
 const BASIC_RESPONSE_CSP: &str =
     "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox";
 
-#[tauri::command]
-pub async fn music_register_media_file(
-    window: tauri::WebviewWindow,
-    path: String,
-    generation: u64,
-) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let path = authorize(window.app_handle(), &path, MusicPathKind::File)?;
-        let state = window.state::<MusicHostState>();
-        let id = hosted_media_id(&state, path.as_os_str().as_encoded_bytes());
-        state
-            .registry
+impl MusicHostState {
+    fn registry(&self) -> Result<MutexGuard<'_, MusicMediaRegistry>, String> {
+        self.registry
             .lock()
-            .map_err(|_| "media host registry is temporarily unavailable".to_string())?
-            .register(
-                window.label(),
-                id.clone(),
-                HostedMedia::File(path),
-                generation,
-            )?;
-        Ok(hosted_media_url(&state, &id))
-    })
-    .await
-    .map_err(|error| format!("media registration task failed: {error}"))?
-}
+            .map_err(|_| "media host registry is temporarily unavailable".to_string())
+    }
 
-/// Hosts the cover of a playing track for the calling window, or returns `None` when the track
-/// has no readable cover. `artwork_path` is the stored cover location the session reports.
-#[tauri::command]
-pub async fn music_register_track_artwork(
-    window: tauri::WebviewWindow,
-    path: String,
-    artwork_path: Option<String>,
-    generation: u64,
-) -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let Some(artwork) =
-            load_track_artwork(window.app_handle(), &path, artwork_path.as_deref())?
-        else {
+    /// Hosts a granted media file for the window `owner` and returns its URL. Reads the disk, so
+    /// call it on a blocking thread.
+    pub(crate) fn register_file(
+        &self,
+        vault: &VaultAccess,
+        owner: &str,
+        path: &str,
+        generation: u64,
+    ) -> Result<String, String> {
+        let path = authorize(vault, path, MusicPathKind::File)?;
+        let id = hosted_media_id(self, path.as_os_str().as_encoded_bytes());
+        self.registry()?
+            .register(owner, id.clone(), HostedMedia::File(path), generation)?;
+        Ok(hosted_media_url(self, &id))
+    }
+
+    /// Hosts the cover of a playing track for the window `owner`, or returns `None` when the
+    /// track has no readable cover. `artwork_path` is the stored cover location that the session
+    /// reports. Reads the disk, so call it on a blocking thread.
+    pub(crate) fn register_track_artwork(
+        &self,
+        vault: &VaultAccess,
+        owner: &str,
+        path: &str,
+        artwork_path: Option<&str>,
+        generation: u64,
+    ) -> Result<Option<String>, String> {
+        let Some(artwork) = load_track_artwork(vault, path, artwork_path)? else {
             return Ok(None);
         };
-        let state = window.state::<MusicHostState>();
-        let id = hosted_media_id(&state, &artwork_identity(&artwork));
-        state
-            .registry
-            .lock()
-            .map_err(|_| "media host registry is temporarily unavailable".to_string())?
-            .register(
-                window.label(),
-                id.clone(),
-                HostedMedia::Bytes {
-                    content_type: artwork.content_type,
-                    bytes: Arc::new(artwork.bytes),
-                },
-                generation,
-            )?;
-        Ok(Some(hosted_media_url(&state, &id)))
-    })
-    .await
-    .map_err(|error| format!("artwork registration task failed: {error}"))?
+        let id = hosted_media_id(self, &artwork_identity(&artwork));
+        self.registry()?.register(
+            owner,
+            id.clone(),
+            HostedMedia::Bytes {
+                content_type: artwork.content_type,
+                bytes: Arc::new(artwork.bytes),
+            },
+            generation,
+        )?;
+        Ok(Some(hosted_media_url(self, &id)))
+    }
+
+    /// Keeps the listed media for the window `owner` and releases its other media up to
+    /// `generation`.
+    pub(crate) fn retain(
+        &self,
+        owner: &str,
+        media_urls: Vec<String>,
+        generation: u64,
+    ) -> Result<(), String> {
+        let ids = hosted_media_ids(self, media_urls)?;
+        self.registry()?.retain(owner, generation, &ids);
+        Ok(())
+    }
+
+    /// Releases the hosted media of a window that closed.
+    pub(crate) fn release(&self, owner: &str) {
+        match self.registry.lock() {
+            Ok(mut registry) => registry.release(owner),
+            Err(_) => eprintln!("media host registry is unavailable for a closed window"),
+        }
+    }
 }
 
 /// Identity of hosted cover bytes, so tracks that share a cover also share its URL.
@@ -379,14 +388,14 @@ fn artwork_identity(artwork: &ArtworkImage) -> Vec<u8> {
 ///
 /// A stored cover can be deleted or replaced after the library recorded it, so a failure there
 /// is logged and the next source is tried.
-pub(super) fn load_track_artwork<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) fn load_track_artwork(
+    vault: &VaultAccess,
     path: &str,
     artwork_path: Option<&str>,
 ) -> Result<Option<ArtworkImage>, String> {
-    let track = authorize(app, path, MusicPathKind::File)?;
+    let track = authorize(vault, path, MusicPathKind::File)?;
     if let Some(stored) = artwork_path.filter(|stored| !stored.is_empty()) {
-        match load_stored_artwork(app, stored) {
+        match load_stored_artwork(vault, stored) {
             Ok(artwork) => return Ok(Some(artwork)),
             Err(error) => {
                 eprintln!("stored music cover is unavailable, trying the media file: {error}");
@@ -397,12 +406,9 @@ pub(super) fn load_track_artwork<R: tauri::Runtime>(
 }
 
 /// Reads a managed vault cover or an image file inside an authorized library folder.
-fn load_stored_artwork<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
-    stored: &str,
-) -> Result<ArtworkImage, String> {
+fn load_stored_artwork(vault: &VaultAccess, stored: &str) -> Result<ArtworkImage, String> {
     if managed_artwork::is_artwork_reference(stored) {
-        let vault_root = crate::vault::active_vault_path(app)?;
+        let vault_root = vault.vault_path()?;
         let artwork = managed_artwork::read_artwork(&vault_root, stored)
             .map_err(|error| error.to_string())?;
         return Ok(ArtworkImage {
@@ -410,41 +416,8 @@ fn load_stored_artwork<R: tauri::Runtime>(
             bytes: artwork.bytes,
         });
     }
-    let path = authorize(app, stored, MusicPathKind::File)?;
+    let path = authorize(vault, stored, MusicPathKind::File)?;
     read_artwork_file(&path)
-}
-
-#[tauri::command]
-pub fn music_retain_hosted_media(
-    window: tauri::WebviewWindow,
-    state: State<'_, MusicHostState>,
-    media_urls: Vec<String>,
-    generation: u64,
-) -> Result<(), String> {
-    let ids = hosted_media_ids(&state, media_urls)?;
-    state
-        .registry
-        .lock()
-        .map_err(|_| "media host registry is temporarily unavailable".to_string())?
-        .retain(window.label(), generation, &ids);
-    Ok(())
-}
-
-/// Releases the hosted media of a window that closed.
-pub(crate) fn release_window_media(window: &tauri::Window) {
-    let Some(state) = window.try_state::<MusicHostState>() else {
-        return;
-    };
-    match state.registry.lock() {
-        Ok(mut registry) => registry.release(window.label()),
-        Err(_) => eprintln!("media host registry is unavailable for a closed window"),
-    }
-}
-
-/// Starts the media host of this launch.
-pub(crate) fn setup_media_host(app: &tauri::AppHandle) -> Result<(), String> {
-    app.manage(spawn_music_host()?);
-    Ok(())
 }
 
 /// A per-launch keyed ID for hosted media, so a path or artwork identity cannot predict its URL.
@@ -539,7 +512,7 @@ impl Drop for MusicHostConnectionPermit {
     }
 }
 
-fn spawn_music_host() -> Result<MusicHostState, String> {
+pub(crate) fn spawn_music_host() -> Result<MusicHostState, String> {
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .map_err(|e| format!("failed to bind music player host: {e}"))?;
     let addr = listener

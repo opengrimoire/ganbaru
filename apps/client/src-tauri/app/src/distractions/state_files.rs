@@ -30,34 +30,26 @@ fn read_bounded_state(path: &Path) -> Option<String> {
     read_state_file(path).ok()
 }
 
-pub(super) fn state_path<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
-    let mut path = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&path).map_err(|e| format!("create app config dir: {e}"))?;
-    path.push(STATE_FILE);
-    Ok(path)
+/// The path of the device state file `name`, in an app config directory that exists.
+fn device_state_path(config_dir: &Path, name: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(config_dir).map_err(|e| format!("create app config dir: {e}"))?;
+    Ok(config_dir.join(name))
 }
 
-pub(super) fn extension_connection_path<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> Result<PathBuf, String> {
-    let mut path = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&path).map_err(|e| format!("create app config dir: {e}"))?;
-    path.push(EXTENSION_CONNECTION_FILE);
-    Ok(path)
+pub(super) fn state_path(config_dir: &Path) -> Result<PathBuf, String> {
+    device_state_path(config_dir, STATE_FILE)
 }
 
-pub(super) fn limit_state_path<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
-    let mut path = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&path).map_err(|e| format!("create app config dir: {e}"))?;
-    path.push(LIMIT_STATE_FILE);
-    Ok(path)
+pub(super) fn extension_connection_path(config_dir: &Path) -> Result<PathBuf, String> {
+    device_state_path(config_dir, EXTENSION_CONNECTION_FILE)
 }
 
-pub(super) fn rules_path<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
-    let mut path = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&path).map_err(|e| format!("create app config dir: {e}"))?;
-    path.push(RULES_FILE);
-    Ok(path)
+pub(super) fn limit_state_path(config_dir: &Path) -> Result<PathBuf, String> {
+    device_state_path(config_dir, LIMIT_STATE_FILE)
+}
+
+pub(super) fn rules_path(config_dir: &Path) -> Result<PathBuf, String> {
+    device_state_path(config_dir, RULES_FILE)
 }
 
 /// The rules file the browser host reads: the vault they belong to and the assembled rules of
@@ -89,10 +81,10 @@ pub(super) fn clear_enforcement_state_files(
     remove_file_if_exists(limit_state_path)
 }
 
-pub fn clear_distractions_enforcement_state<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> Result<(), String> {
-    runtime::stop_and_clear(app)
+/// Deletes the state files in `config_dir` that authorize browser and app closes. Without a
+/// running observation owner this is all that revokes enforcement.
+pub fn clear_enforcement_state(config_dir: &Path) -> Result<(), String> {
+    clear_enforcement_state_files(&state_path(config_dir)?, &limit_state_path(config_dir)?)
 }
 
 /// Reads the runtime authority at `path` when it is well formed, written no more than
@@ -180,19 +172,19 @@ pub(crate) fn committed_focus_state(
 
 /// Publish a committed phase under the same native revocation fence as budgets.
 /// The caller runs this bounded filesystem work on a blocking worker.
-pub(crate) fn publish_committed_focus(
-    app: &tauri::AppHandle,
+pub(super) fn publish_committed_focus(
+    service: &DistractionsService,
     effect: &ganbaru_pomodoro::CommittedFocusEffect,
-    publication_generation: Option<u64>,
+    publication_generation: u64,
     now_ms: i64,
 ) -> Result<(), String> {
     let state = committed_focus_state(effect, now_ms)?;
     state.validate()?;
-    let path = state_path(app)?;
+    let path = state_path(service.vault().config_dir())?;
     let json = serde_json::to_string(&state)
         .map_err(|error| format!("Encode native Focus rules: {error}"))?;
-    runtime::publish(app, publication_generation, || {
-        if !crate::focus_phase::of(app).effect_is_current(effect, now_ms)? {
+    runtime::publish(service, publication_generation, || {
+        if !service.phases().effect_is_current(effect, now_ms)? {
             return Err("Native Focus rule publication was superseded or expired".into());
         }
         write_text_file_atomically(&path, &json)
@@ -397,16 +389,15 @@ pub(super) fn write_text_file_atomically(
 }
 
 /// The last message that the messaging host got from the browser extension.
-pub(crate) struct ExtensionContact {
+pub struct ExtensionContact {
     pub at: DateTime<Utc>,
     pub message_type: String,
 }
 
-/// Returns the last contact, or `None` when no valid record of one exists.
-pub(crate) fn last_extension_contact<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> Option<ExtensionContact> {
-    let contents = read_bounded_state(&extension_connection_path(app).ok()?)?;
+/// Returns the last contact recorded in `config_dir`, or `None` when no valid record of one
+/// exists.
+pub fn last_extension_contact(config_dir: &Path) -> Option<ExtensionContact> {
+    let contents = read_bounded_state(&extension_connection_path(config_dir).ok()?)?;
     extension_contact(&contents)
 }
 
@@ -443,21 +434,24 @@ pub(super) fn extension_status_at(
     }
 }
 
-#[tauri::command]
-pub async fn distractions_extension_status<R: Runtime>(
-    app: tauri::AppHandle<R>,
-    fresh_after: Option<String>,
+/// The extension connection recorded in the config directory of `vault`. A contact before
+/// `fresh_after`, an RFC 3339 time, belongs to an older app session.
+pub async fn extension_status(
+    vault: &VaultAccess,
+    fresh_after: Option<&str>,
 ) -> Result<DistractionsExtensionStatus, String> {
     let fresh_after = fresh_after
-        .as_deref()
         .map(DateTime::parse_from_rfc3339)
         .transpose()
         .map_err(|e| format!("parse fresh_after: {e}"))?
         .map(|date| date.with_timezone(&Utc));
-    tauri::async_runtime::spawn_blocking(move || {
-        let path = extension_connection_path(&app)?;
-        extension_status_at(&path, now_utc(), fresh_after)
-    })
-    .await
-    .map_err(|error| format!("extension status worker failed: {error}"))?
+    let access = vault.clone();
+    vault
+        .runtime()
+        .spawn_blocking(move || {
+            let path = extension_connection_path(access.config_dir())?;
+            extension_status_at(&path, now_utc(), fresh_after)
+        })
+        .await
+        .map_err(|error| format!("extension status worker failed: {error}"))?
 }

@@ -142,13 +142,11 @@ impl Owner {
         if self.focus.as_ref().is_none_or(|lease| lease.expired) {
             return Ok(());
         }
-        let app = self.app.clone();
-        let current = tauri::async_runtime::spawn_blocking(move || {
-            crate::focus_phase::of(&app).current_effect(now_ms())
-        })
-        .await
-        .map_err(|error| MusicLibraryError::runtime("read current Focus authority", error))?
-        .map_err(|error| MusicLibraryError::runtime("check Focus music lease", error))?;
+        let phases = self.host.phases.clone();
+        let current = tokio::task::spawn_blocking(move || phases.current_effect(now_ms()))
+            .await
+            .map_err(|error| MusicLibraryError::runtime("read current Focus authority", error))?
+            .map_err(|error| MusicLibraryError::runtime("check Focus music lease", error))?;
         let expired = self.focus.as_ref().is_some_and(|lease| {
             lease.effect.effective_valid_until_ms() <= now_ms()
                 || Instant::now() >= lease.expires_at
@@ -245,14 +243,12 @@ impl Owner {
         &self,
         effect: &CommittedFocusEffect,
     ) -> MusicLibraryResult<bool> {
-        let app = self.app.clone();
+        let phases = self.host.phases.clone();
         let effect = effect.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            crate::focus_phase::of(&app).effect_is_current(&effect, now_ms())
-        })
-        .await
-        .map_err(|error| MusicLibraryError::runtime("read Focus revision", error))?
-        .map_err(|error| MusicLibraryError::runtime("check committed Focus revision", error))
+        tokio::task::spawn_blocking(move || phases.effect_is_current(&effect, now_ms()))
+            .await
+            .map_err(|error| MusicLibraryError::runtime("read Focus revision", error))?
+            .map_err(|error| MusicLibraryError::runtime("check committed Focus revision", error))
     }
 }
 

@@ -899,7 +899,7 @@ pub fn tray_set_unread_notifications(app: AppHandle, unread: u32) -> Result<(), 
 }
 
 fn dispatch_music_control(app: &AppHandle, intent: crate::music::session::SessionIntent) {
-    if let Err(error) = crate::music::session::dispatch_control(app, intent) {
+    if let Err(error) = crate::music::handles::dispatch_control(app, intent) {
         eprintln!("native tray Music control failed: {error}");
     }
 }

@@ -35,7 +35,7 @@ pub async fn calendar_resolve_conflict(
     super::sync::publish_change(&app);
     // An event moved to cover now should start its music without waiting for the Calendar poll.
     #[cfg(desktop)]
-    if let Err(error) = crate::music::session::calendar_changed(&app) {
+    if let Err(error) = crate::music::handles::calendar_changed(&app) {
         eprintln!("Calendar conflict resolution: {error}");
     }
     Ok(())

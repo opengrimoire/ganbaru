@@ -93,6 +93,8 @@ pub(crate) use scheduler::{RootRefreshScheduler, on_sync_notices};
 #[cfg(desktop)]
 mod scheduler {
     use super::reported_roots;
+    use crate::music::session::MusicService;
+    use crate::vault::access::VaultAccess;
     use ganbaru_music_library::{
         MusicAvailableRootPath, MusicLocalRefreshRequest, local_refresh, sync_apply,
     };
@@ -100,7 +102,6 @@ mod scheduler {
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::Mutex;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
-    use tauri::{AppHandle, Manager, Runtime};
 
     /// Quiet time after the last reported root before the refresh runs, so one sync pass that
     /// applies many batches refreshes each root once.
@@ -146,11 +147,11 @@ mod scheduler {
 
     /// Wakes the Calendar soundtrack check when sync changed Calendar rows or soundtrack
     /// assignments, and schedules one debounced refresh of the roots that `notices` report.
-    pub(crate) async fn on_sync_notices<R: Runtime>(app: &AppHandle<R>, notices: &[ChangeNotice]) {
+    pub(crate) fn on_sync_notices(service: &MusicService, notices: &[ChangeNotice]) {
         if notices.iter().any(|notice| {
             notice.topic == ganbaru_sync::manifest::vault::music::ASSIGNMENTS.name
                 || ganbaru_calendar::sync_apply::is_calendar_topic(notice.topic)
-        }) && let Err(error) = crate::music::session::calendar_changed(app)
+        }) && let Err(error) = service.calendar_changed()
         {
             eprintln!("wake the Calendar soundtrack check after sync: {error}");
         }
@@ -158,20 +159,15 @@ mod scheduler {
         if roots.is_empty() {
             return;
         }
-        let Some(scheduler) = app.try_state::<RootRefreshScheduler>() else {
+        let Some(generation) = service.root_refreshes().add(roots) else {
             return;
         };
-        let Some(generation) = scheduler.add(roots) else {
-            return;
-        };
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
+        let refresher = service.clone();
+        service.vault().runtime().spawn(async move {
             tokio::time::sleep(REFRESH_DEBOUNCE).await;
-            let roots = app
-                .state::<RootRefreshScheduler>()
-                .take_if_current(generation);
+            let roots = refresher.root_refreshes().take_if_current(generation);
             for root in roots {
-                if let Err(error) = refresh_bound_root(&app, &root).await {
+                if let Err(error) = refresh_bound_root(&refresher, &root).await {
                     eprintln!("refresh music root {root} after sync: {error}");
                 }
             }
@@ -179,9 +175,9 @@ mod scheduler {
     }
 
     /// Device-local folder bindings of the active vault's roots.
-    fn active_bindings<R: Runtime>(app: &AppHandle<R>) -> Result<BTreeMap<String, String>, String> {
-        let vault_id = crate::vault::active_vault_id(app)?;
-        let state = crate::vault::read_app_state(app)?;
+    fn active_bindings(vault: &VaultAccess) -> Result<BTreeMap<String, String>, String> {
+        let vault_id = vault.vault_id()?;
+        let state = vault.app_state()?;
         Ok(state
             .music_root_bindings
             .get(&vault_id)
@@ -191,8 +187,9 @@ mod scheduler {
 
     /// Refreshes every discoverable source of `root` when the root is bound on this device. An
     /// unbound root is skipped; its items stay listed but not playable here.
-    async fn refresh_bound_root<R: Runtime>(app: &AppHandle<R>, root: &str) -> Result<(), String> {
-        let bindings = active_bindings(app)?;
+    async fn refresh_bound_root(service: &MusicService, root: &str) -> Result<(), String> {
+        let vault = service.vault();
+        let bindings = active_bindings(vault)?;
         let Some(folder_path) = bindings.get(root).cloned() else {
             return Ok(());
         };
@@ -203,7 +200,7 @@ mod scheduler {
                 folder_path: folder_path.clone(),
             })
             .collect();
-        let pool = crate::db::connect_vault(app).await?;
+        let pool = vault.connect().await?;
         let collections = sync_apply::refreshable_collections_of_root(&pool, root)
             .await
             .map_err(|error| error.to_string())?;
@@ -221,14 +218,17 @@ mod scheduler {
                 .await
                 .map_err(|error| error.to_string())?;
             let refresh_pool = pool.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                tauri::async_runtime::block_on(local_refresh::run_prepared(&refresh_pool, request))
+            let runtime = vault.runtime().clone();
+            tokio::task::spawn_blocking(move || {
+                runtime.block_on(local_refresh::run_prepared(&refresh_pool, request))
             })
             .await
             .map_err(|error| format!("run music refresh after sync: {error}"))?
             .map_err(|error| error.to_string())?;
         }
-        crate::music::surroundings::library_changed(app, super::music::LOCATIONS.name);
+        service
+            .surroundings()
+            .library_changed(super::music::LOCATIONS.name);
         Ok(())
     }
 

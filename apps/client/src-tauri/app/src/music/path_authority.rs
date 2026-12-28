@@ -8,6 +8,8 @@
 //! are reachable only through such a grant.
 
 #[cfg(desktop)]
+use crate::vault::access::VaultAccess;
+#[cfg(desktop)]
 use crate::vault::music_path_grants::is_covered;
 #[cfg(desktop)]
 pub(crate) use crate::vault::music_path_grants::{
@@ -18,18 +20,16 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-#[cfg(desktop)]
-use tauri::Runtime;
 
 /// Records a picker result in device-local app state. Callers must not hold
 /// an app state update, because this takes the same lock.
 #[cfg(desktop)]
-pub(crate) fn grant_path<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) fn grant_path(
+    vault: &VaultAccess,
     kind: MusicPathKind,
     path: &Path,
 ) -> Result<(), String> {
-    crate::vault::update_app_state(app, |state| {
+    vault.update_app_state(|state| {
         state.music_path_grants.grant(kind, path);
         Ok(())
     })
@@ -47,19 +47,15 @@ fn bound_roots(state: &crate::vault::VaultAppState, vault_id: Option<&str>) -> V
 
 /// Reports whether this device granted the path, without touching the filesystem.
 #[cfg(desktop)]
-pub(crate) fn is_granted<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-    key: &PathKey,
-    kind: MusicPathKind,
-) -> bool {
-    let Ok(state) = crate::vault::read_app_state(app) else {
+pub(crate) fn is_granted(vault: &VaultAccess, key: &PathKey, kind: MusicPathKind) -> bool {
+    let Ok(state) = vault.app_state() else {
         return false;
     };
     if is_covered(key, kind, state.music_path_grants.keys(), &[]) {
         return true;
     }
     // Resolving the active vault reads its marker, so it runs only when no grant matched.
-    let vault_id = crate::vault::active_vault_id(app).ok();
+    let vault_id = vault.vault_id().ok();
     is_covered(key, kind, [], &bound_roots(&state, vault_id.as_deref()))
 }
 
@@ -81,14 +77,14 @@ pub(crate) fn require_kind(path: &Path, kind: MusicPathKind) -> Result<(), Music
 
 /// Resolves a webview path that a grant or root binding on this device covers.
 #[cfg(desktop)]
-pub(crate) fn authorize<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+pub(crate) fn authorize(
+    vault: &VaultAccess,
     path: &str,
     kind: MusicPathKind,
 ) -> Result<PathBuf, MusicPathError> {
     let path = PathBuf::from(path);
     let key = path_key(&path)?;
-    if !is_granted(app, &key, kind) {
+    if !is_granted(vault, &key, kind) {
         return Err(MusicPathError::NotGranted);
     }
     require_kind(&path, kind)?;

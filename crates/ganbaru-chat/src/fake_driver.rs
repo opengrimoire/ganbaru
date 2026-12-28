@@ -26,6 +26,8 @@ pub struct FakeDriverControl {
     rollback_requests: Mutex<Vec<RollbackRequest>>,
     background_work: AtomicBool,
     finishes_turns: AtomicBool,
+    held_completion: Mutex<Option<(Arc<dyn ProviderEventSink>, CanonicalRuntimeEvent)>>,
+    session_events: AtomicUsize,
 }
 
 impl FakeDriverControl {
@@ -39,9 +41,17 @@ impl FakeDriverControl {
         self.native_rollback.store(true, Ordering::Release);
     }
 
-    /// Makes later turns complete after their content instead of waiting for an approval.
+    /// Makes later turns stay active after their content instead of waiting for an approval, until
+    /// [`Self::finish_held_turn`] completes them. Like a real provider, later sessions then keep
+    /// nothing of the host after they end, so the `emit_late` family cannot be used.
     pub fn finish_turns_without_approval(&self) {
         self.finishes_turns.store(true, Ordering::Release);
+    }
+
+    /// Completes the turn that waits for its end, as a provider does after it accepted the turn.
+    pub async fn finish_held_turn(&self) -> ChatResult<()> {
+        let (sink, completion) = self.held_completion.lock().unwrap().take().unwrap();
+        sink.emit(completion).await
     }
 
     /// Every rollback request the driver accepted, in order.
@@ -189,6 +199,7 @@ pub fn fake_driver_for(
         configuration,
         control,
         thread_id: None,
+        sink: None,
         active_turn_id: None,
     })
 }
@@ -197,6 +208,7 @@ struct FakeProviderDriver {
     configuration: ProviderInstanceConfig,
     control: Arc<FakeDriverControl>,
     thread_id: Option<ChatThreadId>,
+    sink: Option<Arc<dyn ProviderEventSink>>,
     active_turn_id: Option<ChatTurnId>,
 }
 
@@ -213,14 +225,22 @@ impl FakeProviderDriver {
         Box::pin(async { Err(ChatError::unsupported("Fake operation is not implemented")) })
     }
 
-    async fn emit(&self, mut event: CanonicalRuntimeEvent) -> ChatResult<()> {
+    async fn emit(&self, event: CanonicalRuntimeEvent) -> ChatResult<()> {
+        let event = self.session_event(event);
+        self.sink.as_ref().unwrap().emit(event).await
+    }
+
+    /// Stamps the event with this session and an ID that no other session of the control uses,
+    /// because a vault stores each event ID once.
+    fn session_event(&self, mut event: CanonicalRuntimeEvent) -> CanonicalRuntimeEvent {
+        let number = self.control.session_events.fetch_add(1, Ordering::AcqRel);
+        event.event_id = ChatEventId::new(format!("{}-{number}", event.event_id.as_str())).unwrap();
         event.provider_family_id = self.configuration.family_id.clone();
         event.provider_instance_id = self.configuration.instance_id.clone();
         if let Some(thread_id) = &self.thread_id {
             event.thread_id = thread_id.clone();
         }
-        let sink = self.control.sink.lock().unwrap().clone().unwrap();
-        sink.emit(event).await
+        event
     }
 }
 
@@ -328,7 +348,10 @@ impl ProviderDriver for FakeProviderDriver {
         self.record_opened(request.developer_instructions);
         self.thread_id = Some(request.thread_id);
         Box::pin(async move {
-            *self.control.sink.lock().unwrap() = Some(event_sink);
+            if !self.control.finishes_turns.load(Ordering::Acquire) {
+                *self.control.sink.lock().unwrap() = Some(Arc::clone(&event_sink));
+            }
+            self.sink = Some(event_sink);
             self.emit(event(
                 "session-started",
                 None,
@@ -409,7 +432,9 @@ impl ProviderDriver for FakeProviderDriver {
             }
             if self.control.finishes_turns.load(Ordering::Acquire) {
                 self.active_turn_id = None;
-                self.emit(turn_completed_event(&request.turn_id)).await?;
+                let completion = self.session_event(turn_completed_event(&request.turn_id));
+                *self.control.held_completion.lock().unwrap() =
+                    Some((Arc::clone(self.sink.as_ref().unwrap()), completion));
                 return Ok(serde_json::from_value(json!({
                     "turnId": request.turn_id,
                     "state": "active",

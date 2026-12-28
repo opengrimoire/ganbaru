@@ -4,11 +4,11 @@ pub mod commands;
 pub mod files;
 pub mod observer;
 
-use crate::projects::working_folders::{
+use crate::vault;
+use crate::vault::working_folders::{
     ProjectWorkingFolderBindingState, read_active_working_folder_scope,
     update_active_working_folder_scope,
 };
-use crate::vault;
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatResult, ProjectWorkingFolderId,
 };

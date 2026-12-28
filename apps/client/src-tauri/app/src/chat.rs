@@ -85,6 +85,8 @@ pub mod threads;
 pub(crate) mod turns;
 pub mod usage_summaries;
 #[cfg(desktop)]
+pub mod working_markdown;
+#[cfg(desktop)]
 pub mod workspace;
 // Mobile registers provider-free settings under the same command path as desktop.
 #[cfg(mobile)]

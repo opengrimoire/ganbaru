@@ -111,26 +111,6 @@ fn bootstrap_state(pinned: bool, replica_ready: bool, running: bool) -> Bootstra
     }
 }
 
-/// The coordinator of this device's current enrollment: the pinned coordinator, or this device when
-/// it coordinates enrolled peers. `None` when it is not enrolled now, whatever devices a sync log
-/// once enrolled, and when pairing state is not loaded.
-fn current_coordinator(pairing: &PairingManager) -> Result<Option<String>, String> {
-    if !pairing.is_loaded()? {
-        return Ok(None);
-    }
-    Ok(match pairing.coordinator_pin()? {
-        Some(pin) => Some(pin.device_id),
-        None if !pairing.enrolled_peers()?.is_empty() => Some(pairing.device_id()?),
-        None => None,
-    })
-}
-
-/// Whether this device is enrolled now, as [`sync_device_status`] reports it: it pins a
-/// coordinator or coordinates enrolled peers.
-pub(crate) fn is_enrolled(pairing: &PairingManager) -> Result<bool, String> {
-    Ok(current_coordinator(pairing)?.is_some())
-}
-
 /// Reports whether this device is enrolled, which device coordinates the enrollment, and whether a
 /// snapshot bootstrap is required or running.
 #[tauri::command]
@@ -144,7 +124,7 @@ pub(crate) fn sync_device_status(app: tauri::AppHandle) -> Result<SyncDeviceStat
             bootstrap: bootstrap_state(false, false, running),
         });
     }
-    let coordinator_device_id = current_coordinator(&pairing)?;
+    let coordinator_device_id = pairing.current_coordinator()?;
     let pinned = pairing.coordinator_pin()?.is_some();
     Ok(SyncDeviceStatus {
         enrolled: coordinator_device_id.is_some(),

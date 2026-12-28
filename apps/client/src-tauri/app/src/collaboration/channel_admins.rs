@@ -686,7 +686,7 @@ pub(super) async fn hand_over_channels<R: Runtime>(
     successors: &[ChannelSuccessor],
 ) -> Result<(), CollaborationError> {
     let now_ms = super::scoped::now_ms();
-    let people = super::scoped::people_sources(pool, None, Some(*project), now_ms)
+    let people = crate::people::sources::people_sources(pool, None, Some(*project), now_ms)
         .await
         .map_err(CollaborationError::Failed)?;
     let channels = sole_admin_channels(pool, project, own, &people, now_ms).await?;
@@ -720,7 +720,7 @@ pub async fn collaboration_leave_blockers<R: Runtime>(
         .get(&id)
         .ok_or_else(|| CollaborationError::Refused("no join for this invitation".to_string()))?;
     let now_ms = super::scoped::now_ms();
-    let people = super::scoped::people_sources(&pool, None, Some(join.space), now_ms)
+    let people = crate::people::sources::people_sources(&pool, None, Some(join.space), now_ms)
         .await
         .map_err(CollaborationError::Failed)?;
     Ok(

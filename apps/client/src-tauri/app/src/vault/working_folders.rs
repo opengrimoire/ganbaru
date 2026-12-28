@@ -1,6 +1,6 @@
 //! Device-local persistence adapter for project working-folder state.
 
-use crate::vault::{active_vault_id, ensure_device_id, read_app_state, update_app_state};
+use super::{active_vault_id, ensure_device_id, read_app_state, update_app_state};
 use tauri::Runtime;
 
 #[cfg(desktop)]

@@ -14,7 +14,7 @@ use super::{
 };
 use crate::chat::revocation::ActiveRunSelector;
 use crate::db;
-use crate::projects::working_folders::{
+use crate::vault::working_folders::{
     WorkingFolderDeviceScope, read_active_working_folder_scope, update_active_working_folder_scope,
 };
 use chrono::{SecondsFormat, Utc};

@@ -26,6 +26,31 @@ static KEY_CONFIRMED: Mutex<Option<(String, String)>> = Mutex::new(None);
 /// service.
 static IDENTITY_CREATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Connects to the vault database after the person identity exists, for the commands whose rows
+/// name their author by person id, such as Notes. The first such use of a vault creates the
+/// identity; later uses read only the stored public key row. A linked device that cannot create it
+/// waits for sync to deliver the coordinator's identity, and writes then refuse with a clear message
+/// until it arrives.
+pub(crate) async fn connect_with_identity<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+) -> Result<SqlitePool, String> {
+    let pool = crate::db::connect_sqlite(app.clone(), db_url).await?;
+    let has_identity =
+        sqlx::query_scalar::<_, i64>("SELECT 1 FROM contacts_local_identity WHERE singleton = 1")
+            .fetch_optional(&pool)
+            .await
+            .map_err(|error| format!("read person identity: {error}"))?
+            .is_some();
+    if has_identity {
+        return Ok(pool);
+    }
+    match ensure_identity(&app, &pool).await {
+        Ok(_) | Err(ContactsError::IdentityUnavailable(_)) => Ok(pool),
+        Err(error) => Err(format!("create person identity: {}", error.into_message())),
+    }
+}
+
 /// The person identity as this device knows it.
 pub(crate) struct LocalIdentity {
     pub public_key: PersonPublicKey,

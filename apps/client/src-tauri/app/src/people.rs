@@ -8,6 +8,7 @@
 mod card_nonce;
 pub(crate) mod identity;
 pub(crate) mod profile;
+pub(crate) mod sources;
 pub(crate) mod store;
 
 pub(crate) use card_nonce::rotate_card;

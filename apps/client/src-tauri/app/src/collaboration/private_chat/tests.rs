@@ -53,6 +53,7 @@ impl Anchor {
             &config_dir,
             &ProcessManagers::default(),
             crate::runtime::vault_pools(),
+            &crate::runtime::sync_domains::SYNC_DOMAINS,
         )
         .expect("open the host");
         host.sync_files(VAULT_ID)

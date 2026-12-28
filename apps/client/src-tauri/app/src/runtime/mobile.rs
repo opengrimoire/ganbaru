@@ -729,6 +729,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         ])
         .setup(|app| {
             super::vault_participants::register(app.handle());
+            super::sync_domains::register(app.handle());
+            super::domain_events::register(app.handle());
             super::listen_for_preference_changes(app.handle());
             app.manage(crate::pomodoro::native_runtime::phases(app.handle()));
             app.manage(crate::sync::chat_live::remote_live_work(app.handle()));

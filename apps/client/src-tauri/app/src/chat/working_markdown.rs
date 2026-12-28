@@ -1,16 +1,14 @@
 //! Authorized Chat-facing integration for working-folder Markdown files.
 
-use super::connect_notes;
-use crate::chat::workspace::commands::{
-    authorize_working_folder, bind_managed_folders_for_listing,
-};
-use crate::chat::workspace::files::{
+use super::workspace::commands::{authorize_working_folder, bind_managed_folders_for_listing};
+use super::workspace::files::{
     ProjectWorkingFolderFilePreview, preview_workspace_file_within, save_workspace_file_within,
 };
-use crate::chat::workspace::{
+use super::workspace::{
     AuthorizedWorkingFolder, ProjectWorkingFolder, WorkingFolderAuthorizationOperation,
     WorkingFolderKind, ensure_managed_working_folder_binding, open_authorized_document,
 };
+use crate::people::identity::connect_with_identity;
 use ganbaru_chat::repository::workspaces;
 use ganbaru_chat_contracts::models::{
     ChatError, ChatErrorCode, ChatResult, ProjectWorkingFolderId,
@@ -74,7 +72,7 @@ pub async fn notes_list_working_markdown<R: Runtime>(
     project_id: String,
 ) -> ChatResult<NotesWorkingMarkdownTreeRead> {
     validate_project_id(&project_id)?;
-    let pool = connect_notes(app.clone(), db_url)
+    let pool = connect_with_identity(app.clone(), db_url)
         .await
         .map_err(persistence_error)?;
     let folders = workspaces::list_workspaces(&pool).await?;
@@ -294,7 +292,7 @@ async fn require_folder<R: Runtime>(
     working_folder_id: &ProjectWorkingFolderId,
     operation: WorkingFolderAuthorizationOperation,
 ) -> ChatResult<AuthorizedWorkingFolder> {
-    let pool = connect_notes(app.clone(), db_url)
+    let pool = connect_with_identity(app.clone(), db_url)
         .await
         .map_err(persistence_error)?;
     let folder = workspaces::read_workspace(&pool, working_folder_id).await?;

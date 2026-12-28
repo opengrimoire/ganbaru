@@ -399,6 +399,7 @@ async fn headless_pass_converges_with_the_hub_and_runs_hooks() {
             &config_dir,
             &ProcessManagers::default(),
             crate::runtime::vault_pools(),
+            &crate::runtime::sync_domains::SYNC_DOMAINS,
         )
         .expect("open headless host")
         .with_hooks(move || {
@@ -471,6 +472,7 @@ async fn headless_pass_converges_with_the_hub_and_runs_hooks() {
         &config_dir,
         &ProcessManagers::default(),
         crate::runtime::vault_pools(),
+        &crate::runtime::sync_domains::SYNC_DOMAINS,
     )
     .expect("reopen headless host");
     let pass = tokio::time::timeout(
@@ -537,6 +539,7 @@ async fn a_failed_apply_still_runs_proposal_actions() {
             &config_dir,
             &ProcessManagers::default(),
             crate::runtime::vault_pools(),
+            &crate::runtime::sync_domains::SYNC_DOMAINS,
         )
         .expect("open headless host")
     };
@@ -696,6 +699,7 @@ async fn a_member_gives_a_coordinator_its_log_removed_record_exchange_only() {
             &config_dir,
             &ProcessManagers::default(),
             crate::runtime::vault_pools(),
+            &crate::runtime::sync_domains::SYNC_DOMAINS,
         )
         .expect("open headless host")
     };
@@ -946,6 +950,7 @@ async fn headless_pass_waits_for_the_pass_gate() {
         config.path(),
         &ProcessManagers::default(),
         crate::runtime::vault_pools(),
+        &crate::runtime::sync_domains::SYNC_DOMAINS,
     )
     .expect("open headless host");
     let live = Mutex::new(Weak::new());
@@ -985,8 +990,13 @@ async fn the_headless_host_never_resurrects_a_pin_the_runtime_removed() {
     // App startup loads the process managers before a headless pass opens its host on them.
     let managers = ProcessManagers::default();
     managers.load_pairing(config_dir).expect("load pairing");
-    let host = HeadlessHost::open_with(config_dir, &managers, crate::runtime::vault_pools())
-        .expect("open headless host");
+    let host = HeadlessHost::open_with(
+        config_dir,
+        &managers,
+        crate::runtime::vault_pools(),
+        &crate::runtime::sync_domains::SYNC_DOMAINS,
+    )
+    .expect("open headless host");
     let pin = host
         .pairing()
         .coordinator_pin()
@@ -1102,8 +1112,13 @@ async fn enrolled_phone_host(
     .expect("activate phone vault");
     let managers = ProcessManagers::with_key_wrapper(wrapper);
     managers.load_pairing(config_dir).expect("load pairing");
-    let host = HeadlessHost::open_with(config_dir, &managers, crate::runtime::vault_pools())
-        .expect("open headless host");
+    let host = HeadlessHost::open_with(
+        config_dir,
+        &managers,
+        crate::runtime::vault_pools(),
+        &crate::runtime::sync_domains::SYNC_DOMAINS,
+    )
+    .expect("open headless host");
     assert!(host.pairing().has_enrollments().expect("enrollments"));
     (pair, managers, host)
 }

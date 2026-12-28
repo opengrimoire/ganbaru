@@ -1248,9 +1248,11 @@ pub(crate) mod tests {
         assert!(host.shutdowns().is_empty());
 
         let wake = RecordingWake::default();
-        crate::projects::project_commands::delete_project_and_wake(&pool, "project-chat", &wake)
-            .await
-            .unwrap();
+        crate::projects::project_commands::delete_project_and_wake(&pool, "project-chat", || {
+            wake.wake_revocation_drain()
+        })
+        .await
+        .unwrap();
 
         assert!(wake.woken());
         assert!(authorization_states(&pool).await.is_empty());

@@ -95,11 +95,10 @@ pub(crate) fn authorize<R: Runtime>(
     Ok(path)
 }
 
-#[cfg(all(test, desktop))]
+#[cfg(all(test, desktop, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn bound_roots_of_the_active_vault_cover_paths_without_any_grant() {
         let mut state = crate::vault::VaultAppState::default();
@@ -122,7 +121,6 @@ mod tests {
         assert!(bound_roots(&state, None).is_empty());
     }
 
-    #[cfg(unix)]
     #[test]
     fn kind_checks_reject_fifos_and_folders_without_opening_them() {
         let root = std::env::temp_dir().join(format!("music-kind-{}", std::process::id()));

@@ -79,9 +79,9 @@ New unsafe code therefore needs an inventory entry in the same reviewed change.
 
 ### Android background sync entry
 
-**Owned module:** `apps/client/src-tauri/app/src/sync/headless.rs`.
+**Owned module:** `apps/client/src-tauri/app/src/runtime/android_sync.rs`.
 
-**Contract:** Two JNI symbols serve the WorkManager sync worker. The boundary lives in the app crate because it calls the sync service. Tauri's asynchronous plugin bridge cannot reach Rust from a worker whose process has no webview.
+**Contract:** Two JNI symbols serve the WorkManager sync worker. The boundary lives in the app composition root because it calls the sync service and the phone notifications. Tauri's asynchronous plugin bridge cannot reach Rust from a worker whose process has no webview.
 
 - One symbol matches Kotlin's static `SyncNative.runPass(String, String?): String?`. The worker calls it to run a headless sync pass for the app config directory, optionally with discovered coordinator records. It gets a small JSON outcome.
 - The second symbol, exported as `Java_org_opengrimoire_ganbaru_mobile_sync_SyncNative_registerKeystore`, matches Kotlin's static `SyncNative.registerKeystore(SyncKeystore)`. The plugin and the worker call it once per process after they load the library. Rust then seals key files with the Android Keystore through that object.

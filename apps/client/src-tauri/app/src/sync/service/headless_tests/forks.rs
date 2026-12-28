@@ -99,6 +99,7 @@ pub(super) fn open_host(config_dir: &Path) -> HeadlessHost {
         config_dir,
         &ProcessManagers::default(),
         crate::runtime::vault_pools(),
+        &crate::runtime::sync_domains::SYNC_DOMAINS,
     )
     .expect("open headless host")
 }

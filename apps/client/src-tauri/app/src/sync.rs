@@ -9,7 +9,6 @@ pub(crate) mod anchor_server;
 mod authority;
 #[cfg(any(mobile, test))]
 mod background_changes;
-pub(crate) mod backup_keys;
 #[cfg(any(mobile, test))]
 pub(crate) mod chat_live;
 pub(crate) mod commands;
@@ -17,6 +16,7 @@ pub(crate) mod commands;
 pub(crate) mod companion;
 pub(crate) mod connectivity;
 mod contests;
+pub(crate) mod domains;
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod headless;
 pub(crate) mod host;
@@ -49,6 +49,8 @@ pub(crate) use host::{CharterTrust, pinned_trust, prepare_staged_copy, rebuild_s
 pub(crate) use peers::reported_members;
 #[cfg(desktop)]
 pub(crate) use server::{SyncServerError, VaultRelay, ensure_syncing, vault_relay};
+#[cfg(target_os = "android")]
+pub(crate) use service::headless_pass;
 #[cfg(all(test, desktop))]
 pub(crate) use service::headless_tests::idle as idle_ledger;
 pub(crate) use service::{

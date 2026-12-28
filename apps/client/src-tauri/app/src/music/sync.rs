@@ -228,7 +228,7 @@ mod scheduler {
             .map_err(|error| format!("run music refresh after sync: {error}"))?
             .map_err(|error| error.to_string())?;
         }
-        crate::sync::emit_applied(app, vec![super::music::LOCATIONS.name.to_string()]);
+        crate::music::library_changes::publish(app, super::music::LOCATIONS.name);
         Ok(())
     }
 

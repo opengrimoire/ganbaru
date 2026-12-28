@@ -87,8 +87,7 @@ pub(crate) async fn for_space<R: Runtime>(
         .map(|profile| profile.display_name);
     let named_own = own.zip(own_name);
     let now_ms = crate::vault::now_utc().timestamp_millis();
-    let sources =
-        crate::collaboration::scoped::people_sources(pool, named_own, space, now_ms).await?;
+    let sources = crate::people::sources::people_sources(pool, named_own, space, now_ms).await?;
     Ok(NotesPeopleIndex::new(&sources, own.as_ref(), space))
 }
 

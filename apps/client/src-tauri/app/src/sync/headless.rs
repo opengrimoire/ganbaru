@@ -1,15 +1,9 @@
-//! Android background sync: the JNI entry Android's WorkManager worker calls to run one headless
-//! pass, the JNI entry that registers the Android Keystore bridge, the coordinator records its
-//! network service discovery browse hands to the dialer, and the scheduling state the app sends
-//! to the background sync plugin.
+//! Android background sync: the headless pass Android's WorkManager worker runs, the coordinator
+//! records its network service discovery browse hands to the dialer, and the scheduling state the
+//! app sends to the background sync plugin. The JNI entries live in the composition root.
 //!
-//! Everything except the JNI symbols and the plugin call is platform-neutral, so desktop tests
+//! Everything except the plugin call and the process input store is platform-neutral, so desktop tests
 //! cover the input bounds, record validation, outcome mapping, and panic containment.
-
-#![allow(
-    unsafe_code,
-    reason = "Retained unsafe boundary; see docs/data/security/unsafe-rust.md."
-)]
 
 use super::service::HeadlessPass;
 use super::status::{SyncRole, SyncState, SyncStatusView};
@@ -23,8 +17,6 @@ use std::net::{IpAddr, SocketAddr};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
-#[cfg(target_os = "android")]
-use tauri::wry::prelude::jni;
 
 /// The longest app config directory path the worker may pass, in UTF-8 bytes.
 pub(crate) const MAX_CONFIG_DIR_BYTES: usize = 4 * 1024;
@@ -61,7 +53,7 @@ pub(crate) enum PassOutcome {
 /// The JSON result of one background pass.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct PassResult {
+pub(crate) struct PassResult<N> {
     pub(crate) outcome: PassOutcome,
     /// DNS-SD instance names the coordinator may advertise now, for an unreachable coordinator
     /// whose pin carries a discovery key; empty otherwise.
@@ -69,10 +61,10 @@ pub(crate) struct PassResult {
     /// System notifications for new rows of the notifications list, after a pass that read
     /// the vault; absent when they could not be collected.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) phone_notices: Option<crate::notifications::phone::PhoneNotices>,
+    pub(crate) phone_notices: Option<N>,
 }
 
-impl PassResult {
+impl<N: Serialize> PassResult<N> {
     fn failed() -> Self {
         Self {
             outcome: PassOutcome::Failed,
@@ -346,13 +338,13 @@ fn outcome_of(pass: &Result<HeadlessPass, String>) -> PassOutcome {
 /// validated before use, the records or relay network in `input` are visible to the pass only
 /// while it runs, and a panic in `pass`, `names`, or `notices` is reported as `failed`. After a
 /// pass that read the vault, `notices` collects the phone notifications it carries.
-fn run_pass_with(
+fn run_pass_with<N: Serialize>(
     store: &PassInputs,
     config_dir: JavaText,
     input: JavaText,
     mut pass: impl FnMut(&Path) -> Result<HeadlessPass, String>,
     names: impl FnOnce(&Path) -> Result<Vec<String>, String>,
-    notices: impl FnOnce(&Path) -> Option<crate::notifications::phone::PhoneNotices>,
+    notices: impl FnOnce(&Path) -> Option<N>,
 ) -> String {
     let run = catch_unwind(AssertUnwindSafe(|| {
         let JavaText::Text(config_dir) = config_dir else {
@@ -407,7 +399,7 @@ fn run_pass_with(
         Err(payload) => {
             // A panic payload can itself panic on drop. Keep unwinding out of JNI.
             std::mem::forget(payload);
-            PassResult::failed().to_json()
+            PassResult::<N>::failed().to_json()
         }
     }
 }
@@ -422,7 +414,9 @@ const PASS_THREAD_STACK_BYTES: usize = 2 * 1024 * 1024;
 /// that panics, is reported as an error; the panic payload is forgotten rather than dropped, so
 /// a panicking destructor never unwinds into the caller.
 #[cfg(any(target_os = "android", test))]
-fn on_pass_thread<T: Send>(pass: impl FnOnce() -> Result<T, String> + Send) -> Result<T, String> {
+pub(crate) fn on_pass_thread<T: Send>(
+    pass: impl FnOnce() -> Result<T, String> + Send,
+) -> Result<T, String> {
     std::thread::scope(|scope| {
         let thread = std::thread::Builder::new()
             .name("ganbaru-background-sync".to_string())
@@ -438,32 +432,20 @@ fn on_pass_thread<T: Send>(pass: impl FnOnce() -> Result<T, String> + Send) -> R
 
 /// [`run_pass_with`] against the process input store.
 #[cfg(target_os = "android")]
-fn run_pass_json(
+pub(crate) fn run_pass_json<N: Serialize>(
     config_dir: JavaText,
     input: JavaText,
     pass: impl FnMut(&Path) -> Result<HeadlessPass, String>,
     names: impl FnOnce(&Path) -> Result<Vec<String>, String>,
-    notices: impl FnOnce(&Path) -> Option<crate::notifications::phone::PhoneNotices>,
+    notices: impl FnOnce(&Path) -> Option<N>,
 ) -> String {
     run_pass_with(&PROVIDED, config_dir, input, pass, names, notices)
-}
-
-/// The phone notifications after a pass, collected on a pass thread. A failure is logged and
-/// leaves the result without them.
-#[cfg(target_os = "android")]
-fn collect_phone_notices(config_dir: &Path) -> Option<crate::notifications::phone::PhoneNotices> {
-    let config_dir = config_dir.to_path_buf();
-    on_pass_thread(move || {
-        tauri::async_runtime::block_on(crate::notifications::phone::collect(&config_dir))
-    })
-    .map_err(|error| eprintln!("phone notifications: {error}"))
-    .ok()
 }
 
 /// The discovery names of the coordinator pinned in `config_dir`, read through the pairing
 /// manager this process shares with the app runtime.
 #[cfg(target_os = "android")]
-fn pinned_discovery_names(config_dir: &Path) -> Result<Vec<String>, String> {
+pub(crate) fn pinned_discovery_names(config_dir: &Path) -> Result<Vec<String>, String> {
     let managers = crate::vault::process_managers::process_managers();
     managers.load_pairing(config_dir)?;
     Ok(managers
@@ -471,110 +453,6 @@ fn pinned_discovery_names(config_dir: &Path) -> Result<Vec<String>, String> {
         .coordinator_pin()?
         .map(|pin| discovery_names(&published_keys(&pin), &pin, unix_now()))
         .unwrap_or_default())
-}
-
-/// Reads a Java string argument, refusing one longer than `max_bytes` UTF-8 bytes. The length
-/// is checked in UTF-16 units before copying, and again in bytes after.
-#[cfg(target_os = "android")]
-fn read_java_text(
-    env: &mut jni::JNIEnv<'_>,
-    value: &jni::objects::JString<'_>,
-    max_bytes: usize,
-) -> JavaText {
-    if value.is_null() {
-        return JavaText::Null;
-    }
-    let units = env
-        .call_method(value, "length", "()I", &[])
-        .and_then(|length| length.i());
-    match units {
-        Ok(units) if usize::try_from(units).is_ok_and(|units| units <= max_bytes) => {}
-        _ => return JavaText::TooLong,
-    }
-    match env.get_string(value) {
-        Ok(text) => {
-            let text = String::from(text);
-            if text.len() > max_bytes {
-                JavaText::TooLong
-            } else {
-                JavaText::Text(text)
-            }
-        }
-        Err(_) => JavaText::TooLong,
-    }
-}
-
-/// JNI entry of Kotlin's static `SyncNative.runPass(String, String?): String?`. It runs one
-/// headless pass for the app config directory and returns the JSON [`PassResult`], or `null`
-/// when the result string cannot be created.
-#[cfg(target_os = "android")]
-// SAFETY: The unique symbol matches Kotlin's static runPass(String, String): String in
-// org.opengrimoire.ganbaru.mobile.sync.SyncNative per the JNI naming rules. The parameters and
-// result use the jni crate's transparent wrappers for JNIEnv*, jclass, jstring, and jstring, so
-// the ABI matches the JNI signature. Local references are used only during this call. Every
-// panic, including a panic-on-drop payload, is contained before returning to Java.
-#[unsafe(export_name = "Java_org_opengrimoire_ganbaru_mobile_sync_SyncNative_runPass")]
-pub extern "system" fn native_sync_run_pass<'local>(
-    mut env: jni::JNIEnv<'local>,
-    _class: jni::objects::JClass<'local>,
-    config_dir: jni::objects::JString<'local>,
-    records: jni::objects::JString<'local>,
-) -> jni::sys::jstring {
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        crate::runtime::vault_pools();
-        let config_dir = read_java_text(&mut env, &config_dir, MAX_CONFIG_DIR_BYTES);
-        let records = read_java_text(&mut env, &records, MAX_RECORDS_BYTES);
-        let json = run_pass_json(
-            config_dir,
-            records,
-            |config_dir| {
-                let config_dir = config_dir.to_path_buf();
-                on_pass_thread(move || {
-                    tauri::async_runtime::block_on(super::service::headless_pass(config_dir))
-                })
-            },
-            pinned_discovery_names,
-            collect_phone_notices,
-        );
-        env.new_string(json)
-            .map(jni::objects::JString::into_raw)
-            .unwrap_or(std::ptr::null_mut())
-    }));
-    match result {
-        Ok(json) => json,
-        Err(payload) => {
-            // A panic payload can itself panic on drop. Keep unwinding out of JNI.
-            std::mem::forget(payload);
-            std::ptr::null_mut()
-        }
-    }
-}
-
-/// JNI entry of Kotlin's static `SyncNative.registerKeystore(SyncKeystore)`. It keeps the
-/// Kotlin object that seals device-local key files with the Android Keystore, so the app and a
-/// background pass reach the same platform key.
-#[cfg(target_os = "android")]
-// SAFETY: The unique symbol matches Kotlin's static registerKeystore(SyncKeystore): Unit in
-// org.opengrimoire.ganbaru.mobile.sync.SyncNative per the JNI naming rules. The parameters use
-// the jni crate's transparent wrappers for JNIEnv*, jclass, and jobject, and the function
-// returns nothing, so the ABI matches the JNI signature. The object is kept only through a
-// global reference the jni crate creates. Every panic, including a panic-on-drop payload, is
-// contained before returning to Java.
-#[unsafe(export_name = "Java_org_opengrimoire_ganbaru_mobile_sync_SyncNative_registerKeystore")]
-pub extern "system" fn native_sync_register_keystore<'local>(
-    mut env: jni::JNIEnv<'local>,
-    _class: jni::objects::JClass<'local>,
-    keystore: jni::objects::JObject<'local>,
-) {
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        if let Err(error) = crate::vault::key_protection::android::register(&mut env, &keystore) {
-            eprintln!("background sync: register the key store: {error}");
-        }
-    }));
-    if let Err(payload) = result {
-        // A panic payload can itself panic on drop. Keep unwinding out of JNI.
-        std::mem::forget(payload);
-    }
 }
 
 /// The scheduling state the background sync plugin needs.
@@ -763,7 +641,7 @@ mod tests {
             records,
             |_| result.take().expect("one pass"),
             |_| Ok(vec!["name".to_string()]),
-            |_| None,
+            |_| None::<()>,
         );
         serde_json::from_str(&json).expect("result JSON")
     }
@@ -846,7 +724,7 @@ mod tests {
             JavaText::Null,
             |_| Ok(pass(SyncState::Offline, Some(SyncRole::Client), false)),
             |_| Err("pairing state is unreadable".to_string()),
-            |_| None,
+            |_| None::<()>,
         );
         assert_eq!(unnamed, r#"{"outcome":"unreachable","discoveryNames":[]}"#);
     }
@@ -902,7 +780,7 @@ mod tests {
                 Ok(continuing(false))
             },
             |_| Ok(Vec::new()),
-            |_| None,
+            |_| None::<()>,
         );
         assert_eq!(calls, MAX_PASSES);
         assert_eq!(json, r#"{"outcome":"synced","discoveryNames":[]}"#);
@@ -921,7 +799,7 @@ mod tests {
                 })
             },
             |_| Ok(Vec::new()),
-            |_| None,
+            |_| None::<()>,
         );
         assert_eq!(calls, 2);
 
@@ -935,7 +813,7 @@ mod tests {
                 Ok(continuing(true))
             },
             |_| Ok(Vec::new()),
-            |_| None,
+            |_| None::<()>,
         );
         assert_eq!(calls, 1);
         assert_eq!(json, r#"{"outcome":"delegated","discoveryNames":[]}"#);
@@ -959,7 +837,7 @@ mod tests {
                 JavaText::Null,
                 |_| panic!("an invalid config directory must not run a pass"),
                 |_| Ok(Vec::new()),
-                |_| None,
+                |_| None::<()>,
             );
             assert_eq!(json, r#"{"outcome":"failed","discoveryNames":[]}"#);
         }
@@ -992,7 +870,7 @@ mod tests {
                 records,
                 |_| panic!("invalid records must not run a pass"),
                 |_| Ok(Vec::new()),
-                |_| None,
+                |_| None::<()>,
             );
             assert_eq!(json, r#"{"outcome":"failed","discoveryNames":[]}"#);
         }
@@ -1051,7 +929,7 @@ mod tests {
                 Ok(pass(SyncState::Idle, Some(SyncRole::Client), false))
             },
             |_| Ok(Vec::new()),
-            |_| None,
+            |_| None::<()>,
         );
         assert_eq!(seen, vec!["192.168.1.30:43821".parse().expect("endpoint")]);
         assert!(store.records.lock().expect("store").is_empty());
@@ -1076,7 +954,7 @@ mod tests {
                     Ok(pass(SyncState::Idle, Some(SyncRole::Client), false))
                 },
                 |_| Ok(Vec::new()),
-                |_| None,
+                |_| None::<()>,
             );
             assert_eq!(json, r#"{"outcome":"synced","discoveryNames":[]}"#);
             assert_eq!(seen, expected, "{input}");
@@ -1103,7 +981,7 @@ mod tests {
                 JavaText::Text(input),
                 |_| panic!("an invalid relay input must not run a pass"),
                 |_| Ok(Vec::new()),
-                |_| None,
+                |_| None::<()>,
             );
             assert_eq!(json, r#"{"outcome":"failed","discoveryNames":[]}"#);
         }
@@ -1200,7 +1078,7 @@ mod tests {
             JavaText::Text("[]".to_string()),
             |_| panic!("pass failed"),
             |_| Ok(Vec::new()),
-            |_| None,
+            |_| None::<()>,
         );
         assert_eq!(json, failed);
         let json = run_pass_with(
@@ -1209,7 +1087,7 @@ mod tests {
             JavaText::Null,
             |_| std::panic::panic_any(PanicOnDrop),
             |_| Ok(Vec::new()),
-            |_| None,
+            |_| None::<()>,
         );
         assert_eq!(json, failed);
         let json = run_pass_with(
@@ -1218,7 +1096,7 @@ mod tests {
             JavaText::Null,
             |_| Ok(pass(SyncState::Offline, Some(SyncRole::Client), false)),
             |_| panic!("names failed"),
-            |_| None,
+            |_| None::<()>,
         );
         assert_eq!(json, failed);
         assert!(store.records.lock().expect("store").is_empty());

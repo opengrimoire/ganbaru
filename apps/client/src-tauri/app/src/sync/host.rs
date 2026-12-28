@@ -2,6 +2,9 @@
 //! directory runs a pass without a Tauri runtime, such as when Android wakes the app in the
 //! background. The trait itself is [`ganbaru_sync_replica::service::SyncHost`].
 
+use super::domains;
+#[cfg(any(mobile, test))]
+use super::domains::SyncDomains;
 use super::status::{DegradedReasons, SyncRole, SyncStatusView, emit_applied, emit_status};
 use super::transport::AppDialer;
 use super::vault_assets::ActiveVaultAssets;
@@ -36,16 +39,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{AppHandle, Manager, Runtime};
 
-/// The materialize hooks every sync engine of the app registers, so the service, a headless
-/// pass, and recovery run the same domain code.
-pub(crate) fn vault_hooks() -> Hooks {
-    crate::chat::sync::with_hooks(ganbaru_notes::sync_apply::with_hooks(
-        ganbaru_calendar::sync_apply::with_hooks(crate::music::sync::with_hooks(
-            ganbaru_sync::domains::vault_hooks(),
-        )),
-    ))
-}
-
 /// The vault engine with `hooks`.
 fn vault_engine(hooks: Hooks) -> Result<Engine, String> {
     Engine::with(
@@ -57,8 +50,12 @@ fn vault_engine(hooks: Hooks) -> Result<Engine, String> {
 }
 
 /// Rebuilds the derived state of the vault staged at `staging` before anything opens it, for a
-/// copy whose source seals none: an anchor server, or an encrypted backup it wrote.
-pub(crate) async fn rebuild_staged_vault(staging: &std::path::Path) -> Result<(), String> {
+/// copy whose source seals none: an anchor server, or an encrypted backup it wrote. `hooks` are
+/// those of every domain.
+pub(crate) async fn rebuild_staged_vault(
+    staging: &std::path::Path,
+    hooks: Hooks,
+) -> Result<(), String> {
     let pools = ganbaru_db::DatabasePoolRegistry::default();
     let pool = pools
         .connect_path(staging.join(crate::vault::APP_SQLITE_FILE))
@@ -68,7 +65,7 @@ pub(crate) async fn rebuild_staged_vault(staging: &std::path::Path) -> Result<()
             .acquire()
             .await
             .map_err(|error| format!("acquire sync connection: {error}"))?;
-        vault_engine(vault_hooks())?
+        vault_engine(hooks)?
             .rebuild_derived_state(&mut conn)
             .await
             .map_err(|error| format!("rebuild derived state: {error}"))
@@ -204,7 +201,7 @@ pub(crate) async fn prepare_staged_copy<R: Runtime>(
 ) -> Result<(), String> {
     verify_staged_copy(app, staging, vault_id, pinned).await?;
     if derived_state_stale {
-        rebuild_staged_vault(staging).await?;
+        rebuild_staged_vault(staging, (domains::of(app)?.hooks)()).await?;
     }
     Ok(())
 }
@@ -527,24 +524,12 @@ impl<R: Runtime> SyncHost for AppHost<R> {
         self.state::<PairingManager>().inner().clone()
     }
 
-    #[cfg(desktop)]
     fn key_store(&self) -> Result<Arc<dyn SyncKeyStore>, String> {
-        Ok(Arc::new(super::writer::KeyringStore::new(
-            self.device_id()?,
-        )))
-    }
-
-    #[cfg(mobile)]
-    fn key_store(&self) -> Result<Arc<dyn SyncKeyStore>, String> {
-        Ok(Arc::new(super::writer::FileKeyStore::new(
-            self.sync_directory()?,
-            self.device_id()?,
-            crate::vault::process_managers::process_managers().key_wrapper(),
-        )))
+        crate::vault::sync_state::key_store(self)
     }
 
     fn engine(&self) -> Result<Engine, String> {
-        vault_engine(vault_hooks())
+        vault_engine((domains::of(self)?.hooks)())
     }
 
     fn dialer(&self) -> Arc<dyn SyncDialer> {
@@ -552,7 +537,11 @@ impl<R: Runtime> SyncHost for AppHost<R> {
     }
 
     fn asset_store(&self, vault_id: &str) -> Result<Arc<dyn AssetStore>, String> {
-        Ok(Arc::new(ActiveVaultAssets::open(self, vault_id)?))
+        Ok(Arc::new(ActiveVaultAssets::open(
+            self,
+            vault_id,
+            domains::of(self)?.asset_checks,
+        )?))
     }
 
     fn restorers(&self) -> &'static RecoveryRestorers {
@@ -592,21 +581,18 @@ impl<R: Runtime> SyncHost for AppHost<R> {
     }
 
     fn emit_applied(&self, tables: Vec<String>) {
-        crate::distractions::rule_store::on_sync_changes(self, &tables);
-        crate::chat::authority_epoch::on_sync_changes(self, &tables);
-        #[cfg(desktop)]
-        crate::collaboration::on_sync_changes(self, &tables);
+        match domains::reactions(self) {
+            Ok(reactions) => reactions.tables_applied(&tables),
+            Err(error) => eprintln!("sync: {error}"),
+        }
         emit_applied(self, tables);
     }
 
     async fn refresh_cached(&self, notices: &[ChangeNotice]) {
-        crate::vault::preferences::on_sync_notices(self, notices).await;
-        crate::calendar::sync::on_sync_notices(self, notices);
-        crate::pomodoro::sync::on_sync_notices(self, notices);
-        #[cfg(desktop)]
-        crate::music::sync::on_sync_notices(self, notices).await;
-        #[cfg(desktop)]
-        crate::chat::sync::on_sync_notices(self, notices);
+        match domains::reactions(self) {
+            Ok(reactions) => reactions.rows_applied(notices).await,
+            Err(error) => eprintln!("sync: {error}"),
+        }
     }
 
     /// A phone serves members only while the app is in the foreground, and checks again after
@@ -743,6 +729,7 @@ struct HeadlessParts {
     write_fence: VaultWriteFence,
     pools: DatabaseState,
     key_protection: Arc<KeyProtection>,
+    domains: &'static SyncDomains,
     hooks: Box<dyn Fn() -> Hooks + Send + Sync>,
 }
 
@@ -750,21 +737,27 @@ struct HeadlessParts {
 impl HeadlessHost {
     /// Opens a host on the managers this process shares with the app runtime.
     #[cfg(mobile)]
-    pub(crate) fn open(config_dir: &Path) -> Result<Self, String> {
+    pub(crate) fn open(
+        config_dir: &Path,
+        pools: &DatabaseState,
+        domains: &'static SyncDomains,
+    ) -> Result<Self, String> {
         Self::open_with(
             config_dir,
             crate::vault::process_managers::process_managers(),
-            crate::db::vault_pools(),
+            pools,
+            domains,
         )
     }
 
     /// Opens a host on `managers`, loading pairing state from `config_dir` as app startup does
     /// unless the process already loaded it. The host reads only the app config directory and
-    /// the active vault it points at, through `pools`.
+    /// the active vault it points at, through `pools`, and serves `domains`.
     pub(crate) fn open_with(
         config_dir: &Path,
         managers: &ProcessManagers,
         pools: &DatabaseState,
+        domains: &'static SyncDomains,
     ) -> Result<Self, String> {
         managers.load_pairing(config_dir)?;
         Ok(Self(Arc::new(HeadlessParts {
@@ -773,7 +766,8 @@ impl HeadlessHost {
             write_fence: managers.write_fence().clone(),
             pools: pools.clone(),
             key_protection: managers.key_protection(),
-            hooks: Box::new(vault_hooks),
+            domains,
+            hooks: Box::new(domains.hooks),
         })))
     }
 
@@ -822,7 +816,11 @@ impl SyncHost for HeadlessHost {
     }
 
     fn asset_store(&self, vault_id: &str) -> Result<Arc<dyn AssetStore>, String> {
-        Ok(Arc::new(ActiveVaultAssets::open(self, vault_id)?))
+        Ok(Arc::new(ActiveVaultAssets::open(
+            self,
+            vault_id,
+            self.0.domains.asset_checks,
+        )?))
     }
 
     fn restorers(&self) -> &'static RecoveryRestorers {

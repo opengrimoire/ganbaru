@@ -10,10 +10,11 @@ use super::CollaborationError;
 use super::mailbox::{self, PersonMailbox};
 use super::scoped::{
     InvitationOffer, InvitingDevice, ScopeTarget, access_view, deliver_invitation,
-    issue_invitation, people_sources, plan_remove, require_capability, set_restricted, share,
-    stop_sharing_space, transfer_ownership, withdraw_pending,
+    issue_invitation, plan_remove, require_capability, set_restricted, share, stop_sharing_space,
+    transfer_ownership, withdraw_pending,
 };
 use crate::contacts::collaboration as records_store;
+use crate::people::sources::people_sources;
 use crate::sync::host::{HeadlessHost, SyncHost};
 use crate::sync::lan::transport::tests::TestDirectory;
 use crate::vault::process_managers::ProcessManagers;
@@ -179,6 +180,7 @@ async fn a_shared_project_issues_an_invitation_whose_invitee_the_scope_lists() {
         &config_dir,
         &ProcessManagers::default(),
         crate::runtime::vault_pools(),
+        &crate::runtime::sync_domains::SYNC_DOMAINS,
     )
     .expect("open the host");
     // A desktop that added a server alone seals without a LAN link.
@@ -344,6 +346,7 @@ async fn folders_inside_a_shared_project_share_as_child_spaces_of_the_mode_asked
         &config_dir,
         &ProcessManagers::default(),
         crate::runtime::vault_pools(),
+        &crate::runtime::sync_domains::SYNC_DOMAINS,
     )
     .expect("open the host");
     host.sync_files(VAULT_ID)
@@ -875,6 +878,7 @@ async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people
         &config_dir,
         &ProcessManagers::default(),
         crate::runtime::vault_pools(),
+        &crate::runtime::sync_domains::SYNC_DOMAINS,
     )
     .expect("open the host");
     host.sync_files(VAULT_ID)

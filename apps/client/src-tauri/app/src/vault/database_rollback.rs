@@ -1789,7 +1789,7 @@ mod tests {
     #[tokio::test]
     async fn another_vault_rollback_is_refused_while_enrolled_on_android() {
         use super::super::encrypted_backup::{ENROLLED_ANDROID_RESTORE_ERROR, RestorePlatform};
-        use crate::sync::lan::receiver::{is_enrolled, test_enrolled_phone};
+        use crate::sync::lan::receiver::test_enrolled_phone;
         let vault = test_vault("other-vault-enrolled");
         write_manifest(&vault, "vault-a");
         create_database(&vault, BEFORE_RESET).await;
@@ -1801,7 +1801,7 @@ mod tests {
 
         let (_, other) = validate_rollback(&vault, &kept_a).await.unwrap();
         assert!(other.is_other_vault());
-        let enrolled = is_enrolled(&phone).unwrap();
+        let enrolled = phone.is_enrolled().unwrap();
         assert_eq!(
             refuse_other_vault_rollback(RestorePlatform::Android, &other, enrolled),
             Err(ENROLLED_ANDROID_RESTORE_ERROR.to_string())
@@ -1821,7 +1821,7 @@ mod tests {
             refuse_other_vault_rollback(
                 RestorePlatform::Android,
                 &other,
-                is_enrolled(&phone).unwrap()
+                phone.is_enrolled().unwrap()
             ),
             Ok(()),
             "a phone that left sync restores another vault's copy"

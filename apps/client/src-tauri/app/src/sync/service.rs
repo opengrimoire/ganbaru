@@ -221,10 +221,17 @@ pub(crate) fn enrollment_sealer<R: Runtime>(
 }
 
 /// Runs one pass for the app config directory `config_dir` without a Tauri runtime. When the
-/// app service of this process is running, it runs the pass instead.
-#[cfg(mobile)]
-pub(crate) async fn headless_pass(config_dir: PathBuf) -> Result<HeadlessPass, String> {
-    let open = async move { blocking(move || super::host::HeadlessHost::open(&config_dir)).await };
+/// app service of this process is running, it runs the pass instead. A pass of its own opens the
+/// vault through `pools` and serves `domains`.
+#[cfg(target_os = "android")]
+pub(crate) async fn headless_pass(
+    config_dir: PathBuf,
+    pools: &'static crate::db::DatabaseState,
+    domains: &'static super::domains::SyncDomains,
+) -> Result<HeadlessPass, String> {
+    let open = async move {
+        blocking(move || super::host::HeadlessHost::open(&config_dir, pools, domains)).await
+    };
     replica::headless_pass(open).await
 }
 

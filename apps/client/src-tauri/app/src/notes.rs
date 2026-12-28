@@ -1,29 +1,4 @@
-use sqlx::SqlitePool;
 use tauri::{AppHandle, Runtime, State};
-
-/// Connects to the vault database for a Notes command after the person identity exists. Notes
-/// authors are person ids, so the first Notes use of a vault creates the identity; later uses read only the stored public key row. A linked device
-/// that cannot create it waits for sync to deliver the coordinator's identity, and Notes writes
-/// then refuse with a clear message until it arrives.
-pub(crate) async fn connect_notes<R: Runtime>(
-    app: AppHandle<R>,
-    db_url: String,
-) -> Result<SqlitePool, String> {
-    let pool = crate::db::connect_sqlite(app.clone(), db_url).await?;
-    let has_identity =
-        sqlx::query_scalar::<_, i64>("SELECT 1 FROM contacts_local_identity WHERE singleton = 1")
-            .fetch_optional(&pool)
-            .await
-            .map_err(|error| format!("read person identity: {error}"))?
-            .is_some();
-    if has_identity {
-        return Ok(pool);
-    }
-    match crate::people::identity::ensure_identity(&app, &pool).await {
-        Ok(_) | Err(crate::people::ContactsError::IdentityUnavailable(_)) => Ok(pool),
-        Err(error) => Err(format!("create person identity: {}", error.into_message())),
-    }
-}
 
 pub(crate) mod conflicts;
 mod data_source_layouts;
@@ -41,14 +16,14 @@ mod page_icon_assets;
 pub(crate) mod people;
 pub(crate) mod people_property;
 pub(crate) mod project_history;
-#[cfg(desktop)]
-pub mod working_markdown;
 
+pub(crate) use crate::people::identity::connect_with_identity as connect_notes;
 use ganbaru_notes::{
     comments, data_sources, databases, folders, links, local_user, mention_notifications,
     page_history, reads, search, suggestions, templates, transfers, undo_state, workspace_shell,
     writes,
 };
+use sqlx::SqlitePool;
 
 pub use data_source_layouts::*;
 pub use data_source_row_hierarchy::*;

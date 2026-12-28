@@ -755,7 +755,7 @@ async fn carry_forward_local_changes<R: Runtime>(
     if !staging.exists() || !holds_vault(target, expected_vault_id) {
         return Ok(());
     }
-    let files = crate::sync::sync_files(app, expected_vault_id)?;
+    let files = super::sync_state::sync_files(app, expected_vault_id)?;
     carry_into_replacement(
         &ganbaru_sync::Engine::vault(),
         staging,

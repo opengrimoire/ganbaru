@@ -1,7 +1,7 @@
 use crate::chat::device_state::{
     ChatDeviceScope, ChatDeviceState, full_access_is_trusted, set_full_access_trust,
 };
-use crate::projects::working_folders::{
+use crate::vault::working_folders::{
     ProjectWorkingFolderBindingState, WORKING_FOLDER_DEVICE_STATE_SCHEMA_VERSION,
 };
 use ganbaru_chat_contracts::models::{

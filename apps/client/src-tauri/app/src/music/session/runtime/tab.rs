@@ -434,7 +434,7 @@ impl Owner {
         if !changed {
             return Ok(());
         }
-        crate::sync::emit_applied(&self.app, vec![music::ITEMS.name.to_string()]);
+        crate::music::library_changes::publish(&self.app, music::ITEMS.name);
         if described {
             self.refresh(None).await?;
         }

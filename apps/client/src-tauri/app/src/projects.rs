@@ -3,6 +3,7 @@
 //! the active vault before calling it. Icon assets and working-folder device state stay here.
 
 pub(crate) mod agents;
+pub(crate) mod authority_changes;
 pub(crate) mod conflicts;
 pub(crate) mod custom_fields;
 pub(crate) mod dependency_cascade;
@@ -18,8 +19,6 @@ pub(crate) mod task_bulk;
 pub(crate) mod task_commands;
 pub(crate) mod task_copy;
 pub(crate) mod views;
-#[cfg(desktop)]
-pub(crate) mod working_folders;
 pub(crate) mod workspace;
 
 pub(crate) use ganbaru_projects::guard;

@@ -272,9 +272,11 @@ pub(super) async fn private_conversations(
     .await
     .map_err(|error| failed("read the project's conversations", error))?;
     let people = match &parent {
-        Some(parent) => super::scoped::people_sources(pool, None, Some(parent.space), now_ms)
-            .await
-            .map_err(CollaborationError::Failed)?,
+        Some(parent) => {
+            crate::people::sources::people_sources(pool, None, Some(parent.space), now_ms)
+                .await
+                .map_err(CollaborationError::Failed)?
+        }
         None => ganbaru_collaboration::PeopleSources::default(),
     };
     let local_id = own.contact_id();

@@ -32,7 +32,9 @@ impl<R: Runtime> CoordinatorState<R> {
         }
         super::require_active_vault(&crate::vault::active_vault_id(&self.app)?, &vault_id)?;
         self.bundle_preparations.admit(&device_id, Instant::now())?;
-        crate::distractions::usage_totals::flush_active_vault(&self.app).await?;
+        crate::sync::domains::reactions(&self.app)?
+            .before_snapshot()
+            .await?;
         let transfer_id = random_token("transfer")?;
         let snapshot_quiescence = begin_snapshot_quiescence(&self.app).await?;
         let archived = archive_active_vault(&self.app, &self.pairing, &transfer_id).await;

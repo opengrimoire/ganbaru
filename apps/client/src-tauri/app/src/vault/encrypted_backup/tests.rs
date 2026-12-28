@@ -1,5 +1,6 @@
 use super::*;
-use crate::sync::backup_keys::LogAuthority;
+use crate::runtime::sync_domains::rebuild_staged_vault;
+use crate::vault::backup_keys::LogAuthority;
 use ganbaru_sync_contracts::RecoverySeed;
 
 fn summary(vault: &str, other_devices: usize) -> EnrollmentSummary {
@@ -276,7 +277,7 @@ async fn staging_a_backup_file_clears_forged_local_rows() {
         space: SpaceId::personal(&original.vault_id),
         opened_by: Some(kit(0x42)),
     };
-    stage_restored_vault(&archive, &from_file, origin)
+    stage_restored_vault(&archive, &from_file, origin, rebuild_staged_vault)
         .await
         .unwrap();
     assert_eq!(count_rows(&from_file, "sync_space_keys").await, 0);
@@ -300,9 +301,14 @@ async fn staging_a_backup_file_clears_forged_local_rows() {
     ));
 
     let private = root.join("private");
-    stage_restored_vault(&archive, &private, ArchiveOrigin::PrivateArchive)
-        .await
-        .unwrap();
+    stage_restored_vault(
+        &archive,
+        &private,
+        ArchiveOrigin::PrivateArchive,
+        rebuild_staged_vault,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         count_rows(&private, "sync_space_keys").await,
         1,
@@ -314,7 +320,13 @@ async fn staging_a_backup_file_clears_forged_local_rows() {
         opened_by: None,
     };
     assert!(matches!(
-        stage_restored_vault(&archive, &root.join("elsewhere"), elsewhere).await,
+        stage_restored_vault(
+            &archive,
+            &root.join("elsewhere"),
+            elsewhere,
+            rebuild_staged_vault
+        )
+        .await,
         Err(RestoreError::Refused(BackupRefusal::Damaged))
     ));
     fs::remove_dir_all(root).unwrap();
@@ -414,10 +426,16 @@ async fn a_backup_of_a_vault_whose_database_is_lost_restores_as_an_independent_c
         opened_by: Some(kit(0x42)),
     };
 
-    let (info, placement) =
-        stage_and_plan(device, &honest, &root.join("staging"), origin, Some(&lost))
-            .await
-            .unwrap();
+    let (info, placement) = stage_and_plan(
+        device,
+        &honest,
+        &root.join("staging"),
+        origin,
+        Some(&lost),
+        rebuild_staged_vault,
+    )
+    .await
+    .unwrap();
 
     assert_eq!(info.vault_id, vault_id);
     assert_eq!(placement, RestorePlacement::IndependentCopy);
@@ -496,9 +514,16 @@ async fn placement_restores_an_honest_backup_in_place_and_a_forged_one_as_a_copy
     ];
     for (index, (name, archive, origin, active, expected)) in cases.into_iter().enumerate() {
         let staging = root.join(format!("staging-{index}"));
-        let (info, placement) = stage_and_plan(device, archive, &staging, origin, active)
-            .await
-            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        let (info, placement) = stage_and_plan(
+            device,
+            archive,
+            &staging,
+            origin,
+            active,
+            rebuild_staged_vault,
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{name}: {error:?}"));
         assert_eq!(info.vault_id, vault_id, "{name}");
         assert_eq!(placement, expected, "{name}");
     }
@@ -547,7 +572,15 @@ async fn a_backup_whose_database_carries_extra_schema_objects_is_refused() {
         let archive = root.join(format!("forged-{index}.zip"));
         archive_vault_with(&vault, &archive, forge, undo).await;
         let staging = root.join(format!("staging-{index}"));
-        let staged = stage_and_plan(device, &archive, &staging, origin, Some(&active)).await;
+        let staged = stage_and_plan(
+            device,
+            &archive,
+            &staging,
+            origin,
+            Some(&active),
+            rebuild_staged_vault,
+        )
+        .await;
         match staged {
             Err(RestoreError::Failed(error)) => assert!(
                 error.contains("schema differs"),
@@ -566,6 +599,7 @@ async fn a_backup_whose_database_carries_extra_schema_objects_is_refused() {
         &root.join("staging-honest"),
         origin,
         Some(&active),
+        rebuild_staged_vault,
     )
     .await
     .unwrap();
@@ -868,9 +902,14 @@ async fn a_replaced_vault_copy_stages_as_the_vault_it_was_and_detaches_into_a_ne
 
     let archive = replaced_vault_backup_path(&kept, &backup.id).unwrap();
     let staging = restore_staging_path(&root.join("Ganbaru")).unwrap();
-    let info = stage_restored_vault(&archive, &staging, ArchiveOrigin::PrivateArchive)
-        .await
-        .unwrap();
+    let info = stage_restored_vault(
+        &archive,
+        &staging,
+        ArchiveOrigin::PrivateArchive,
+        rebuild_staged_vault,
+    )
+    .await
+    .unwrap();
     assert_eq!(info.vault_id, original.vault_id);
     let pool = registry
         .connect_path(database_path(&staging))
@@ -916,11 +955,11 @@ fn a_replaced_vault_restore_reads_only_known_copies_in_the_private_folder() {
 
 #[test]
 fn an_enrolled_android_phone_refuses_to_restore_another_vault_until_it_leaves_sync() {
-    use crate::sync::lan::receiver::{is_enrolled, test_enrolled_phone};
+    use crate::sync::lan::receiver::test_enrolled_phone;
     use RestorePlatform::{Android, Desktop};
     let root = unique_test_path("enrolled-phone");
     let phone = test_enrolled_phone(&root);
-    let enrolled = is_enrolled(&phone).unwrap();
+    let enrolled = phone.is_enrolled().unwrap();
     assert!(enrolled);
     assert_eq!(
         refuse_enrolled(Android, enrolled),
@@ -935,7 +974,7 @@ fn an_enrolled_android_phone_refuses_to_restore_another_vault_until_it_leaves_sy
     // Leaving sync clears the coordinator pin. The log still lists the devices it once
     // enrolled, which only decides that the restored copy detaches into a new space.
     phone.leave().unwrap();
-    let enrolled = is_enrolled(&phone).unwrap();
+    let enrolled = phone.is_enrolled().unwrap();
     assert!(!enrolled);
     assert_eq!(refuse_enrolled(Android, enrolled), Ok(()));
     assert_eq!(refuse_other_vault_while_enrolled(Android, enrolled), Ok(()));

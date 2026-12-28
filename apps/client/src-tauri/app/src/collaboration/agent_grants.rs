@@ -708,10 +708,14 @@ pub async fn collaboration_agent_access<R: Runtime>(
             members: Vec::new(),
         });
     };
-    let sources =
-        super::scoped::people_sources(&pool, own_name.map(|name| (own, name)), Some(space), now_ms)
-            .await
-            .map_err(CollaborationError::Failed)?;
+    let sources = crate::people::sources::people_sources(
+        &pool,
+        own_name.map(|name| (own, name)),
+        Some(space),
+        now_ms,
+    )
+    .await
+    .map_err(CollaborationError::Failed)?;
     agent_access(&pool, &own, space, &sources, now_ms).await
 }
 

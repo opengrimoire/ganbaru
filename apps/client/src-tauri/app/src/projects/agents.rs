@@ -118,13 +118,15 @@ pub async fn projects_remove_agent(
     db_url: String,
     request: ProjectAgentRequest,
 ) -> Result<Vec<ProjectRosterAgent>, String> {
-    let pool = connect_sqlite(app.clone(), db_url).await?;
+    let authority = super::authority_changes::of(&app)?;
+    let pool = connect_sqlite(app, db_url).await?;
     let project_id = request.project_id.trim();
     let left = remove(&pool, project_id, request.agent_id.trim()).await?;
     if left > 0 {
-        crate::chat::organization::access::revoke_after_membership_removal(&app, &pool)
+        authority
+            .memberships_removed(&pool)
             .await
-            .map_err(|error| format!("stop the removed agent's Chat work: {}", error.message))?;
+            .map_err(|error| format!("stop the removed agent's Chat work: {error}"))?;
     }
     roster(&pool, project_id).await
 }

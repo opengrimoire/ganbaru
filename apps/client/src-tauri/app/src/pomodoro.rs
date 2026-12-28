@@ -9,7 +9,6 @@ pub(crate) mod idle;
 pub(crate) mod native_runtime;
 #[cfg(desktop)]
 pub(crate) mod overlay;
-pub(crate) mod sync;
 #[cfg(desktop)]
 pub(crate) use native_runtime::{
     FocusNativeContext, capture_native_context, native_control_in_context,

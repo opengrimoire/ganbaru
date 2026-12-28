@@ -21,12 +21,12 @@ use super::backup::{
     SkippedEntries, extract_backup_archive, move_into_new_folder, replacement_shrinks_drastically,
     validate_restored_vault,
 };
+use super::backup_keys::{self, EnrollmentSummary, RestoreKeys};
 use super::quiescence::{self, RunningTerminals, VaultTransition};
 use super::{
     FileAccess, VaultInfo, VaultManifest, database_path, manifest_path, new_vault_id, now_utc,
     read_vault_manifest, vault_info_from_path, write_text_file_atomically,
 };
-use crate::sync::backup_keys::{self, EnrollmentSummary, RestoreKeys};
 use chrono::SecondsFormat;
 use ganbaru_sync_contracts::backup::{BackupError, BackupHeader, FileKey};
 use ganbaru_sync_contracts::{
@@ -39,7 +39,9 @@ use ganbaru_sync_replica::backup::{
 use serde::Serialize;
 use sqlx::Connection;
 use std::fs;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Mutex;
 use tauri::{Manager, Runtime};
 
@@ -188,9 +190,8 @@ fn refuse_enrolled(platform: RestorePlatform, enrolled: bool) -> Result<(), Back
 
 /// Whether this device is enrolled now: it pins a coordinator or coordinates enrolled peers.
 pub(super) fn device_enrolled(app: &tauri::AppHandle) -> Result<bool, String> {
-    crate::sync::lan::receiver::is_enrolled(
-        &app.state::<crate::sync::lan::pairing::PairingManager>(),
-    )
+    app.state::<ganbaru_sync_network::pairing::PairingManager>()
+        .is_enrolled()
 }
 
 /// Error of a restore that would put another vault in place of one enrolled on Android. The
@@ -1153,15 +1154,31 @@ async fn restore_pending(
     place_restored_backup(app, transition, &archive, origin, active.as_ref()).await
 }
 
+/// Rebuilds the derived state of the vault staged in a folder with the hooks of every domain.
+pub(crate) type StagedRebuild =
+    fn(&Path) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>>;
+
+/// How a restore rebuilds a staged vault, registered by the composition root.
+#[derive(Clone, Copy)]
+pub(crate) struct RestoreRebuild(pub(crate) StagedRebuild);
+
+/// The rebuild the composition root registered.
+fn staged_rebuild(app: &tauri::AppHandle) -> Result<StagedRebuild, String> {
+    app.try_state::<RestoreRebuild>()
+        .map(|rebuild| rebuild.0)
+        .ok_or_else(|| "restoring a backup is not ready yet".to_string())
+}
+
 /// Extracts the archive into the new folder `staging` and checks that it is a whole vault
 /// whose schema is exactly the one the current migrations create, before any row is read or
 /// written, so a forged trigger, view, index, or table never reaches a later write. A backup
 /// file must be a vault of the space it declares, and its device-local rows are reset, since
-/// the file proves only that the kit or an epoch key opens it.
+/// the file proves only that the kit or an epoch key opens it. `rebuild` then derives the rest.
 async fn stage_restored_vault(
     archive: &Path,
     staging: &Path,
     origin: ArchiveOrigin,
+    rebuild: StagedRebuild,
 ) -> Result<VaultInfo, RestoreError> {
     let extract_archive = archive.to_path_buf();
     let extract_staging = staging.to_path_buf();
@@ -1183,7 +1200,7 @@ async fn stage_restored_vault(
     }
     // A backup does not say whether a server wrote it, and rebuilding repeats what a desktop
     // already computed.
-    crate::sync::rebuild_staged_vault(staging).await?;
+    rebuild(staging).await?;
     Ok(info)
 }
 
@@ -1196,8 +1213,9 @@ async fn stage_and_plan(
     staging: &Path,
     origin: ArchiveOrigin,
     active: Option<&ActiveVault>,
+    rebuild: StagedRebuild,
 ) -> Result<(VaultInfo, RestorePlacement), RestoreError> {
-    let info = stage_restored_vault(archive, staging, origin).await?;
+    let info = stage_restored_vault(archive, staging, origin, rebuild).await?;
     let (backup, staged_keys) = read_staged_state(staging, &info.vault_id, device_id).await?;
     let opened = active.and_then(ActiveVault::opened);
     let trusted = origin.trusts(opened.map(|opened| &opened.keys), &staged_keys);
@@ -1389,8 +1407,15 @@ async fn place_restored_backup(
         blocking(move || swap_journal::recover_or_refuse(&recover_target)).await??;
         let staged = StagedFolder::new(&staging);
         let device_id = super::ensure_device_id(app)?;
-        let (_, placement) =
-            stage_and_plan(&device_id, archive, &staging, origin, Some(active)).await?;
+        let (_, placement) = stage_and_plan(
+            &device_id,
+            archive,
+            &staging,
+            origin,
+            Some(active),
+            staged_rebuild(app)?,
+        )
+        .await?;
         if placement == RestorePlacement::InPlace {
             let restored = replace_active_vault(
                 app,
@@ -1446,7 +1471,7 @@ async fn restore_in_new_folder(
     .map_err(|error| format!("create restore staging: {error}"))?;
     let staged = StagedFolder::new(&staging_parent);
     let staging = staging_parent.join("vault");
-    stage_restored_vault(archive, &staging, origin).await?;
+    stage_restored_vault(archive, &staging, origin, staged_rebuild(app)?).await?;
     detach_restored_copy(&staging).await?;
     let (move_staging, move_target) = (staging.clone(), target.clone());
     blocking(move || {
@@ -1481,7 +1506,15 @@ async fn place_restored_backup(
     .await??;
     let staged = StagedFolder::new(&staging);
     let device_id = super::ensure_device_id(app)?;
-    let (_, placement) = stage_and_plan(&device_id, archive, &staging, origin, active).await?;
+    let (_, placement) = stage_and_plan(
+        &device_id,
+        archive,
+        &staging,
+        origin,
+        active,
+        staged_rebuild(app)?,
+    )
+    .await?;
     let other_vault = placement == RestorePlacement::IndependentCopy;
     if other_vault {
         detach_restored_copy(&staging).await?;

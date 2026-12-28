@@ -10,8 +10,7 @@ use sqlx::SqlitePool;
 use std::path::Path;
 use tauri::{AppHandle, Runtime};
 
-use super::guard;
-use crate::chat::sync::RevocationWake;
+use super::{authority_changes, guard};
 use crate::db::connect_sqlite;
 use crate::vault;
 
@@ -32,12 +31,13 @@ pub async fn projects_update_project<R: Runtime>(
     db_url: String,
     project: ProjectUpdate,
 ) -> Result<ProjectsMutationRows, String> {
+    let authority = authority_changes::of(&app)?;
     let pool = connect_sqlite(app.clone(), db_url).await?;
     let vault_root = vault::active_writable_vault_path(&app)?;
     guard::require_request(&pool, &project).await?;
     let mutation = project_commands::update_project(&pool, &vault_root, project).await?;
     // An update may move the project to another group, which changes the scope of its Chat runs.
-    crate::chat::authority_epoch::bump_authority_epoch(&app);
+    authority.scope_changed();
     Ok(mutation)
 }
 
@@ -48,12 +48,13 @@ pub async fn projects_set_project_lifecycle<R: Runtime>(
     db_url: String,
     change: ProjectLifecycleChange,
 ) -> Result<ProjectsMutationRows, String> {
+    let authority = authority_changes::of(&app)?;
     let pool = connect_sqlite(app.clone(), db_url).await?;
     vault::active_writable_vault_path(&app)?;
     guard::require_row(&pool, PROJECTS_TABLE, &change.project_id).await?;
     let mutation = lifecycle::set_project_lifecycle(&pool, change).await?;
     // Archiving a project ends the live authority of its Chat runs.
-    crate::chat::authority_epoch::bump_authority_epoch(&app);
+    authority.scope_changed();
     Ok(mutation)
 }
 
@@ -85,6 +86,7 @@ pub async fn projects_delete_project<R: Runtime>(
     db_url: String,
     project_id: String,
 ) -> Result<ProjectsMutationRows, String> {
+    let authority = authority_changes::of(&app)?;
     let pool = connect_sqlite(app.clone(), db_url).await?;
     let vault_root = vault::active_writable_vault_path(&app)?;
     #[cfg(mobile)]
@@ -96,19 +98,20 @@ pub async fn projects_delete_project<R: Runtime>(
             .map_err(|error| format!("list Chat files of the project: {}", error.message))?;
     guard::require_row(&pool, PROJECTS_TABLE, &project_id).await?;
     ganbaru_notes::guard::require_project_delete(&pool, &project_id).await?;
-    let mutation = delete_project_and_wake(&pool, &project_id, &app).await?;
+    let mutation =
+        delete_project_and_wake(&pool, &project_id, || authority.authorizations_removed()).await?;
     #[cfg(desktop)]
     remove_deleted_project_chat_files(&pool, &vault_root, &chat_files).await;
     Ok(mutation)
 }
 
-/// Deletes a project with its Notes pages, then wakes the access revocation drain: the cascade
+/// Deletes a project with its Notes pages, then calls `wake` to start the access revocation drain: the cascade
 /// removes the project's Chat conversations with the authorizations and runs that targeted them,
 /// so only the drain's orphaned run sweep can stop those runs.
 pub(crate) async fn delete_project_and_wake(
     pool: &sqlx::SqlitePool,
     project_id: &str,
-    wake: &impl RevocationWake,
+    wake: impl FnOnce(),
 ) -> Result<ProjectsMutationRows, String> {
     let mut tx = pool
         .begin()
@@ -119,7 +122,7 @@ pub(crate) async fn delete_project_and_wake(
     tx.commit()
         .await
         .map_err(|error| format!("commit project delete: {error}"))?;
-    wake.wake_revocation_drain();
+    wake();
     Ok(mutation)
 }
 

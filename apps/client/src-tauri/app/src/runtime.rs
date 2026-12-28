@@ -1,5 +1,7 @@
 //! Platform composition roots that register plugins, managed state, and command handlers.
 
+#[cfg(target_os = "android")]
+mod android_sync;
 #[cfg(desktop)]
 mod desktop;
 // Desktop test builds also compile the mobile root so its handler paths stay type-checked.
@@ -7,6 +9,8 @@ mod desktop;
 #[cfg_attr(not(mobile), allow(dead_code))]
 mod mobile;
 
+mod domain_events;
+pub(crate) mod sync_domains;
 mod vault_participants;
 
 use crate::db::DatabaseState;

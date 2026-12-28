@@ -99,7 +99,7 @@ const COMMAND_SOURCES: [(&str, &str); 15] = [
         "working_markdown.rs",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/src/notes/working_markdown.rs"
+            "/src/chat/working_markdown.rs"
         )),
     ),
     (

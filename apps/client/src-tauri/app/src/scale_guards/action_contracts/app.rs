@@ -62,6 +62,7 @@ impl SyncPasses {
                     config_dir,
                     &ProcessManagers::default(),
                     crate::runtime::vault_pools(),
+                    &crate::runtime::sync_domains::SYNC_DOMAINS,
                 ),
             ),
             passes: ServicePasses::new(&runtime),

@@ -910,10 +910,10 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             notes::notes_list_archived_pages,
             notes::notes_list_sidebar_pages,
             notes::notes_list_folders,
-            notes::working_markdown::notes_list_working_markdown,
-            notes::working_markdown::notes_read_working_markdown,
-            notes::working_markdown::notes_save_working_markdown,
-            notes::working_markdown::notes_open_working_markdown,
+            chat::working_markdown::notes_list_working_markdown,
+            chat::working_markdown::notes_read_working_markdown,
+            chat::working_markdown::notes_save_working_markdown,
+            chat::working_markdown::notes_open_working_markdown,
             notes::notes_create_folder,
             notes::notes_update_folder,
             notes::notes_delete_folder,
@@ -1244,6 +1244,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                 eprintln!("app config directory permissions are unchanged: {error}");
             }
             super::vault_participants::register(app.handle());
+            super::sync_domains::register(app.handle());
+            super::domain_events::register(app.handle());
             super::listen_for_preference_changes(app.handle());
             app.manage(crate::pomodoro::native_runtime::phases(app.handle()));
             app.manage(chat::live_execution::RemoteApprovals::new(

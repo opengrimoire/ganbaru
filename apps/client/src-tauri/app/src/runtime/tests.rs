@@ -279,7 +279,7 @@ fn mobile_runtime_excludes_desktop_only_commands() {
         "vault::vault_pick_create",
         "sync::lan::sync_respond_enrollment",
         "notes::notes_pick_",
-        "notes::working_markdown::",
+        "chat::working_markdown::",
         "notes::notes_import_notion_export_folder",
         "profile_images::profile_image_pick_file",
         "quick_notes::quick_notes_pick_images",

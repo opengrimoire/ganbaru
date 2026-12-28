@@ -38,6 +38,7 @@ pub use documents::*;
 
 pub(crate) mod automatic_backup;
 pub(crate) mod backup;
+pub(crate) mod backup_keys;
 pub(crate) mod chat_device_state;
 pub(crate) mod database_rollback;
 pub(crate) mod devices;
@@ -54,8 +55,10 @@ pub(crate) mod process_managers;
 pub(crate) mod quiescence;
 pub(crate) mod replaced_vaults;
 pub(crate) mod runtime_lifecycle;
+pub(crate) mod sync_state;
 pub(crate) mod transition_order;
 pub(crate) mod vault_lock;
+pub(crate) mod working_folders;
 pub(crate) mod write_fence;
 
 pub const APP_SQLITE_FILE: &str = ganbaru_sync_replica::backup::DATABASE_FILE;

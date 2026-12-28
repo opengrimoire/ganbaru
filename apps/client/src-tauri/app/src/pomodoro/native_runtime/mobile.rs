@@ -66,7 +66,7 @@ struct AcceptedPhase {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct AcceptedNotification {
+pub(crate) struct AcceptedNotification {
     run_id: String,
     event_id: String,
     event_title: Option<String>,
@@ -318,22 +318,22 @@ pub(super) struct AndroidPresentation {
 impl AndroidPresentation {
     pub async fn configure_copy(
         &mut self,
-        app: &tauri::AppHandle,
+        service: &super::FocusService,
         copy: FocusNotificationCopy,
     ) -> Result<(), FocusExecutionError> {
-        use ganbaru_mobile_notifications::MobileNotificationsExt;
         copy.validate()?;
         if self.copy.as_ref() == Some(&copy) {
             return Ok(());
         }
-        let app = app.clone();
+        let host = std::sync::Arc::clone(&service.state.surroundings);
         let retained = copy.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            app.mobile_notifications()
-                .configure_focus_notification_copy(&retained)
-        })
-        .await
-        .map_err(|error| format!("Configure native Focus language: {error}"))??;
+        service
+            .state
+            .vault
+            .runtime()
+            .spawn_blocking(move || host.configure_notification_copy(&retained))
+            .await
+            .map_err(|error| format!("Configure native Focus language: {error}"))??;
         self.copy = Some(copy);
         self.copy_changed = true;
         Ok(())
@@ -341,11 +341,10 @@ impl AndroidPresentation {
 
     pub async fn apply(
         &mut self,
-        app: &tauri::AppHandle,
+        service: &super::FocusService,
         projection: &super::FocusProjection,
         now: i64,
     ) -> Result<(), FocusExecutionError> {
-        use ganbaru_mobile_notifications::MobileNotificationsExt;
         let Some(snapshot) = &projection.snapshot else {
             return Ok(());
         };
@@ -386,13 +385,14 @@ impl AndroidPresentation {
         );
         let has_completion = closed.is_some() || self.pending_completion.is_some();
         if (has_phase || has_completion) && self.copy.is_none() {
-            let app = app.clone();
-            self.copy = tauri::async_runtime::spawn_blocking(move || {
-                app.mobile_notifications()
-                    .focus_notification_copy::<FocusNotificationCopy>()
-            })
-            .await
-            .map_err(|error| format!("Read native Focus language: {error}"))??;
+            let host = std::sync::Arc::clone(&service.state.surroundings);
+            self.copy = service
+                .state
+                .vault
+                .runtime()
+                .spawn_blocking(move || host.notification_copy())
+                .await
+                .map_err(|error| format!("Read native Focus language: {error}"))??;
         }
         let notification = if has_phase {
             accepted_notification(
@@ -401,7 +401,10 @@ impl AndroidPresentation {
                 self.copy
                     .clone()
                     .ok_or_else(|| "Focus notification language is not ready".to_owned())?,
-                crate::pomodoro::surroundings::of(app)?.pause_lifts_blocking(snapshot.mode.kind()),
+                service
+                    .state
+                    .surroundings
+                    .pause_lifts_blocking(snapshot.mode.kind()),
             )?
         } else {
             None
@@ -436,40 +439,39 @@ impl AndroidPresentation {
         }
         let completion = self.pending_completion.clone();
         self.last_attempted = Some(key.clone());
-        let app = app.clone();
+        let publishing = service.clone();
         let vault_id = projection
             .vault_id
             .clone()
             .ok_or_else(|| "Focus notification has no vault".to_owned())?;
         let generation = projection.vault_generation;
         let revision = snapshot.revision;
-        tauri::async_runtime::spawn_blocking(move || {
-            if !super::presentation_is_current(&app, generation, revision) {
-                return Err("Native Focus phase delivery was superseded or expired".to_owned());
-            }
-            if crate::vault::active_vault_id(&app)? != vault_id {
-                return Err("Focus notification belongs to an inactive vault".to_owned());
-            }
-            let completed = completion.is_some();
-            if let Some(completion) = completion {
-                app.mobile_notifications().complete_focus_notification(
-                    &completion,
-                    generation,
-                    revision,
-                )?;
-            }
-            match notification {
-                Some(notification) => app.mobile_notifications().publish_focus_notification(
-                    &notification,
-                    generation,
-                    revision,
-                ),
-                None if completed => Ok(()),
-                None => app.mobile_notifications().cancel_focus_notification(),
-            }
-        })
-        .await
-        .map_err(|error| format!("Publish accepted native Focus phase: {error}"))??;
+        service
+            .state
+            .vault
+            .runtime()
+            .spawn_blocking(move || {
+                if !publishing.accepts_presentation(generation, revision) {
+                    return Err("Native Focus phase delivery was superseded or expired".to_owned());
+                }
+                if publishing.state.vault.vault_id()? != vault_id {
+                    return Err("Focus notification belongs to an inactive vault".to_owned());
+                }
+                let host = &publishing.state.surroundings;
+                let completed = completion.is_some();
+                if let Some(completion) = completion {
+                    host.complete_notification(&completion, generation, revision)?;
+                }
+                match notification {
+                    Some(notification) => {
+                        host.publish_notification(&notification, generation, revision)
+                    }
+                    None if completed => Ok(()),
+                    None => host.cancel_notification(),
+                }
+            })
+            .await
+            .map_err(|error| format!("Publish accepted native Focus phase: {error}"))??;
         self.published = Some(key);
         self.pending_completion = None;
         self.completion_captured_at = None;
@@ -477,14 +479,18 @@ impl AndroidPresentation {
         Ok(())
     }
 
-    pub async fn revoke(&mut self, app: &tauri::AppHandle) -> Result<(), FocusExecutionError> {
-        use ganbaru_mobile_notifications::MobileNotificationsExt;
-        let app = app.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            app.mobile_notifications().cancel_focus_notification()
-        })
-        .await
-        .map_err(|error| format!("Revoke native Focus phase: {error}"))??;
+    pub async fn revoke(
+        &mut self,
+        service: &super::FocusService,
+    ) -> Result<(), FocusExecutionError> {
+        let host = std::sync::Arc::clone(&service.state.surroundings);
+        service
+            .state
+            .vault
+            .runtime()
+            .spawn_blocking(move || host.cancel_notification())
+            .await
+            .map_err(|error| format!("Revoke native Focus phase: {error}"))??;
         self.published = None;
         self.last_attempted = None;
         self.pending_completion = None;

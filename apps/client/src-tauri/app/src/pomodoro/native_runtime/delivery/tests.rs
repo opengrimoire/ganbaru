@@ -61,6 +61,9 @@ impl worker::DeliveryBackend for TestBackend {
     fn next_deadline(&self) -> Option<i64> {
         None
     }
+    fn now_ms(&self) -> Result<i64, FocusExecutionError> {
+        Ok(0)
+    }
 }
 
 fn start(backend: TestBackend) -> (DeliveryHandle, tokio::task::JoinHandle<()>) {

@@ -961,7 +961,7 @@ fn answer_native_focus_alert(
         return;
     };
     if action == "default"
-        && crate::pomodoro::native_runtime::presentation_is_current(
+        && crate::pomodoro::handles::presentation_is_current(
             app,
             context.vault_generation,
             context.revision,
@@ -971,7 +971,7 @@ fn answer_native_focus_alert(
     }
     if let Some(intent) = actions.intent(action)
         && let Err(error) =
-            crate::pomodoro::native_runtime::native_control_in_context(app, intent, context.clone())
+            crate::pomodoro::handles::native_control_in_context(app, intent, context.clone())
     {
         eprintln!("Native Focus notification action: {error}");
     }
@@ -986,7 +986,7 @@ pub(crate) fn show_native_focus_alert(
     context: crate::pomodoro::native_runtime::FocusNativeContext,
     alert: NativeFocusAlert,
 ) -> Result<(), String> {
-    if !crate::pomodoro::native_runtime::presentation_is_current(
+    if !crate::pomodoro::handles::presentation_is_current(
         &app,
         context.vault_generation,
         context.revision,
@@ -1037,7 +1037,7 @@ pub(crate) fn show_native_focus_alert(
     };
     notification.timeout(timeout_ms as i32);
     apply_linux_notification_hints(&mut notification, Some("reminder"), true, true);
-    if !crate::pomodoro::native_runtime::presentation_is_current(
+    if !crate::pomodoro::handles::presentation_is_current(
         &app,
         context.vault_generation,
         context.revision,

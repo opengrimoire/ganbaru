@@ -299,7 +299,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             calendar::reads::calendar_load_export_snapshot,
             calendar::events::preview::calendar_preview_edit,
             calendar::events::commit::calendar_commit_edit,
-            pomodoro::native_runtime::calendar_edit::calendar_dismiss_delete_undo,
+            pomodoro::commands::calendar_dismiss_delete_undo,
             calendar::import::calendar_bulk_import,
             calendar::calendars::calendar_list_calendars,
             calendar::calendars::calendar_find_imported_calendar,
@@ -311,12 +311,12 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             calendar::conflicts::calendar_resolve_conflict,
             pomodoro::pomodoro_load_segments_for_events,
             pomodoro::focus_device_activity,
-            pomodoro::native_runtime::focus_snapshot,
-            pomodoro::native_runtime::focus_command,
-            pomodoro::native_runtime::focus_notification_copy,
-            pomodoro::native_runtime::focus_subscribe,
-            pomodoro::native_runtime::focus_renew_subscription,
-            pomodoro::native_runtime::focus_unsubscribe,
+            pomodoro::commands::focus_snapshot,
+            pomodoro::commands::focus_command,
+            pomodoro::commands::focus_notification_copy,
+            pomodoro::commands::focus_subscribe,
+            pomodoro::commands::focus_renew_subscription,
+            pomodoro::commands::focus_unsubscribe,
             crate::distractions::android::distractions_mobile_update_copy,
             crate::distractions::android::distractions_mobile_load_usage_projection,
             crate::distractions::rule_commands::distractions_rules_load,
@@ -733,7 +733,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             super::sync_domains::register(app.handle());
             super::domain_events::register(app.handle());
             super::listen_for_preference_changes(app.handle());
-            app.manage(crate::pomodoro::native_runtime::phases(app.handle()));
+            app.manage(crate::pomodoro::handles::phases(app.handle()));
             app.manage(crate::sync::chat_live::remote_live_work(app.handle()));
             crate::sync::lan::initialize(app.handle());
             #[cfg(target_os = "android")]
@@ -752,7 +752,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                 music::soundscape_service::setup(app.handle());
             }
             music::session::setup(app.handle());
-            pomodoro::setup(app.handle());
+            if let Err(error) = super::focus_host::compose(app.handle()) {
+                eprintln!("{error}");
+            }
             #[cfg(target_os = "android")]
             crate::distractions::android::runtime::setup(app.handle());
             #[cfg(target_os = "android")]

@@ -1,19 +1,21 @@
-//! Bounded WebView presentation streams. Channels carry compact invalidations,
+//! Bounded window presentation streams. They carry compact invalidations,
 //! while snapshots remain in the serialized native owner.
 //!
 //! A stream lives as long as what native code can see of its window: it ends when the window
-//! closes, when a send on its channel fails, when the window unsubscribes, or when the window
+//! closes, when a send on it fails, when the window unsubscribes, or when the window
 //! subscribes again, because each page holds one Focus client and a reloaded page replaces it.
 //! Windows need no timer to keep a stream alive.
 
 use std::collections::BTreeMap;
 
 use serde::Serialize;
-use tauri::ipc::Channel;
 
 use super::{FocusErrorCode, FocusExecutionError, FocusProjection, error};
 
 const MAX_SUBSCRIPTIONS: usize = 8;
+
+/// Delivers notices to one window. An error ends the stream.
+pub(crate) type NoticeSink = Box<dyn Fn(FocusNotice) -> Result<(), String> + Send + Sync>;
 
 /// Small enough for direct channel delivery without cached snapshot bodies.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -130,14 +132,14 @@ impl<T> Subscriptions<T> {
     }
 }
 
-impl Subscriptions<Channel<FocusNotice>> {
+impl Subscriptions<NoticeSink> {
     pub fn publish(&mut self, projection: &FocusProjection) {
         let notice = FocusNotice::from(projection);
         self.entries.retain(|_, subscription| {
             if subscription.last.as_ref() == Some(&notice) {
                 return true;
             }
-            match subscription.transport.send(notice.clone()) {
+            match (subscription.transport)(notice.clone()) {
                 Ok(()) => {
                     subscription.last = Some(notice.clone());
                     true

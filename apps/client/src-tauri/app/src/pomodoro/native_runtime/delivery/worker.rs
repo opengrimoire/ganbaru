@@ -7,7 +7,7 @@ use std::{
 };
 use tokio::sync::watch;
 
-use super::super::effects;
+use super::super::{FocusService, effects};
 use super::{DeliveryStatus, DesiredDelivery};
 
 pub(super) trait DeliveryBackend: Send + 'static {
@@ -18,17 +18,19 @@ pub(super) trait DeliveryBackend: Send + 'static {
     fn revoke(&mut self) -> impl Future<Output = Result<(), FocusExecutionError>> + Send;
     fn invalidate_preferences(&mut self);
     fn next_deadline(&self) -> Option<i64>;
+    /// The wall clock that [`Self::next_deadline`] uses.
+    fn now_ms(&self) -> Result<i64, FocusExecutionError>;
 }
 
 pub(super) struct NativeDelivery {
-    app: tauri::AppHandle,
+    service: FocusService,
     effects: effects::FocusEffects,
 }
 
 impl NativeDelivery {
-    pub fn new(app: tauri::AppHandle) -> Self {
+    pub fn new(service: FocusService) -> Self {
         Self {
-            app,
+            service,
             effects: effects::FocusEffects::default(),
         }
     }
@@ -55,14 +57,14 @@ impl DeliveryBackend for NativeDelivery {
         #[cfg(not(target_os = "ios"))]
         if let Some(copy) = &desired.copy {
             self.effects
-                .configure_notification_copy(&self.app, copy.clone())
+                .configure_notification_copy(&self.service, copy.clone())
                 .await?;
         }
         self.effects
             .apply(
-                &self.app,
+                &self.service,
                 &projection,
-                super::super::now_ms()?,
+                self.service.now_ms()?,
                 super::super::EFFECT_LEASE_MS,
                 accepted.pool.as_ref(),
             )
@@ -70,13 +72,16 @@ impl DeliveryBackend for NativeDelivery {
     }
 
     async fn revoke(&mut self) -> Result<(), FocusExecutionError> {
-        self.effects.revoke(&self.app).await
+        self.effects.revoke(&self.service).await
     }
     fn invalidate_preferences(&mut self) {
         self.effects.invalidate_preferences();
     }
     fn next_deadline(&self) -> Option<i64> {
         self.effects.next_presentation_deadline()
+    }
+    fn now_ms(&self) -> Result<i64, FocusExecutionError> {
+        self.service.now_ms()
     }
 }
 
@@ -159,7 +164,7 @@ pub(super) async fn run(
                 started_at: None,
             });
         }
-        let alert = super::super::now_ms().ok().and_then(|now| {
+        let alert = backend.now_ms().ok().and_then(|now| {
             backend
                 .next_deadline()
                 .map(|deadline| Duration::from_millis(deadline.saturating_sub(now).max(0) as u64))

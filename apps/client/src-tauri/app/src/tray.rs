@@ -748,7 +748,7 @@ async fn update_tray(
     let callback_app = app.clone();
     app.run_on_main_thread(move || {
         let result = (|| {
-            if !crate::pomodoro::native_runtime::presentation_is_current(
+            if !crate::pomodoro::handles::presentation_is_current(
                 &callback_app,
                 context.vault_generation,
                 context.revision,

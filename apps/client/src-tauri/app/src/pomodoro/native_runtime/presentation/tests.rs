@@ -36,7 +36,7 @@ fn focus_warning_wakes_at_its_native_deadline_and_does_not_repeat_or_offer_used_
             allow_extension: true
         })
     );
-    assert_eq!(warning.sound, Some(AppSound::FocusEndingWarning));
+    assert_eq!(warning.sound, Some(FocusSound::FocusEndingWarning));
     assert_eq!(warning.next.next_warning_ms, None);
     assert_eq!(
         warning
@@ -78,7 +78,7 @@ fn paused_reminders_coalesce_late_wakes_and_follow_persisted_dismissal() {
     assert_eq!(first.next.next_alert_ms, Some(160_000));
     let delayed = first.next.plan(1, &paused, 500_000, &preferences);
     assert_eq!(delayed.notification, Some(DesktopAlert::Paused));
-    assert_eq!(delayed.sound, Some(AppSound::EventNotification));
+    assert_eq!(delayed.sound, Some(FocusSound::EventNotification));
     assert_eq!(delayed.next.next_alert_ms, Some(560_000));
     paused.mode = FocusModeState::ManualPause {
         paused_prompts_dismissed: true,
@@ -150,7 +150,7 @@ fn idle_failure_requires_accepted_failure_instead_of_elapsed_presentation_time()
     assert_eq!(first.surface, Some(Surface::Idle(60)));
     let late = first.next.plan(1, &idle, 170_000, &preferences);
     assert_eq!(late.surface, None);
-    assert_eq!(late.sound, Some(AppSound::IdleAlert));
+    assert_eq!(late.sound, Some(FocusSound::IdleAlert));
     let failure = late.next.plan(
         1,
         &snapshot(FocusMode::IdleFailed, FocusPhase::Focus),
@@ -158,7 +158,7 @@ fn idle_failure_requires_accepted_failure_instead_of_elapsed_presentation_time()
         &preferences,
     );
     assert_eq!(failure.surface, Some(Surface::IdleFailed));
-    assert_eq!(failure.sound, Some(AppSound::FocusSessionFailedLongIdle));
+    assert_eq!(failure.sound, Some(FocusSound::FocusSessionFailedLongIdle));
     assert_eq!(failure.next.next_alert_ms, None);
 }
 
@@ -178,7 +178,7 @@ fn reaching_a_visual_break_deadline_cannot_publish_return_wait() {
         &preferences,
     );
     assert_eq!(accepted.surface, Some(Surface::ReturnWait));
-    assert_eq!(accepted.sound, Some(AppSound::BreakFinished));
+    assert_eq!(accepted.sound, Some(FocusSound::BreakFinished));
 }
 
 #[test]
@@ -191,7 +191,7 @@ fn break_warning_is_once_per_accepted_deadline_and_rearms_after_extension() {
         None
     );
     let warning = first.next.plan(1, &running, 190_000, &preferences);
-    assert_eq!(warning.sound, Some(AppSound::BreakFinished));
+    assert_eq!(warning.sound, Some(FocusSound::BreakFinished));
     assert_eq!(
         warning.next.plan(1, &running, 190_001, &preferences).sound,
         None
@@ -199,7 +199,7 @@ fn break_warning_is_once_per_accepted_deadline_and_rearms_after_extension() {
     running.phase_deadline_ms = Some(260_000);
     assert_eq!(
         warning.next.plan(1, &running, 250_000, &preferences).sound,
-        Some(AppSound::BreakFinished)
+        Some(FocusSound::BreakFinished)
     );
     assert_eq!(
         warning.next.plan(1, &running, 260_000, &preferences).sound,
@@ -213,7 +213,7 @@ fn return_alerts_coalesce_delayed_wakes_and_respect_disabled_repetition() {
     let wait = snapshot(FocusMode::ReturnWait, FocusPhase::ShortBreak);
     let first = PresentationState::default().plan(1, &wait, 100_000, &preferences);
     let delayed = first.next.plan(1, &wait, 500_000, &preferences);
-    assert_eq!(delayed.sound, Some(AppSound::BreakFinished));
+    assert_eq!(delayed.sound, Some(FocusSound::BreakFinished));
     assert_eq!(delayed.next.next_alert_ms, Some(510_000));
     preferences.repeat_seconds = 0;
     let disabled = delayed.next.plan(1, &wait, 510_000, &preferences);

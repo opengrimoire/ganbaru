@@ -6,11 +6,9 @@ mod tests;
 use chrono::{DateTime, Datelike, NaiveDate, Weekday};
 use ganbaru_pomodoro::{FocusExecutionError, FocusExecutionSnapshot, FocusMode, FocusPhase};
 use sqlx::SqlitePool;
-use tauri::Manager;
 
-use crate::pomodoro::overlay::PomodoroOverlayState;
-use crate::pomodoro::surroundings::{self, NativeFocusAlert};
-use crate::sound_effects::{AppSound, AppSoundState};
+use super::super::surroundings::{BreakLimits, FocusSound, FocusSurface, NativeFocusAlert};
+use super::FocusService;
 
 const IDLE_ALERT_INTERVAL_MS: i64 = 10_000;
 const FOCUS_WARNING_INTERVAL_MS: i64 = 60_000;
@@ -138,7 +136,7 @@ struct PresentationState {
 
 struct Plan {
     surface: Option<Surface>,
-    sound: Option<AppSound>,
+    sound: Option<FocusSound>,
     notification: Option<DesktopAlert>,
     next: PresentationState,
 }
@@ -182,7 +180,7 @@ impl PresentationState {
             match snapshot.mode.kind() {
                 FocusMode::Running if break_phase => {
                     surface = snapshot.phase_deadline_ms.map(Surface::Break);
-                    sound = Some(AppSound::BreakStart);
+                    sound = Some(FocusSound::BreakStart);
                 }
                 FocusMode::IdlePause => {
                     let seconds = snapshot
@@ -193,16 +191,16 @@ impl PresentationState {
                         .max(0)
                         / 1000;
                     surface = Some(Surface::Idle(u32::try_from(seconds).unwrap_or(u32::MAX)));
-                    sound = Some(AppSound::IdleAlert);
+                    sound = Some(FocusSound::IdleAlert);
                     next.next_alert_ms = Some(now.saturating_add(IDLE_ALERT_INTERVAL_MS));
                 }
                 FocusMode::IdleFailed => {
                     surface = Some(Surface::IdleFailed);
-                    sound = Some(AppSound::FocusSessionFailedLongIdle);
+                    sound = Some(FocusSound::FocusSessionFailedLongIdle);
                 }
                 FocusMode::ReturnWait => {
                     surface = Some(Surface::ReturnWait);
-                    sound = Some(AppSound::BreakFinished);
+                    sound = Some(FocusSound::BreakFinished);
                     next.next_alert_ms = (preferences.repeat_seconds > 0)
                         .then(|| now.saturating_add(preferences.repeat_seconds * 1000));
                 }
@@ -240,7 +238,7 @@ impl PresentationState {
                 remaining_ms: deadline.saturating_sub(now),
                 allow_extension: !snapshot.focus_extension_used,
             });
-            sound = Some(AppSound::FocusEndingWarning);
+            sound = Some(FocusSound::FocusEndingWarning);
         }
         if snapshot.mode == FocusMode::ManualPause && snapshot.mode.paused_prompts_dismissed() {
             next.next_alert_ms = None;
@@ -254,7 +252,7 @@ impl PresentationState {
             && next.warned_deadline != Some(deadline)
         {
             next.warned_deadline = Some(deadline);
-            sound = Some(AppSound::BreakFinished);
+            sound = Some(FocusSound::BreakFinished);
         }
         if next.next_alert_ms.is_some_and(|target| now >= target) {
             let interval = match snapshot.mode.kind() {
@@ -266,11 +264,11 @@ impl PresentationState {
                 _ => 0,
             };
             sound = match snapshot.mode.kind() {
-                FocusMode::IdlePause => Some(AppSound::IdleAlert),
-                FocusMode::ReturnWait if interval > 0 => Some(AppSound::BreakFinished),
+                FocusMode::IdlePause => Some(FocusSound::IdleAlert),
+                FocusMode::ReturnWait if interval > 0 => Some(FocusSound::BreakFinished),
                 FocusMode::ManualPause if interval > 0 => {
                     notification = Some(DesktopAlert::Paused);
-                    Some(AppSound::EventNotification)
+                    Some(FocusSound::EventNotification)
                 }
                 _ => None,
             };
@@ -320,7 +318,7 @@ impl DesktopPresentation {
     }
     pub async fn apply(
         &mut self,
-        app: &tauri::AppHandle,
+        service: &FocusService,
         generation: u64,
         snapshot: &FocusExecutionSnapshot,
         now: i64,
@@ -328,8 +326,12 @@ impl DesktopPresentation {
     ) -> Result<(), FocusExecutionError> {
         if self.preferences_generation != Some(generation) || self.preferences_stale {
             let unread = |error| format!("Read native Focus preferences: {error}");
-            let preferences = crate::vault::preference_service(app).map_err(unread)?;
-            let view = preferences.effective_view().await.map_err(unread)?;
+            let view = service
+                .state
+                .preferences
+                .effective_view()
+                .await
+                .map_err(unread)?;
             self.preferences = Preferences::parse(&view);
             self.preferences_generation = Some(generation);
             self.preferences_stale = false;
@@ -354,7 +356,8 @@ impl DesktopPresentation {
         } else {
             None
         };
-        let app = app.clone();
+        let host = std::sync::Arc::clone(&service.state.surroundings);
+        let presenting = service.clone();
         let revision = snapshot.revision;
         let preferences = self.preferences.clone();
         let surface = plan.surface;
@@ -370,7 +373,7 @@ impl DesktopPresentation {
             None
         };
         let notification_context = if notification.is_some() {
-            let context = super::capture_native_context(&app)?;
+            let context = service.capture_native_context()?;
             if !context.matches_snapshot(generation, snapshot) {
                 return Err("Native Focus notification context changed"
                     .to_owned()
@@ -382,113 +385,83 @@ impl DesktopPresentation {
         };
         let scope = (generation, revision);
         let completion_sound = completion.map(|kind| match kind {
-            "day" => AppSound::PomodoroDayComplete,
-            "workweek" => AppSound::PomodoroWorkweekComplete,
-            _ => AppSound::EventFinished,
+            "day" => FocusSound::PomodoroDayComplete,
+            "workweek" => FocusSound::PomodoroWorkweekComplete,
+            _ => FocusSound::EventFinished,
         });
-        let completion_app = app.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            if !super::presentation_is_current(&app, generation, revision) {
-                return Err("Native Focus presentation was superseded or expired".to_owned());
-            }
-            if let Some(notification) = notification {
-                let copy =
-                    notification_copy.ok_or("Native Focus notification language is missing")?;
-                let context =
-                    notification_context.ok_or("Native Focus notification context is missing")?;
-                let alert = match notification {
-                    DesktopAlert::Ending {
-                        remaining_ms,
-                        allow_extension,
-                    } => NativeFocusAlert::Ending {
-                        title: copy.ending_warning_title,
-                        extend_label: allow_extension.then_some(copy.extend_focus_label),
-                        remaining_ms,
-                    },
-                    DesktopAlert::Paused => NativeFocusAlert::Paused {
-                        title: copy.paused_reminder_title,
-                        body: copy.paused_reminder_body,
-                        resume_label: copy.resume_focus_label,
-                        dismiss_label: copy.dismiss_prompts_label,
-                    },
+        service
+            .state
+            .vault
+            .runtime()
+            .spawn_blocking(move || {
+                if !presenting.accepts_presentation(generation, revision) {
+                    return Err("Native Focus presentation was superseded or expired".to_owned());
+                }
+                if let Some(notification) = notification {
+                    let copy =
+                        notification_copy.ok_or("Native Focus notification language is missing")?;
+                    let context = notification_context
+                        .ok_or("Native Focus notification context is missing")?;
+                    let alert = match notification {
+                        DesktopAlert::Ending {
+                            remaining_ms,
+                            allow_extension,
+                        } => NativeFocusAlert::Ending {
+                            title: copy.ending_warning_title,
+                            extend_label: allow_extension.then_some(copy.extend_focus_label),
+                            remaining_ms,
+                        },
+                        DesktopAlert::Paused => NativeFocusAlert::Paused {
+                            title: copy.paused_reminder_title,
+                            body: copy.paused_reminder_body,
+                            resume_label: copy.resume_focus_label,
+                            dismiss_label: copy.dismiss_prompts_label,
+                        },
+                    };
+                    host.show_alert(context, alert)?;
+                }
+                let limits = BreakLimits {
+                    esc_presses: preferences.esc_presses,
+                    extensions: preferences.extension_limit,
                 };
-                surroundings::of(&app)?.show_alert(context, alert)?;
-            }
-            match surface {
-                Some(Surface::Close) => crate::pomodoro::overlay::close_pomodoro_overlay(
-                    app.clone(),
-                    app.state::<PomodoroOverlayState>(),
-                ),
-                Some(Surface::Break(deadline)) => crate::pomodoro::overlay::show_break_overlay(
-                    app.clone(),
-                    deadline.max(0) as u64,
-                    preferences.esc_presses,
-                    preferences.extension_limit,
-                    scope,
-                    preferences.block_system_shortcuts,
-                )?,
-                Some(Surface::Idle(seconds)) => {
-                    crate::pomodoro::overlay::show_idle_overlay(
-                        app.clone(),
-                        seconds,
-                        scope,
-                        preferences.block_system_shortcuts,
-                    )?;
+                let shown = match surface {
+                    Some(Surface::Close) => {
+                        host.close_surface();
+                        None
+                    }
+                    Some(Surface::Break(deadline)) => Some(FocusSurface::Break {
+                        ends_at_ms: deadline.max(0) as u64,
+                        limits,
+                    }),
+                    Some(Surface::Idle(seconds)) => Some(FocusSurface::Idle { seconds }),
+                    Some(Surface::IdleFailed) => Some(FocusSurface::IdleFailed),
+                    Some(Surface::ReturnWait) => Some(FocusSurface::ReturnWait {
+                        ended_at_ms: now.max(0) as u64,
+                        limits,
+                    }),
+                    Some(Surface::Completion) => Some(FocusSurface::Completion {
+                        kind: completion
+                            .ok_or("Native Focus completion classification is missing")?,
+                    }),
+                    None => None,
+                };
+                if let Some(shown) = shown {
+                    host.show_surface(shown, scope, preferences.block_system_shortcuts)?;
                 }
-                Some(Surface::IdleFailed) => {
-                    crate::pomodoro::overlay::show_idle_overlay(
-                        app.clone(),
-                        0,
-                        scope,
-                        preferences.block_system_shortcuts,
-                    )?;
-                    crate::pomodoro::overlay::set_pomodoro_overlay_state(
-                        app.clone(),
-                        app.state::<PomodoroOverlayState>(),
-                        "idle_failed".into(),
-                        scope,
-                    )?;
+                if let Some(sound) = sound {
+                    if !presenting.accepts_presentation(generation, revision) {
+                        return Err("Native Focus sound was superseded or expired".to_owned());
+                    }
+                    host.play_sound(sound);
                 }
-                Some(Surface::ReturnWait) => {
-                    crate::pomodoro::overlay::show_break_overlay(
-                        app.clone(),
-                        now.max(0) as u64,
-                        preferences.esc_presses,
-                        preferences.extension_limit,
-                        scope,
-                        preferences.block_system_shortcuts,
-                    )?;
-                    crate::pomodoro::overlay::set_pomodoro_overlay_state(
-                        app.clone(),
-                        app.state::<PomodoroOverlayState>(),
-                        "break_finished".into(),
-                        scope,
-                    )?;
-                }
-                Some(Surface::Completion) => {
-                    let kind =
-                        completion.ok_or("Native Focus completion classification is missing")?;
-                    crate::pomodoro::overlay::show_pomodoro_completion_overlay(
-                        app.clone(),
-                        kind.into(),
-                        scope,
-                        preferences.block_system_shortcuts,
-                    )?;
-                }
-                None => {}
-            }
-            if let Some(sound) = sound {
-                if !super::presentation_is_current(&app, generation, revision) {
-                    return Err("Native Focus sound was superseded or expired".to_owned());
-                }
-                app.state::<AppSoundState>().play(sound);
-            }
-            Ok::<_, String>(())
-        })
-        .await
-        .map_err(|error| format!("Present accepted native Focus: {error}"))??;
+                Ok::<_, String>(())
+            })
+            .await
+            .map_err(|error| format!("Present accepted native Focus: {error}"))??;
         if let Some(sound) = completion_sound {
-            surroundings::of(&completion_app)?
+            service
+                .state
+                .surroundings
                 .play_completion(scope, sound)
                 .await?;
         }
@@ -508,16 +481,15 @@ impl DesktopPresentation {
         self.preferences_stale = true;
     }
 
-    pub async fn revoke(&mut self, app: &tauri::AppHandle) -> Result<(), FocusExecutionError> {
-        let app = app.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            crate::pomodoro::overlay::close_pomodoro_overlay(
-                app.clone(),
-                app.state::<PomodoroOverlayState>(),
-            );
-        })
-        .await
-        .map_err(|error| format!("Revoke native Focus overlays: {error}"))?;
+    pub async fn revoke(&mut self, service: &FocusService) -> Result<(), FocusExecutionError> {
+        let host = std::sync::Arc::clone(&service.state.surroundings);
+        service
+            .state
+            .vault
+            .runtime()
+            .spawn_blocking(move || host.close_surface())
+            .await
+            .map_err(|error| format!("Revoke native Focus overlays: {error}"))?;
         *self = Self::default();
         Ok(())
     }

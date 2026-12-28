@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use ganbaru_pomodoro::{FocusErrorCode, FocusExecutionError, FocusMode, FocusSegmentSnapshot};
 use tokio::sync::watch;
 
-use super::{FocusProjection, error};
+use super::{FocusProjection, FocusService, error};
 
 mod worker;
 
@@ -50,11 +50,11 @@ pub(super) struct DeliveryHandle {
 }
 
 impl DeliveryHandle {
-    pub fn start(app: &tauri::AppHandle) -> Self {
+    pub fn start(service: &FocusService) -> Self {
         let (desired, input) = watch::channel(DesiredDelivery::default());
         let (feedback, status) = watch::channel(DeliveryStatus::default());
-        tauri::async_runtime::spawn(worker::run(
-            worker::NativeDelivery::new(app.clone()),
+        service.state.vault.runtime().spawn(worker::run(
+            worker::NativeDelivery::new(service.clone()),
             input,
             feedback,
         ));
@@ -102,7 +102,7 @@ impl DeliveryHandle {
     /// A timeout stops the handoff; it never cancels a blocking platform operation. The worker
     /// repeats a failed revocation, so its error is reported only when the limit passes.
     pub async fn freeze(&mut self) -> Result<(), FocusExecutionError> {
-        self.freeze_with_timeout(crate::vault::quiescence::RUNTIME_PAUSE_LIMIT)
+        self.freeze_with_timeout(ganbaru_vault::quiescence::RUNTIME_PAUSE_LIMIT)
             .await
     }
 

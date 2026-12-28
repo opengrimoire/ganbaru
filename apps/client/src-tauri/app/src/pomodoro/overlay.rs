@@ -463,7 +463,7 @@ impl PomodoroOverlayState {
         let Some(snapshot) = self.snapshot() else {
             return;
         };
-        if !crate::pomodoro::native_runtime::overlay_context_is_current(app, &snapshot.context) {
+        if !crate::pomodoro::handles::overlay_context_is_current(app, &snapshot.context) {
             self.close_locked(app);
             return;
         }
@@ -471,7 +471,7 @@ impl PomodoroOverlayState {
         let app_for_setup = app.clone();
 
         let setup_result = run_on_main_thread_blocking(app, move || {
-            if !crate::pomodoro::native_runtime::overlay_context_is_current(
+            if !crate::pomodoro::handles::overlay_context_is_current(
                 &app_for_setup,
                 &snapshot.context,
             ) {
@@ -1040,11 +1040,7 @@ fn show_overlay(
 
     let app_for_setup = app.clone();
     let setup_result = run_on_main_thread_blocking(&app, move || {
-        if !crate::pomodoro::native_runtime::presentation_is_current(
-            &app_for_setup,
-            scope.0,
-            scope.1,
-        ) {
+        if !crate::pomodoro::handles::presentation_is_current(&app_for_setup, scope.0, scope.1) {
             return Err("Native Focus window creation was superseded or expired".to_owned());
         }
         let monitors = app_for_setup
@@ -1207,11 +1203,7 @@ pub(crate) fn set_pomodoro_overlay_state(
     let app_for_setup = app.clone();
 
     run_on_main_thread_blocking(&app, move || {
-        if !crate::pomodoro::native_runtime::presentation_is_current(
-            &app_for_setup,
-            scope.0,
-            scope.1,
-        ) {
+        if !crate::pomodoro::handles::presentation_is_current(&app_for_setup, scope.0, scope.1) {
             return Err("Native Focus window recoloring was superseded or expired".to_owned());
         }
         #[cfg(target_os = "linux")]

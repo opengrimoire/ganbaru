@@ -1,7 +1,7 @@
 use ganbaru_pomodoro::{CommittedFocusEffect, FocusExecutionError};
 use std::time::{Duration, Instant};
 
-use super::FocusProjection;
+use super::{FocusProjection, FocusService};
 
 /// Derive all consumer facts from one accepted snapshot of the attached vault.
 pub(super) fn committed_effect(
@@ -111,7 +111,7 @@ pub(super) struct FocusEffects {
 impl FocusEffects {
     pub async fn apply(
         &mut self,
-        app: &tauri::AppHandle,
+        service: &FocusService,
         projection: &FocusProjection,
         now_ms: i64,
         lease_ms: i64,
@@ -123,12 +123,12 @@ impl FocusEffects {
         let Some(vault_id) = &projection.vault_id else {
             return Ok(());
         };
-        if !super::presentation_is_current(app, projection.vault_generation, snapshot.revision) {
+        if !service.accepts_presentation(projection.vault_generation, snapshot.revision) {
             return Err("Native Focus delivery was superseded or expired"
                 .to_owned()
                 .into());
         }
-        let host = crate::pomodoro::surroundings::of(app)?;
+        let host = &service.state.surroundings;
         // Renew at one third of the lease, rather than fsyncing a device snapshot
         // or enqueueing the same Music state on every visual second.
         let fresh = !self.pending
@@ -169,13 +169,13 @@ impl FocusEffects {
             .map_err(FocusExecutionError::from)
             .and(
                 self.desktop
-                    .apply(app, projection.vault_generation, snapshot, now_ms, pool)
+                    .apply(service, projection.vault_generation, snapshot, now_ms, pool)
                     .await,
             );
         #[cfg(mobile)]
         let _ = pool;
         #[cfg(target_os = "android")]
-        let presentation_result = self.mobile.apply(app, projection, now_ms).await;
+        let presentation_result = self.mobile.apply(service, projection, now_ms).await;
         #[cfg(target_os = "ios")]
         let presentation_result: Result<(), FocusExecutionError> = Ok(());
         consumers_result?;
@@ -183,17 +183,17 @@ impl FocusEffects {
         Ok(())
     }
 
-    pub async fn revoke(&mut self, app: &tauri::AppHandle) -> Result<(), FocusExecutionError> {
+    pub async fn revoke(&mut self, service: &FocusService) -> Result<(), FocusExecutionError> {
         #[cfg(desktop)]
-        let presentation_result = self.desktop.revoke(app).await;
+        let presentation_result = self.desktop.revoke(service).await;
         #[cfg(target_os = "android")]
-        let presentation_result = self.mobile.revoke(app).await;
+        let presentation_result = self.mobile.revoke(service).await;
         #[cfg(target_os = "ios")]
         let presentation_result: Result<(), FocusExecutionError> = Ok(());
         if let Some(effect) = &self.last {
             let mut revoked = effect.clone();
             revoked.valid_until_ms = 0;
-            crate::pomodoro::surroundings::of(app)?.reconcile_music(revoked)?;
+            service.state.surroundings.reconcile_music(revoked)?;
             self.last = None;
             self.pending = false;
         }
@@ -203,16 +203,16 @@ impl FocusEffects {
     #[cfg(not(target_os = "ios"))]
     pub async fn configure_notification_copy(
         &mut self,
-        app: &tauri::AppHandle,
+        service: &FocusService,
         copy: super::NotificationCopy,
     ) -> Result<(), FocusExecutionError> {
         #[cfg(target_os = "android")]
         {
-            self.mobile.configure_copy(app, copy).await
+            self.mobile.configure_copy(service, copy).await
         }
         #[cfg(desktop)]
         {
-            let _ = app;
+            let _ = service;
             self.desktop.configure_copy(copy)
         }
     }

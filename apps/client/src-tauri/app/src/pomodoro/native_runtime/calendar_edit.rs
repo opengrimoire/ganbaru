@@ -15,34 +15,6 @@ pub(crate) struct DismissUndoRequest {
     delete_command_id: String,
 }
 
-/// Dismiss only the named process-local opportunity; a delayed older toast
-/// cannot discard a newer deletion or mutate durable data.
-#[tauri::command]
-pub(crate) async fn calendar_dismiss_delete_undo(
-    app: tauri::AppHandle,
-    request: DismissUndoRequest,
-) -> Result<(), String> {
-    ganbaru_calendar::events::commit::validate_command_id(&request.delete_command_id)?;
-    if request.vault_id.is_empty()
-        || request.vault_id.len() > 1_024
-        || request.vault_id.chars().any(char::is_control)
-        || request.vault_generation == 0
-    {
-        return Err("Invalid Calendar Undo dismissal scope".into());
-    }
-    super::request(
-        &app,
-        Request::CalendarDismissUndo {
-            vault_id: request.vault_id,
-            generation: request.vault_generation,
-            delete_command_id: request.delete_command_id,
-        },
-    )
-    .await
-    .map(|_| ())
-    .map_err(|error| error.message)
-}
-
 /// One generation-fenced, monotonic process-local opportunity. A prospective
 /// slot survives an uncertain COMMIT so the receipt can confirm its acceptance.
 pub(super) struct UndoSlot {
@@ -109,8 +81,13 @@ impl UndoSlot {
         self.window.expires_at
     }
 
-    fn verify(&self, request: &CommitRequest, now: Instant) -> Result<(), String> {
-        self.remaining(now, now_ms().ok())
+    fn verify(
+        &self,
+        request: &CommitRequest,
+        now: Instant,
+        wall_ms: Option<i64>,
+    ) -> Result<(), String> {
+        self.remaining(now, wall_ms)
             .ok_or("Calendar Undo has expired or its native clock is unavailable")?;
         verify_undo_scope(
             request,
@@ -131,8 +108,9 @@ impl UndoSlot {
         &self,
         request: &CommitRequest,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        wall_ms: Option<i64>,
     ) -> Result<ganbaru_calendar::events::commit::PreparedCommit, String> {
-        self.verify(request, Instant::now())?;
+        self.verify(request, Instant::now(), wall_ms)?;
         confirm_delete_receipt(
             tx,
             &self.delete_command_id,
@@ -148,9 +126,8 @@ impl UndoSlot {
 }
 
 /// Sync holds a deleted event as long as its Undo opportunity, on the wall clock sync seals by.
-fn deletion_lease() -> Result<DeletionLease, String> {
-    let now_ms = u64::try_from(now_ms().map_err(|error| error.message)?)
-        .map_err(|_| "The system clock is before 1970")?;
+fn deletion_lease(now_ms: i64) -> Result<DeletionLease, String> {
+    let now_ms = u64::try_from(now_ms).map_err(|_| "The system clock is before 1970")?;
     let lifetime = u64::try_from(DELETE_UNDO_LIFETIME.as_millis())
         .map_err(|_| "Calendar Undo lifetime is out of range")?;
     Ok(DeletionLease {
@@ -225,7 +202,7 @@ async fn confirm_delete_receipt(
     }
     let permit =
         receipt_worker_permit().map_err(|_| "Calendar deletion acceptance verification is busy")?;
-    let worker = tauri::async_runtime::spawn_blocking(move || {
+    let worker = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         serde_json::from_str::<DeleteAcceptance>(&result)
             .map_err(|error| format!("decode Calendar deletion acceptance before Undo: {error}"))
@@ -246,53 +223,77 @@ async fn confirm_delete_receipt(
     Ok(())
 }
 
-/// Capture the current owner and its effective clock, then let preview workers
-/// proceed independently. Recurrence CPU work never runs in the execution queue.
-pub(crate) async fn calendar_review_context(
-    app: &tauri::AppHandle,
-) -> Result<(String, u64, i64), String> {
-    let projection = super::request(app, Request::CalendarReview)
-        .await
-        .map_err(|error| error.message)?
-        .projection;
-    let vault_id = projection
-        .vault_id
-        .ok_or("Calendar preview has no active vault")?;
-    let clock = now_ms().map_err(|error| error.message)?.max(
-        projection
-            .snapshot
-            .as_ref()
-            .map_or(0, |snapshot| snapshot.observed_at_ms),
-    );
-    Ok((vault_id, projection.vault_generation, clock))
-}
-
-/// Backpressure precedes queueing. Dropping IPC cannot cancel an accepted write;
-/// its durable receipt resolves a retry after a lost response.
-pub(crate) async fn commit_calendar_edit(
-    app: &tauri::AppHandle,
-    request: CommitRequest,
-) -> Result<CommitReply, CommitFailure> {
-    request.validate()?;
-    let state = app
-        .try_state::<FocusRuntimeState>()
-        .ok_or_else(|| CommitFailure::unknown("Native Focus owner is unavailable"))?;
-    let (response, receive) = oneshot::channel();
-    state
-        .sender
-        .try_send(Message {
-            request: Request::CalendarEdit {
-                request: Box::new(request),
-                response,
-            },
-            response: None,
+impl FocusService {
+    /// Dismiss only the named process-local opportunity; a delayed older toast
+    /// cannot discard a newer deletion or mutate durable data.
+    pub(crate) async fn dismiss_delete_undo(
+        &self,
+        request: DismissUndoRequest,
+    ) -> Result<(), String> {
+        ganbaru_calendar::events::commit::validate_command_id(&request.delete_command_id)?;
+        if request.vault_id.is_empty()
+            || request.vault_id.len() > 1_024
+            || request.vault_id.chars().any(char::is_control)
+            || request.vault_generation == 0
+        {
+            return Err("Invalid Calendar Undo dismissal scope".into());
+        }
+        self.request(Request::CalendarDismissUndo {
+            vault_id: request.vault_id,
+            generation: request.vault_generation,
+            delete_command_id: request.delete_command_id,
         })
-        .map_err(|_| {
-            CommitFailure::unknown("Native Focus command queue is busy; retry this Calendar save")
-        })?;
-    receive.await.map_err(|_| {
-        CommitFailure::unknown("Native Calendar owner stopped before returning its receipt")
-    })?
+        .await
+        .map(|_| ())
+        .map_err(|error| error.message)
+    }
+
+    /// Capture the current owner and its effective clock, then let preview workers
+    /// proceed independently. Recurrence CPU work never runs in the execution queue.
+    pub(crate) async fn calendar_review_context(&self) -> Result<(String, u64, i64), String> {
+        let projection = self
+            .request(Request::CalendarReview)
+            .await
+            .map_err(|error| error.message)?
+            .projection;
+        let vault_id = projection
+            .vault_id
+            .ok_or("Calendar preview has no active vault")?;
+        let clock = self.now_ms().map_err(|error| error.message)?.max(
+            projection
+                .snapshot
+                .as_ref()
+                .map_or(0, |snapshot| snapshot.observed_at_ms),
+        );
+        Ok((vault_id, projection.vault_generation, clock))
+    }
+
+    /// Backpressure precedes queueing. Dropping IPC cannot cancel an accepted write;
+    /// its durable receipt resolves a retry after a lost response.
+    pub(crate) async fn commit_calendar_edit(
+        &self,
+        request: CommitRequest,
+    ) -> Result<CommitReply, CommitFailure> {
+        request.validate()?;
+        let (response, receive) = oneshot::channel();
+        self.state
+            .sender
+            .try_send(Message {
+                request: Request::CalendarEdit {
+                    request: Box::new(request),
+                    response,
+                },
+                response: None,
+            })
+            .map_err(|_| {
+                CommitFailure::unknown(
+                    "Native Focus command queue is busy; retry this Calendar save",
+                )
+            })?;
+        receive.await.map_err(|_| {
+            CommitFailure::unknown("Native Calendar owner stopped before returning its receipt")
+        })?
+    }
 }
 
 fn receipt_worker_permit() -> Result<tokio::sync::OwnedSemaphorePermit, CommitFailure> {
@@ -336,7 +337,7 @@ impl Owner {
                     && !self.frozen()
                     && !self.freeze_requested()
             })
-            .and_then(|slot| slot.remaining(Instant::now(), now_ms().ok()))
+            .and_then(|slot| slot.remaining(Instant::now(), self.service.now_ms().ok()))
             .and_then(|remaining| u64::try_from(remaining.as_millis()).ok())
             .filter(|remaining| *remaining > 0);
         CommitReply {
@@ -347,7 +348,8 @@ impl Owner {
 
     pub(super) fn prune_calendar_undo(&mut self) {
         if self.calendar_undo.as_ref().is_some_and(|slot| {
-            slot.remaining(Instant::now(), now_ms().ok()).is_none()
+            slot.remaining(Instant::now(), self.service.now_ms().ok())
+                .is_none()
                 || self.projection.vault_id.as_deref() != Some(slot.vault_id.as_str())
                 || self.projection.vault_generation != slot.generation
                 || self.frozen()
@@ -390,8 +392,10 @@ impl Owner {
             return Err("Calendar save belongs to a different vault".into());
         }
         let _permit = self
-            .app
-            .state::<crate::vault::write_fence::VaultWriteFence>()
+            .service
+            .state
+            .vault
+            .write_fence()
             .acquire_managed_write()?;
         let pool = self
             .pool
@@ -458,7 +462,7 @@ impl Owner {
         if request.vault_generation != self.projection.vault_generation || self.freeze_requested() {
             return Err("Calendar vault changed during recovery".into());
         }
-        let now = self.logical_now(now_ms().map_err(|error| error.message)?);
+        let now = self.logical_now(self.service.now_ms().map_err(|error| error.message)?);
         tx = pool
             .begin_with("BEGIN IMMEDIATE")
             .await
@@ -470,15 +474,11 @@ impl Owner {
             self.calendar_undo
                 .as_ref()
                 .ok_or("Calendar Undo is unavailable in this process")?
-                .prepare(&request, &mut tx)
+                .prepare(&request, &mut tx, self.service.now_ms().ok())
                 .await?
         } else {
             request
-                .prepare(
-                    crate::pomodoro::surroundings::of(&self.app)?.device_date(),
-                    &mut tx,
-                    now,
-                )
+                .prepare(self.service.state.surroundings.device_date(), &mut tx, now)
                 .await?
         };
         let clock_fence = prepared.clock_fence;
@@ -493,13 +493,10 @@ impl Owner {
         let now = if completion_window.is_some() {
             now
         } else {
-            self.logical_now(now_ms().map_err(|error| error.message)?)
+            self.logical_now(self.service.now_ms().map_err(|error| error.message)?)
         };
         clock_fence
-            .verify(
-                crate::pomodoro::surroundings::of(&self.app)?.device_date(),
-                now,
-            )
+            .verify(self.service.state.surroundings.device_date(), now)
             .await?;
         let mut change = prepared.active_change(&before)?;
         let retarget_expiry = change
@@ -519,7 +516,7 @@ impl Owner {
                 foreground: self.foreground,
                 device_id: Some(self.device_id()?),
                 commitment: calendar.commitment,
-                local_time: Some(Arc::new(local_time::NativeLocalTime(self.app.clone()))),
+                local_time: Some(Arc::new(local_time::NativeLocalTime(self.service.clone()))),
                 planned_blocks: calendar
                     .planned_blocks
                     .into_iter()
@@ -531,7 +528,12 @@ impl Owner {
                 .map_err(|error| error.message)?;
         }
         let (prepared, mut undo) = prepared.into_write();
-        let receipt = prepared.write_held(&mut tx, deletion_lease()?).await?;
+        let receipt = prepared
+            .write_held(
+                &mut tx,
+                deletion_lease(self.service.now_ms().map_err(|error| error.message)?)?,
+            )
+            .await?;
         self.refresh_foreground();
         let (snapshot, next_boundary) = if receipt.changed {
             let calendar = calendar::resolve(
@@ -556,7 +558,7 @@ impl Owner {
                 foreground: self.foreground,
                 device_id: Some(self.device_id()?),
                 commitment: calendar.commitment,
-                local_time: Some(Arc::new(local_time::NativeLocalTime(self.app.clone()))),
+                local_time: Some(Arc::new(local_time::NativeLocalTime(self.service.clone()))),
                 planned_blocks: calendar
                     .planned_blocks
                     .into_iter()
@@ -598,7 +600,7 @@ impl Owner {
         if self.freeze_requested() {
             return Err("Calendar vault began freezing before commit".into());
         }
-        let accepted_now = self.logical_now(now_ms().map_err(|error| error.message)?);
+        let accepted_now = self.logical_now(self.service.now_ms().map_err(|error| error.message)?);
         if completion_window.is_none()
             && retarget_expiry.is_some_and(|deadline| accepted_now >= deadline)
         {
@@ -607,30 +609,20 @@ impl Owner {
             );
         }
         clock_fence
-            .verify(
-                crate::pomodoro::surroundings::of(&self.app)?.device_date(),
-                accepted_now,
-            )
+            .verify(self.service.state.surroundings.device_date(), accepted_now)
             .await?;
         self.verify_authority().map_err(|error| error.message)?;
         if self.freeze_requested() {
             return Err("Calendar vault began freezing before commit".into());
         }
-        if self.foreground
-            != self
-                .app
-                .state::<FocusRuntimeState>()
-                .foreground
-                .borrow()
-                .foreground
-        {
+        if self.foreground != self.service.state.foreground.borrow().foreground {
             return Err("Calendar protection or application foreground changed before commit; retry after refresh".into());
         }
         if request.undo_target().is_some() {
             self.calendar_undo
                 .as_ref()
                 .ok_or("Calendar Undo expired during restoration")?
-                .verify(&request, Instant::now())?;
+                .verify(&request, Instant::now(), self.service.now_ms().ok())?;
         }
         if let Some(preimage) = undo {
             self.calendar_undo = Some(UndoSlot {
@@ -640,7 +632,7 @@ impl Owner {
                 delete_intent_hash: request.receipt_identity()?,
                 window: UndoWindow::prospective(
                     Instant::now(),
-                    now_ms().map_err(|error| error.message)?,
+                    self.service.now_ms().map_err(|error| error.message)?,
                 ),
                 preimage: Arc::new(preimage),
             });
@@ -652,7 +644,9 @@ impl Owner {
             self.calendar_undo = None;
         } else if request.is_delete()
             && let Some(slot) = &mut self.calendar_undo
-            && !slot.window.confirm(Instant::now(), now_ms().ok())
+            && !slot
+                .window
+                .confirm(Instant::now(), self.service.now_ms().ok())
         {
             self.calendar_undo = None;
         }
@@ -678,7 +672,7 @@ enum CalendarPreflight {
 }
 
 struct FreshCalendarWrite {
-    _permit: crate::vault::write_fence::ManagedVaultWritePermit,
+    _permit: ganbaru_vault::write_fence::ManagedVaultWritePermit,
     pool: sqlx::SqlitePool,
     tx: sqlx::Transaction<'static, sqlx::Sqlite>,
 }
@@ -820,7 +814,7 @@ mod tests {
 
     #[test]
     fn prospective_undo_requires_the_exact_readable_accepted_deletion_receipt() {
-        tauri::async_runtime::block_on(async {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
             let pool = sqlx::sqlite::SqlitePoolOptions::new()
                 .max_connections(1)
                 .connect("sqlite::memory:")

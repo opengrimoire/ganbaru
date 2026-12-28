@@ -4,6 +4,8 @@ use crate::db::connect_sqlite;
 pub use ganbaru_pomodoro::*;
 use tauri::{AppHandle, Runtime};
 
+pub(crate) mod commands;
+pub(crate) mod handles;
 #[cfg(desktop)]
 pub(crate) mod idle;
 pub(crate) mod native_runtime;
@@ -11,12 +13,12 @@ pub(crate) mod native_runtime;
 pub(crate) mod overlay;
 pub(crate) mod surroundings;
 #[cfg(desktop)]
-pub(crate) use native_runtime::{
-    FocusNativeContext, capture_native_context, native_control_in_context,
+pub(crate) use handles::{capture_native_context, native_control_in_context};
+pub(crate) use handles::{
+    invalidate_calendar, resume_after_vault_replacement, stop_for_vault_replacement,
 };
-pub(crate) use native_runtime::{
-    invalidate_calendar, resume_after_vault_replacement, setup, stop_for_vault_replacement,
-};
+#[cfg(desktop)]
+pub(crate) use native_runtime::FocusNativeContext;
 
 /// A fresh Focus activity row of another enrolled device, named from the enrolled-device records.
 #[derive(Debug, serde::Serialize)]

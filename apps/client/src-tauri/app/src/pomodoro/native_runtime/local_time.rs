@@ -4,12 +4,13 @@ use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
 
+use super::FocusService;
 use ganbaru_pomodoro::adaptive::models::LocalTimeFacts;
 use ganbaru_pomodoro::{
     FocusExecutionError, FocusLocalTimeResolver, PomodoroAdaptivePlannedBlockWrite,
 };
 
-pub(super) struct NativeLocalTime(pub tauri::AppHandle);
+pub(super) struct NativeLocalTime(pub FocusService);
 
 impl FocusLocalTimeResolver for NativeLocalTime {
     fn resolve(
@@ -18,9 +19,13 @@ impl FocusLocalTimeResolver for NativeLocalTime {
     ) -> Pin<Box<dyn Future<Output = Result<LocalTimeFacts, FocusExecutionError>> + Send + '_>>
     {
         Box::pin(async move {
-            let app = self.0.clone();
+            let service = self.0.clone();
             let instants = instants.into_iter().collect::<Vec<_>>();
-            tauri::async_runtime::spawn_blocking(move || resolve(&app, &instants))
+            self.0
+                .state
+                .vault
+                .runtime()
+                .spawn_blocking(move || resolve(&service, &instants))
                 .await
                 .map_err(|error| format!("Join native adaptive local-time query: {error}"))?
                 .map_err(Into::into)
@@ -32,7 +37,7 @@ impl FocusLocalTimeResolver for NativeLocalTime {
 const MAX_LOCAL_TIME_FACTS: usize = 4_096;
 
 #[cfg(not(target_os = "android"))]
-fn resolve(_app: &tauri::AppHandle, instants: &[i64]) -> Result<LocalTimeFacts, String> {
+fn resolve(_service: &FocusService, instants: &[i64]) -> Result<LocalTimeFacts, String> {
     local_time_facts(instants, &ganbaru_civil_time::system_zone()?)
 }
 
@@ -63,23 +68,13 @@ fn local_time_facts(instants: &[i64], zone: &jiff::tz::TimeZone) -> Result<Local
 }
 
 #[cfg(target_os = "android")]
-fn resolve(app: &tauri::AppHandle, instants: &[i64]) -> Result<LocalTimeFacts, String> {
-    use ganbaru_mobile_notifications::MobileNotificationsExt;
-    use ganbaru_pomodoro::adaptive::models::LocalTimeFact;
-    let values = app
-        .mobile_notifications()
-        .device_local_time_facts(instants)?;
+fn resolve(service: &FocusService, instants: &[i64]) -> Result<LocalTimeFacts, String> {
+    let values = service.state.surroundings.local_time_facts(instants)?;
     if values.len() != instants.len() {
         return Err("Android returned incomplete adaptive local-time facts".to_owned());
     }
     let mut facts = LocalTimeFacts::new();
-    for value in values {
-        let fact = LocalTimeFact {
-            epoch_ms: value.epoch_ms,
-            date_key: value.date_key,
-            date_string: value.date_string,
-            hour: value.hour,
-        };
+    for fact in values {
         if facts.insert(fact.epoch_ms, fact).is_some() {
             return Err("Android returned duplicate adaptive local-time facts".to_owned());
         }

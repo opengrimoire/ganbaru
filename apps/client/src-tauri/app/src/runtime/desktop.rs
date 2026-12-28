@@ -313,7 +313,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             tauri::WindowEvent::Destroyed => {
                 music::media_server::release_window_media(window);
                 music::session::release_window_subscription(window.app_handle(), window.label());
-                pomodoro::native_runtime::release_window_subscriptions(
+                pomodoro::handles::release_window_subscriptions(
                     window.app_handle(),
                     window.label(),
                 );
@@ -782,7 +782,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             calendar::reads::calendar_load_export_snapshot,
             calendar::events::preview::calendar_preview_edit,
             calendar::events::commit::calendar_commit_edit,
-            pomodoro::native_runtime::calendar_edit::calendar_dismiss_delete_undo,
+            pomodoro::commands::calendar_dismiss_delete_undo,
             calendar::import::calendar_bulk_import,
             calendar::calendars::calendar_list_calendars,
             calendar::calendars::calendar_find_imported_calendar,
@@ -795,13 +795,13 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             themes::themes_load_all,
             pomodoro::pomodoro_load_segments_for_events,
             pomodoro::focus_device_activity,
-            pomodoro::native_runtime::focus_snapshot,
-            pomodoro::native_runtime::focus_command,
-            pomodoro::native_runtime::focus_idle_overlay_visible,
-            pomodoro::native_runtime::focus_subscribe,
-            pomodoro::native_runtime::focus_renew_subscription,
-            pomodoro::native_runtime::focus_unsubscribe,
-            pomodoro::native_runtime::focus_notification_copy,
+            pomodoro::commands::focus_snapshot,
+            pomodoro::commands::focus_command,
+            pomodoro::commands::focus_idle_overlay_visible,
+            pomodoro::commands::focus_subscribe,
+            pomodoro::commands::focus_renew_subscription,
+            pomodoro::commands::focus_unsubscribe,
+            pomodoro::commands::focus_notification_copy,
             projects::workspace::projects_load_workspace,
             projects::workspace::projects_refresh_workspace,
             projects::workspace::projects_load_task_view,
@@ -1228,7 +1228,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             super::sync_domains::register(app.handle());
             super::domain_events::register(app.handle());
             super::listen_for_preference_changes(app.handle());
-            app.manage(crate::pomodoro::native_runtime::phases(app.handle()));
+            app.manage(crate::pomodoro::handles::phases(app.handle()));
             app.manage(chat::live_execution::RemoteApprovals::new(
                 app.handle().clone(),
             ));
@@ -1268,7 +1268,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                 eprintln!("failed to restore stale Linux shortcuts: {err}");
             }
             tray::setup_tray(app.handle())?;
-            pomodoro::setup(app.handle());
+            if let Err(error) = super::focus_host::compose(app.handle()) {
+                eprintln!("{error}");
+            }
             contacts::requests::start_request_polling(app.handle().clone());
             Ok(())
         })

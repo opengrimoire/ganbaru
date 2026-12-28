@@ -17,8 +17,10 @@ impl Owner {
             .as_deref()
             .ok_or_else(|| error(FocusErrorCode::Unavailable, "Focus has no active vault"))?;
         let _permit = self
-            .app
-            .state::<crate::vault::write_fence::VaultWriteFence>()
+            .service
+            .state
+            .vault
+            .write_fence()
             .acquire_managed_write()?;
         let pool = self
             .pool
@@ -69,7 +71,7 @@ impl Owner {
                     "Focus vault changed during recovery",
                 ));
             }
-            now = self.logical_now(now_ms()?);
+            now = self.logical_now(self.service.now_ms()?);
             tx = pool
                 .begin_with("BEGIN IMMEDIATE")
                 .await
@@ -86,7 +88,7 @@ impl Owner {
             foreground: self.foreground,
             device_id: Some(self.device_id()?),
             commitment: calendar.commitment,
-            local_time: Some(Arc::new(local_time::NativeLocalTime(self.app.clone()))),
+            local_time: Some(Arc::new(local_time::NativeLocalTime(self.service.clone()))),
             planned_blocks: calendar
                 .planned_blocks
                 .into_iter()
@@ -133,10 +135,7 @@ impl Owner {
             Err(error) => {
                 self.projection.snapshot = None;
                 #[cfg(desktop)]
-                self.app
-                    .state::<FocusRuntimeState>()
-                    .controls
-                    .send_replace(None);
+                self.service.state.controls.send_replace(None);
                 self.record_failure(error);
             }
         }
@@ -158,8 +157,10 @@ impl Owner {
             .as_deref()
             .ok_or_else(|| error(FocusErrorCode::Unavailable, "Focus has no active vault"))?;
         let _permit = self
-            .app
-            .state::<crate::vault::write_fence::VaultWriteFence>()
+            .service
+            .state
+            .vault
+            .write_fence()
             .acquire_managed_write()?;
         let pool = self
             .pool
@@ -171,7 +172,7 @@ impl Owner {
             .map_err(|error| error.to_string())?;
         let device_id = self.device_id()?;
         let local_time: Arc<dyn FocusLocalTimeResolver> =
-            Arc::new(local_time::NativeLocalTime(self.app.clone()));
+            Arc::new(local_time::NativeLocalTime(self.service.clone()));
         let observed = apply_observation_in_transaction(
             &mut tx,
             &observation,
@@ -278,7 +279,7 @@ impl Owner {
         if clock::starts_new_baseline(self.projection.snapshot.as_ref(), &snapshot) {
             self.last_clock = Some(clock::ClockObservation {
                 wall_ms: now,
-                monotonic: Instant::now(),
+                monotonic: self.service.state.clock.monotonic(),
             });
         }
         self.projection.snapshot = Some(snapshot);
@@ -293,7 +294,7 @@ impl Owner {
             Instant::now(),
         );
         #[cfg(desktop)]
-        self.app.state::<FocusRuntimeState>().controls.send_replace(
+        self.service.state.controls.send_replace(
             (!self.freeze_requested())
                 .then_some(&self.projection)
                 .and_then(|projection| {
@@ -348,26 +349,24 @@ impl Owner {
     pub(super) fn record_failure(&mut self, failure: FocusExecutionError) {
         self.clear_effect_authority();
         self.projection.error = Some(failure.to_string());
-        self.next_retry_ms = now_ms().ok().map(|now| now + ERROR_RETRY_INTERVAL_MS);
+        self.next_retry_ms = self
+            .service
+            .now_ms()
+            .ok()
+            .map(|now| now + ERROR_RETRY_INTERVAL_MS);
         self.subscriptions.publish(&self.projection);
     }
 
     fn publish_effect_authority(&self, now_ms: i64) {
-        self.app
-            .state::<FocusRuntimeState>()
-            .authority
-            .send_replace(
-                (!self.freeze_requested())
-                    .then(|| effects::committed_effect(&self.projection, now_ms))
-                    .flatten()
-                    .map(|effect| authority::EffectAuthority::new(effect, now_ms, Instant::now())),
-            );
+        self.service.state.authority.send_replace(
+            (!self.freeze_requested())
+                .then(|| effects::committed_effect(&self.projection, now_ms))
+                .flatten()
+                .map(|effect| authority::EffectAuthority::new(effect, now_ms, Instant::now())),
+        );
     }
 
     pub(super) fn clear_effect_authority(&self) {
-        self.app
-            .state::<FocusRuntimeState>()
-            .authority
-            .send_replace(None);
+        self.service.state.authority.send_replace(None);
     }
 }

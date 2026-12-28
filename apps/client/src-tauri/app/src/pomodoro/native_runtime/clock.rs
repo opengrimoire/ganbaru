@@ -1,8 +1,34 @@
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ganbaru_pomodoro::{
-    FOCUS_IDLE_FAILURE_GRACE_MS, FocusExecutionSnapshot, FocusMode, FocusObservation,
+    FOCUS_IDLE_FAILURE_GRACE_MS, FocusErrorCode, FocusExecutionError, FocusExecutionSnapshot,
+    FocusMode, FocusObservation,
 };
+
+/// The clocks that date Focus evidence.
+#[derive(Clone, Default)]
+pub(crate) struct FocusClock;
+
+impl FocusClock {
+    /// The wall clock in milliseconds since 1970.
+    pub(super) fn now_ms(&self) -> Result<i64, FocusExecutionError> {
+        let value = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|error| error.to_string())?
+            .as_millis();
+        i64::try_from(value).map_err(|_| {
+            super::error(
+                FocusErrorCode::Unavailable,
+                "Native clock is outside the supported Focus range",
+            )
+        })
+    }
+
+    /// The monotonic clock that a wall clock reading is compared with to find a suspend.
+    pub(super) fn monotonic(&self) -> Instant {
+        Instant::now()
+    }
+}
 
 const SUSPEND_THRESHOLD_MS: i64 = 15_000;
 

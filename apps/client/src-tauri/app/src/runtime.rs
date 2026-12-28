@@ -12,6 +12,7 @@ mod desktop;
 mod mobile;
 
 mod domain_events;
+mod focus_host;
 pub(crate) mod sync_domains;
 mod vault_participants;
 

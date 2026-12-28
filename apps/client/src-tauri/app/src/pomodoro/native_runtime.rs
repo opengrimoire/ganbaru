@@ -3,14 +3,13 @@
 mod authority;
 mod calendar;
 pub(crate) mod calendar_edit;
-pub(crate) use calendar_edit::{calendar_review_context, commit_calendar_edit};
 mod clock;
+pub(crate) use clock::FocusClock;
 #[cfg(test)]
 pub(crate) use clock::heartbeat_needs_write;
 mod delivery;
 mod effects;
 mod execution;
-use crate::vault::runtime_lifecycle as lifecycle;
 #[cfg(test)]
 pub(crate) use execution::{ObservedInTransaction, apply_observation_in_transaction};
 mod local_time;
@@ -19,25 +18,28 @@ mod mobile;
 #[cfg(desktop)]
 mod presentation;
 mod subscriptions;
-#[cfg(desktop)]
-pub(crate) use authority::overlay_context_is_current;
-pub(crate) use authority::presentation_is_current;
+#[cfg(target_os = "android")]
+pub(crate) use mobile::AcceptedNotification;
 #[cfg(mobile)]
-use mobile::FocusNotificationCopy as NotificationCopy;
+pub(crate) use mobile::FocusNotificationCopy as NotificationCopy;
 #[cfg(desktop)]
-use presentation::DesktopNotificationCopy as NotificationCopy;
-pub(crate) use subscriptions::FocusNotice;
+pub(crate) use presentation::DesktopNotificationCopy as NotificationCopy;
+pub(crate) use subscriptions::{FocusNotice, NoticeSink};
 
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
+use super::surroundings::FocusSurroundings;
 use ganbaru_pomodoro::*;
+use ganbaru_vault::access::VaultAccess;
+#[cfg(desktop)]
+use ganbaru_vault::preferences::Preferences;
+use ganbaru_vault::runtime_lifecycle as lifecycle;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
-use tauri::{Manager, Runtime, ipc::Channel};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 
 const COMMAND_CAPACITY: usize = 32;
@@ -48,10 +50,7 @@ const PAUSED_PRESENTATION_INTERVAL_MS: i64 = 180;
 const ERROR_RETRY_INTERVAL_MS: i64 = 5000;
 /// Outlasts the platform delivery's own limit, so its more specific error is the one reported.
 const FREEZE_REQUEST_TIMEOUT: Duration =
-    crate::vault::quiescence::RUNTIME_PAUSE_LIMIT.saturating_add(Duration::from_secs(5));
-/// The Android ongoing notification action that resumes a manual pause.
-#[cfg(target_os = "android")]
-const NOTIFICATION_RESUME_ACTION: &str = "resume";
+    ganbaru_vault::quiescence::RUNTIME_PAUSE_LIMIT.saturating_add(Duration::from_secs(5));
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Debug, Deserialize)]
@@ -101,8 +100,17 @@ struct ForegroundObservation {
     observed_at_ms: i64,
 }
 
-#[derive(Clone)]
-struct FocusRuntimeState {
+/// Everything the host supplies to run Focus.
+pub(crate) struct FocusHost {
+    pub vault: VaultAccess,
+    /// The vault preferences that shape desktop alerts and break screens.
+    #[cfg(desktop)]
+    pub preferences: Preferences,
+    pub surroundings: Arc<dyn FocusSurroundings>,
+    pub clock: FocusClock,
+}
+
+struct ServiceState {
     sender: mpsc::Sender<Message>,
     invalidation: Arc<Notify>,
     calendar_dirty: Arc<AtomicBool>,
@@ -111,6 +119,18 @@ struct FocusRuntimeState {
     authority: watch::Sender<Option<authority::EffectAuthority>>,
     #[cfg(desktop)]
     controls: watch::Sender<Option<FocusNativeContext>>,
+    vault: VaultAccess,
+    #[cfg(desktop)]
+    preferences: Preferences,
+    surroundings: Arc<dyn FocusSurroundings>,
+    clock: FocusClock,
+}
+
+/// The handle to the serialized Focus owner of one process. Requests wait in a bounded queue
+/// until [`FocusOwner::start`] runs the owner.
+#[derive(Clone)]
+pub(crate) struct FocusService {
+    state: Arc<ServiceState>,
 }
 
 /// Native controls retain the accepted context that was displayed to the user.
@@ -152,6 +172,16 @@ impl FocusNativeContext {
 #[cfg(all(test, desktop))]
 mod tests;
 
+/// The window that painted an idle warning.
+#[cfg(desktop)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IdleWarningWindow {
+    /// The native overlay.
+    Overlay,
+    /// The main window, which shows the warning only when the overlay failed.
+    MainFallback,
+}
+
 /// Paint acknowledgement is scoped to one native idle episode, without a caller clock.
 #[cfg(desktop)]
 #[derive(Clone, Debug, Deserialize)]
@@ -185,7 +215,7 @@ enum Request {
     #[cfg(desktop)]
     IdleOverlayVisible {
         scope: IdleOverlayScope,
-        window_label: String,
+        window: IdleWarningWindow,
     },
     #[cfg(desktop)]
     Native {
@@ -208,7 +238,7 @@ enum Request {
     Subscribe {
         id: String,
         window_label: String,
-        channel: Channel<FocusNotice>,
+        sink: NoticeSink,
     },
     Renew {
         id: String,
@@ -247,7 +277,7 @@ struct Message {
 }
 
 struct Owner {
-    app: tauri::AppHandle,
+    service: FocusService,
     pool: Option<SqlitePool>,
     projection: FocusProjection,
     /// The last logged reason a transition skipped adaptive evidence.
@@ -256,7 +286,7 @@ struct Owner {
     foreground: bool,
     /// Cached stable device id for the activity row.
     device_id: Option<String>,
-    access: VaultAccess,
+    access: VaultAttachment,
     next_heartbeat_ms: i64,
     /// The device-local date a heartbeat without an open run last reconciled Calendar on.
     heartbeat_date: Option<chrono::NaiveDate>,
@@ -273,19 +303,19 @@ struct Owner {
     #[cfg(any(desktop, target_os = "android"))]
     native_command_sequence: u64,
     effects: delivery::DeliveryHandle,
-    subscriptions: subscriptions::Subscriptions<Channel<FocusNotice>>,
+    subscriptions: subscriptions::Subscriptions<NoticeSink>,
 }
 
 /// Whether the owner may touch the active vault. A freeze detaches it; a resume stays
 /// `Resuming` until effects are quiescent and the lifecycle completes that revision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum VaultAccess {
+enum VaultAttachment {
     Attached,
     Frozen,
     Resuming { revision: u64 },
 }
 
-impl VaultAccess {
+impl VaultAttachment {
     fn is_frozen(self) -> bool {
         !matches!(self, Self::Attached)
     }
@@ -306,19 +336,6 @@ fn error(code: FocusErrorCode, message: impl Into<String>) -> FocusExecutionErro
     }
 }
 
-fn now_ms() -> Result<i64, FocusExecutionError> {
-    let value = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|error| error.to_string())?
-        .as_millis();
-    i64::try_from(value).map_err(|_| {
-        error(
-            FocusErrorCode::Unavailable,
-            "Native clock is outside the supported Focus range",
-        )
-    })
-}
-
 fn platform() -> FocusPlatform {
     if cfg!(mobile) {
         FocusPlatform::Android
@@ -327,59 +344,72 @@ fn platform() -> FocusPlatform {
     }
 }
 
-/// Install a bounded owner independently of the main WebView's lifetime.
-pub(crate) fn setup(app: &tauri::AppHandle) {
-    if app.try_state::<FocusRuntimeState>().is_some() {
-        return;
+/// The Focus owner before it runs. Dropping it refuses every later request.
+pub(crate) struct FocusOwner {
+    service: FocusService,
+    receiver: mpsc::Receiver<Message>,
+    foreground_receiver: watch::Receiver<ForegroundObservation>,
+    lifecycle_receiver: watch::Receiver<lifecycle::LifecycleRequest>,
+}
+
+impl FocusService {
+    /// Composes the service and its owner. Nothing runs before [`FocusOwner::start`].
+    pub(crate) fn new(host: FocusHost) -> (Self, FocusOwner) {
+        let (sender, receiver) = mpsc::channel::<Message>(COMMAND_CAPACITY);
+        let (foreground, foreground_receiver) = watch::channel(ForegroundObservation {
+            #[cfg(target_os = "android")]
+            sequence: 0,
+            foreground: platform() == FocusPlatform::Desktop,
+            observed_at_ms: 0,
+        });
+        let lifecycle = lifecycle::LifecycleControl::new();
+        let lifecycle_receiver = lifecycle.subscribe();
+        let service = Self {
+            state: Arc::new(ServiceState {
+                sender,
+                invalidation: Arc::new(Notify::new()),
+                calendar_dirty: Arc::new(AtomicBool::new(true)),
+                lifecycle,
+                foreground,
+                authority: watch::channel(None).0,
+                #[cfg(desktop)]
+                controls: watch::channel(None).0,
+                vault: host.vault,
+                #[cfg(desktop)]
+                preferences: host.preferences,
+                surroundings: host.surroundings,
+                clock: host.clock,
+            }),
+        };
+        let owner = FocusOwner {
+            service: service.clone(),
+            receiver,
+            foreground_receiver,
+            lifecycle_receiver,
+        };
+        (service, owner)
     }
-    let (sender, mut receiver) = mpsc::channel::<Message>(COMMAND_CAPACITY);
-    let (foreground, mut foreground_receiver) = watch::channel(ForegroundObservation {
-        #[cfg(target_os = "android")]
-        sequence: 0,
-        foreground: platform() == FocusPlatform::Desktop,
-        observed_at_ms: 0,
-    });
-    let invalidation = Arc::new(Notify::new());
-    let calendar_dirty = Arc::new(AtomicBool::new(true));
-    let lifecycle = lifecycle::LifecycleControl::new();
-    let mut lifecycle_receiver = lifecycle.subscribe();
-    app.manage(FocusRuntimeState {
-        sender,
-        invalidation: Arc::clone(&invalidation),
-        calendar_dirty: Arc::clone(&calendar_dirty),
-        lifecycle,
-        foreground,
-        authority: watch::channel(None).0,
-        #[cfg(desktop)]
-        controls: watch::channel(None).0,
-    });
-    #[cfg(target_os = "android")]
-    {
-        let authority_app = app.clone();
-        let mut nonce_bytes = [0_u8; size_of::<i64>()];
-        if let Err(error) = rustls::crypto::ring::default_provider()
-            .secure_random
-            .fill(&mut nonce_bytes)
-        {
-            eprintln!("Generate native Android Focus process identity: {error:?}");
-            return;
-        }
-        let process_nonce = (i64::from_le_bytes(nonce_bytes) & i64::MAX).max(1);
-        if let Err(error) = ganbaru_mobile_notifications::set_focus_authority_checker(
-            process_nonce,
-            move |generation, revision| {
-                presentation_is_current(&authority_app, generation, revision)
-            },
-        ) {
-            eprintln!("Install native Android Focus callback authority: {error}");
-            return;
-        }
+}
+
+impl FocusOwner {
+    /// Runs the owner and its delivery worker on the host runtime, independently of any window.
+    pub(crate) fn start(self) {
+        let runtime = self.service.state.vault.runtime().clone();
+        let effects = delivery::DeliveryHandle::start(&self.service);
+        runtime.spawn(self.run(effects));
     }
-    let delivery = delivery::DeliveryHandle::start(app);
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
+
+    async fn run(self, effects: delivery::DeliveryHandle) {
+        let Self {
+            service,
+            mut receiver,
+            mut foreground_receiver,
+            mut lifecycle_receiver,
+        } = self;
+        let invalidation = Arc::clone(&service.state.invalidation);
+        let calendar_dirty = Arc::clone(&service.state.calendar_dirty);
         let mut owner = Owner {
-            app,
+            service,
             pool: None,
             projection: FocusProjection {
                 vault_id: None,
@@ -391,7 +421,7 @@ pub(crate) fn setup(app: &tauri::AppHandle) {
             recovered_vault: None,
             foreground: platform() == FocusPlatform::Desktop,
             device_id: None,
-            access: VaultAccess::Attached,
+            access: VaultAttachment::Attached,
             next_heartbeat_ms: 0,
             heartbeat_date: None,
             next_activity_ms: 0,
@@ -403,7 +433,7 @@ pub(crate) fn setup(app: &tauri::AppHandle) {
             idle_grace: clock::IdleGraceClock::default(),
             #[cfg(any(desktop, target_os = "android"))]
             native_command_sequence: 0,
-            effects: delivery,
+            effects,
             subscriptions: subscriptions::Subscriptions::default(),
         };
         if let Err(error) = owner.attach_platform_lifecycle().await {
@@ -465,100 +495,282 @@ pub(crate) fn setup(app: &tauri::AppHandle) {
                         && calendar_dirty.swap(false, Ordering::AcqRel)
                     {
                         owner.effects.invalidate_preferences();
-                        let result = async { owner.ensure_context(true).await?; owner.observe(FocusObservation::CalendarChanged, now_ms()?).await }.await;
+                        let result = async { owner.ensure_context(true).await?; owner.observe(FocusObservation::CalendarChanged, owner.service.now_ms()?).await }.await;
                         if let Err(error) = result { owner.record_failure(error); }
                     }
                 }
                 else => break,
             }
         }
-    });
+    }
 }
 
-async fn request<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-    request: Request,
-) -> Result<Reply, FocusExecutionError> {
-    let state = app.try_state::<FocusRuntimeState>().ok_or_else(|| {
-        error(
-            FocusErrorCode::Unavailable,
-            "Native Focus owner is not initialized",
-        )
-    })?;
-    let (response, receiver) = oneshot::channel();
-    state
-        .sender
-        .try_send(Message {
-            request,
-            response: Some(response),
-        })
-        .map_err(|_| {
+impl FocusService {
+    async fn request(&self, request: Request) -> Result<Reply, FocusExecutionError> {
+        let (response, receiver) = oneshot::channel();
+        self.state
+            .sender
+            .try_send(Message {
+                request,
+                response: Some(response),
+            })
+            .map_err(|_| {
+                error(
+                    FocusErrorCode::Busy,
+                    "Native Focus command queue is full or closed",
+                )
+            })?;
+        receiver.await.map_err(|_| {
             error(
-                FocusErrorCode::Busy,
-                "Native Focus command queue is full or closed",
+                FocusErrorCode::Unavailable,
+                "Native Focus owner stopped before returning its result",
+            )
+        })?
+    }
+
+    /// Executes one user command and returns its receipt with the latest projection.
+    pub(crate) async fn command(
+        &self,
+        request: FocusRequest,
+    ) -> Result<FocusCommandResult, FocusExecutionError> {
+        if request.vault_id.is_empty()
+            || request.vault_id.len() > 128
+            || request.command.command_id.len() > 128
+            || matches!(&request.command.intent, FocusIntent::StartScheduled { occurrence_id: Some(id) } if id.len() > 1024)
+        {
+            return Err(error(
+                FocusErrorCode::InvalidIntent,
+                "Focus command identity exceeds its limit",
+            ));
+        }
+        let reply = self.request(Request::Command(request)).await?;
+        let receipt = reply.receipt.ok_or_else(|| {
+            error(
+                FocusErrorCode::Unavailable,
+                "Native Focus command returned no receipt",
             )
         })?;
-    receiver.await.map_err(|_| {
-        error(
-            FocusErrorCode::Unavailable,
-            "Native Focus owner stopped before returning its result",
-        )
-    })?
-}
-
-#[tauri::command]
-pub(crate) async fn focus_command(
-    app: tauri::AppHandle,
-    request: FocusRequest,
-) -> Result<FocusCommandResult, FocusExecutionError> {
-    if request.vault_id.is_empty()
-        || request.vault_id.len() > 128
-        || request.command.command_id.len() > 128
-        || matches!(&request.command.intent, FocusIntent::StartScheduled { occurrence_id: Some(id) } if id.len() > 1024)
-    {
-        return Err(error(
-            FocusErrorCode::InvalidIntent,
-            "Focus command identity exceeds its limit",
-        ));
+        Ok(FocusCommandResult {
+            projection: reply.projection,
+            receipt,
+        })
     }
-    let reply = self::request(&app, Request::Command(request)).await?;
-    let receipt = reply.receipt.ok_or_else(|| {
-        error(
-            FocusErrorCode::Unavailable,
-            "Native Focus command returned no receipt",
-        )
-    })?;
-    Ok(FocusCommandResult {
-        projection: reply.projection,
-        receipt,
-    })
-}
 
-#[tauri::command]
-pub(crate) async fn focus_snapshot(
-    app: tauri::AppHandle,
-) -> Result<FocusProjection, FocusExecutionError> {
-    request(&app, Request::Snapshot)
+    /// Reads the current projection.
+    pub(crate) async fn snapshot(&self) -> Result<FocusProjection, FocusExecutionError> {
+        self.request(Request::Snapshot)
+            .await
+            .map(|reply| reply.projection)
+    }
+
+    /// Records that `window` painted the idle warning of `scope`. A window that cannot show the
+    /// warning arrives as `None` and is refused.
+    #[cfg(desktop)]
+    pub(crate) async fn idle_overlay_visible(
+        &self,
+        scope: IdleOverlayScope,
+        window: Option<IdleWarningWindow>,
+    ) -> Result<(), FocusExecutionError> {
+        let window = window.filter(|_| {
+            scope.vault_generation != 0
+                && !scope.run_id.is_empty()
+                && scope.run_id.len() <= 128
+                && !scope.segment_id.is_empty()
+                && scope.segment_id.len() <= 128
+                && scope.idle_detected_at_ms >= 0
+        });
+        let Some(window) = window else {
+            return Err(error(
+                FocusErrorCode::InvalidIntent,
+                "Idle visibility acknowledgement has no valid native overlay scope",
+            ));
+        };
+        self.request(Request::IdleOverlayVisible { scope, window })
+            .await
+            .map(|_| ())
+    }
+
+    /// Takes the localized notification text. The owner supplies phase state.
+    pub(crate) async fn configure_notification_copy(
+        &self,
+        copy: NotificationCopy,
+    ) -> Result<(), FocusExecutionError> {
+        copy.validate()?;
+        #[cfg(not(target_os = "ios"))]
+        {
+            self.request(Request::NotificationCopy(copy))
+                .await
+                .map(|_| ())
+        }
+        #[cfg(target_os = "ios")]
+        {
+            Err(error(
+                FocusErrorCode::Unavailable,
+                "Native Focus notifications are not implemented on iOS",
+            ))
+        }
+    }
+
+    /// Opens the presentation stream of one window.
+    pub(crate) async fn subscribe(
+        &self,
+        id: String,
+        window_label: String,
+        sink: NoticeSink,
+    ) -> Result<(), FocusExecutionError> {
+        self.request(Request::Subscribe {
+            id,
+            window_label,
+            sink,
+        })
         .await
-        .map(|reply| reply.projection)
+        .map(|_| ())
+    }
+
+    /// Confirms one stream and reads the current projection.
+    pub(crate) async fn renew_subscription(
+        &self,
+        id: String,
+        window_label: String,
+    ) -> Result<FocusProjection, FocusExecutionError> {
+        self.request(Request::Renew { id, window_label })
+            .await
+            .map(|reply| reply.projection)
+    }
+
+    /// Ends one stream. A window can release only its own.
+    pub(crate) async fn unsubscribe(
+        &self,
+        id: String,
+        window_label: String,
+    ) -> Result<(), FocusExecutionError> {
+        self.request(Request::Unsubscribe { id, window_label })
+            .await
+            .map(|_| ())
+    }
+
+    /// End the presentation streams of a native window that closed.
+    #[cfg(desktop)]
+    pub(crate) fn release_window_subscriptions(&self, window_label: &str) {
+        let message = Message {
+            request: Request::ReleaseWindow {
+                window_label: window_label.into(),
+            },
+            response: None,
+        };
+        if self.state.sender.try_send(message).is_err() {
+            eprintln!("Release native Focus streams of a closed window: the owner queue is full");
+        }
+    }
+
+    /// Capture the displayed native revision before creating a control or notification.
+    #[cfg(desktop)]
+    pub(crate) fn capture_native_context(&self) -> Result<FocusNativeContext, String> {
+        if self.state.lifecycle.is_revoked() {
+            return Err("Native Focus controls are revoked while the vault is changing".to_owned());
+        }
+        self.state
+            .controls
+            .borrow()
+            .clone()
+            .ok_or_else(|| "Native Focus has no accepted control context".into())
+    }
+
+    /// Stale native button actions use the same revision and generation gates as window commands.
+    #[cfg(desktop)]
+    pub(crate) fn native_control(
+        &self,
+        intent: FocusIntent,
+        context: FocusNativeContext,
+    ) -> Result<(), String> {
+        self.state
+            .sender
+            .try_send(Message {
+                request: Request::Native { intent, context },
+                response: None,
+            })
+            .map_err(|error| format!("Enqueue native Focus control: {error}"))
+    }
+
+    /// Resume pressed on the Android ongoing notification for the run and phase it displayed.
+    #[cfg(target_os = "android")]
+    pub(crate) fn notification_resume(&self, run_id: String, segment_id: String) {
+        if let Err(error) = self.state.sender.try_send(Message {
+            request: Request::NotificationResume { run_id, segment_id },
+            response: None,
+        }) {
+            eprintln!("Enqueue Android Focus notification Resume: {error}");
+        }
+    }
+
+    /// Records whether the Android app is in the foreground. An older observation is ignored.
+    #[cfg(target_os = "android")]
+    pub(crate) fn foreground_changed(&self, sequence: u64, foreground: bool, observed_at_ms: i64) {
+        let previous = *self.state.foreground.borrow();
+        if sequence >= previous.sequence {
+            self.state.foreground.send_replace(ForegroundObservation {
+                sequence,
+                foreground,
+                observed_at_ms,
+            });
+        }
+    }
+
+    /// Calendar invalidations coalesce instead of accumulating work in the command queue.
+    pub(crate) fn invalidate_calendar(&self) {
+        self.state.calendar_dirty.store(true, Ordering::Release);
+        self.state.invalidation.notify_one();
+    }
+
+    /// Drain accepted work and release the cached pool before vault quiescence.
+    pub(crate) async fn stop_for_vault_replacement(&self) -> Result<(), String> {
+        let revision = self
+            .state
+            .lifecycle
+            .request(lifecycle::LifecycleIntent::Freeze)
+            .map_err(|error| error.to_string())?;
+        self.revoke_requested_authority();
+        tokio::time::timeout(
+            FREEZE_REQUEST_TIMEOUT,
+            self.request(Request::Freeze { revision }),
+        )
+        .await
+        .map_err(|_| "Native Focus owner did not acknowledge vault quiescence in time".to_owned())?
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+    }
+
+    fn revoke_requested_authority(&self) {
+        self.state.authority.send_replace(None);
+        #[cfg(desktop)]
+        self.state.controls.send_replace(None);
+    }
+
+    /// Reload only the current authorized vault after the connection/write gates open.
+    pub(crate) fn resume_after_vault_replacement(&self) -> Result<(), String> {
+        if self.state.sender.is_closed() {
+            return Err("Resume native Focus owner: command owner stopped".to_owned());
+        }
+        self.state
+            .lifecycle
+            .request(lifecycle::LifecycleIntent::Resume)
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    fn now_ms(&self) -> Result<i64, FocusExecutionError> {
+        self.state.clock.now_ms()
+    }
 }
 
 /// Lets other domains read this process's Focus owner.
-struct FocusPhases<R: Runtime>(tauri::AppHandle<R>);
-
-/// The reader other domains get at composition, before or after the owner itself starts.
-pub(crate) fn phases<R: Runtime>(app: &tauri::AppHandle<R>) -> SharedFocusPhases {
-    std::sync::Arc::new(FocusPhases(app.clone()))
-}
-
-impl<R: Runtime> FocusPhaseReader for FocusPhases<R> {
+impl FocusPhaseReader for FocusService {
     fn activity(
         &self,
     ) -> std::pin::Pin<Box<dyn Future<Output = Option<FocusPhaseActivity>> + Send + '_>> {
         Box::pin(async {
-            self.0.try_state::<FocusRuntimeState>()?;
-            match request(&self.0, Request::Snapshot).await {
-                Ok(reply) => focus_phase_activity_of(reply.projection.snapshot.as_ref()),
+            match self.snapshot().await {
+                Ok(projection) => focus_phase_activity_of(projection.snapshot.as_ref()),
                 Err(error) => {
                     eprintln!(
                         "Focus state is unavailable for quiet periods: {}",
@@ -571,7 +783,7 @@ impl<R: Runtime> FocusPhaseReader for FocusPhases<R> {
     }
 
     fn current_effect(&self, wall_ms: i64) -> Result<Option<CommittedFocusEffect>, String> {
-        authority::current_effect(&self.0, wall_ms)
+        self.canonical_effect(wall_ms, true)
     }
 
     fn effect_is_current(
@@ -579,15 +791,15 @@ impl<R: Runtime> FocusPhaseReader for FocusPhases<R> {
         effect: &CommittedFocusEffect,
         wall_ms: i64,
     ) -> Result<bool, String> {
-        authority::effect_is_current(&self.0, effect, wall_ms)
+        self.committed_effect_is_current(effect, wall_ms)
     }
 
     fn presentation_is_current(&self, generation: u64, revision: i64) -> bool {
-        authority::presentation_is_current(&self.0, generation, revision)
+        self.accepts_presentation(generation, revision)
     }
 
     fn capture_music_delivery(&self) -> Option<(CommittedFocusEffect, Instant)> {
-        authority::capture_music_delivery(&self.0)
+        self.music_delivery()
     }
 
     fn music_delivery_is_current(
@@ -595,231 +807,8 @@ impl<R: Runtime> FocusPhaseReader for FocusPhases<R> {
         candidate: &CommittedFocusEffect,
         expires_at: Instant,
     ) -> bool {
-        authority::music_delivery_is_current(&self.0, candidate, expires_at)
+        self.accepts_music_delivery(candidate, expires_at)
     }
-}
-
-/// The native overlay and its main-window fallback can report a painted warning.
-#[cfg(desktop)]
-#[tauri::command]
-pub(crate) async fn focus_idle_overlay_visible(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
-    scope: IdleOverlayScope,
-) -> Result<(), FocusExecutionError> {
-    if !matches!(
-        window.label(),
-        crate::pomodoro::overlay::POMODORO_OVERLAY_MAIN_LABEL | "main"
-    ) || scope.vault_generation == 0
-        || scope.run_id.is_empty()
-        || scope.run_id.len() > 128
-        || scope.segment_id.is_empty()
-        || scope.segment_id.len() > 128
-        || scope.idle_detected_at_ms < 0
-    {
-        return Err(error(
-            FocusErrorCode::InvalidIntent,
-            "Idle visibility acknowledgement has no valid native overlay scope",
-        ));
-    }
-    request(
-        &app,
-        Request::IdleOverlayVisible {
-            scope,
-            window_label: window.label().into(),
-        },
-    )
-    .await
-    .map(|_| ())
-}
-
-/// Frontend localization supplies copy only; the native owner supplies phase state.
-#[tauri::command]
-pub(crate) async fn focus_notification_copy(
-    app: tauri::AppHandle,
-    copy: NotificationCopy,
-) -> Result<(), FocusExecutionError> {
-    copy.validate()?;
-    #[cfg(not(target_os = "ios"))]
-    {
-        request(&app, Request::NotificationCopy(copy))
-            .await
-            .map(|_| ())
-    }
-    #[cfg(target_os = "ios")]
-    {
-        let _ = app;
-        Err(error(
-            FocusErrorCode::Unavailable,
-            "Native Focus notifications are not implemented on iOS",
-        ))
-    }
-}
-
-/// Bind presentation to the invoking native window rather than caller input.
-#[tauri::command]
-pub(crate) async fn focus_subscribe(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
-    subscription_id: String,
-    channel: Channel<FocusNotice>,
-) -> Result<(), FocusExecutionError> {
-    request(
-        &app,
-        Request::Subscribe {
-            id: subscription_id,
-            window_label: window.label().into(),
-            channel,
-        },
-    )
-    .await
-    .map(|_| ())
-}
-
-/// Renew one bounded stream and read the current native projection.
-#[tauri::command]
-pub(crate) async fn focus_renew_subscription(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
-    subscription_id: String,
-) -> Result<FocusProjection, FocusExecutionError> {
-    request(
-        &app,
-        Request::Renew {
-            id: subscription_id,
-            window_label: window.label().into(),
-        },
-    )
-    .await
-    .map(|reply| reply.projection)
-}
-
-/// End the presentation streams of a native window that closed.
-#[cfg(desktop)]
-pub(crate) fn release_window_subscriptions<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-    window_label: &str,
-) {
-    let Some(state) = app.try_state::<FocusRuntimeState>() else {
-        return;
-    };
-    let message = Message {
-        request: Request::ReleaseWindow {
-            window_label: window_label.into(),
-        },
-        response: None,
-    };
-    if state.sender.try_send(message).is_err() {
-        eprintln!("Release native Focus streams of a closed window: the owner queue is full");
-    }
-}
-
-/// A window can release only its own presentation stream.
-#[tauri::command]
-pub(crate) async fn focus_unsubscribe(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
-    subscription_id: String,
-) -> Result<(), FocusExecutionError> {
-    request(
-        &app,
-        Request::Unsubscribe {
-            id: subscription_id,
-            window_label: window.label().into(),
-        },
-    )
-    .await
-    .map(|_| ())
-}
-
-/// Capture the displayed native revision before creating a control or notification.
-#[cfg(desktop)]
-pub(crate) fn capture_native_context<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> Result<FocusNativeContext, String> {
-    let state = app
-        .try_state::<FocusRuntimeState>()
-        .ok_or("Native Focus owner is unavailable")?;
-    if state.lifecycle.is_revoked() {
-        return Err("Native Focus controls are revoked while the vault is changing".to_owned());
-    }
-    state
-        .controls
-        .borrow()
-        .clone()
-        .ok_or_else(|| "Native Focus has no accepted control context".into())
-}
-
-/// Stale native button actions use the same revision and generation gates as IPC.
-#[cfg(desktop)]
-pub(crate) fn native_control_in_context<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-    intent: FocusIntent,
-    context: FocusNativeContext,
-) -> Result<(), String> {
-    let state = app
-        .try_state::<FocusRuntimeState>()
-        .ok_or_else(|| "Native Focus owner is unavailable".to_owned())?;
-    state
-        .sender
-        .try_send(Message {
-            request: Request::Native { intent, context },
-            response: None,
-        })
-        .map_err(|error| format!("Enqueue native Focus control: {error}"))
-}
-
-/// Calendar invalidations coalesce instead of accumulating work in the command queue.
-pub(crate) fn invalidate_calendar<R: Runtime>(app: &tauri::AppHandle<R>) {
-    if let Some(state) = app.try_state::<FocusRuntimeState>() {
-        state.calendar_dirty.store(true, Ordering::Release);
-        state.invalidation.notify_one();
-    }
-}
-
-/// Drain accepted work and release the cached pool before vault quiescence.
-pub(crate) async fn stop_for_vault_replacement<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> Result<(), String> {
-    let Some(state) = app.try_state::<FocusRuntimeState>() else {
-        return Ok(());
-    };
-    let revision = state
-        .lifecycle
-        .request(lifecycle::LifecycleIntent::Freeze)
-        .map_err(|error| error.to_string())?;
-    revoke_requested_authority(&state);
-    tokio::time::timeout(
-        FREEZE_REQUEST_TIMEOUT,
-        request(app, Request::Freeze { revision }),
-    )
-    .await
-    .map_err(|_| "Native Focus owner did not acknowledge vault quiescence in time".to_owned())?
-    .map(|_| ())
-    .map_err(|error| error.to_string())
-}
-
-fn revoke_requested_authority(state: &FocusRuntimeState) {
-    state.authority.send_replace(None);
-    #[cfg(desktop)]
-    state.controls.send_replace(None);
-}
-
-/// Reload only the current authorized vault after the connection/write gates open.
-pub(crate) fn resume_after_vault_replacement<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> Result<(), String> {
-    let Some(state) = app.try_state::<FocusRuntimeState>() else {
-        return Ok(());
-    };
-    if state.sender.is_closed() {
-        return Err("Resume native Focus owner: command owner stopped".to_owned());
-    }
-    state
-        .lifecycle
-        .request(lifecycle::LifecycleIntent::Resume)
-        .map_err(|error| error.to_string())?;
-    Ok(())
 }
 
 impl Owner {
@@ -861,15 +850,15 @@ impl Owner {
                 self.effects.configure_copy(copy)?;
                 // Reconcile canonical Calendar and execution before publishing
                 // language changes, rather than renewing a cached phase here.
-                invalidate_calendar(&self.app);
+                self.service.invalidate_calendar();
                 return Ok(self.projection.clone().into());
             }
             Request::Subscribe {
                 id,
                 window_label,
-                channel,
+                sink,
             } => {
-                self.subscriptions.subscribe(id, window_label, channel)?;
+                self.subscriptions.subscribe(id, window_label, sink)?;
                 self.subscriptions.publish(&self.projection);
                 return Ok(self.projection.clone().into());
             }
@@ -888,8 +877,8 @@ impl Owner {
             }
             Request::Freeze { revision } => {
                 if !self
-                    .app
-                    .state::<FocusRuntimeState>()
+                    .service
+                    .state
                     .lifecycle
                     .matches(revision, lifecycle::LifecycleIntent::Freeze)
                 {
@@ -898,7 +887,7 @@ impl Owner {
                         "Native Focus freeze request was superseded",
                     ));
                 }
-                self.access = VaultAccess::Frozen;
+                self.access = VaultAttachment::Frozen;
                 self.recovered_vault = None;
                 self.clear_effect_authority();
                 self.idle_grace = clock::IdleGraceClock::default();
@@ -906,15 +895,12 @@ impl Owner {
                 self.projection.vault_generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
                 self.projection.snapshot = None;
                 #[cfg(desktop)]
-                self.app
-                    .state::<FocusRuntimeState>()
-                    .controls
-                    .send_replace(None);
+                self.service.state.controls.send_replace(None);
                 self.subscriptions.publish(&self.projection);
                 self.effects.freeze().await?;
                 if !self
-                    .app
-                    .state::<FocusRuntimeState>()
+                    .service
+                    .state
                     .lifecycle
                     .matches(revision, lifecycle::LifecycleIntent::Freeze)
                 {
@@ -927,8 +913,8 @@ impl Owner {
             }
             Request::Resume { revision } => {
                 if !self
-                    .app
-                    .state::<FocusRuntimeState>()
+                    .service
+                    .state
                     .lifecycle
                     .matches(revision, lifecycle::LifecycleIntent::Resume)
                 {
@@ -942,25 +928,18 @@ impl Owner {
                         NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
                     self.projection.snapshot = None;
                     #[cfg(desktop)]
-                    self.app
-                        .state::<FocusRuntimeState>()
-                        .controls
-                        .send_replace(None);
+                    self.service.state.controls.send_replace(None);
                     self.subscriptions.publish(&self.projection);
                 }
                 self.effects.begin_freeze()?;
-                self.access = VaultAccess::Resuming { revision };
+                self.access = VaultAttachment::Resuming { revision };
                 self.pool = None;
                 if !self.effects.is_quiescent()
-                    || !self
-                        .app
-                        .state::<FocusRuntimeState>()
-                        .lifecycle
-                        .complete_resume(revision)
+                    || !self.service.state.lifecycle.complete_resume(revision)
                 {
                     return Ok(self.projection.clone().into());
                 }
-                self.access = VaultAccess::Attached;
+                self.access = VaultAttachment::Attached;
             }
             _ if self.frozen() || self.freeze_requested() => {
                 return Err(error(
@@ -974,21 +953,18 @@ impl Owner {
         // current Calendar or timezone input. New actions recover after preflight.
         self.ensure_context(!matches!(&request, Request::Command(_)))
             .await?;
-        let observed_now = now_ms().map(|now| self.logical_now(now));
+        let observed_now = self.service.now_ms().map(|now| self.logical_now(now));
         self.refresh_foreground();
         match request {
             #[cfg(desktop)]
-            Request::IdleOverlayVisible {
-                scope,
-                window_label,
-            } => {
+            Request::IdleOverlayVisible { scope, window } => {
                 if scope.vault_generation != self.projection.vault_generation {
                     return Err(error(
                         FocusErrorCode::StaleGeneration,
                         "Idle overlay belongs to a previous vault generation",
                     ));
                 }
-                if window_label == "main" && self.projection.error.is_none() {
+                if window == IdleWarningWindow::MainFallback && self.projection.error.is_none() {
                     return Err(error(
                         FocusErrorCode::InvalidIntent,
                         "The main window has no active idle-overlay fallback",
@@ -1140,11 +1116,15 @@ impl Owner {
         if self.frozen() {
             return Err(error(FocusErrorCode::Unavailable, "Focus vault is frozen"));
         }
-        let app = self.app.clone();
-        let vault_id =
-            tauri::async_runtime::spawn_blocking(move || crate::vault::active_vault_id(&app))
-                .await
-                .map_err(|error| error.to_string())??;
+        let vault = self.service.state.vault.clone();
+        let vault_id = self
+            .service
+            .state
+            .vault
+            .runtime()
+            .spawn_blocking(move || vault.vault_id())
+            .await
+            .map_err(|error| error.to_string())??;
         let attached =
             self.projection.vault_id.as_deref() == Some(&vault_id) && self.pool.is_some();
         if !attached {
@@ -1157,18 +1137,15 @@ impl Owner {
             self.projection.vault_id = Some(vault_id.clone());
             self.projection.snapshot = None;
             #[cfg(desktop)]
-            self.app
-                .state::<FocusRuntimeState>()
-                .controls
-                .send_replace(None);
+            self.service.state.controls.send_replace(None);
             self.projection.error = None;
             self.subscriptions.publish(&self.projection);
-            self.pool = Some(crate::db::connect_vault(&self.app).await?);
+            self.pool = Some(self.service.state.vault.connect().await?);
             self.verify_authority()?;
         }
         let generation = self.projection.vault_generation;
         if recover && self.recovered_vault.as_ref() != Some(&(vault_id.clone(), generation)) {
-            let now = now_ms()?;
+            let now = self.service.now_ms()?;
             let pool = self
                 .pool
                 .as_ref()
@@ -1186,7 +1163,7 @@ impl Owner {
     }
 
     fn verify_authority(&self) -> Result<(), FocusExecutionError> {
-        let vault_id = crate::vault::active_vault_id(&self.app)?;
+        let vault_id = self.service.state.vault.vault_id()?;
         if self.projection.vault_id.as_deref() != Some(&vault_id) {
             return Err(error(
                 FocusErrorCode::StaleGeneration,
@@ -1201,7 +1178,11 @@ impl Owner {
         if let Some(device_id) = &self.device_id {
             return Ok(device_id.clone());
         }
-        let device_id = crate::vault::ensure_device_id(&self.app)
+        let device_id = self
+            .service
+            .state
+            .vault
+            .device_id()
             .map_err(|error| format!("Read the Focus device identity: {error}"))?;
         self.device_id = Some(device_id.clone());
         Ok(device_id)
@@ -1218,12 +1199,7 @@ impl Owner {
     }
 
     fn refresh_foreground(&mut self) {
-        self.foreground = self
-            .app
-            .state::<FocusRuntimeState>()
-            .foreground
-            .borrow()
-            .foreground;
+        self.foreground = self.service.state.foreground.borrow().foreground;
     }
 
     /// Record whether Calendar holds a current commitment. One that just became current
@@ -1236,7 +1212,7 @@ impl Owner {
     }
 
     fn freeze_requested(&self) -> bool {
-        self.app.state::<FocusRuntimeState>().lifecycle.is_revoked()
+        self.service.state.lifecycle.is_revoked()
     }
 
     fn next_delay(&self) -> Duration {
@@ -1244,7 +1220,7 @@ impl Owner {
     }
 
     fn execution_delay(&self) -> Duration {
-        let Ok(now) = now_ms() else {
+        let Ok(now) = self.service.now_ms() else {
             return Duration::from_millis(ERROR_RETRY_INTERVAL_MS as u64);
         };
         if self.frozen() || self.freeze_requested() {
@@ -1297,13 +1273,9 @@ impl Owner {
         if self.frozen() {
             if let Some(revision) = self.access.resume_revision()
                 && self.effects.is_quiescent()
-                && self
-                    .app
-                    .state::<FocusRuntimeState>()
-                    .lifecycle
-                    .complete_resume(revision)
+                && self.service.state.lifecycle.complete_resume(revision)
             {
-                self.access = VaultAccess::Attached;
+                self.access = VaultAttachment::Attached;
             } else {
                 return Ok(());
             }
@@ -1315,11 +1287,11 @@ impl Owner {
             self.effects.invalidate_preferences();
         }
         self.ensure_context(true).await?;
-        let wall_now = now_ms()?;
+        let wall_now = self.service.now_ms()?;
         let now = self.logical_now(wall_now);
         let current_clock = clock::ClockObservation {
             wall_ms: wall_now,
-            monotonic: Instant::now(),
+            monotonic: self.service.state.clock.monotonic(),
         };
         let discontinuity = self
             .last_clock
@@ -1391,7 +1363,7 @@ impl Owner {
                 Instant::now(),
             )
         }) {
-            self.observe(observation, now_ms()?).await?;
+            self.observe(observation, self.service.now_ms()?).await?;
         }
         if heartbeat_due {
             self.observe(FocusObservation::Heartbeat, now).await?;
@@ -1419,7 +1391,7 @@ impl Owner {
                 } else {
                     FocusObservation::AutomaticAdmission(activity)
                 },
-                now_ms()?,
+                self.service.now_ms()?,
             )
             .await?;
             self.next_activity_ms = now + ACTIVITY_RETRY_INTERVAL_MS;
@@ -1430,23 +1402,28 @@ impl Owner {
 
     #[cfg(desktop)]
     async fn read_activity(&self) -> Result<FocusActivityObservation, FocusExecutionError> {
-        tauri::async_runtime::spawn_blocking(|| {
-            let observed_at_ms = now_ms()?;
-            let status = crate::pomodoro::idle::focus_idle_status();
-            Ok(FocusActivityObservation {
-                observed_at_ms,
-                idle_ms: status.idle_ms.and_then(|value| i64::try_from(value).ok()),
-                webcam_in_use: status.webcam_in_use,
+        let service = self.service.clone();
+        self.service
+            .state
+            .vault
+            .runtime()
+            .spawn_blocking(move || {
+                let observed_at_ms = service.now_ms()?;
+                let status = service.state.surroundings.read_presence();
+                Ok(FocusActivityObservation {
+                    observed_at_ms,
+                    idle_ms: status.idle_ms.and_then(|value| i64::try_from(value).ok()),
+                    webcam_in_use: status.webcam_in_use,
+                })
             })
-        })
-        .await
-        .map_err(|error| error.to_string())?
+            .await
+            .map_err(|error| error.to_string())?
     }
 
     #[cfg(mobile)]
     async fn read_activity(&self) -> Result<FocusActivityObservation, FocusExecutionError> {
         Ok(FocusActivityObservation {
-            observed_at_ms: now_ms()?,
+            observed_at_ms: self.service.now_ms()?,
             idle_ms: None,
             webcam_in_use: false,
         })
@@ -1454,48 +1431,14 @@ impl Owner {
 
     #[cfg(target_os = "android")]
     async fn attach_platform_lifecycle(&self) -> Result<(), FocusExecutionError> {
-        use ganbaru_mobile_notifications::MobileNotificationsExt;
-        let app = self.app.clone();
-        let state = self.app.state::<FocusRuntimeState>().inner().clone();
-        let sender = state.sender.clone();
-        let channel = tauri::ipc::Channel::new(move |body| {
-            let observation: ganbaru_mobile_notifications::NativeFocusLifecycle =
-                body.deserialize()?;
-            let previous = *state.foreground.borrow();
-            if observation.sequence >= previous.sequence {
-                state.foreground.send_replace(ForegroundObservation {
-                    sequence: observation.sequence,
-                    foreground: observation.foreground,
-                    observed_at_ms: observation.observed_at_ms,
-                });
-            }
-            Ok(())
-        });
-        let actions = tauri::ipc::Channel::new(move |body| {
-            let action: ganbaru_mobile_notifications::NativeFocusNotificationAction =
-                body.deserialize()?;
-            if action.action != NOTIFICATION_RESUME_ACTION {
-                eprintln!("Ignored unknown Android Focus notification action");
-                return Ok(());
-            }
-            if let Err(error) = sender.try_send(Message {
-                request: Request::NotificationResume {
-                    run_id: action.run_id,
-                    segment_id: action.phase_id,
-                },
-                response: None,
-            }) {
-                eprintln!("Enqueue Android Focus notification Resume: {error}");
-            }
-            Ok(())
-        });
-        tauri::async_runtime::spawn_blocking(move || {
-            let notifications = app.mobile_notifications();
-            notifications.attach_focus_lifecycle(channel)?;
-            notifications.attach_focus_actions(actions)
-        })
-        .await
-        .map_err(|error| error.to_string())??;
+        let service = self.service.clone();
+        self.service
+            .state
+            .vault
+            .runtime()
+            .spawn_blocking(move || service.state.surroundings.attach_lifecycle(&service))
+            .await
+            .map_err(|error| error.to_string())??;
         Ok(())
     }
 

@@ -86,13 +86,13 @@ fn native_displayed_controls_reject_changed_run_segment_phase_mode_and_idle_epis
 
 #[test]
 fn vault_access_is_frozen_until_attached_and_only_resuming_carries_a_revision() {
-    assert!(!VaultAccess::Attached.is_frozen());
-    assert!(VaultAccess::Frozen.is_frozen());
-    assert!(VaultAccess::Resuming { revision: 7 }.is_frozen());
-    assert_eq!(VaultAccess::Attached.resume_revision(), None);
-    assert_eq!(VaultAccess::Frozen.resume_revision(), None);
+    assert!(!VaultAttachment::Attached.is_frozen());
+    assert!(VaultAttachment::Frozen.is_frozen());
+    assert!(VaultAttachment::Resuming { revision: 7 }.is_frozen());
+    assert_eq!(VaultAttachment::Attached.resume_revision(), None);
+    assert_eq!(VaultAttachment::Frozen.resume_revision(), None);
     assert_eq!(
-        VaultAccess::Resuming { revision: 7 }.resume_revision(),
+        VaultAttachment::Resuming { revision: 7 }.resume_revision(),
         Some(7)
     );
 }

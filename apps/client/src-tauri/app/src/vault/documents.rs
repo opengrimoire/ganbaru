@@ -7,6 +7,7 @@ use crate::calendar::import::PickedIcsFile;
 use crate::calendar::import::{IcsFile, PickedIcsFiles};
 #[cfg(desktop)]
 use crate::native_dialogs::{on_dialog_thread, with_file_dialog};
+#[cfg(desktop)]
 use ganbaru_atomic_files::FileAccess;
 #[cfg(target_os = "android")]
 use ganbaru_mobile_documents::MobileDocumentsExt;

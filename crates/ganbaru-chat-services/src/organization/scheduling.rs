@@ -8,8 +8,8 @@
 mod proposals;
 mod series;
 
-#[cfg(desktop)]
 use crate::context::{AgentRuns, ChatStore};
+#[cfg(desktop)]
 pub(crate) use proposals::validate_proposed_schedule;
 pub(super) use proposals::{
     confirm_schedule_proposal, dismiss_schedule_proposal, read_schedule_proposal_states,

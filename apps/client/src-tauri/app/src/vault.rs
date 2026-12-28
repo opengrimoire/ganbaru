@@ -5,7 +5,9 @@ use ganbaru_mobile_documents::MobileDocumentsExt;
 use ganbaru_sync_replica::backup::VaultManifest;
 #[cfg(target_os = "android")]
 use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(desktop)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{Manager, Runtime};
 #[cfg(desktop)]

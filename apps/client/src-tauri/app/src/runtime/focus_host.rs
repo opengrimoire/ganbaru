@@ -1,15 +1,15 @@
 //! The app around the Focus owner: windows, sounds, notifications, and the domains that follow it.
 
-use crate::pomodoro::native_runtime::{FocusClock, FocusHost, FocusService};
-use crate::pomodoro::surroundings::FocusSurroundings;
 #[cfg(desktop)]
-use crate::pomodoro::{
-    FocusNativeContext, overlay,
-    surroundings::{Delivery, FocusSound, FocusSurface, NativeFocusAlert, Presence},
-};
+use crate::pomodoro::overlay;
 #[cfg(desktop)]
 use crate::sound_effects::{AppSound, AppSoundState};
 use ganbaru_calendar::events::scope::DeviceDate;
+#[cfg(desktop)]
+use ganbaru_focus_services::{
+    Delivery, FocusNativeContext, FocusSound, FocusSurface, NativeFocusAlert, Presence,
+};
+use ganbaru_focus_services::{FocusClock, FocusHost, FocusService, FocusSurroundings};
 use ganbaru_pomodoro::CommittedFocusEffect;
 use std::sync::Arc;
 use tauri::{AppHandle, Manager};
@@ -25,7 +25,7 @@ pub(super) fn compose(app: &AppHandle) -> Result<(), String> {
         #[cfg(desktop)]
         preferences: crate::vault::preference_service(app)?,
         surroundings: Arc::new(AppSurroundings(app.clone())),
-        clock: FocusClock,
+        clock: FocusClock::default(),
     });
     app.manage(service.clone());
     #[cfg(target_os = "android")]
@@ -136,7 +136,7 @@ impl FocusSurroundings for AppSurroundings {
     #[cfg(target_os = "android")]
     fn configure_notification_copy(
         &self,
-        copy: &crate::pomodoro::native_runtime::NotificationCopy,
+        copy: &ganbaru_focus_services::NotificationCopy,
     ) -> Result<(), String> {
         use ganbaru_mobile_notifications::MobileNotificationsExt;
         self.0
@@ -147,7 +147,7 @@ impl FocusSurroundings for AppSurroundings {
     #[cfg(target_os = "android")]
     fn notification_copy(
         &self,
-    ) -> Result<Option<crate::pomodoro::native_runtime::NotificationCopy>, String> {
+    ) -> Result<Option<ganbaru_focus_services::NotificationCopy>, String> {
         use ganbaru_mobile_notifications::MobileNotificationsExt;
         self.0.mobile_notifications().focus_notification_copy()
     }
@@ -155,7 +155,7 @@ impl FocusSurroundings for AppSurroundings {
     #[cfg(target_os = "android")]
     fn complete_notification(
         &self,
-        notification: &crate::pomodoro::native_runtime::AcceptedNotification,
+        notification: &ganbaru_focus_services::AcceptedNotification,
         generation: u64,
         revision: i64,
     ) -> Result<(), String> {
@@ -170,7 +170,7 @@ impl FocusSurroundings for AppSurroundings {
     #[cfg(target_os = "android")]
     fn publish_notification(
         &self,
-        notification: &crate::pomodoro::native_runtime::AcceptedNotification,
+        notification: &ganbaru_focus_services::AcceptedNotification,
         generation: u64,
         revision: i64,
     ) -> Result<(), String> {

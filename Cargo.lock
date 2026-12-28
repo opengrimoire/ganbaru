@@ -1991,6 +1991,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ganbaru-focus-services"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "ganbaru-calendar",
+ "ganbaru-civil-time",
+ "ganbaru-db",
+ "ganbaru-pomodoro",
+ "ganbaru-vault",
+ "jiff",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+]
+
+[[package]]
 name = "ganbaru-host"
 version = "0.1.0"
 dependencies = [
@@ -2375,6 +2392,7 @@ dependencies = [
  "ganbaru-contacts",
  "ganbaru-db",
  "ganbaru-distractions",
+ "ganbaru-focus-services",
  "ganbaru-mobile-distractions",
  "ganbaru-mobile-documents",
  "ganbaru-mobile-media",

@@ -2,8 +2,8 @@
 //! reports no phase, authorizes nothing, and has nothing to pause.
 
 #[cfg(desktop)]
-use super::native_runtime::FocusNativeContext;
-use super::native_runtime::FocusService;
+use ganbaru_focus_services::FocusNativeContext;
+use ganbaru_focus_services::FocusService;
 use ganbaru_pomodoro::{
     CommittedFocusEffect, FocusErrorCode, FocusExecutionError, FocusPhaseActivity,
     FocusPhaseReader, SharedFocusPhases,

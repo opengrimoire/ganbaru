@@ -12,7 +12,7 @@ const MILLIS_PER_SECOND: i64 = 1000;
 /// Localized presentation values cannot supply execution state or scheduling inputs.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct FocusNotificationCopy {
+pub struct FocusNotificationCopy {
     channel_name: String,
     channel_description: String,
     alerts_channel_name: String,
@@ -66,7 +66,7 @@ struct AcceptedPhase {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct AcceptedNotification {
+pub struct AcceptedNotification {
     run_id: String,
     event_id: String,
     event_title: Option<String>,

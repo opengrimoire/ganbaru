@@ -1,9 +1,9 @@
 //! What the Focus owner needs from the host around it, supplied by the composition root.
 
 #[cfg(desktop)]
-use super::native_runtime::FocusNativeContext;
+use crate::runtime::FocusNativeContext;
 #[cfg(target_os = "android")]
-use super::native_runtime::{AcceptedNotification, FocusService, NotificationCopy};
+use crate::runtime::{AcceptedNotification, FocusService, NotificationCopy};
 use ganbaru_calendar::events::scope::DeviceDate;
 use ganbaru_pomodoro::CommittedFocusEffect;
 #[cfg(desktop)]
@@ -16,11 +16,11 @@ use std::sync::Arc;
 
 /// The answer of a consumer that finishes later.
 #[cfg(desktop)]
-pub(crate) type Delivery<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
+pub type Delivery<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
 
 /// Desktop alerts are emitted only from an accepted native Focus presentation.
 #[cfg(desktop)]
-pub(crate) enum NativeFocusAlert {
+pub enum NativeFocusAlert {
     Ending {
         title: String,
         extend_label: Option<String>,
@@ -37,7 +37,7 @@ pub(crate) enum NativeFocusAlert {
 /// A sound of the Focus lifecycle.
 #[cfg(desktop)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FocusSound {
+pub enum FocusSound {
     EventNotification,
     IdleAlert,
     FocusSessionFailedLongIdle,
@@ -52,7 +52,7 @@ pub(crate) enum FocusSound {
 /// How far the user can shorten or extend a break. `None` allows it without a limit.
 #[cfg(desktop)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct BreakLimits {
+pub struct BreakLimits {
     /// Escape presses that end a break early.
     pub esc_presses: Option<u32>,
     /// Extensions of one break.
@@ -62,7 +62,7 @@ pub(crate) struct BreakLimits {
 /// What covers the screens for an accepted phase.
 #[cfg(desktop)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FocusSurface {
+pub enum FocusSurface {
     Break {
         ends_at_ms: u64,
         limits: BreakLimits,
@@ -84,7 +84,7 @@ pub(crate) enum FocusSurface {
 /// One reading of the user's presence.
 #[cfg(desktop)]
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Presence {
+pub struct Presence {
     /// Time since the last input, or `None` when the system does not report it.
     pub idle_ms: Option<u64>,
     pub webcam_in_use: bool,
@@ -92,7 +92,7 @@ pub(crate) struct Presence {
 
 /// The host around the Focus owner. The owner calls a consumer only after a commit, and retries a
 /// failed delivery.
-pub(crate) trait FocusSurroundings: Send + Sync {
+pub trait FocusSurroundings: Send + Sync {
     /// Where Calendar scope decisions read the device date.
     fn device_date(&self) -> Arc<dyn DeviceDate>;
 

@@ -1,12 +1,12 @@
 //! The Tauri commands of the native Focus owner.
 
 use super::handles::service;
-use super::native_runtime::{
-    FocusCommandResult, FocusNotice, FocusProjection, FocusRequest, NotificationCopy,
-    calendar_edit::DismissUndoRequest,
+use ganbaru_focus_services::{
+    DismissUndoRequest, FocusCommandResult, FocusNotice, FocusProjection, FocusRequest,
+    NotificationCopy,
 };
 #[cfg(desktop)]
-use super::native_runtime::{IdleOverlayScope, IdleWarningWindow};
+use ganbaru_focus_services::{IdleOverlayScope, IdleWarningWindow};
 use ganbaru_pomodoro::FocusExecutionError;
 use tauri::ipc::Channel;
 

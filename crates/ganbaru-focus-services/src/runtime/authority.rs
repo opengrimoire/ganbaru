@@ -121,7 +121,7 @@ impl FocusService {
 
     /// Monitor repair follows the same phase identity across heartbeat revisions.
     #[cfg(desktop)]
-    pub(crate) fn overlay_context_is_current(&self, context: &super::FocusNativeContext) -> bool {
+    pub fn overlay_context_is_current(&self, context: &super::FocusNativeContext) -> bool {
         let state = &self.state;
         if state.lifecycle.is_revoked() {
             return false;

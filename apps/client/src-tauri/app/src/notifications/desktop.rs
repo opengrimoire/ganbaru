@@ -6,8 +6,8 @@ use notify_rust::Notification;
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
 
-use crate::pomodoro::surroundings::NativeFocusAlert;
 use crate::sound_effects::{AppSound, AppSoundState};
+use ganbaru_focus_services::NativeFocusAlert;
 
 #[derive(Clone, Serialize)]
 struct NotesNotificationOpenPayload {
@@ -953,7 +953,7 @@ impl NativeFocusAlertActions {
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 fn answer_native_focus_alert(
     app: &tauri::AppHandle,
-    context: &crate::pomodoro::native_runtime::FocusNativeContext,
+    context: &ganbaru_focus_services::FocusNativeContext,
     actions: NativeFocusAlertActions,
     response: &notify_rust::NotificationResponse,
 ) {
@@ -983,7 +983,7 @@ fn answer_native_focus_alert(
 /// alert still shows, without buttons.
 pub(crate) fn show_native_focus_alert(
     app: tauri::AppHandle,
-    context: crate::pomodoro::native_runtime::FocusNativeContext,
+    context: ganbaru_focus_services::FocusNativeContext,
     alert: NativeFocusAlert,
 ) -> Result<(), String> {
     if !crate::pomodoro::handles::presentation_is_current(

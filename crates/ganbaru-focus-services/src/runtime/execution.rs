@@ -193,19 +193,19 @@ impl Owner {
 }
 
 /// What one Focus observation produced inside its still open transaction.
-pub(crate) struct ObservedInTransaction {
+pub struct ObservedInTransaction {
     /// The execution snapshot the observation leaves.
-    pub(crate) snapshot: FocusExecutionSnapshot,
+    pub snapshot: FocusExecutionSnapshot,
     /// The next Calendar boundary at which the owner observes again, if any.
-    pub(crate) next_boundary_ms: Option<i64>,
+    pub next_boundary_ms: Option<i64>,
     /// Whether automatic admission can use an activity probe at `now`; see [`admission_open`].
-    pub(crate) calendar_commitment: bool,
+    pub calendar_commitment: bool,
 }
 
 /// Whether automatic admission can use an activity probe: a Calendar Focus occurrence commits
 /// this device, and the user has neither suppressed automatic admission nor dismissed that
 /// occurrence. Admission ignores the probe otherwise, so the owner does not run it.
-pub(crate) fn admission_open(
+pub fn admission_open(
     commitment: Option<&ganbaru_pomodoro::FocusCommitment>,
     snapshot: &FocusExecutionSnapshot,
 ) -> bool {
@@ -217,7 +217,7 @@ pub(crate) fn admission_open(
 
 /// Resolves the Calendar admission context and applies `observation` in `tx`, which the caller
 /// opened with `BEGIN IMMEDIATE` and commits once its own authority checks pass.
-pub(crate) async fn apply_observation_in_transaction(
+pub async fn apply_observation_in_transaction(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     observation: &FocusObservation,
     now: i64,

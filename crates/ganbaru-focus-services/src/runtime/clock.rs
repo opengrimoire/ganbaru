@@ -7,7 +7,11 @@ use ganbaru_pomodoro::{
 
 /// The clocks that date Focus evidence.
 #[derive(Clone, Default)]
-pub(crate) struct FocusClock;
+pub struct FocusClock {
+    /// How far a test moved both clocks ahead of the device.
+    #[cfg(any(test, feature = "test-support"))]
+    moved_ms: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
 
 impl FocusClock {
     /// The wall clock in milliseconds since 1970.
@@ -15,6 +19,7 @@ impl FocusClock {
         let value = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|error| error.to_string())?
+            .saturating_add(self.moved())
             .as_millis();
         i64::try_from(value).map_err(|_| {
             super::error(
@@ -26,7 +31,26 @@ impl FocusClock {
 
     /// The monotonic clock that a wall clock reading is compared with to find a suspend.
     pub(super) fn monotonic(&self) -> Instant {
-        Instant::now()
+        Instant::now() + self.moved()
+    }
+
+    #[cfg(not(any(test, feature = "test-support")))]
+    fn moved(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn moved(&self) -> Duration {
+        Duration::from_millis(self.moved_ms.load(std::sync::atomic::Ordering::Acquire))
+    }
+
+    /// Moves both clocks ahead. A running phase takes a step of more than 15 seconds as a
+    /// suspended device, and the owner looks at the clock once a second.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn advance(&self, step: Duration) {
+        let step = u64::try_from(step.as_millis()).expect("a step in milliseconds");
+        self.moved_ms
+            .fetch_add(step, std::sync::atomic::Ordering::AcqRel);
     }
 }
 
@@ -109,7 +133,7 @@ pub(super) fn earlier_wake(current: Instant, now: Instant, delay: std::time::Dur
 /// and expiry. Without one, Calendar edits and occurrence boundaries reconcile through their
 /// own wakes, so only a new device-local date since the last reconciliation can change what
 /// Calendar commits this device to.
-pub(crate) fn heartbeat_needs_write(
+pub fn heartbeat_needs_write(
     snapshot: Option<&FocusExecutionSnapshot>,
     reconciled_date: Option<chrono::NaiveDate>,
     today: chrono::NaiveDate,

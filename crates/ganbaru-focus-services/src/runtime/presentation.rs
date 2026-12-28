@@ -7,8 +7,8 @@ use chrono::{DateTime, Datelike, NaiveDate, Weekday};
 use ganbaru_pomodoro::{FocusExecutionError, FocusExecutionSnapshot, FocusMode, FocusPhase};
 use sqlx::SqlitePool;
 
-use super::super::surroundings::{BreakLimits, FocusSound, FocusSurface, NativeFocusAlert};
 use super::FocusService;
+use crate::surroundings::{BreakLimits, FocusSound, FocusSurface, NativeFocusAlert};
 
 const IDLE_ALERT_INTERVAL_MS: i64 = 10_000;
 const FOCUS_WARNING_INTERVAL_MS: i64 = 60_000;
@@ -18,7 +18,7 @@ const MAX_NOTIFICATION_TEXT_UNITS: usize = 160;
 /// Localization supplies presentation text, never phase clocks or execution intent.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct DesktopNotificationCopy {
+pub struct DesktopNotificationCopy {
     ending_warning_title: String,
     extend_focus_label: String,
     paused_reminder_title: String,

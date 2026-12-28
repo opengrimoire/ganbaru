@@ -15,12 +15,12 @@ use super::{FocusErrorCode, FocusExecutionError, FocusProjection, error};
 const MAX_SUBSCRIPTIONS: usize = 8;
 
 /// Delivers notices to one window. An error ends the stream.
-pub(crate) type NoticeSink = Box<dyn Fn(FocusNotice) -> Result<(), String> + Send + Sync>;
+pub type NoticeSink = Box<dyn Fn(FocusNotice) -> Result<(), String> + Send + Sync>;
 
 /// Small enough for direct channel delivery without cached snapshot bodies.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct FocusNotice {
+pub struct FocusNotice {
     vault_generation: u64,
     revision: Option<i64>,
     available: bool,

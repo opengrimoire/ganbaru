@@ -9,7 +9,7 @@ const DELETE_UNDO_LIFETIME: Duration = Duration::from_secs(5);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct DismissUndoRequest {
+pub struct DismissUndoRequest {
     vault_id: String,
     vault_generation: u64,
     delete_command_id: String,
@@ -226,10 +226,7 @@ async fn confirm_delete_receipt(
 impl FocusService {
     /// Dismiss only the named process-local opportunity; a delayed older toast
     /// cannot discard a newer deletion or mutate durable data.
-    pub(crate) async fn dismiss_delete_undo(
-        &self,
-        request: DismissUndoRequest,
-    ) -> Result<(), String> {
+    pub async fn dismiss_delete_undo(&self, request: DismissUndoRequest) -> Result<(), String> {
         ganbaru_calendar::events::commit::validate_command_id(&request.delete_command_id)?;
         if request.vault_id.is_empty()
             || request.vault_id.len() > 1_024
@@ -250,7 +247,7 @@ impl FocusService {
 
     /// Capture the current owner and its effective clock, then let preview workers
     /// proceed independently. Recurrence CPU work never runs in the execution queue.
-    pub(crate) async fn calendar_review_context(&self) -> Result<(String, u64, i64), String> {
+    pub async fn calendar_review_context(&self) -> Result<(String, u64, i64), String> {
         let projection = self
             .request(Request::CalendarReview)
             .await
@@ -270,7 +267,7 @@ impl FocusService {
 
     /// Backpressure precedes queueing. Dropping IPC cannot cancel an accepted write;
     /// its durable receipt resolves a retry after a lost response.
-    pub(crate) async fn commit_calendar_edit(
+    pub async fn commit_calendar_edit(
         &self,
         request: CommitRequest,
     ) -> Result<CommitReply, CommitFailure> {

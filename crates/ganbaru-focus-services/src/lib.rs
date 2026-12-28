@@ -1,0 +1,15 @@
+//! The Focus owner of one open vault.
+//!
+//! [`FocusService`] is the handle to one serialized owner. The owner executes Focus commands,
+//! wakes at phase deadlines, recovers after a suspend or a restart, and delivers each committed
+//! phase to the domains and screens that follow it. The host supplies the vault and
+//! [`FocusSurroundings`], which hold every window, sound, and platform call, so this crate has no
+//! window toolkit. A host pauses the owner before it replaces the vault and resumes it afterwards.
+
+mod runtime;
+mod surroundings;
+#[cfg(all(desktop, any(test, feature = "test-support")))]
+pub mod test_support;
+
+pub use runtime::*;
+pub use surroundings::*;

@@ -52,7 +52,6 @@ use crate::first_use_contracts::SqlTrace;
 use crate::music::session::runtime as music_runtime;
 use crate::people;
 use crate::people::store::RequestDirection;
-use crate::pomodoro::native_runtime::{self as focus_runtime, apply_observation_in_transaction};
 use crate::pomodoro::{
     FocusActivityObservation, FocusCommand, FocusExecutionContext, FocusExecutionSnapshot,
     FocusIntent, FocusObservation, FocusPlatform, focus_execute_command_tx,
@@ -63,6 +62,7 @@ use crate::vault::automatic_backup;
 use chrono::{DateTime, Utc};
 use ganbaru_calendar::reads::focus_context;
 use ganbaru_calendar::recurrence::canonical::Window;
+use ganbaru_focus_services::{self as focus_runtime, apply_observation_in_transaction};
 use ganbaru_sync_replica::service::test_support::{COMMIT_DEBOUNCE, FALLBACK_INTERVAL, PassEnd};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};

@@ -83,12 +83,12 @@ apps/
         src/calendar.rs, calendar/: Calendar command adapters and the platform device-date source
         src/chat.rs, chat/: Chat command adapters over ganbaru-chat-services, and the browser preview tabs
         src/notes.rs, notes/: Notes command adapters and asset authorization
-        src/pomodoro.rs, pomodoro/: Focus command adapters, native execution runtime, idle probes, and timer overlays with enforcement
+        src/pomodoro.rs, pomodoro/: Focus command adapters, and timer overlays with enforcement
         src/projects.rs, projects/: Projects command adapters
-        src/distractions.rs, distractions/: browser, desktop, and Android blocking, observation, close authorization, the usage and block event spool ingestion, and replicated usage totals and block history
-        src/music.rs, music/: Music library command adapters, Android media inspection, native Music session, media controls, YouTube metadata, Spotify covers, and the music tab endpoint, soundscapes, and post-apply sync hooks
+        src/distractions.rs, distractions/: distraction command adapters, installation of the bundled browser extension, and Android plugin calls
+        src/music.rs, music/: Music command adapters, Android media inspection and playback services, media controls, YouTube metadata, and Spotify covers
         src/notifications.rs, notifications/: desktop native notifications and Android notification capabilities
-        src/sound_effects.rs, system_command.rs: app sound effects and bounded fixed-command execution
+        src/sound_effects.rs, system_command.rs: app sound effects, and the executable that starts the app again
         src/peers.rs: the sync and collaboration services of an app handle, which runtime/peers_host.rs composes from ganbaru-peers
         src/contacts.rs, contacts/: Contacts command adapters
         src/collaboration.rs, collaboration/: Collaboration command adapters
@@ -110,6 +110,10 @@ crates/
     migrations/: embedded SQLx SQLite migrations
   ganbaru-vault/: Tauri-free vault services: active-folder authorization with the resolved vault cache, pool access, vault transitions and their participants, the process lock and write fence, database rollbacks, portable and device preferences, and the device keys
   ganbaru-people/: Tauri-free local person: identity, device-local signing key storage, shared profile and profile images, the people index of Notes views, and contact and request persistence
+  ganbaru-focus-services/: Tauri-free Focus owner over one vault: effect delivery, close attention, phase notices, blocker proof, overlay decisions, idle probes, bounded fixed-command execution, and the surroundings that the app supplies
+  ganbaru-distractions-services/: Tauri-free distraction owner over one vault: foreground observation, process control, close authorization, enforcement state files, the usage and block event spool, usage totals, and the Android rule projection and journal
+  ganbaru-music-services/: Tauri-free Music owner over one vault: the native session runtime behind a playback backend, the soundscape engine, granted files and root bindings, the loopback media host, the browser tab endpoint, folder scans, and playlist files
+  ganbaru-notifications/: Tauri-free notification rules: text bounds and markup escaping, targets that a click opens, notifications that replace each other, and the message notices of a phone
   ganbaru-civil-time/: Tauri-free conversion between instants and zoned wall times, with explicit gap and fold rules
   ganbaru-atomic-files/: Tauri-free atomic file replacement through exclusive random temporary files and symlink-refusing managed folder creation, bounded regular-file reads, and checks of picked text files
   ganbaru-peers/: Tauri-free sync, contacts, and collaboration services of a host: the sync service hosts, dialers, LAN pairing, enrollment, and snapshot copy, contact cards and requests, the person relay mailbox and the pass that polls it, and shared items
@@ -225,7 +229,7 @@ Read `docs/testing/README.md` when changing tests, validation scripts, task orde
 - `pnpm -w run editor-check`: editor diagnostics, including Tailwind canonical class checks.
 - `pnpm -w run test`: Rust tests followed by sequential Vitest shards.
 - `pnpm --dir apps/client exec vitest run path/to/file.test.ts --maxWorkers=1`: focused frontend test file.
-- `cargo test -p ganbaru-chat --lib -j 4 test_name -- --test-threads=4`: focused core crate test (substitute `ganbaru-notes`, `ganbaru-collaboration`, `ganbaru-atomic-files`, `ganbaru-db`, `ganbaru-civil-time`, `ganbaru-distractions`, `ganbaru-distractions-authority`, `ganbaru-chat-contracts`, `ganbaru-chat-providers`, `ganbaru-chat-services`, `ganbaru-pomodoro`, `ganbaru-quick-notes`, `ganbaru-music`, `ganbaru-music-library`, `ganbaru-music-player`, `ganbaru-youtube-tab`, `ganbaru-navigation`, `ganbaru-projects`, `ganbaru-calendar`, `ganbaru-working-folders`, `ganbaru-contacts`, `ganbaru-sync-network`, `ganbaru-sync-contracts`, `ganbaru-sync`, `ganbaru-sync-replica`, `ganbaru-sandbox`, `ganbaru-package-update`, `ganbaru-vault`, `ganbaru-vault-backup`, `ganbaru-people`, `ganbaru-peers`, `ganbaru-host` without `--lib`, or `ganbaru-themes`).
+- `cargo test -p ganbaru-chat --lib -j 4 test_name -- --test-threads=4`: focused core crate test (substitute `ganbaru-notes`, `ganbaru-collaboration`, `ganbaru-atomic-files`, `ganbaru-db`, `ganbaru-civil-time`, `ganbaru-distractions`, `ganbaru-distractions-authority`, `ganbaru-distractions-services`, `ganbaru-chat-contracts`, `ganbaru-chat-providers`, `ganbaru-chat-services`, `ganbaru-pomodoro`, `ganbaru-focus-services`, `ganbaru-quick-notes`, `ganbaru-music`, `ganbaru-music-library`, `ganbaru-music-player`, `ganbaru-music-services`, `ganbaru-notifications`, `ganbaru-youtube-tab`, `ganbaru-navigation`, `ganbaru-projects`, `ganbaru-calendar`, `ganbaru-working-folders`, `ganbaru-contacts`, `ganbaru-sync-network`, `ganbaru-sync-contracts`, `ganbaru-sync`, `ganbaru-sync-replica`, `ganbaru-sandbox`, `ganbaru-package-update`, `ganbaru-vault`, `ganbaru-vault-backup`, `ganbaru-people`, `ganbaru-peers`, `ganbaru-host` without `--lib`, or `ganbaru-themes`).
 - `cargo test -p ganbaru-tauri-app --lib -j 4 test_name -- --test-threads=4`: focused Tauri composition or command-adapter test.
 - `cargo test -p ganbaru-native-messaging --bin ganbaru-native-messaging -j 4 test_name -- --test-threads=4`: focused native messaging host test. Use `-p ganbaru-sync-firewall --bin ganbaru-sync-firewall` for the firewall helper.
 - `cargo check -p ganbaru --bin ganbaru -j 4`: focused desktop composition check.

@@ -47,11 +47,8 @@
 use crate::benchmark::seeded_vault::{
     SEEDED_VAULT_ID, SeedOptions, SeedProfile, names, rng, seeded_database,
 };
-use crate::distractions::{runtime as distraction_runtime, spool};
-use crate::music::session::runtime as music_runtime;
 use crate::people;
 use crate::people::store::RequestDirection;
-use crate::pomodoro::native_runtime::{self as focus_runtime, apply_observation_in_transaction};
 use crate::pomodoro::{
     FocusActivityObservation, FocusCommand, FocusExecutionContext, FocusExecutionSnapshot,
     FocusIntent, FocusObservation, FocusPlatform, focus_execute_command_tx,
@@ -61,6 +58,9 @@ use chrono::{DateTime, Utc};
 use ganbaru_calendar::reads::focus_context;
 use ganbaru_calendar::recurrence::canonical::Window;
 use ganbaru_db::test_support::sql_trace::SqlTrace;
+use ganbaru_distractions_services::{runtime as distraction_runtime, spool};
+use ganbaru_focus_services::{self as focus_runtime, apply_observation_in_transaction};
+use ganbaru_music_services::session::runtime as music_runtime;
 use ganbaru_peers::collaboration;
 use ganbaru_peers::contacts::requests;
 use ganbaru_peers::sync::hub::WAIT_TIMEOUT;

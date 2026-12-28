@@ -2040,6 +2040,53 @@ dependencies = [
 ]
 
 [[package]]
+name = "ganbaru-distractions-services"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "ganbaru-civil-time",
+ "ganbaru-db",
+ "ganbaru-distractions",
+ "ganbaru-pomodoro",
+ "ganbaru-sync",
+ "ganbaru-vault",
+ "jiff",
+ "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "rustix",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tokio",
+ "wayland-client",
+ "wayland-protocols-wlr",
+ "windows",
+ "x11rb",
+]
+
+[[package]]
+name = "ganbaru-focus-services"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "ganbaru-calendar",
+ "ganbaru-civil-time",
+ "ganbaru-db",
+ "ganbaru-pomodoro",
+ "ganbaru-vault",
+ "jiff",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "windows",
+]
+
+[[package]]
 name = "ganbaru-host"
 version = "0.1.0"
 dependencies = [
@@ -2169,6 +2216,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "ganbaru-music-services"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "ganbaru-calendar",
+ "ganbaru-civil-time",
+ "ganbaru-db",
+ "ganbaru-music",
+ "ganbaru-music-library",
+ "ganbaru-music-player",
+ "ganbaru-pomodoro",
+ "ganbaru-sync",
+ "ganbaru-sync-replica",
+ "ganbaru-vault",
+ "ganbaru-youtube-tab",
+ "reqwest",
+ "rodio",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tokio",
+]
+
+[[package]]
 name = "ganbaru-native-messaging"
 version = "0.1.5"
 dependencies = [
@@ -2216,6 +2290,15 @@ dependencies = [
  "sqlx",
  "tokio",
  "zip",
+]
+
+[[package]]
+name = "ganbaru-notifications"
+version = "0.1.0"
+dependencies = [
+ "ganbaru-atomic-files",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2485,6 +2568,8 @@ dependencies = [
  "ganbaru-contacts",
  "ganbaru-db",
  "ganbaru-distractions",
+ "ganbaru-distractions-services",
+ "ganbaru-focus-services",
  "ganbaru-mobile-distractions",
  "ganbaru-mobile-documents",
  "ganbaru-mobile-media",
@@ -2494,8 +2579,10 @@ dependencies = [
  "ganbaru-music",
  "ganbaru-music-library",
  "ganbaru-music-player",
+ "ganbaru-music-services",
  "ganbaru-navigation",
  "ganbaru-notes",
+ "ganbaru-notifications",
  "ganbaru-package-update",
  "ganbaru-peers",
  "ganbaru-people",
@@ -2510,7 +2597,6 @@ dependencies = [
  "ganbaru-vault",
  "ganbaru-vault-backup",
  "ganbaru-voice-capture",
- "ganbaru-youtube-tab",
  "gtk",
  "jiff",
  "keyring",
@@ -2538,12 +2624,9 @@ dependencies = [
  "tauri-plugin-updater",
  "tokio",
  "tracing",
- "wayland-client",
- "wayland-protocols-wlr",
  "webkit2gtk",
  "webview2-com",
  "windows",
- "x11rb",
  "zip",
 ]
 

@@ -29,12 +29,16 @@ ganbaru-chat-services = { workspace = true }
 ganbaru-civil-time = { workspace = true }
 ganbaru-db = { workspace = true }
 ganbaru-distractions = { workspace = true }
+ganbaru-distractions-services = { workspace = true }
 ganbaru-sync-network = { workspace = true }
 ganbaru-music = { workspace = true }
 ganbaru-music-library = { workspace = true }
+ganbaru-music-services = { workspace = true }
 ganbaru-navigation = { workspace = true }
 ganbaru-notes = { workspace = true }
+ganbaru-notifications = { workspace = true }
 ganbaru-contacts = { workspace = true }
+ganbaru-focus-services = { workspace = true }
 ganbaru-people = { workspace = true }
 ganbaru-peers = { workspace = true }
 ganbaru-pomodoro = { workspace = true }
@@ -66,7 +70,6 @@ ganbaru-chat = { workspace = true, features = ["native-runtime"] }
 ganbaru-chat-providers = { workspace = true }
 ganbaru-music-player = { workspace = true }
 ganbaru-package-update = { workspace = true }
-ganbaru-youtube-tab = { workspace = true }
 keyring = { workspace = true }
 notify-rust = { workspace = true }
 tauri = { workspace = true, features = ["tray-icon", "image-png", "unstable"] }
@@ -97,9 +100,6 @@ ganbaru-voice-capture = { workspace = true }
 gtk = { workspace = true }
 rustix = { workspace = true }
 webkit2gtk = { workspace = true }
-wayland-client = { workspace = true }
-wayland-protocols-wlr = { workspace = true }
-x11rb = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 webview2-com = { workspace = true }
@@ -117,8 +117,11 @@ objc2-web-kit = { workspace = true }
 ganbaru-chat = { workspace = true, features = ["test-support"] }
 ganbaru-chat-services = { workspace = true, features = ["test-support"] }
 ganbaru-db = { workspace = true, features = ["test-support"] }
+ganbaru-music-services = { workspace = true, features = ["test-support"] }
 ganbaru-pomodoro = { workspace = true, features = ["test-support"] }
 ganbaru-peers = { workspace = true, features = ["test-support"] }
+ganbaru-distractions-services = { workspace = true, features = ["test-support"] }
+ganbaru-focus-services = { workspace = true, features = ["test-support"] }
 ganbaru-people = { workspace = true, features = ["test-support"] }
 ganbaru-sync-network = { workspace = true, features = ["test-support"] }
 ganbaru-sync-replica = { workspace = true, features = ["test-support"] }

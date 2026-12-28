@@ -44,30 +44,30 @@ fn participant(app: &AppHandle, owner: TransitionOwner) -> TransitionParticipant
         TransitionOwner::Music => entry
             .on_pause(move || {
                 let app = pausing.clone();
-                async move { crate::music::session::stop_for_vault_replacement(&app).await }
+                async move { crate::music::handles::stop_for_vault_replacement(&app).await }
             })
-            .on_resume(move || crate::music::session::resume_after_vault_replacement(&resuming)),
+            .on_resume(move || crate::music::handles::resume_after_vault_replacement(&resuming)),
         #[cfg(desktop)]
         TransitionOwner::Distractions => entry
             .on_pause(move || {
                 let app = pausing.clone();
-                async move { crate::distractions::runtime::stop_for_vault_replacement(&app).await }
+                async move { crate::distractions::handles::stop_for_vault_replacement(&app).await }
             })
             .on_resume(move || {
-                crate::distractions::runtime::resume_after_vault_replacement(&resuming)
+                crate::distractions::handles::resume_after_vault_replacement(&resuming)
             }),
         #[cfg(target_os = "android")]
         TransitionOwner::Distractions => entry
             .on_pause(move || {
                 let app = pausing.clone();
                 async move {
-                    crate::distractions::android::runtime::stop_for_vault_replacement(&app)
+                    crate::distractions::handles::stop_for_vault_replacement(&app)
                         .await
                         .map_err(guardian_pause_error)
                 }
             })
             .on_resume(move || {
-                crate::distractions::android::runtime::resume_after_vault_replacement(&resuming)
+                crate::distractions::handles::resume_after_vault_replacement(&resuming)
             }),
         #[cfg(target_os = "ios")]
         TransitionOwner::Distractions => entry,

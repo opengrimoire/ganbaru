@@ -5,9 +5,7 @@
 //! session there.
 
 #[cfg(desktop)]
-pub(crate) use ganbaru_music_player::{
-    MediaPlayerError, MediaPlayerState, PlayerStatus, apply_session_effect, session_snapshot,
-};
+use ganbaru_music_player::MediaPlayerError;
 
 /// Inspect a local media file without mutating decoder or session state.
 #[cfg(desktop)]
@@ -17,8 +15,12 @@ pub(crate) async fn media_player_probe(
     path: String,
 ) -> Result<ganbaru_music_player::MediaProbe, MediaPlayerError> {
     tauri::async_runtime::spawn_blocking(move || {
-        super::path_authority::authorize(&app, &path, super::path_authority::MusicPathKind::File)
-            .map_err(|error| MediaPlayerError {
+        super::handles::authorize(
+            &app,
+            &path,
+            ganbaru_music_services::path_authority::MusicPathKind::File,
+        )
+        .map_err(|error| MediaPlayerError {
             code: "invalidSource".to_string(),
             message: error.message().to_string(),
         })?;

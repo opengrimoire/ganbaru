@@ -5,13 +5,17 @@
 //! The written extension carries a manifest `key`, which fixes the id a browser gives it, so the
 //! host registration can allow that id before the extension is loaded.
 
-use super::*;
 use base64::Engine as _;
 use ganbaru_atomic_files::{FileAccess, write_file_atomically};
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use tauri::{Manager, Runtime};
+
+#[cfg(test)]
+mod tests;
 
 /// Development builds keep their own config folder, so they use their own host and extension.
 const DEVELOPMENT_IDENTIFIER_SUFFIX: &str = ".dev";
@@ -588,5 +592,5 @@ pub async fn distractions_install_browser_extension(
 /// Opens the folder that holds the extension folder, so the person can drag the latter into a browser.
 #[tauri::command]
 pub fn distractions_reveal_browser_extension(app: tauri::AppHandle) -> Result<(), String> {
-    vault::reveal_folder(&install_folder(&app)?)
+    crate::vault::reveal_folder(&install_folder(&app)?)
 }

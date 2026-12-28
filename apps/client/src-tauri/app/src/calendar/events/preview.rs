@@ -17,8 +17,10 @@ struct AppPreviewHost {
 
 impl PreviewHost for AppPreviewHost {
     async fn review_context(&self) -> Result<ReviewContext, String> {
-        let (vault_id, vault_generation, clock_ms) =
-            crate::pomodoro::native_runtime::calendar_review_context(&self.app).await?;
+        let (vault_id, vault_generation, clock_ms) = crate::pomodoro::handles::service(&self.app)
+            .map_err(|error| error.message)?
+            .calendar_review_context()
+            .await?;
         Ok(ReviewContext {
             vault_id,
             vault_generation,

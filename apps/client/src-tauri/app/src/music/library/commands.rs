@@ -1,7 +1,9 @@
 use crate::db::connect_sqlite;
 #[cfg(desktop)]
-use crate::music::path_authority::{MusicPathKind, authorize};
+use crate::music::handles::authorize;
 use ganbaru_music_library::*;
+#[cfg(desktop)]
+use ganbaru_music_services::path_authority::MusicPathKind;
 
 fn connection_error(error: String) -> MusicLibraryError {
     MusicLibraryError::runtime("open music library", error)
@@ -86,7 +88,7 @@ pub async fn music_library_upsert_youtube_video(
         .map_err(connection_error)?;
     let written = ganbaru_music_library::youtube::upsert_video(&pool, request).await?;
     #[cfg(desktop)]
-    super::super::youtube_tab::open_or_log(&app).await;
+    crate::music::handles::open_tab_or_log(&app).await;
     Ok(written)
 }
 
@@ -113,7 +115,7 @@ pub async fn music_library_apply_youtube_playlist_snapshot(
         .map_err(connection_error)?;
     let written = ganbaru_music_library::youtube::apply_playlist_snapshot(&pool, request).await?;
     #[cfg(desktop)]
-    super::super::youtube_tab::open_or_log(&app).await;
+    crate::music::handles::open_tab_or_log(&app).await;
     Ok(written)
 }
 
@@ -128,7 +130,7 @@ pub async fn music_library_upsert_spotify_track(
         .map_err(connection_error)?;
     let written = ganbaru_music_library::spotify::upsert_track(&pool, request).await?;
     #[cfg(desktop)]
-    super::super::youtube_tab::open_or_log(&app).await;
+    crate::music::handles::open_tab_or_log(&app).await;
     Ok(written)
 }
 
@@ -161,7 +163,7 @@ pub async fn music_library_apply_spotify_playlist_snapshot(
         .map_err(connection_error)?;
     let written = ganbaru_music_library::spotify::apply_playlist_snapshot(&pool, request).await?;
     #[cfg(desktop)]
-    super::super::youtube_tab::open_or_log(&app).await;
+    crate::music::handles::open_tab_or_log(&app).await;
     Ok(written)
 }
 
@@ -589,7 +591,7 @@ pub async fn music_library_commit_transfer(
     // A transfer may bring Calendar soundtrack assignments, which the sleeping Calendar check
     // only notices when woken.
     #[cfg(desktop)]
-    if let Err(error) = crate::music::session::calendar_changed(&session_app) {
+    if let Err(error) = crate::music::handles::calendar_changed(&session_app) {
         eprintln!("wake the Calendar soundtrack check after a Music transfer: {error}");
     }
     Ok(result)
@@ -771,7 +773,7 @@ pub async fn music_library_apply_item_repair(
         )
         .await?;
     tauri::async_runtime::spawn_blocking(move || {
-        crate::music::path_authority::grant_path(&app, MusicPathKind::Folder, &folder)
+        crate::music::handles::grant_path(&app, MusicPathKind::Folder, &folder)
     })
     .await
     .map_err(|error| MusicLibraryError::runtime("grant repaired folder", error))?
@@ -841,7 +843,8 @@ fn soundscape_paths(
 ) -> MusicLibraryResult<(String, std::collections::BTreeMap<String, String>)> {
     let vault_id = crate::vault::active_vault_id(app)
         .map_err(|error| MusicLibraryError::runtime("resolve soundscape vault", error))?;
-    let paths = crate::music::soundscape_paths::paths(app, &vault_id)
+    let paths = crate::vault::access(app)
+        .and_then(|vault| ganbaru_music_services::soundscape_paths::paths(&vault, &vault_id))
         .map_err(|error| MusicLibraryError::runtime("read soundscape paths", error))?;
     Ok((vault_id, paths))
 }
@@ -917,7 +920,9 @@ pub async fn music_library_upsert_soundscape(
     let (vault_id, local_paths) = soundscape_paths(&app)?;
     let stored_path = local_paths.get(&request.id).cloned();
     if let Some(local_path) = &request.local_path {
-        if !crate::music::is_soundscape_audio_path(std::path::Path::new(local_path)) {
+        if !ganbaru_music_services::soundscape::is_soundscape_audio_path(std::path::Path::new(
+            local_path,
+        )) {
             return Err(MusicLibraryError::validation(
                 "localPath",
                 "must be a supported audio file",
@@ -940,7 +945,12 @@ pub async fn music_library_upsert_soundscape(
         .as_deref()
         .filter(|path| previous_path.as_deref() != Some(*path))
     {
-        crate::music::soundscape_paths::set_path(&app, &vault_id, &saved.id, path)
+        crate::vault::access(&app)
+            .and_then(|vault| {
+                ganbaru_music_services::soundscape_paths::set_path(
+                    &vault, &vault_id, &saved.id, path,
+                )
+            })
             .map_err(|error| MusicLibraryError::runtime("save soundscape path", error))?;
         #[cfg(target_os = "android")]
         crate::music::soundscape_loops::prune(&app).await;
@@ -959,7 +969,7 @@ async fn authorize_soundscape_file(
     let grant_app = app.clone();
     let path = std::path::PathBuf::from(local_path);
     tauri::async_runtime::spawn_blocking(move || {
-        crate::music::path_authority::grant_path(&grant_app, MusicPathKind::File, &path)
+        crate::music::handles::grant_path(&grant_app, MusicPathKind::File, &path)
     })
     .await
     .map_err(|error| MusicLibraryError::runtime("renew background audio grant", error))?
@@ -997,7 +1007,10 @@ pub async fn music_library_remove_soundscape(
         .await
         .map_err(connection_error)?;
     ganbaru_music_library::soundscapes::remove(&pool, &soundscape_id, expected_version).await?;
-    crate::music::soundscape_paths::clear_path(&app, &vault_id, &soundscape_id)
+    crate::vault::access(&app)
+        .and_then(|vault| {
+            ganbaru_music_services::soundscape_paths::clear_path(&vault, &vault_id, &soundscape_id)
+        })
         .map_err(|error| MusicLibraryError::runtime("forget soundscape path", error))?;
     #[cfg(target_os = "android")]
     crate::music::soundscape_loops::prune(&app).await;
@@ -1033,7 +1046,7 @@ pub async fn music_library_update_soundscape_state(
 #[cfg(desktop)]
 fn path_error(
     field: &str,
-    error: crate::music::path_authority::MusicPathError,
+    error: ganbaru_music_services::path_authority::MusicPathError,
 ) -> MusicLibraryError {
     MusicLibraryError::validation(field, error.message())
 }

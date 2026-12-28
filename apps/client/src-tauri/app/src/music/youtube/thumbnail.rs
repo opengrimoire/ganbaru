@@ -1,4 +1,4 @@
-use crate::music::picture_cache::PictureCache;
+use ganbaru_music_services::picture_cache::PictureCache;
 use reqwest::Url;
 use serde::Deserialize;
 use tauri::{AppHandle, Runtime};
@@ -90,7 +90,7 @@ pub async fn music_youtube_thumbnail<R: Runtime>(
     }
     THUMBNAILS
         .data_url(
-            &app,
+            &crate::music::handles::cache_dir(&app)?,
             &cache_stem(&video_id, size),
             thumbnail_urls(&video_id, size)?,
         )

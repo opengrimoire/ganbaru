@@ -401,9 +401,7 @@ fn app_sound_worker(receiver: Receiver<AppSoundMessage>) {
             } => {
                 let now = Instant::now();
                 let is_current = now < expires_at
-                    && crate::pomodoro::native_runtime::presentation_is_current(
-                        &app, scope.0, scope.1,
-                    );
+                    && crate::pomodoro::handles::presentation_is_current(&app, scope.0, scope.1);
                 let prepared = if is_current {
                     decode_app_sound(sound)
                         .and_then(|source| Ok((source, ready_output(&mut output, now)?)))

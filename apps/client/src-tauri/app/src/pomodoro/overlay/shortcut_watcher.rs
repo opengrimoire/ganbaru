@@ -13,7 +13,9 @@ use std::process::{Child, Command, Stdio};
 
 use ganbaru_chat_providers::process::systemd_scope::scope_launcher;
 
-use super::shortcuts::{SHORTCUT_RESTORE_FILE, restore_recorded_shortcuts};
+use ganbaru_focus_services::overlay::shortcuts::{
+    SHORTCUT_RESTORE_FILE, restore_recorded_shortcuts,
+};
 
 /// Selects the helper mode and carries the absolute path of the restore record.
 const WATCHED_RECORD_ENV: &str = "GANBARU_SHORTCUT_RESTORE_WATCH";

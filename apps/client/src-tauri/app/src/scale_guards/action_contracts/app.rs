@@ -13,7 +13,7 @@ use std::path::Path;
 /// The backend calls of a desktop start that read the vault, in their order (`App.svelte` and
 /// `lib/windows/desktop-workspace-readiness.ts`): the project workspace, the Notes shell and
 /// the Chat prewarm (`stores/chat.svelte.ts`), the personal notices, the Focus owner's first tick
-/// (`src-tauri/app/src/pomodoro/native_runtime.rs`, which recovers and then writes a heartbeat),
+/// (`crates/ganbaru-focus-services/src/runtime.rs`, which recovers and then writes a heartbeat),
 /// the one read-only snapshot of the Focus attachment (`lib/api/focus.ts`), and the week, which
 /// loads alongside the Focus attachment.
 ///

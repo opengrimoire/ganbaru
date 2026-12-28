@@ -7,7 +7,7 @@
     reason = "Retained unsafe boundary; see docs/data/security/unsafe-rust.md."
 )]
 
-use crate::notifications::phone::PhoneNotices;
+use ganbaru_notifications::phone::PhoneNotices;
 use ganbaru_peers::sync::headless::{
     JavaText, MAX_CONFIG_DIR_BYTES, MAX_RECORDS_BYTES, on_pass_thread, pinned_discovery_names,
     run_pass_json,

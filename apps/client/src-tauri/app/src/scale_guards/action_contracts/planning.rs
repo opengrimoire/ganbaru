@@ -1,7 +1,6 @@
 //! Calendar, Focus, and Projects actions.
 
 use super::Run;
-use crate::pomodoro::native_runtime::apply_observation_in_transaction;
 use crate::pomodoro::{
     FocusExecutionContext, FocusExecutionSnapshot, FocusObservation, FocusPlatform,
     focus_apply_observation_tx, focus_read_execution_snapshot, focus_read_execution_snapshot_tx,
@@ -18,6 +17,7 @@ use ganbaru_calendar::events::preview::{
 use ganbaru_calendar::events::scope::DeviceDate;
 use ganbaru_calendar::reads::native_window::{self, NativeCalendarWindow, WindowPurpose};
 use ganbaru_calendar::recurrence::canonical::Window;
+use ganbaru_focus_services::apply_observation_in_transaction;
 use ganbaru_projects::ProjectOptionalDataKind;
 use ganbaru_projects::guard;
 use ganbaru_projects::reorder::{ProjectReorderRequest, ReorderItem, TaskOrderAxis, reorder_item};
@@ -87,7 +87,7 @@ pub(super) async fn week_focus(run: &mut Run) -> u64 {
 }
 
 /// The Calendar soundtrack poll of the native Music session, which covers one day and stays in
-/// the native process (`src-tauri/app/src/music/session/runtime/context/calendar.rs`).
+/// the native process (`crates/ganbaru-music-services/src/session/runtime/context/calendar.rs`).
 pub(super) async fn day_music(run: &mut Run) -> u64 {
     let pool = run.pool.clone();
     let today = run.clock.today.clone();
@@ -96,9 +96,10 @@ pub(super) async fn day_music(run: &mut Run) -> u64 {
     let expanded = run
         .calls
         .native(&pool, "calendar music window", async {
-            let source = crate::music::session::runtime::read_calendar_snapshot(&pool, &window)
-                .await
-                .map_err(|error| format!("{error:?}"))?;
+            let source =
+                ganbaru_music_services::session::runtime::read_calendar_snapshot(&pool, &window)
+                    .await
+                    .map_err(|error| format!("{error:?}"))?;
             match source {
                 Some((source, _)) => source.expand(&window).map(Some),
                 None => Ok(None),
@@ -549,7 +550,7 @@ fn reviewed_commit(
 }
 
 /// The database work of the Focus owner's Calendar save, in its order
-/// (`src-tauri/app/src/pomodoro/native_runtime/calendar_edit.rs`), without the vault authority
+/// (`crates/ganbaru-focus-services/src/runtime/calendar_edit.rs`), without the vault authority
 /// checks between the steps, which run no SQL once the owner is attached to the vault.
 async fn commit_edit(
     pool: &SqlitePool,
@@ -637,7 +638,7 @@ async fn commit_edit(
     })
 }
 
-/// One snapshot request of the Focus owner (`src-tauri/app/src/pomodoro/native_runtime.rs`),
+/// One snapshot request of the Focus owner (`crates/ganbaru-focus-services/src/runtime.rs`),
 /// which only reads: Calendar edits reconcile through the owner's invalidation wake. The response
 /// here is the snapshot, without the small in-memory fields the owner adds to it.
 pub(super) async fn focus_snapshot(run: &mut Run) -> u64 {

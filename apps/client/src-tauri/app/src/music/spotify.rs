@@ -3,7 +3,7 @@
 #[cfg(desktop)]
 pub(crate) mod short_link;
 
-use crate::music::picture_cache::PictureCache;
+use ganbaru_music_services::picture_cache::PictureCache;
 use ganbaru_sync::domains::music::is_spotify_image_id;
 use reqwest::Url;
 use tauri::{AppHandle, Runtime};
@@ -30,7 +30,11 @@ pub async fn music_spotify_cover<R: Runtime>(
         return Err("The Spotify image id is invalid.".to_string());
     }
     COVERS
-        .data_url(&app, &image_id, vec![cover_url(&image_id)?])
+        .data_url(
+            &super::handles::cache_dir(&app)?,
+            &image_id,
+            vec![cover_url(&image_id)?],
+        )
         .await
 }
 

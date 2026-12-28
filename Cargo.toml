@@ -28,11 +28,15 @@ members = [
   "crates/ganbaru-music",
   "crates/ganbaru-music-library",
   "crates/ganbaru-music-player",
+  "crates/ganbaru-music-services",
   "crates/ganbaru-native-messaging",
   "crates/ganbaru-navigation",
+  "crates/ganbaru-notifications",
   "crates/ganbaru-notes",
   "crates/ganbaru-package-update",
   "crates/ganbaru-contacts",
+  "crates/ganbaru-distractions-services",
+  "crates/ganbaru-focus-services",
   "crates/ganbaru-people",
   "crates/ganbaru-pomodoro",
   "crates/ganbaru-projects",
@@ -97,12 +101,16 @@ ganbaru-mobile-updates = { path = "crates/ganbaru-mobile-updates" }
 ganbaru-music = { path = "crates/ganbaru-music" }
 ganbaru-music-library = { path = "crates/ganbaru-music-library" }
 ganbaru-music-player = { path = "crates/ganbaru-music-player" }
+ganbaru-music-services = { path = "crates/ganbaru-music-services" }
 ganbaru-notes = { path = "crates/ganbaru-notes" }
+ganbaru-notifications = { path = "crates/ganbaru-notifications" }
 ganbaru-package-update = { path = "crates/ganbaru-package-update" }
 # Every crate depends on ganbaru-collaboration without features: `test-shareable-scopes` is for
 # dev-dependencies only, and the crate refuses to compile it in a release build.
 ganbaru-collaboration = { path = "crates/ganbaru-collaboration" }
 ganbaru-contacts = { path = "crates/ganbaru-contacts" }
+ganbaru-distractions-services = { path = "crates/ganbaru-distractions-services" }
+ganbaru-focus-services = { path = "crates/ganbaru-focus-services" }
 ganbaru-people = { path = "crates/ganbaru-people" }
 ganbaru-pomodoro = { path = "crates/ganbaru-pomodoro" }
 ganbaru-projects = { path = "crates/ganbaru-projects" }

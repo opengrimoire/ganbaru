@@ -126,7 +126,7 @@ fn startup_elapsed_ms() -> u64 {
 }
 
 fn clear_distractions_enforcement_state_best_effort(app: &tauri::AppHandle, context: &str) {
-    if let Err(error) = distractions::clear_distractions_enforcement_state(app) {
+    if let Err(error) = distractions::handles::clear_distractions_enforcement_state(app) {
         eprintln!("failed to clear distraction enforcement state {context}: {error}");
     }
 }
@@ -169,8 +169,8 @@ fn force_quit(
 async fn reset_database(app: tauri::AppHandle) -> Result<(), String> {
     let _transition = vault::quiescence::reserve_vault_transition()?;
     let writable_vault = vault::active_writable_vault_path(&app)?;
-    distractions::runtime::stop_for_vault_replacement(&app).await?;
-    distractions::clear_distractions_enforcement_state(&app)?;
+    distractions::handles::stop_for_vault_replacement(&app).await?;
+    distractions::handles::clear_distractions_enforcement_state(&app)?;
     db::close_all_sqlite_pools(&app).await?;
     vault::rollbacks::move_database_to_rollback(writable_vault.as_ref(), chrono::Utc::now())?;
 
@@ -292,9 +292,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .manage(ganbaru_calendar::ics::PickedIcsFiles::default())
         .manage(sound_effects::AppSoundState::default())
         .manage(pomodoro::overlay::PomodoroOverlayState::default())
-        .manage(music::player::MediaPlayerState::default())
-        .manage(music::soundscape::SoundscapeEngineState::default())
-        .manage(music::sync::RootRefreshScheduler::default())
         .manage(chat::preview::ChatBrowserManager::default())
         .plugin(tauri_plugin_dialog::init())
         .manage(file_drops::FileDrops::default())
@@ -310,9 +307,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                 super::job_timers::wake(window.app_handle());
             }
             tauri::WindowEvent::Destroyed => {
-                music::media_server::release_window_media(window);
-                music::session::release_window_subscription(window.app_handle(), window.label());
-                pomodoro::native_runtime::release_window_subscriptions(
+                music::handles::release_window(window);
+                pomodoro::handles::release_window_subscriptions(
                     window.app_handle(),
                     window.label(),
                 );
@@ -664,45 +660,45 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::library::commands::music_library_remove_soundscape,
             music::library::commands::music_library_soundscape_state,
             music::library::commands::music_library_update_soundscape_state,
-            music::root_bindings::music_local_root_bindings,
-            music::root_bindings::music_local_root_devices,
-            music::root_bindings::music_set_local_root_binding,
-            music::root_bindings::music_clear_local_root_binding,
+            music::commands::music_local_root_bindings,
+            music::commands::music_local_root_devices,
+            music::commands::music_set_local_root_binding,
+            music::commands::music_clear_local_root_binding,
             music::music_pick_media_folder,
             music::music_detect_default_folder,
             music::music_pick_root_binding_folder,
             music::music_pick_media_file,
             music::music_pick_soundscape_file,
-            music::media_server::music_register_track_artwork,
-            music::media_server::music_register_media_file,
-            music::media_server::music_retain_hosted_media,
+            music::commands::music_register_track_artwork,
+            music::commands::music_register_media_file,
+            music::commands::music_retain_hosted_media,
             music::music_reveal_local_file,
-            music::session::runtime::music_session_start,
-            music::session::runtime::music_session_command,
-            music::session::runtime::music_session_snapshot,
-            music::session::runtime::music_session_observe,
-            music::session::runtime::music_session_host,
-            music::session::runtime::music_session_subscribe,
-            music::session::runtime::music_session_read_frame,
-            music::session::runtime::music_session_acknowledge,
-            music::session::runtime::music_session_unsubscribe,
+            music::commands::music_session_start,
+            music::commands::music_session_command,
+            music::commands::music_session_snapshot,
+            music::commands::music_session_observe,
+            music::commands::music_session_host,
+            music::commands::music_session_subscribe,
+            music::commands::music_session_read_frame,
+            music::commands::music_session_acknowledge,
+            music::commands::music_session_unsubscribe,
             music::youtube::metadata::music_youtube_metadata,
             music::youtube::thumbnail::music_youtube_thumbnail,
             music::spotify::music_spotify_cover,
             music::spotify::short_link::music_spotify_short_link,
-            music::youtube_tab::music_tab_read_playlist,
-            music::youtube_tab::music_tab_read_song,
-            music::youtube_tab::music_tab_cancel_read,
-            music::youtube_tab::music_tab_show,
+            music::commands::music_tab_read_playlist,
+            music::commands::music_tab_read_song,
+            music::commands::music_tab_cancel_read,
+            music::commands::music_tab_show,
             music::player::media_player_probe,
-            music::soundscape::music_soundscape_start,
-            music::soundscape::music_soundscape_pause,
-            music::soundscape::music_soundscape_resume,
-            music::soundscape::music_soundscape_stop,
-            music::soundscape::music_soundscape_set_preset_level,
-            music::soundscape::music_soundscape_set_levels,
-            music::soundscape::music_soundscape_recover,
-            music::soundscape::music_soundscape_snapshot,
+            music::commands::music_soundscape_start,
+            music::commands::music_soundscape_pause,
+            music::commands::music_soundscape_resume,
+            music::commands::music_soundscape_stop,
+            music::commands::music_soundscape_set_preset_level,
+            music::commands::music_soundscape_set_levels,
+            music::commands::music_soundscape_recover,
+            music::commands::music_soundscape_snapshot,
             force_quit,
             reset_database,
             benchmark::read_benchmark_state,
@@ -780,7 +776,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             calendar::export::calendar_export_ics,
             calendar::events::preview::calendar_preview_edit,
             calendar::events::commit::calendar_commit_edit,
-            pomodoro::native_runtime::calendar_edit::calendar_dismiss_delete_undo,
+            pomodoro::commands::calendar_dismiss_delete_undo,
             calendar::import::calendar_bulk_import,
             calendar::import::calendar_import_picked_ics,
             calendar::calendars::calendar_list_calendars,
@@ -794,13 +790,13 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             themes::themes_load_all,
             pomodoro::pomodoro_load_segments_for_events,
             pomodoro::focus_device_activity,
-            pomodoro::native_runtime::focus_snapshot,
-            pomodoro::native_runtime::focus_command,
-            pomodoro::native_runtime::focus_idle_overlay_visible,
-            pomodoro::native_runtime::focus_subscribe,
-            pomodoro::native_runtime::focus_renew_subscription,
-            pomodoro::native_runtime::focus_unsubscribe,
-            pomodoro::native_runtime::focus_notification_copy,
+            pomodoro::commands::focus_snapshot,
+            pomodoro::commands::focus_command,
+            pomodoro::commands::focus_idle_overlay_visible,
+            pomodoro::commands::focus_subscribe,
+            pomodoro::commands::focus_renew_subscription,
+            pomodoro::commands::focus_unsubscribe,
+            pomodoro::commands::focus_notification_copy,
             projects::workspace::projects_load_workspace,
             projects::workspace::projects_refresh_workspace,
             projects::workspace::projects_load_task_view,
@@ -1191,9 +1187,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             projects::icons::projects_icon_asset_path,
             projects::icons::projects_icon_asset_data_url,
             projects::icons::projects_icon_delete_assets_if_unreferenced,
-            distractions::state_files::distractions_extension_status,
-            distractions::limits_read::distractions_load_usage_projection,
-            distractions::catalog::distractions_list_desktop_apps,
+            distractions::commands::distractions_extension_status,
+            distractions::commands::distractions_load_usage_projection,
+            distractions::commands::distractions_list_desktop_apps,
             distractions::extension_install::distractions_install_browser_extension,
             distractions::extension_install::distractions_reveal_browser_extension,
             distractions::rule_commands::distractions_rules_load,
@@ -1227,7 +1223,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             super::domain_events::register(app.handle());
             super::job_timers::register(app.handle());
             super::listen_for_preference_changes(app.handle());
-            app.manage(crate::pomodoro::native_runtime::phases(app.handle()));
+            app.manage(crate::pomodoro::handles::phases(app.handle()));
             super::peers_host::load_pairing(app.handle());
             super::peers_host::compose(app.handle())?;
             super::chat_host::compose(app.handle())?;
@@ -1257,16 +1253,18 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             ganbaru_vault_backup::automatic_backup::start(&vault::backups(app.handle())?);
             #[cfg(target_os = "linux")]
             tauri::async_runtime::spawn(ganbaru_chat_providers::process::probe_resource_scope());
-            music::media_server::setup_media_host(app.handle())?;
-            music::session::setup(app.handle());
-            distractions::runtime::setup(app.handle());
+            app.manage(ganbaru_music_services::media_server::spawn_music_host()?);
+            super::music_host::compose(app.handle())?;
+            super::distractions_host::compose(app.handle())?;
             distractions::extension_install::refresh_installed(app.handle());
             music::media_controls::setup_media_controls(app.handle())?;
             if let Err(err) = pomodoro::overlay::shortcuts::restore_stale_shortcuts(app.handle()) {
                 eprintln!("failed to restore stale Linux shortcuts: {err}");
             }
             tray::setup_tray(app.handle())?;
-            pomodoro::setup(app.handle());
+            if let Err(error) = super::focus_host::compose(app.handle()) {
+                eprintln!("{error}");
+            }
             ganbaru_peers::contacts::requests::start_request_polling(peers);
             Ok(())
         })
@@ -1325,19 +1323,19 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             app_handle
                 .state::<chat::preview::ChatBrowserManager>()
                 .close_all(app_handle);
-            tauri::async_runtime::block_on(music::youtube_tab::finish(app_handle));
+            tauri::async_runtime::block_on(music::handles::finish_tabs(app_handle));
             if let Some(peers) = crate::peers::try_sync(app_handle) {
                 peers.coordinator().stop();
                 peers.member_listener().stop_now();
             }
             clear_distractions_enforcement_state_best_effort(app_handle, "before app exit");
             if let Err(error) = tauri::async_runtime::block_on(
-                distractions::runtime::stop_for_vault_replacement(app_handle),
+                distractions::handles::stop_for_vault_replacement(app_handle),
             ) {
                 eprintln!("Distractions shutdown flush failed: {error}");
             }
             if let Err(error) = tauri::async_runtime::block_on(
-                distractions::usage_totals::flush_active_vault(app_handle),
+                distractions::handles::flush_active_vault(app_handle),
             ) {
                 eprintln!("Distractions usage totals exit flush failed: {error}");
             }

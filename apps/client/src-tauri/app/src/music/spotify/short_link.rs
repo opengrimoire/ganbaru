@@ -3,7 +3,7 @@
 //! Spotify answers a short link with a redirect or with a page that redirects by script. Both name the address, so one
 //! request is enough and the redirect is never followed.
 
-use crate::music::response_body::read_bounded_body;
+use ganbaru_music_services::response_body::read_bounded_body;
 use reqwest::header::LOCATION;
 use reqwest::{Client, Url, redirect::Policy};
 use std::sync::OnceLock;

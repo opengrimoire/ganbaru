@@ -1,6 +1,6 @@
 //! Settings commands that read and edit the vault's distraction rules, one rule change each.
 
-use super::rule_store;
+use super::handles;
 use ganbaru_distractions::config::store::{
     self, HostList, LimitDraft, RuleEdit, RuleRefusal, RuleTarget, RulesError,
 };
@@ -29,7 +29,7 @@ async fn edit<R: Runtime>(app: &AppHandle<R>, edit: RuleEdit) -> Result<RulesEdi
     let pool = crate::db::connect_vault(app).await?;
     match store::apply(&pool, &edit, now_epoch_ms()).await {
         Ok(config) => {
-            rule_store::after_rules_changed(app);
+            handles::after_rules_changed(app);
             Ok(RulesEditOutcome::Saved {
                 config: Box::new(config),
             })

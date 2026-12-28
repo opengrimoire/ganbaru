@@ -1,7 +1,9 @@
 //! Database shorthands that resolve the vault of an app handle.
 
 use crate::vault;
-use tauri::{AppHandle, Manager, Runtime};
+#[cfg(desktop)]
+use tauri::Manager;
+use tauri::{AppHandle, Runtime};
 
 pub(crate) use ganbaru_vault::db::*;
 
@@ -41,7 +43,7 @@ pub(crate) async fn close_benchmark_database<R: Runtime>(app: &AppHandle<R>) -> 
 }
 
 /// Closes every open database, so the vault files can be replaced.
-#[cfg(any(desktop, target_os = "android"))]
+#[cfg(desktop)]
 pub async fn close_all_sqlite_pools<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     app.state::<DatabaseState>().close_all().await
 }

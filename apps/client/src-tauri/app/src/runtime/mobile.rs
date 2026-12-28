@@ -71,24 +71,24 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             vault::vault_patch_config,
             vault::vault_pick_and_read_theme_json,
             vault::vault_pick_and_write_theme_json,
-            vault::encrypted_backup::vault_backup_to_downloads,
-            vault::automatic_backup::vault_automatic_backup_status,
-            vault::automatic_backup::vault_automatic_backup_configure,
-            vault::automatic_backup::vault_automatic_backup_choose_folder,
-            vault::automatic_backup::vault_automatic_backup_reset_folder,
-            vault::automatic_backup::vault_automatic_backup_run_now,
-            vault::encrypted_backup::vault_inspect_backup,
-            vault::encrypted_backup::vault_restore_backup,
-            vault::database_rollback::vault_database_rollbacks,
-            vault::database_rollback::vault_restore_database_rollback,
-            vault::database_rollback::vault_dismiss_database_rollback,
-            vault::replaced_vaults::vault_replaced_backups,
-            vault::replaced_vaults::vault_export_replaced_backup,
-            vault::replaced_vaults::vault_delete_replaced_backup,
-            vault::encrypted_backup::vault_restore_replaced_backup,
-            vault::kept_folders::vault_kept_folders,
-            vault::kept_folders::vault_start_new_after_lost_database,
-            vault::kept_folders::vault_put_back_kept_folder,
+            vault::commands::vault_backup_to_downloads,
+            vault::commands::vault_automatic_backup_status,
+            vault::commands::vault_automatic_backup_configure,
+            vault::commands::vault_automatic_backup_choose_folder,
+            vault::commands::vault_automatic_backup_reset_folder,
+            vault::commands::vault_automatic_backup_run_now,
+            vault::commands::vault_inspect_backup,
+            vault::commands::vault_restore_backup,
+            vault::commands::vault_database_rollbacks,
+            vault::commands::vault_restore_database_rollback,
+            vault::commands::vault_dismiss_database_rollback,
+            vault::commands::vault_replaced_backups,
+            vault::commands::vault_export_replaced_backup,
+            vault::commands::vault_delete_replaced_backup,
+            vault::commands::vault_restore_replaced_backup,
+            vault::commands::vault_kept_folders,
+            vault::commands::vault_start_new_after_lost_database,
+            vault::commands::vault_put_back_kept_folder,
             chat::commands::settings_commands::chat_read_settings,
             chat::commands::settings_commands::chat_discover_default_providers,
             chat::commands::settings_commands::chat_update_behavior,
@@ -744,15 +744,17 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::sync::lan::initialize(app.handle());
             super::chat_host::compose(app.handle())?;
             #[cfg(target_os = "android")]
-            vault::backup::recover_interrupted_restore_for_app(app.handle())?;
-            if let Err(error) = vault::encrypted_backup::sweep_interrupted_backups(app.handle()) {
+            vault::backup::recover_interrupted_restore_for_app(&vault::backups(app.handle())?)?;
+            if let Err(error) = vault::backups(app.handle())
+                .and_then(|backups| vault::encrypted_backup::sweep_interrupted_backups(&backups))
+            {
                 eprintln!("interrupted backup staging is not swept: {error}");
             }
             #[cfg(target_os = "android")]
             crate::sync::headless::configure_background_at_start(app.handle());
             crate::sync::setup(app.handle());
             crate::collaboration::forward_sync_changes(app.handle());
-            vault::automatic_backup::start(app.handle());
+            vault::automatic_backup::start(&vault::backups(app.handle())?);
             #[cfg(target_os = "android")]
             {
                 tauri::Manager::manage(app, music::soundscape::SoundscapeEngineState::default());

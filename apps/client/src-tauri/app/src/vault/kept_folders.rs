@@ -7,6 +7,8 @@
 //! storage, where no file manager reaches them, so Settings > Data lists them.
 
 use super::backup::swap_journal::{self, Replacement};
+#[cfg(target_os = "android")]
+use super::backup_context::VaultBackups;
 use ganbaru_sync_replica::backup::{MAX_VAULT_MANIFEST_BYTES, parse_vault_manifest};
 use serde::Serialize;
 use std::fs;
@@ -421,10 +423,11 @@ fn refuse_new_vault_while_enrolled(
 
 /// Lists the whole vault folders kept beside the one vault this Android device keeps.
 #[cfg(target_os = "android")]
-#[tauri::command]
-pub async fn vault_kept_folders(app: tauri::AppHandle) -> Result<Vec<KeptVaultFolder>, String> {
-    let target = super::default_vault_path(&app)?;
-    tauri::async_runtime::spawn_blocking(move || list_kept_vault_folders(&target))
+pub(crate) async fn vault_kept_folders(
+    backups: &VaultBackups,
+) -> Result<Vec<KeptVaultFolder>, String> {
+    let target = backups.default_vault_path()?;
+    tokio::task::spawn_blocking(move || list_kept_vault_folders(&target))
         .await
         .map_err(|error| format!("kept vault folder worker failed: {error}"))?
 }
@@ -434,19 +437,18 @@ pub async fn vault_kept_folders(app: tauri::AppHandle) -> Result<Vec<KeptVaultFo
 /// a starter vault, so a first enrollment backs it up like any other vault. An enrolled phone is refused
 /// before anything moves.
 #[cfg(target_os = "android")]
-#[tauri::command]
-pub async fn vault_start_new_after_lost_database(
-    app: tauri::AppHandle,
+pub(crate) async fn vault_start_new_after_lost_database(
+    backups: &VaultBackups,
 ) -> Result<super::VaultInfo, String> {
     let transition = super::quiescence::reserve_vault_transition()?;
     refuse_new_vault_while_enrolled(
         super::encrypted_backup::PLATFORM,
-        super::encrypted_backup::device_enrolled(&app)?,
+        backups.pairing.is_enrolled()?,
     )?;
-    crate::db::close_all_sqlite_pools(&app).await?;
-    let target = super::default_vault_path(&app)?;
+    backups.vault().close_pools().await?;
+    let target = backups.default_vault_path()?;
     let creation_transition = transition.clone();
-    let info = tauri::async_runtime::spawn_blocking(move || {
+    let info = tokio::task::spawn_blocking(move || {
         let _transition = creation_transition;
         let started =
             start_new_vault_at(&target, unix_seconds()?, |staging, target, replacement| {
@@ -463,7 +465,7 @@ pub async fn vault_start_new_after_lost_database(
     })
     .await
     .map_err(|error| format!("new vault worker failed: {error}"))??;
-    super::select_reserved_vault(&app, &info, transition).await?;
+    backups.transitions.select(&info, transition).await?;
     Ok(info)
 }
 
@@ -472,25 +474,22 @@ pub async fn vault_start_new_after_lost_database(
 /// runtimes are paused first, and an enrolled phone is refused before anything moves, since its
 /// enrolled devices expect the vault in use here.
 #[cfg(target_os = "android")]
-#[tauri::command]
-pub async fn vault_put_back_kept_folder(
-    app: tauri::AppHandle,
+pub(crate) async fn vault_put_back_kept_folder(
+    backups: &VaultBackups,
     id: String,
 ) -> Result<super::VaultInfo, String> {
     let transition = super::quiescence::reserve_vault_transition()?;
     super::encrypted_backup::refuse_other_vault_while_enrolled(
         super::encrypted_backup::PLATFORM,
-        super::encrypted_backup::device_enrolled(&app)?,
+        backups.pairing.is_enrolled()?,
     )?;
-    let target = super::default_vault_path(&app)?;
-    let quiescence = super::begin_reserved_quiescence(
-        &app,
-        transition,
-        super::quiescence::RunningTerminals::Block,
-    )
-    .await?;
-    let selection_app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let target = backups.default_vault_path()?;
+    let quiescence = backups
+        .transitions
+        .begin(transition, super::quiescence::RunningTerminals::Block)
+        .await?;
+    let owner = backups.clone();
+    tokio::task::spawn_blocking(move || {
         let selected = (|| {
             let put = put_back_kept_folder_at(
                 &target,
@@ -505,7 +504,7 @@ pub async fn vault_put_back_kept_folder(
                 },
             )?;
             eprintln!("Vault in use kept whole as '{}'", put.kept);
-            super::select_quiesced_vault(&selection_app, &put.info, &quiescence)?;
+            owner.transitions.select_quiesced(&put.info, &quiescence)?;
             Ok(put.info)
         })();
         let resumed = quiescence.finish();
@@ -519,28 +518,6 @@ pub async fn vault_put_back_kept_folder(
     })
     .await
     .map_err(|error| format!("kept vault worker failed: {error}"))?
-}
-
-/// Reports that kept vault folders are listed only on Android.
-#[cfg(all(not(target_os = "android"), any(test, target_os = "ios")))]
-#[tauri::command]
-pub fn vault_kept_folders() -> Result<Vec<KeptVaultFolder>, String> {
-    Ok(Vec::new())
-}
-
-/// Reports that starting a new vault after a lost database is offered only on Android.
-#[cfg(all(not(target_os = "android"), any(test, target_os = "ios")))]
-#[tauri::command]
-pub fn vault_start_new_after_lost_database() -> Result<super::VaultInfo, String> {
-    Err("starting a new vault after a lost database is only available on Android".to_string())
-}
-
-/// Reports that putting back a kept vault folder is offered only on Android.
-#[cfg(all(not(target_os = "android"), any(test, target_os = "ios")))]
-#[tauri::command]
-pub fn vault_put_back_kept_folder(id: String) -> Result<super::VaultInfo, String> {
-    let _ = id;
-    Err("kept vault folders are only available on Android".to_string())
 }
 
 #[cfg(test)]

@@ -18,13 +18,17 @@ mod documents;
 
 // Keep Tauri commands and their generated wrappers at the vault facade.
 use access::VaultAccess;
+pub(crate) use backup_host::{RestoreRebuild, backups};
 pub use config::*;
 pub use documents::*;
 pub(crate) use ganbaru_vault::*;
 
 pub(crate) mod automatic_backup;
 pub(crate) mod backup;
+mod backup_context;
+mod backup_host;
 pub(crate) mod backup_keys;
+pub(crate) mod commands;
 pub(crate) mod database_rollback;
 pub(crate) mod devices;
 pub(crate) mod encrypted_backup;
@@ -137,72 +141,27 @@ pub(crate) fn update_app_state<R: Runtime, T>(
     update_app_state_in(&app_config_dir(app)?, update)
 }
 
-/// Changes the active folder only after every native owner has drained.
-#[cfg(desktop)]
-async fn select_vault<R: Runtime>(
+/// Changes of the active vault of this app, with every native owner drained first.
+pub(crate) fn transitions<R: Runtime>(
     app: &tauri::AppHandle<R>,
-    info: &VaultInfo,
-) -> Result<(), String> {
-    select_reserved_vault(app, info, quiescence::reserve_vault_transition()?).await
-}
-
-async fn select_reserved_vault<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-    info: &VaultInfo,
-    transition: quiescence::VaultTransition,
-) -> Result<(), String> {
-    let quiescence =
-        begin_reserved_quiescence(app, transition, quiescence::RunningTerminals::Continue).await?;
-    let selection_app = app.clone();
-    let info = info.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let selected = select_quiesced_vault(&selection_app, &info, &quiescence);
-        let resumed = quiescence.finish();
-        selected.and(resumed)
-    })
-    .await
-    .map_err(|error| format!("vault selection worker failed: {error}"))?
-}
-
-/// Persists the selection of `info` while the caller retains the native and write barriers.
-fn select_quiesced_vault<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-    info: &VaultInfo,
-    quiescence: &quiescence::SnapshotQuiescence,
-) -> Result<(), String> {
-    select_quiesced_vault_in(&app_config_dir(app)?, info, quiescence)
-}
-
-/// Drains the native owners of this app before writes are excluded or the active database closes.
-pub(crate) async fn begin_reserved_quiescence<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-    transition: quiescence::VaultTransition,
-    running_terminals: quiescence::RunningTerminals,
-) -> Result<quiescence::SnapshotQuiescence, String> {
+) -> Result<transitions::VaultTransitions, String> {
     let participants = app
         .try_state::<participants::TransitionParticipants>()
         .ok_or("the vault is still starting; retry in a moment")?
         .inner()
         .clone();
-    quiescence::begin_reserved_quiescence(
-        &access(app)?,
-        &participants,
-        transition,
-        running_terminals,
-    )
-    .await
+    Ok(transitions::VaultTransitions::new(
+        access(app)?,
+        participants,
+    ))
 }
 
 /// Briefly excludes the central writers of this app while a vault snapshot is created.
+#[cfg(desktop)]
 pub(crate) async fn begin_snapshot_quiescence<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<quiescence::SnapshotQuiescence, String> {
-    begin_reserved_quiescence(
-        app,
-        quiescence::reserve_vault_transition()?,
-        quiescence::RunningTerminals::Continue,
-    )
-    .await
+    transitions(app)?.begin_snapshot().await
 }
 
 #[cfg(desktop)]
@@ -304,24 +263,6 @@ fn place_name(dir: tauri::Result<PathBuf>) -> Option<String> {
     dir.ok()?.file_name()?.to_str().map(str::to_owned)
 }
 
-async fn create_and_select_vault(
-    app: &tauri::AppHandle,
-    path: PathBuf,
-) -> Result<VaultInfo, String> {
-    let transition = quiescence::reserve_vault_transition()?;
-    let creation_transition = transition.clone();
-    let info = tauri::async_runtime::spawn_blocking(move || {
-        let _transition = creation_transition;
-        ganbaru_atomic_files::create_private_directories(&path)
-            .map_err(|e| format!("create Ganbaru folder: {e}"))?;
-        initialize_vault(&path)
-    })
-    .await
-    .map_err(|error| format!("vault creation worker failed: {error}"))??;
-    select_reserved_vault(app, &info, transition).await?;
-    Ok(info)
-}
-
 /// Reports how this process holds its active vault, for the Data settings warning.
 #[tauri::command]
 pub fn vault_lock_status() -> vault_lock::VaultLockStatus {
@@ -337,7 +278,7 @@ pub fn vault_default_location(app: tauri::AppHandle) -> Result<VaultDefaultLocat
 pub async fn vault_use_default(app: tauri::AppHandle) -> Result<VaultInfo, String> {
     let path = default_vault_path(&app)?;
     let creates_vault = !manifest_path(&path).exists();
-    let info = create_and_select_vault(&app, path).await?;
+    let info = transitions(&app)?.create_and_select(path).await?;
     if cfg!(mobile) && creates_vault {
         update_app_state(&app, |state| {
             state.starter_vault_id = Some(info.vault_id.clone());
@@ -363,7 +304,7 @@ pub async fn vault_pick_create(app: tauri::AppHandle) -> Result<Option<VaultInfo
     else {
         return Ok(None);
     };
-    let info = create_and_select_vault(&app, path).await?;
+    let info = transitions(&app)?.create_and_select(path).await?;
     Ok(Some(info))
 }
 
@@ -380,7 +321,9 @@ pub async fn vault_pick_open(app: tauri::AppHandle) -> Result<Option<VaultInfo>,
         return Ok(None);
     };
     let info = validate_vault_candidate(&path)?;
-    select_vault(&app, &info).await?;
+    transitions(&app)?
+        .select(&info, quiescence::reserve_vault_transition()?)
+        .await?;
     Ok(Some(info))
 }
 
@@ -397,7 +340,7 @@ pub async fn vault_pick_open(app: tauri::AppHandle) -> Result<Option<VaultInfo>,
     .await
     .map_err(|error| format!("Android vault import worker failed: {error}"))??;
     if let Some(info) = &info {
-        select_reserved_vault(&app, info, transition).await?;
+        transitions(&app)?.select(info, transition).await?;
     }
     Ok(info)
 }

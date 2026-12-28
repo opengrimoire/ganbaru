@@ -725,9 +725,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             vault::vault_use_default,
             vault::vault_release_starter,
             vault::vault_active_info,
-            vault::database_rollback::vault_database_rollbacks,
-            vault::database_rollback::vault_restore_database_rollback,
-            vault::database_rollback::vault_dismiss_database_rollback,
+            vault::commands::vault_database_rollbacks,
+            vault::commands::vault_restore_database_rollback,
+            vault::commands::vault_dismiss_database_rollback,
             vault::vault_lock_status,
             sync::lan::sync_create_pairing_invitation,
             #[cfg(target_os = "linux")]
@@ -756,14 +756,14 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             vault::vault_pick_and_read_theme_json,
             vault::vault_pick_and_write_theme_json,
             vault::vault_pick_and_write_recovery_kit,
-            vault::encrypted_backup::vault_backup_to_file,
-            vault::automatic_backup::vault_automatic_backup_status,
-            vault::automatic_backup::vault_automatic_backup_configure,
-            vault::automatic_backup::vault_automatic_backup_choose_folder,
-            vault::automatic_backup::vault_automatic_backup_reset_folder,
-            vault::automatic_backup::vault_automatic_backup_run_now,
-            vault::encrypted_backup::vault_inspect_backup,
-            vault::encrypted_backup::vault_restore_backup,
+            vault::commands::vault_backup_to_file,
+            vault::commands::vault_automatic_backup_status,
+            vault::commands::vault_automatic_backup_configure,
+            vault::commands::vault_automatic_backup_choose_folder,
+            vault::commands::vault_automatic_backup_reset_folder,
+            vault::commands::vault_automatic_backup_run_now,
+            vault::commands::vault_inspect_backup,
+            vault::commands::vault_restore_backup,
             calendar::reads::calendar_load_window,
             calendar::reads::calendar_load_native_window,
             calendar::reads::calendar_load_native_focus_window,
@@ -1224,12 +1224,14 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             app.manage(crate::pomodoro::native_runtime::phases(app.handle()));
             sync::lan::initialize(app.handle());
             super::chat_host::compose(app.handle())?;
-            if let Err(error) =
-                vault::backup::recover_interrupted_replacements_for_app(app.handle())
-            {
+            if let Err(error) = vault::backups(app.handle()).and_then(|backups| {
+                vault::backup::recover_interrupted_replacements_for_app(&backups)
+            }) {
                 eprintln!("interrupted vault replacement is not recovered: {error}");
             }
-            if let Err(error) = vault::encrypted_backup::sweep_interrupted_backups(app.handle()) {
+            if let Err(error) = vault::backups(app.handle())
+                .and_then(|backups| vault::encrypted_backup::sweep_interrupted_backups(&backups))
+            {
                 eprintln!("interrupted backup staging is not swept: {error}");
             }
             crate::sync::setup(app.handle());
@@ -1242,7 +1244,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             #[cfg(target_os = "linux")]
             app.manage(ganbaru_voice_capture::VoiceCaptures::default());
             chat::background::start(chat::handles::runs(app.handle()));
-            vault::automatic_backup::start(app.handle());
+            vault::automatic_backup::start(&vault::backups(app.handle())?);
             #[cfg(target_os = "linux")]
             tauri::async_runtime::spawn(ganbaru_chat_providers::process::probe_resource_scope());
             music::media_server::setup_media_host(app.handle())?;

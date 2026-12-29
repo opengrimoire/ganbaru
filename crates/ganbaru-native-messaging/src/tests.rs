@@ -1538,6 +1538,45 @@ fn popup_state_answers_with_the_wire_names_the_popup_reads() {
     );
 }
 
+/// A break that ended while its run waits for the user to return.
+fn waiting_break_snapshot() -> StateSnapshot {
+    let mut runtime = runtime_for_phase(BlockingPhase::ShortBreak, None);
+    if let RuntimeAuthority::Active(active) = &mut runtime.authority {
+        active.clock = PhaseClock::Ended {};
+    }
+    StateSnapshot {
+        config_dir: None,
+        vault_path: None,
+        config: config(),
+        limit_state: None,
+        runtime: Some(runtime),
+    }
+}
+
+#[test]
+fn an_ended_phase_that_waits_for_the_user_keeps_its_blocking() {
+    let mut snapshot = waiting_break_snapshot();
+    let status = super::runtime_status(&snapshot);
+    assert_eq!(status.reason, None);
+    assert!(should_enforce(&snapshot.config, &status));
+    let value = serde_json::to_value(super::response_from_snapshot(&snapshot, &status)).unwrap();
+    assert_eq!(value["active"], true);
+    assert_eq!(value["paused"], false);
+    assert_eq!(value["ended"], true);
+    assert_eq!(value["phase"], "short_break");
+    assert_eq!(value["remainingSeconds"], 0);
+
+    let popup = popup_state_at(&snapshot, super::now_utc());
+    assert_eq!(popup.app, AppState::Session);
+    assert_eq!(
+        serde_json::to_value(&popup).unwrap()["session"]["clock"],
+        serde_json::json!({ "status": "ended" })
+    );
+
+    // The rule of the ended phase decides, so open breaks stay open during the wait.
+    snapshot.config.blocking.block_during_short_breaks = false;
+    assert!(!should_enforce(&snapshot.config, &status));
+}
 #[test]
 fn only_an_answer_to_get_state_names_the_player_endpoint() {
     let snapshot = StateSnapshot {

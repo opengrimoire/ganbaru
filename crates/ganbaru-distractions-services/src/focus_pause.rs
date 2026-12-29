@@ -3,13 +3,15 @@
 use ganbaru_distractions::contracts::PauseReason;
 use ganbaru_pomodoro::FocusMode;
 
-/// Whether a Focus mode holds an accepted phase, and why the phase is paused.
+/// Whether a Focus mode holds an accepted phase, and whether the phase runs, is paused, or ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FocusPhaseHold {
     /// The phase is running.
     Running,
     /// The phase is paused for this reason.
     Paused(PauseReason),
+    /// The phase ended and its run waits for the user, so the phase keeps its blocking.
+    Ended,
     /// No phase is held, so phase blocking never applies.
     Released,
 }
@@ -22,10 +24,8 @@ impl FocusPhaseHold {
             FocusMode::ManualPause => Self::Paused(PauseReason::Manual),
             FocusMode::IdlePause => Self::Paused(PauseReason::Idle),
             FocusMode::Suspended => Self::Paused(PauseReason::Suspend),
-            FocusMode::Stopped
-            | FocusMode::IdleFailed
-            | FocusMode::ReturnWait
-            | FocusMode::Expired => Self::Released,
+            FocusMode::IdleFailed | FocusMode::ReturnWait => Self::Ended,
+            FocusMode::Stopped | FocusMode::Expired => Self::Released,
         }
     }
 
@@ -57,5 +57,15 @@ mod tests {
         .filter(|mode| FocusPhaseHold::of(*mode).pause_lifts_blocking())
         .collect::<Vec<_>>();
         assert_eq!(lifting, vec![FocusMode::ManualPause]);
+    }
+
+    #[test]
+    fn a_run_that_waits_for_the_user_holds_its_ended_phase() {
+        for mode in [FocusMode::ReturnWait, FocusMode::IdleFailed] {
+            assert_eq!(FocusPhaseHold::of(mode), FocusPhaseHold::Ended);
+        }
+        for mode in [FocusMode::Stopped, FocusMode::Expired] {
+            assert_eq!(FocusPhaseHold::of(mode), FocusPhaseHold::Released);
+        }
     }
 }

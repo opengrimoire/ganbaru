@@ -105,6 +105,9 @@ pub enum PhaseClock {
         reason: PauseReason,
         remaining_ms: i64,
     },
+    /// The phase ended and its run waits for the user to continue. The phase keeps its blocking
+    /// until then, so a finished break does not open blocked sites and apps by itself.
+    Ended {},
 }
 
 impl PhaseClock {
@@ -113,11 +116,12 @@ impl PhaseClock {
         match self {
             Self::Running { ends_at_ms } => ends_at_ms.saturating_sub(now_ms).max(0),
             Self::Paused { remaining_ms, .. } => remaining_ms.max(0),
+            Self::Ended {} => 0,
         }
     }
 }
 
-/// Accepted Focus phase that is running or paused.
+/// Accepted Focus phase that is running, paused, or ended with its run waiting for the user.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ActivePhase {
@@ -132,10 +136,10 @@ pub struct ActivePhase {
 }
 
 impl ActivePhase {
-    /// Why the phase is paused, or `None` while it runs.
+    /// Why the phase is paused, or `None` while it runs or after it ended.
     pub fn pause_reason(&self) -> Option<PauseReason> {
         match self.clock {
-            PhaseClock::Running { .. } => None,
+            PhaseClock::Running { .. } | PhaseClock::Ended {} => None,
             PhaseClock::Paused { reason, .. } => Some(reason),
         }
     }
@@ -143,6 +147,11 @@ impl ActivePhase {
     /// Whether the phase is paused for any reason.
     pub fn is_paused(&self) -> bool {
         self.pause_reason().is_some()
+    }
+
+    /// Whether the phase ended and its run waits for the user.
+    pub fn is_ended(&self) -> bool {
+        matches!(self.clock, PhaseClock::Ended {})
     }
 }
 
@@ -153,7 +162,7 @@ pub enum RuntimeAuthority {
     /// No accepted phase. Phase blocking never applies. The empty fields let serde reject phase
     /// data written next to this status.
     Inactive {},
-    /// An accepted phase that is running or paused.
+    /// An accepted phase that is running, paused, or ended with its run waiting for the user.
     Active(ActivePhase),
 }
 
@@ -168,7 +177,8 @@ impl RuntimeAuthority {
 
     /// The single blocking rule shared by desktop close authorization and the browser host:
     /// an inactive state never blocks, a manual pause stops blocking when `pauseDuringFocusPause`
-    /// is set, strict pauses keep blocking, and otherwise the phase's own setting decides.
+    /// is set, strict pauses keep blocking, and otherwise the phase's own setting decides. An ended
+    /// phase that waits for the user decides like the running one.
     pub fn enforces_blocking(&self, settings: PhaseBlockingSettings) -> bool {
         let Some(active) = self.active_phase() else {
             return false;
@@ -273,6 +283,7 @@ impl DistractionsRuntimeState {
             let clock_ms = match active.clock {
                 PhaseClock::Running { ends_at_ms } => ends_at_ms,
                 PhaseClock::Paused { remaining_ms, .. } => remaining_ms,
+                PhaseClock::Ended {} => 0,
             };
             if clock_ms < 0 {
                 return Err("the phase clock must be non-negative".into());
@@ -282,7 +293,8 @@ impl DistractionsRuntimeState {
     }
 
     /// Whether the accepted phase validity has ended at `checked_at_ms`. A running phase also ends
-    /// at its end instant; a paused phase keeps its remaining time.
+    /// at its end instant; a paused phase keeps its remaining time, and an ended phase holds until
+    /// the deadline.
     pub fn validity_expired(&self, checked_at_ms: i64) -> bool {
         if checked_at_ms >= self.valid_until_ms {
             return true;

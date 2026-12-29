@@ -4,7 +4,7 @@ Phase rules block websites and apps during Pomodoro phases. This document covers
 
 ## Current activation
 
-Browser, desktop, and Android phase rules are global active-vault configuration. They can apply during focus, short break, or long break, and can pause while the user manually pauses a focus session. The native Focus owner publishes a short-lived phase snapshot to adapters that enforce while the main UI is absent.
+Browser, desktop, and Android phase rules are global active-vault configuration. They can apply during focus, short break, or long break, and can pause while the user manually pauses a focus session. The native Focus owner publishes a short-lived phase snapshot to adapters that enforce while the main UI is absent. A phase that ended and waits for the user keeps its rules until the user continues, the session stops, or the event ends. A finished break thus does not open blocked sites and apps by itself.
 
 Usage limits are a separate activation source and stay active outside Pomodoro phases.
 

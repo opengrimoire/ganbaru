@@ -1,11 +1,9 @@
-import { blockedView } from "./blocked-view.js";
+import { blockedView, releaseStep } from "./blocked-view.js";
 import { messagesFor } from "./messages.js";
 
 const VISIBLE_REFRESH_MS = 5_000;
 const HIDDEN_REFRESH_MS = 30_000;
 const SHOWN_AGAIN_REFRESH_MS = 1_000;
-/** A site must stay unblocked this long before the tab returns to it. */
-const RELEASE_CONFIRMATION_MS = 3_000;
 
 const messages = messagesFor(navigator.language);
 const blockedPageId = new URLSearchParams(location.search).get("blocked") ?? "";
@@ -17,6 +15,10 @@ const detailElement = document.getElementById("detail");
 const closeButton = document.getElementById("close");
 
 let refreshTimer = 0;
+/** Number of the newest refresh, so a late answer cannot act after a newer one. */
+let latestRefresh = 0;
+/** Whether the site is free again and the tab only waits for the user to look at it. */
+let releaseAwaitsView = false;
 
 /** @param {Record<string, unknown> | null} state */
 function render(state) {
@@ -44,19 +46,22 @@ async function storedState() {
 
 async function refresh() {
   clearTimeout(refreshTimer);
+  latestRefresh += 1;
+  const request = latestRefresh;
   const state = await chrome.runtime
     .sendMessage({ type: "refresh_blocked_page", id: blockedPageId })
     .catch(() => null);
-  let delayMs = document.hidden ? HIDDEN_REFRESH_MS : VISIBLE_REFRESH_MS;
+  if (request !== latestRefresh) return;
   if (state?.ok === true && state.blocked === true) render(state);
-  if (state?.ok === true && state.blocked === false) {
-    const waitMs = RELEASE_CONFIRMATION_MS - state.unblockedStableMs;
-    if (waitMs <= 0) {
-      await returnToSite(state.originalUrl);
-      return;
-    }
-    delayMs = waitMs;
+  const step = releaseStep(state, document.hidden);
+  if (step.kind === "return") {
+    await returnToSite(step.url);
+    return;
   }
+  releaseAwaitsView = step.kind === "await_view";
+  const delayMs = step.kind === "confirm"
+    ? step.waitMs
+    : document.hidden ? HIDDEN_REFRESH_MS : VISIBLE_REFRESH_MS;
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(refresh, delayMs);
 }
@@ -87,7 +92,13 @@ closeButton.addEventListener("click", async () => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   clearTimeout(refreshTimer);
-  refreshTimer = setTimeout(refresh, SHOWN_AGAIN_REFRESH_MS);
+  refreshTimer = setTimeout(refresh, releaseAwaitsView ? 0 : SHOWN_AGAIN_REFRESH_MS);
+});
+
+// The service worker says when the session or the rules changed, so the page need not wait for
+// its own next question.
+chrome.runtime.onMessage.addListener((message) => {
+  if (message?.type === "recheck_blocked_pages") void refresh();
 });
 
 render(await storedState().catch(() => null));

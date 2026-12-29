@@ -6,7 +6,8 @@
  * @typedef {object} BlockedView
  * @property {string} title
  * @property {string} copy
- * @property {string} detail Time left in the phase, or empty when it does not matter or is unknown.
+ * @property {string} detail Time left in the phase or what the session waits for, or empty when it
+ *   does not matter or is unknown.
  */
 
 /**
@@ -43,6 +44,7 @@ export function blockedView(state, messages) {
  */
 function sessionDetail(state, messages) {
   if (state?.paused === true) return messages.sessionPaused;
+  if (state?.ended === true) return messages.sessionWaiting;
   const timeLeft = typeof state?.phase === "string" && Object.hasOwn(messages.timeLeft, state.phase)
     ? messages.timeLeft[state.phase]
     : null;
@@ -65,4 +67,34 @@ function formatMinutes(seconds, locale) {
   const rest = minutes % 60;
   if (hours === 0) return `${rest} min`;
   return rest === 0 ? `${number.format(hours)} h` : `${number.format(hours)} h ${rest} min`;
+}
+
+/** A site must stay unblocked this long before the tab returns to it. */
+export const RELEASE_CONFIRMATION_MS = 3_000;
+
+/**
+ * What the block page does after an answer about its site.
+ *
+ * @typedef {{ kind: "stay" }
+ *   | { kind: "confirm", waitMs: number }
+ *   | { kind: "await_view" }
+ *   | { kind: "return", url: string }} ReleaseStep
+ */
+
+/**
+ * Decides whether the block page returns to its site. A hidden tab waits until the user looks at
+ * it, so a site that plays by itself does not start in the background.
+ *
+ * @param {Record<string, unknown> | null | undefined} state Answer of the service worker.
+ * @param {boolean} hidden Whether the tab is out of view.
+ * @returns {ReleaseStep}
+ */
+export function releaseStep(state, hidden) {
+  if (state?.ok !== true || state.blocked !== false) return { kind: "stay" };
+  if (typeof state.originalUrl !== "string" || !state.originalUrl) return { kind: "stay" };
+  const stableMs = typeof state.unblockedStableMs === "number" ? state.unblockedStableMs : 0;
+  if (stableMs < RELEASE_CONFIRMATION_MS) {
+    return { kind: "confirm", waitMs: RELEASE_CONFIRMATION_MS - stableMs };
+  }
+  return hidden ? { kind: "await_view" } : { kind: "return", url: state.originalUrl };
 }

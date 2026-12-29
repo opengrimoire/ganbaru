@@ -1,7 +1,13 @@
 import { HOST_NAME } from "./host-config.js";
 import { messagesFor } from "./messages.js";
 import { SPOTIFY_ACCESS, YOUTUBE_ACCESS, withMusicAccess } from "./music-access.js";
-import { formatCountdown, popupView, remainingMsAt, ringFraction } from "./popup-view.js";
+import {
+  formatCountdown,
+  popupView,
+  remainingMsAt,
+  ringFraction,
+  sessionLabel,
+} from "./popup-view.js";
 
 /** @typedef {import("./popup-view.js").PopupView} PopupView */
 
@@ -93,16 +99,15 @@ function render(next) {
 function renderSession() {
   if (view?.kind !== "open") return;
   const { session } = view;
-  const idle = session.kind === "idle";
   const paused = session.kind === "paused";
+  // An ended phase has no time left to show, only that the app waits.
+  const timed = session.kind === "paused" || session.kind === "running";
   const remainingMs = remainingMsAt(session, Date.now());
-  const fraction = idle ? 0 : ringFraction(remainingMs, session.totalMs);
+  const fraction = timed ? ringFraction(remainingMs, session.totalMs) : 0;
   elements.open.classList.toggle("paused", paused);
-  elements.time.hidden = idle;
-  elements.time.textContent = idle ? "" : formatCountdown(remainingMs);
-  elements.phase.textContent = idle
-    ? messages.noSession
-    : paused ? messages.paused : messages.phases[session.phase];
+  elements.time.hidden = !timed;
+  elements.time.textContent = timed ? formatCountdown(remainingMs) : "";
+  elements.phase.textContent = sessionLabel(session, messages);
   // A round cap would still paint a dot on an empty arc.
   elements["ring-arc"].style.visibility = fraction > 0 ? "visible" : "hidden";
   elements["ring-arc"].style.strokeDasharray = `${fraction * 100} 100`;

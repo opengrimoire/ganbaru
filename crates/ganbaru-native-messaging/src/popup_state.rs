@@ -16,7 +16,7 @@ pub(super) enum AppState {
     Idle,
     /// The last phase ended and the app has not published what follows.
     Changing,
-    /// A phase is running or paused.
+    /// A phase is running, paused, or ended with its run waiting for the user.
     Session,
 }
 

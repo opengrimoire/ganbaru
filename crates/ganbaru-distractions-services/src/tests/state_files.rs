@@ -141,12 +141,26 @@ fn native_phase_rules_are_bounded_by_accepted_phase_event_and_owner_validity() {
         );
         assert_eq!(paused.valid_until_ms, 2000);
     }
-    for mode in [
-        FocusMode::IdleFailed,
-        FocusMode::ReturnWait,
-        FocusMode::Expired,
-        FocusMode::Stopped,
-    ] {
+    // A run that waits for the user keeps the phase that ended, here a break, until the event
+    // ends.
+    effect.phase = Some(FocusPhase::ShortBreak);
+    effect.phase_deadline_ms = None;
+    effect.remaining_ms = 0;
+    for mode in [FocusMode::IdleFailed, FocusMode::ReturnWait] {
+        effect.mode = mode;
+        let waiting = committed(&effect, 1000);
+        let active = waiting.authority.active_phase().unwrap();
+        assert_eq!(active.phase, BlockingPhase::ShortBreak);
+        assert_eq!(active.clock, PhaseClock::Ended {});
+        assert_eq!(waiting.valid_until_ms, 2000);
+        assert_eq!(
+            committed(&effect, 2000).authority,
+            RuntimeAuthority::Inactive {}
+        );
+    }
+    effect.phase = Some(FocusPhase::Focus);
+    effect.phase_deadline_ms = Some(1500);
+    for mode in [FocusMode::Expired, FocusMode::Stopped] {
         effect.mode = mode;
         assert_eq!(
             committed(&effect, 1000).authority,

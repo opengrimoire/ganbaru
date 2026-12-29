@@ -110,8 +110,8 @@ pub(super) fn read_fresh_runtime_state(
     Some(state)
 }
 
-/// The phase a committed effect authorizes: a running or paused mode with its run, segment, and
-/// phase, before `valid_until`.
+/// The phase a committed effect authorizes: a running, paused, or waiting mode with its run,
+/// segment, and phase, before `valid_until`. A waiting mode names the phase that ended.
 fn accepted_phase(
     effect: &ganbaru_pomodoro::CommittedFocusEffect,
     valid_until: i64,
@@ -129,6 +129,7 @@ fn accepted_phase(
             reason,
             remaining_ms: effect.remaining_ms.max(0),
         },
+        FocusPhaseHold::Ended => PhaseClock::Ended {},
         FocusPhaseHold::Released => return None,
     };
     effect.segment_id.as_ref()?;
@@ -149,8 +150,9 @@ fn accepted_phase(
     })
 }
 
-/// Build phase-dependent rules only from accepted native execution. Waiting,
-/// expired, and failed phases cannot authorize a successor phase's rules.
+/// Build phase-dependent rules only from accepted native execution. A run that waits for the user
+/// keeps the rules of the phase that ended, never those of a successor. Stopped and expired runs
+/// authorize nothing.
 pub fn committed_focus_state(
     effect: &ganbaru_pomodoro::CommittedFocusEffect,
     now_ms: i64,

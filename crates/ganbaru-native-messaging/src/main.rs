@@ -68,6 +68,8 @@ struct NativeResponse {
     active: bool,
     paused: bool,
     pause_reason: Option<String>,
+    /// Whether the phase ended and the app waits for the user to continue.
+    ended: bool,
     phase: String,
     remaining_seconds: Option<i64>,
     rules_fingerprint: String,
@@ -95,6 +97,7 @@ fn main() {
             active: false,
             paused: false,
             pause_reason: None,
+            ended: false,
             phase: "inactive".to_string(),
             remaining_seconds: None,
             rules_fingerprint: "unavailable".to_string(),
@@ -311,6 +314,7 @@ fn response_from_snapshot(snapshot: &StateSnapshot, status: &RuntimeStatus) -> N
         pause_reason: active
             .and_then(ActivePhase::pause_reason)
             .map(|reason| reason.as_str().to_string()),
+        ended: active.is_some_and(ActivePhase::is_ended),
         phase: active
             .map_or("inactive", |active| active.phase.as_str())
             .to_string(),

@@ -5,6 +5,7 @@
  *
  * @typedef {{ kind: "idle" }
  *   | { kind: "paused", phase: Phase, remainingMs: number, totalMs: number }
+ *   | { kind: "ended", phase: Phase }
  *   | { kind: "running", phase: Phase, endsAtMs: number, totalMs: number }} SessionView
  */
 
@@ -61,11 +62,27 @@ function sessionView(state, previous) {
   if (!isRecord(clock)) return { kind: "idle" };
   const phase = /** @type {Phase} */ (session.phase);
   const totalMs = amount(session.totalMs);
+  // The phase ended and the app waits for the user to continue.
+  if (clock.status === "ended") return { kind: "ended", phase };
   if (clock.status === "paused") {
     return { kind: "paused", phase, remainingMs: amount(clock.remainingMs), totalMs };
   }
   // The app fixes the end of a running phase, and the host and the browser share its clock.
   return { kind: "running", phase, endsAtMs: amount(clock.endsAtMs), totalMs };
+}
+
+/**
+ * Names what a session view is doing.
+ *
+ * @param {SessionView} session
+ * @param {import("./messages.js").Messages} messages Catalog for the browser language.
+ * @returns {string}
+ */
+export function sessionLabel(session, messages) {
+  if (session.kind === "idle") return messages.noSession;
+  if (session.kind === "paused") return messages.paused;
+  if (session.kind === "ended") return messages.phaseEnded[session.phase];
+  return messages.phases[session.phase];
 }
 
 /**

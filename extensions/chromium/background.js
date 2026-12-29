@@ -7,7 +7,6 @@ import { createMusicPlayer } from "./music-player.js";
 const BLOCKED_PAGE_STORAGE_PREFIX = "blockedPage:";
 const ACTIVE_USAGE_STORAGE_KEY = "activeUsage";
 const USAGE_IDLE_THRESHOLD_SECONDS = 60;
-const BLOCKED_PAGE_RELEASE_CONFIRMATION_MS = 3000;
 const recentRedirects = new Map();
 let lastEnforcementStateKey = "";
 const musicPlayer = createMusicPlayer({ browser: chrome, hostName: HOST_NAME });
@@ -31,12 +30,6 @@ async function sendNativeMessage(message) {
       }
       resolve(response);
     });
-  });
-}
-
-function delay(ms) {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
   });
 }
 
@@ -191,6 +184,7 @@ async function storeBlockedPageState(originalUrl, decision) {
       matchedRuleName: typeof decision.matchedRuleName === "string" ? decision.matchedRuleName : null,
       phase: typeof decision.phase === "string" ? decision.phase : "inactive",
       paused: decision.paused === true,
+      ended: decision.ended === true,
       createdAt: Date.now(),
     },
   });
@@ -250,6 +244,7 @@ async function refreshBlockedPage(blockedPageId) {
     blocked,
     active: decision?.active === true,
     paused: decision?.paused === true,
+    ended: decision?.ended === true,
     pauseReason: typeof decision?.pauseReason === "string" ? decision.pauseReason : null,
     phase: typeof decision?.phase === "string" ? decision.phase : "inactive",
     unblockedSince,
@@ -262,6 +257,7 @@ async function refreshBlockedPage(blockedPageId) {
     blocked,
     active: decision?.active === true,
     paused: decision?.paused === true,
+    ended: decision?.ended === true,
     pauseReason: typeof decision?.pauseReason === "string" ? decision.pauseReason : null,
     phase: typeof decision?.phase === "string" ? decision.phase : "inactive",
     remainingSeconds,
@@ -270,22 +266,6 @@ async function refreshBlockedPage(blockedPageId) {
     host,
     originalUrl,
   };
-}
-
-async function confirmBlockedPageRelease(blockedPageId) {
-  let state = await refreshBlockedPage(blockedPageId);
-  while (
-    state?.ok === true &&
-    state.blocked === false &&
-    typeof state.originalUrl === "string" &&
-    typeof state.unblockedStableMs === "number" &&
-    state.unblockedStableMs < BLOCKED_PAGE_RELEASE_CONFIRMATION_MS
-  ) {
-    await delay(BLOCKED_PAGE_RELEASE_CONFIRMATION_MS - state.unblockedStableMs);
-    state = await refreshBlockedPage(blockedPageId);
-  }
-
-  return state;
 }
 
 function blockedPageUrl(blockedPageId) {
@@ -328,31 +308,13 @@ async function recheckOpenTabs() {
   }
 }
 
-function blockedPageIdFromUrl(url) {
-  if (typeof url !== "string") return null;
-  try {
-    const pageUrl = new URL(url);
-    if (pageUrl.href.startsWith(chrome.runtime.getURL("blocked.html")) === false) return null;
-    return pageUrl.searchParams.get("blocked");
-  } catch {
-    return null;
-  }
-}
-
-async function recheckBlockedPages() {
-  const tabs = await chrome.tabs.query({ url: chrome.runtime.getURL("blocked.html*") });
-  for (const tab of tabs) {
-    if (typeof tab.id !== "number" || typeof tab.url !== "string") continue;
-    const blockedPageId = blockedPageIdFromUrl(tab.url);
-    if (!blockedPageId) continue;
-    void confirmBlockedPageRelease(blockedPageId).then(async (state) => {
-      if (state?.ok !== true || state.blocked !== false || typeof state.originalUrl !== "string") {
-        return;
-      }
-      await clearBlockedPageState(blockedPageId);
-      await chrome.tabs.update(tab.id, { url: state.originalUrl });
-    });
-  }
+/**
+ * Tells the open block pages to ask again. Each page returns to its own site, and only while the
+ * user looks at it, so the service worker never loads a site in a hidden tab.
+ */
+function recheckBlockedPages() {
+  // The message has no receiver when no block page is open.
+  chrome.runtime.sendMessage({ type: "recheck_blocked_pages" }).catch(() => {});
 }
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {

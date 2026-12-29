@@ -7,6 +7,7 @@
  * @property {string} locale Locale for numbers.
  * @property {Record<"focus" | "short_break" | "long_break", string>} phases
  * @property {string} paused
+ * @property {Record<"focus" | "short_break" | "long_break", string>} phaseEnded
  * @property {string} noSession
  * @property {string} closedTitle
  * @property {string} closedText
@@ -19,6 +20,7 @@
  * @property {Record<"day" | "week", string>} limitReturn
  * @property {Record<"focus" | "short_break" | "long_break", (time: string) => string>} timeLeft
  * @property {string} sessionPaused
+ * @property {string} sessionWaiting
  * @property {string} closeTab
  * @property {string} youtubeMusic
  * @property {string} spotifyMusic
@@ -29,6 +31,7 @@ const en = {
   locale: "en",
   phases: { focus: "Focus", short_break: "Short break", long_break: "Long break" },
   paused: "Paused",
+  phaseEnded: { focus: "Focus ended", short_break: "Break ended", long_break: "Break ended" },
   noSession: "No session",
   closedTitle: "Ganbaru is closed",
   closedText: "Open it to block distracting websites.",
@@ -48,6 +51,7 @@ const en = {
     long_break: (time) => `${time} left in this break`,
   },
   sessionPaused: "Session paused",
+  sessionWaiting: "Ganbaru is waiting for you to continue",
   closeTab: "Close tab",
   youtubeMusic: "YouTube music",
   spotifyMusic: "Spotify music",
@@ -58,6 +62,11 @@ const es = {
   locale: "es",
   phases: { focus: "Enfoque", short_break: "Descanso corto", long_break: "Descanso largo" },
   paused: "En pausa",
+  phaseEnded: {
+    focus: "Enfoque terminado",
+    short_break: "Descanso terminado",
+    long_break: "Descanso terminado",
+  },
   noSession: "Sin sesión",
   closedTitle: "Ganbaru está cerrado",
   closedText: "Ábrelo para bloquear sitios que distraen.",
@@ -77,6 +86,7 @@ const es = {
     long_break: (time) => `${time} restantes de descanso`,
   },
   sessionPaused: "Sesión en pausa",
+  sessionWaiting: "Ganbaru espera a que continúes",
   closeTab: "Cerrar pestaña",
   youtubeMusic: "Música de YouTube",
   spotifyMusic: "Música de Spotify",

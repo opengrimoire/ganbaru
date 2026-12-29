@@ -630,6 +630,14 @@ fn desktop_runtime_registers_the_app_navigation_guard() {
     );
 }
 
+#[test]
+fn desktop_runtime_registers_the_web_process_recovery() {
+    assert!(
+        DESKTOP_RUNTIME.contains(".plugin(web_process_recovery::init())"),
+        "desktop runtime must reload an app webview whose web process ended"
+    );
+}
+
 /// Asserts that every step occurs once in `source`, in this order.
 fn assert_order(source: &str, steps: &[&str]) {
     let places: Vec<usize> = steps

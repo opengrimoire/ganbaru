@@ -84,6 +84,12 @@ Tour rules:
 - Without discovery, enrolled devices still follow address changes through the endpoints that the coordinator reports.
 - Users who want a narrower rule can edit it in Windows Defender Firewall.
 
+## Web process recovery
+
+WebKitGTK renders each window in a separate web process. A crash there, for example in the system media stack, leaves the window blank while native services continue.
+
+On Linux, the app reloads a window whose web process ended, and the page reads the native state again. A window gets at most three reloads a minute, so a page that crashes on every load stays blank. Windows and macOS do not have this recovery yet.
+
 ## File drops
 
 Desktop windows keep Tauri's native drag-and-drop handler, which takes file drops before the webview sees them. WebKitGTK reports a dropped file only as its address, so an HTML5 drop would insert that address as text or navigate the page to it.

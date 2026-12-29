@@ -89,7 +89,8 @@ tauri-plugin-fs = { workspace = true }
 cairo-rs = { workspace = true }
 ganbaru-voice-capture = { workspace = true }
 gtk = { workspace = true }
-webkit2gtk = { workspace = true }
+# `v2_20` reports a web process that ended.
+webkit2gtk = { workspace = true, features = ["v2_20"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 webview2-com = { workspace = true }

@@ -45,6 +45,8 @@ mod updates;
 mod vault;
 #[cfg(any(mobile, test))]
 mod view_snapshot;
+#[cfg(desktop)]
+mod web_process_recovery;
 
 /// Makes ring the process TLS provider. `install_default` fails only when a provider is already
 /// set, and that one is ring as well: it is the only provider the workspace enables, and rustls

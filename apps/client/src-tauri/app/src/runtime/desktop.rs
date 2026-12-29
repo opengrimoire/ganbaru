@@ -285,6 +285,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(navigation_guard::init())
+        .plugin(web_process_recovery::init())
         .manage(updates::PendingUpdate::default())
         .manage(super::peers_host::events::SyncSubscribers::default())
         .manage(

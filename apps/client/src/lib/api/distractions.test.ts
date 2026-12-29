@@ -12,8 +12,8 @@ function projection() {
     totals: [{
       limitId: "habit", period: "day", windowStartLocalDate: "2026-10-02", windowEndLocalDate: "2026-10-02",
       usedSeconds: 70, limitSeconds: 60, remainingSeconds: 0, exhausted: true,
-      entries: [{ entryId: "web", usedSeconds: 40 }, { entryId: "app", usedSeconds: 30 }],
-      categories: [] as { categoryId: string; usedSeconds: number }[],
+      entries: [{ entryId: "web", usedSeconds: 40, sources: [] }, { entryId: "app", usedSeconds: 30, sources: [] }],
+      categories: [] as { categoryId: string; usedSeconds: number; sources: never[] }[],
     }],
   };
 }
@@ -45,9 +45,9 @@ describe("native Distractions budget boundary", () => {
 
   it("counts what a category used next to the entries, or alone when the limit names no entry", () => {
     const value = projection();
-    const categories = [{ categoryId: "gaming", usedSeconds: 30 }];
-    const mixed = { ...value.totals[0], entries: [{ entryId: "web", usedSeconds: 40 }], categories };
-    const alone = { ...value.totals[0], limitId: "games", entries: [], categories: [{ categoryId: "gaming", usedSeconds: 70 }] };
+    const categories = [{ categoryId: "gaming", usedSeconds: 30, sources: [] }];
+    const mixed = { ...value.totals[0], entries: [{ entryId: "web", usedSeconds: 40, sources: [] }], categories };
+    const alone = { ...value.totals[0], limitId: "games", entries: [], categories: [{ categoryId: "gaming", usedSeconds: 70, sources: [] }] };
     expect(parseDistractionsUsageProjection({ ...value, totals: [mixed, alone] }).totals).toEqual([mixed, alone]);
   });
 
@@ -59,11 +59,11 @@ describe("native Distractions budget boundary", () => {
     (value: ReturnType<typeof projection>) => ({ ...value, totals: [{ ...value.totals[0], usedSeconds: Number.MAX_SAFE_INTEGER + 1 }] }),
     (value: ReturnType<typeof projection>) => ({ ...value, totals: [{ ...value.totals[0], remainingSeconds: 1 }] }),
     (value: ReturnType<typeof projection>) => ({ ...value, totals: [{ ...value.totals[0], windowEndLocalDate: "2026-10-03" }] }),
-    (value: ReturnType<typeof projection>) => ({ ...value, totals: [{ ...value.totals[0], entries: [{ entryId: "web", usedSeconds: 69 }] }] }),
-    (value: ReturnType<typeof projection>) => ({ ...value, totals: [{ ...value.totals[0], entries: [{ entryId: "web", usedSeconds: 35 }, { entryId: "web", usedSeconds: 35 }] }] }),
+    (value: ReturnType<typeof projection>) => ({ ...value, totals: [{ ...value.totals[0], entries: [{ entryId: "web", usedSeconds: 69, sources: [] }] }] }),
+    (value: ReturnType<typeof projection>) => ({ ...value, totals: [{ ...value.totals[0], entries: [{ entryId: "web", usedSeconds: 35, sources: [] }, { entryId: "web", usedSeconds: 35, sources: [] }] }] }),
     (value: ReturnType<typeof projection>) => ({ ...value, totals: [{ ...value.totals[0], entries: [], categories: [] }] }),
-    (value: ReturnType<typeof projection>) => ({ ...value, totals: [{ ...value.totals[0], categories: [{ categoryId: "gaming", usedSeconds: 1 }] }] }),
-    (value: ReturnType<typeof projection>) => ({ ...value, totals: [{ ...value.totals[0], entries: [], categories: [{ categoryId: "gaming", usedSeconds: 35 }, { categoryId: "gaming", usedSeconds: 35 }] }] }),
+    (value: ReturnType<typeof projection>) => ({ ...value, totals: [{ ...value.totals[0], categories: [{ categoryId: "gaming", usedSeconds: 1, sources: [] }] }] }),
+    (value: ReturnType<typeof projection>) => ({ ...value, totals: [{ ...value.totals[0], entries: [], categories: [{ categoryId: "gaming", usedSeconds: 35, sources: [] }, { categoryId: "gaming", usedSeconds: 35, sources: [] }] }] }),
     (value: ReturnType<typeof projection>) => ({ ...value, totals: [{ ...value.totals[0], categories: undefined }] }),
   ])("rejects inconsistent native totals before rendering them", (corrupt) => {
     expect(() => parseDistractionsUsageProjection(corrupt(projection()))).toThrow();

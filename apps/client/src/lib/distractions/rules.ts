@@ -244,15 +244,30 @@ export interface DistractionsLimitTotal {
   exhausted: boolean;
 }
 
+/** Where usage comes from: a site in a browser, an app on a phone, or an app on a computer. */
+export type DistractionsUsageSourceType = "website" | "mobile-app" | "desktop-app";
+
+/** Time that one website, phone app, or desktop app added to an entry or a category of a limit. */
+export interface DistractionsLimitSourceTotal {
+  sourceType: DistractionsUsageSourceType;
+  /** The host, the Android package, or the desktop app name that the usage was recorded under. */
+  sourceKey: string;
+  usedSeconds: number;
+}
+
 export interface DistractionsDailyLimitEntryTotal {
   entryId: string;
   usedSeconds: number;
+  /** The sources that used the most time; the rest only count in `usedSeconds`. */
+  sources: DistractionsLimitSourceTotal[];
 }
 
 /** What the sites and apps of one category used of a limit, without the ones an entry of the limit names. */
 export interface DistractionsLimitCategoryTotal {
   categoryId: string;
   usedSeconds: number;
+  /** The sources that used the most time; the rest only count in `usedSeconds`. */
+  sources: DistractionsLimitSourceTotal[];
 }
 
 function defaultCategoryRules(): DistractionsCategoryRule[] {

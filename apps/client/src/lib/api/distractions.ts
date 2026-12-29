@@ -8,6 +8,7 @@ import {
   type DistractionsDailyLimitEntryTotal,
   type DistractionsHostList,
   type DistractionsLimitCategoryTotal,
+  type DistractionsLimitSourceTotal,
   type DistractionsLimitTotal,
   type DistractionsListedApp,
   type DistractionsMode,
@@ -342,6 +343,26 @@ export function parseDistractionsUsageProjection(value: unknown): DistractionsUs
       if (!Number.isSafeInteger(allocated)) throw new Error("Native usage allocation exceeds its integer limit");
       return used;
     }
+    function sources(value: unknown, usedSeconds: number): DistractionsLimitSourceTotal[] {
+      if (!Array.isArray(value) || value.length > 12) throw new Error("Invalid native usage source count");
+      const keys = new Set<string>();
+      let listed = 0;
+      const result = value.map((value): DistractionsLimitSourceTotal => {
+        const source = object(value);
+        const sourceType = source.sourceType;
+        if (sourceType !== "website" && sourceType !== "mobile-app" && sourceType !== "desktop-app") {
+          throw new Error("Invalid native usage source type");
+        }
+        const sourceKey = text(source.sourceKey, 512);
+        if (keys.has(`${sourceType}:${sourceKey}`)) throw new Error("Duplicate native usage source");
+        keys.add(`${sourceType}:${sourceKey}`);
+        const used = seconds(source.usedSeconds);
+        listed += used;
+        return { sourceType, sourceKey, usedSeconds: used };
+      });
+      if (listed > usedSeconds) throw new Error("Native usage sources exceed their total");
+      return result;
+    }
     const entries = total.entries.map((value): DistractionsDailyLimitEntryTotal => {
       entryCount += 1;
       if (entryCount > 4_000) throw new Error("Native usage entries exceed their limit");
@@ -349,7 +370,8 @@ export function parseDistractionsUsageProjection(value: unknown): DistractionsUs
       const entryId = id(entry.entryId);
       if (entryIds.has(entryId)) throw new Error("Duplicate native usage entry");
       entryIds.add(entryId);
-      return { entryId, usedSeconds: allocate(entry.usedSeconds) };
+      const used = allocate(entry.usedSeconds);
+      return { entryId, usedSeconds: used, sources: sources(entry.sources, used) };
     });
     const categoryIds = new Set<string>();
     const categories = total.categories.map((value): DistractionsLimitCategoryTotal => {
@@ -357,7 +379,8 @@ export function parseDistractionsUsageProjection(value: unknown): DistractionsUs
       const categoryId = id(category.categoryId);
       if (categoryIds.has(categoryId)) throw new Error("Duplicate native usage category");
       categoryIds.add(categoryId);
-      return { categoryId, usedSeconds: allocate(category.usedSeconds) };
+      const used = allocate(category.usedSeconds);
+      return { categoryId, usedSeconds: used, sources: sources(category.sources, used) };
     });
     if (allocated !== usedSeconds) throw new Error("Native usage entries do not match their total");
     return { limitId, period, windowStartLocalDate, windowEndLocalDate, usedSeconds,

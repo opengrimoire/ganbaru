@@ -14,8 +14,8 @@ function projection() {
     totals: [{
       limitId: "habit", period: "week", windowStartLocalDate: "2026-09-28", windowEndLocalDate: "2026-10-02",
       usedSeconds: 120, limitSeconds: 600, remainingSeconds: 480, exhausted: false,
-      entries: [{ entryId: "website", usedSeconds: 100 }, { entryId: "application", usedSeconds: 15 }],
-      categories: [{ categoryId: "gaming", usedSeconds: 5 }],
+      entries: [{ entryId: "website", usedSeconds: 100, sources: [] }, { entryId: "application", usedSeconds: 15, sources: [] }],
+      categories: [{ categoryId: "gaming", usedSeconds: 5, sources: [] }],
     }] };
 }
 
@@ -39,7 +39,7 @@ describe("Distractions native totals presentation", () => {
     expect(usage.totalsFor("habit")).toEqual(projection().totals);
     expect(usage.entryTotalsFor("habit", "week")).toEqual(projection().totals[0].entries);
     expect(usage.entryTotalsFor("habit", "day")).toEqual([]);
-    expect(usage.categoryTotalsFor("habit", "week")).toEqual([{ categoryId: "gaming", usedSeconds: 5 }]);
+    expect(usage.categoryTotalsFor("habit", "week")).toEqual([{ categoryId: "gaming", usedSeconds: 5, sources: [] }]);
     expect(usage.categoryTotalsFor("habit", "day")).toEqual([]);
     expect(usage.foregroundStatus).toEqual(projection().foregroundStatus);
   });

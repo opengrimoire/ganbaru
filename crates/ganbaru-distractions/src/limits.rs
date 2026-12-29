@@ -313,11 +313,25 @@ pub fn merge_source_groups(
     Ok(UsageWindow { sources, truncated })
 }
 
+/// Most sources that one entry or category of a budget lists, the longest used first.
+pub const MAX_TOTAL_SOURCES: usize = 12;
+
+/// Time that one website, phone app, or desktop app added to an entry or a category of a budget.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceTotal {
+    pub source_type: String,
+    pub source_key: String,
+    pub used_seconds: i64,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EntryTotal {
     pub entry_id: String,
     pub used_seconds: i64,
+    /// The sources that used the most time, at most [`MAX_TOTAL_SOURCES`].
+    pub sources: Vec<SourceTotal>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -325,6 +339,8 @@ pub struct EntryTotal {
 pub struct CategoryTotal {
     pub category_id: String,
     pub used_seconds: i64,
+    /// The sources that used the most time, at most [`MAX_TOTAL_SOURCES`].
+    pub sources: Vec<SourceTotal>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -504,6 +520,45 @@ pub fn normalize_usage_host(input: &str) -> Option<String> {
 struct EntryAllocation {
     daily: Vec<i64>,
     weekly: Vec<i64>,
+    /// Each counted source as its position in the allocation and its position in the window.
+    counted: Vec<(usize, usize)>,
+}
+
+/// The sources that fed each position of one allocation in one period, the longest used first and
+/// then in key order, so the list is the same on every read.
+fn source_totals(
+    positions: usize,
+    counted: &[(usize, usize)],
+    sources: &[UsageSourceDay],
+    day: Option<&str>,
+) -> Result<Vec<Vec<SourceTotal>>, String> {
+    let mut used: Vec<HashMap<(&str, &str), i64>> = vec![HashMap::new(); positions];
+    for &(position, source) in counted {
+        let source = &sources[source];
+        if day.is_some_and(|day| source.local_date != day) || source.elapsed_seconds == 0 {
+            continue;
+        }
+        let total = used[position]
+            .entry((&source.source_type, &source.source_key))
+            .or_insert(0);
+        *total = add_seconds(*total, source.elapsed_seconds)?;
+    }
+    Ok(used
+        .into_iter()
+        .map(|used| {
+            let mut totals: Vec<_> = used.into_iter().collect();
+            totals.sort_unstable_by(|left, right| right.1.cmp(&left.1).then(left.0.cmp(&right.0)));
+            totals
+                .into_iter()
+                .take(MAX_TOTAL_SOURCES)
+                .map(|((source_type, source_key), used_seconds)| SourceTotal {
+                    source_type: source_type.to_owned(),
+                    source_key: source_key.to_owned(),
+                    used_seconds,
+                })
+                .collect()
+        })
+        .collect())
 }
 
 /// Allocates each source of the window to its first matching entry once per limit, or to the first
@@ -522,12 +577,13 @@ fn allocate_sources(
         .map(|limit| EntryAllocation {
             daily: vec![0; limit.entries.len() + limit.categories.len()],
             weekly: vec![0; limit.entries.len() + limit.categories.len()],
+            counted: Vec::new(),
         })
         .collect();
     let counted = config.counted_categories();
     let mut covering: HashMap<(&str, &str), Vec<usize>> = HashMap::new();
     let mut comparisons = 0;
-    for source in sources {
+    for (source_index, source) in sources.iter().enumerate() {
         if source.local_date.as_str() < week || source.local_date.as_str() > local_date {
             continue;
         }
@@ -563,6 +619,7 @@ fn allocate_sources(
                     .map(|position| limit.entries.len() + position);
             }
             let Some(index) = allocated else { continue };
+            allocation.counted.push((index, source_index));
             let weekly = &mut allocation.weekly[index];
             *weekly = add_seconds(*weekly, source.elapsed_seconds)?;
             if source.local_date == local_date {
@@ -601,12 +658,24 @@ pub fn totals(
     }
     let (allocations, truncated) = allocate_sources(config, sources, &week, local_date)?;
     let mut result = Vec::new();
-    for (limit, EntryAllocation { daily, weekly }) in config.items.iter().zip(allocations) {
-        for (period, minutes, start, allocation) in [
-            ("day", limit.minutes_per_day, local_date, daily),
-            ("week", limit.minutes_per_week, week.as_str(), weekly),
+    for (limit, allocated) in config.items.iter().zip(allocations) {
+        let EntryAllocation {
+            daily,
+            weekly,
+            counted,
+        } = allocated;
+        for (period, minutes, start, allocation, day) in [
+            (
+                "day",
+                limit.minutes_per_day,
+                local_date,
+                daily,
+                Some(local_date),
+            ),
+            ("week", limit.minutes_per_week, week.as_str(), weekly, None),
         ] {
             let Some(minutes) = minutes else { continue };
+            let mut fed = source_totals(allocation.len(), &counted, sources, day)?.into_iter();
             let used_seconds = allocation
                 .iter()
                 .try_fold(0, |total, &used| add_seconds(total, used))?;
@@ -624,18 +693,22 @@ pub fn totals(
                     .entries
                     .iter()
                     .zip(&allocation)
-                    .map(|(entry, &used_seconds)| EntryTotal {
+                    .zip(fed.by_ref())
+                    .map(|((entry, &used_seconds), sources)| EntryTotal {
                         entry_id: entry.id.clone(),
                         used_seconds,
+                        sources,
                     })
                     .collect(),
                 categories: limit
                     .categories
                     .iter()
                     .zip(&allocation[limit.entries.len()..])
-                    .map(|(id, &used_seconds)| CategoryTotal {
+                    .zip(fed)
+                    .map(|((id, &used_seconds), sources)| CategoryTotal {
                         category_id: id.clone(),
                         used_seconds,
+                        sources,
                     })
                     .collect(),
             });

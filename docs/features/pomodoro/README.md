@@ -49,6 +49,7 @@ A run starts automatically when a Pomodoro-enabled Calendar event is due. On des
 One device at a time runs the session of an event, and every device shows that one session with one set of controls. The Focus menu pauses, resumes, or stops the session and ends its break, whichever device runs it. Another device applies the request while its app runs, and a request without an answer ends after 60 seconds. Closed runs replicate, so Calendar history shows sessions from every device.
 
 - A desktop with a present user takes the session over from a phone, because it can enforce breaks and detect idle time.
+- A desktop that takes over a finished break shows its finished break screen and waits for the user.
 - A phone with the app open takes over a session whose desktop saw no input for too long.
 - A stopped session stays stopped on every device.
 

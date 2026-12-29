@@ -87,6 +87,9 @@ Each device reads the open runs of the other devices from their activity rows. A
 - A device with a present user takes a run over when the other device saw no input for too long.
 - A desktop with a present user also takes over the run of a phone that runs or waits for return.
 - The new run starts in the same phase and keeps the time already spent in it.
+- When the break of the other device is over, the new run waits for the user before the next focus phase.
+- When the focus phase of the other device is over, the new run enters the phase that the device announced.
+- A device checks for a takeover at once when the runs of other devices change.
 - When two devices run one occurrence, one of them closes its run. A run whose user left yields first. Otherwise the desktop keeps its run, and the smaller device ID does between equal platforms.
 - The device that closed its run follows the run of the other device.
 - A stop by the user ends the session of that occurrence on every device. No device starts it again by itself.

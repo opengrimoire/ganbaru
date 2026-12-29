@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   MUSIC_OUTPUT_DEVICES,
-  defaultMusicOutputDevice,
   isMusicOutputDevice,
   musicOutputDeviceLabelKey,
-  nextMusicOutputDevice,
 } from "./output-device";
 
 describe("event music output device", () => {
@@ -13,16 +11,6 @@ describe("event music output device", () => {
     for (const value of ["server", "Mobile", "", null, undefined, 1]) {
       expect(isMusicOutputDevice(value)).toBe(false);
     }
-  });
-
-  it("starts a new event on the kind of device that creates it", () => {
-    expect(defaultMusicOutputDevice("desktop")).toBe("desktop");
-    expect(defaultMusicOutputDevice("mobile")).toBe("mobile");
-  });
-
-  it("switches between the two kinds and returns after two presses", () => {
-    expect(nextMusicOutputDevice("desktop")).toBe("mobile");
-    expect(nextMusicOutputDevice("mobile")).toBe("desktop");
   });
 
   it("names each kind with its own label", () => {

@@ -44,7 +44,7 @@ Deleting a playlist with a replacement rewrites Music phase assignments only. Pr
 
 Each event names the kind of device that plays its music: desktop or phone. The rule stops two devices from starting music by themselves at the same time. It covers both the Calendar and the Focus activation.
 
-- An event created in the app names the kind of the device that creates it. An event without a choice plays on a desktop.
+- A new event plays on a desktop, also when the phone creates it. An event without a choice does the same.
 - On a device of the other kind, the activation only selects the playlist, and only while Music plays nothing there. No playlist and no soundscape starts.
 - The activation never replaces, pauses, or stops music that plays on a device of the other kind.
 - A manual play always works on every device.

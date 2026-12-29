@@ -26,7 +26,7 @@ The panel groups time, calendar, project, focus, music, meeting, description, re
 
 - Save validates one coherent draft.
 - A save that gives an event both a meeting and automatic music or soundscape asks for confirmation, because others may hear the playback during the call. It asks only when the event did not already have both.
-- The music group of a timed event has a button that switches between desktop and phone. [Music automation](../music/automation.md#output-device) owns what the choice does.
+- The music group of a timed event shows desktop and phone as two choices for the device that plays automatically. [Music automation](../music/automation.md#output-device) owns what the choice does.
 - Closing a panel with unsaved changes asks for discard confirmation.
 - A read-only event, such as a past one, keeps its tooltips and sections open for viewing, but nothing in them changes. A hover on its project, or a tap on phones, shows the project name instead of opening the picker.
 

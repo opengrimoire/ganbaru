@@ -255,8 +255,7 @@ export const calendar = {
     musicSound: "Soundscape",
     musicPhasePlaylist: (phase: string) => `${phase} playlist`,
     musicPhaseSound: (phase: string) => `${phase} soundscape`,
-    musicPlaysOn: "Plays on",
-    musicPlaysOnDevice: (device: string) => `Music plays on: ${device}`,
+    musicPlaysOn: "Plays automatically on",
     musicOutputDesktop: "Desktop",
     musicOutputPhone: "Phone",
     musicPhases: (focus: boolean, shortBreak: boolean, longBreak: boolean) => {

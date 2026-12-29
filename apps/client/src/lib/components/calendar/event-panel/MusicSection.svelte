@@ -23,7 +23,7 @@
   import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
   import type { MusicActivityPhase, MusicContextAssignmentDraft } from "$lib/music/context-assignment";
   import type { MusicSoundChoice } from "$lib/music/sound-choice";
-  import { musicOutputDeviceLabelKey, nextMusicOutputDevice, type MusicOutputDevice } from "$lib/music/output-device";
+  import { MUSIC_OUTPUT_DEVICES, musicOutputDeviceLabelKey, type MusicOutputDevice } from "$lib/music/output-device";
   import { presetDisplayName } from "$lib/music/soundscape/presets";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { getSoundscapeStore } from "$lib/stores/soundscape.svelte";
@@ -62,6 +62,7 @@
     allowReadOnlyExpand?: boolean;
     onRetry: () => void;
   } = $props();
+  const panelId = $props.id();
   const sectionSlide = eventPanelSectionSlide();
 
   const { t } = getLocalization();
@@ -83,8 +84,6 @@
     };
   }));
   const enabled = $derived(rows.some((row) => row.plays));
-  const outputDeviceLabel = $derived(t(musicOutputDeviceLabelKey(outputDevice)));
-  const OutputIcon = $derived(outputDevice === "mobile" ? Smartphone : Monitor);
   /** Names the playlist and sound without Pomodoro, or which phases play something with it. */
   const summary = $derived.by(() => {
     if (!enabled) return "";
@@ -158,20 +157,27 @@
         {#if error}
           <Notice class="col-span-full px-1 text-[0.65rem]" message={t("calendar.eventPanel.musicLoadFailed")} copy={error} {onRetry} />
         {/if}
-        <span class="music-label truncate text-[0.8rem] text-foreground">{t("calendar.eventPanel.musicPlaysOn")}</span>
-        <div class="min-w-0">
-          <button
-            type="button"
-            class={cn("flex h-(--control-height) w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2.5 text-left text-[0.8rem] font-medium text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:hover:bg-card dark:bg-transparent dark:disabled:hover:bg-transparent", triggerClass)}
-            aria-label={t("calendar.eventPanel.musicPlaysOnDevice", outputDeviceLabel)}
-            {disabled}
-            onclick={() => onOutputDeviceChange(nextMusicOutputDevice(outputDevice))}
-          >
-            <OutputIcon size={14} strokeWidth={1.5} class="shrink-0 text-muted-foreground" />
-            <span class="min-w-0 flex-1 truncate">{outputDeviceLabel}</span>
-          </button>
+        <span id="{panelId}-output" class="col-span-full truncate text-[0.8rem] text-foreground">{t("calendar.eventPanel.musicPlaysOn")}</span>
+        <div role="group" aria-labelledby="{panelId}-output" class="col-span-full grid grid-cols-2 gap-2">
+          {#each MUSIC_OUTPUT_DEVICES as device (device)}
+            {@const DeviceIcon = device === "mobile" ? Smartphone : Monitor}
+            {@const selected = device === outputDevice}
+            <button
+              type="button"
+              class={cn(
+                "flex h-(--control-height) min-w-0 items-center gap-2 px-2.5 text-left text-[0.8rem] transition-colors disabled:cursor-not-allowed",
+                triggerClass,
+                selected && "bg-foreground/90 text-background hover:bg-foreground/90 disabled:hover:bg-foreground/90 dark:bg-foreground/90 dark:hover:bg-foreground/90 dark:disabled:hover:bg-foreground/90",
+              )}
+              aria-pressed={selected}
+              {disabled}
+              onclick={() => { if (!selected) onOutputDeviceChange(device); }}
+            >
+              <DeviceIcon size={14} strokeWidth={1.5} class={cn("shrink-0", !selected && "text-muted-foreground")} />
+              <span class="min-w-0 flex-1 truncate">{t(musicOutputDeviceLabelKey(device))}</span>
+            </button>
+          {/each}
         </div>
-        {#if phaseColumns}<span aria-hidden="true"></span>{/if}
         {#each rows as row (row.phase)}
           <span class="music-label truncate text-[0.8rem] text-foreground">{row.label}</span>
           <MusicPlaylistSelect

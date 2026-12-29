@@ -21,8 +21,7 @@ import {
   hasMeetingState,
   hasNonDefaultGuestPermissions,
 } from "$lib/calendar/meeting-state";
-import { UNSET_MUSIC_OUTPUT_DEVICE, defaultMusicOutputDevice } from "$lib/music/output-device";
-import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
+import { UNSET_MUSIC_OUTPUT_DEVICE } from "$lib/music/output-device";
 
 export type PanelAnchor = { x: number; y: number; width: number; height: number };
 
@@ -154,7 +153,7 @@ export function buildCreatePanelInitialChanges(
     end,
     color: undefined,
     linkedTaskIds: [],
-    musicOutputDevice: defaultMusicOutputDevice(BUILD_PLATFORM_PROFILE.shell),
+    musicOutputDevice: UNSET_MUSIC_OUTPUT_DEVICE,
     description: "",
     recurrence: undefined,
     notifications: [0],

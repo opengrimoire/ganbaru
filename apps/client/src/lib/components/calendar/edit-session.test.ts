@@ -258,7 +258,7 @@ describe("panel initial changes", () => {
     expect(result.pomodoroConfig).toBeUndefined();
   });
 
-  it("starts a new event on the kind of device that creates it and keeps a copied choice", () => {
+  it("starts a new event on the desktop and keeps a copied choice", () => {
     const seeded = buildCreatePanelInitialChanges("2026-04-16 09:00", "2026-04-16 10:00");
     expect(seeded.musicOutputDevice).toBe("desktop");
     const copied = buildCreatePanelInitialChanges(

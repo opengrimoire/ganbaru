@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from "svelte";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Plus from "@lucide/svelte/icons/plus";
   import DistractionsAppsPicker from "$lib/components/settings/distractions/DistractionsAppsPicker.svelte";
@@ -8,9 +7,7 @@
   import Switch from "$lib/components/ui/Switch.svelte";
   import {
     DISTRACTIONS_CATEGORY_IDS,
-    distractionsAppNamesByCategory,
     distractionsCategoryLabelKey,
-    phoneAppChoices,
     type DistractionsCategoryId,
     type DistractionsCustomCategory,
     type DistractionsListedApp,
@@ -18,12 +15,11 @@
   import { formatList } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getDistractions } from "$lib/stores/distractions.svelte";
-  import { createPhoneApps } from "$lib/stores/phone-apps.svelte";
   import { ONBOARDING_SECONDARY_BUTTON_CLASS } from "$lib/vault/welcome-layout";
 
   /**
-   * The apps to block as a phone shows them: one row per category with a switch and the installed apps it covers, and
-   * one row for each list of single apps, which opens the app picker.
+   * The apps to block as a phone shows them: one row per category with a switch, and one row for each list of single
+   * apps, which opens the app picker.
    */
   let {
     blocked,
@@ -40,7 +36,6 @@
   const localization = getLocalization();
   const { t } = localization;
   const distractions = getDistractions();
-  const phoneApps = createPhoneApps();
 
   let root = $state<HTMLElement | null>(null);
   let choosing = $state<"blocked" | "exceptions" | null>(null);
@@ -48,11 +43,8 @@
   let dialogTarget = $state.raw<{ category: DistractionsCustomCategory | null } | null>(null);
   let pendingDelete = $state.raw<DistractionsCustomCategory | null>(null);
 
-  const installedNames = $derived(distractionsAppNamesByCategory(phoneAppChoices(phoneApps.apps)));
   const phoneBlocked = $derived(blocked.filter((app) => app.platform === "mobile"));
   const phoneExceptions = $derived(exceptions.filter((app) => app.platform === "mobile"));
-
-  onMount(() => void phoneApps.load());
 
   function categoryEnabled(id: DistractionsCategoryId): boolean {
     return distractions.blockedAppCategories.find((rule) => rule.id === id)?.enabled ?? false;
@@ -76,7 +68,7 @@
   const ROW_CLASS = "flex min-h-14 min-w-0 items-center gap-3 px-4 py-2";
 </script>
 
-{#snippet rowText(name: string, detail: string)}
+{#snippet rowText(name: string, detail = "")}
   <span class="flex min-w-0 flex-1 flex-col text-left">
     <span class="truncate text-base text-foreground">{name}</span>
     {#if detail}<span class="truncate text-sm text-muted-foreground">{detail}</span>{/if}
@@ -88,7 +80,7 @@
     {@const name = t(distractionsCategoryLabelKey(id))}
     <!-- The label makes the whole row flip its switch. -->
     <label class={[ROW_CLASS, "active:bg-accent"]}>
-      {@render rowText(name, nameList(installedNames.get(id) ?? []))}
+      {@render rowText(name)}
       <Switch
         checked={categoryEnabled(id)}
         ariaLabel={name}
@@ -105,7 +97,7 @@
         aria-label={t("settings.distractions.shared.edit", category.name)}
         onclick={() => { dialogTarget = { category }; }}
       >
-        {@render rowText(category.name, phoneAppNames(category.apps))}
+        {@render rowText(category.name)}
       </button>
       <Switch
         checked={category.enabled}

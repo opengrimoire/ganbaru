@@ -70,26 +70,6 @@ export function distractionsAppPickerRows(
     .filter((app) => app.name.toLowerCase().includes(text));
 }
 
-/**
- * The names of the apps that each built-in category covers, by name.
- *
- * @param choices - The installed apps.
- * @returns The names by category, without the categories that cover none of the apps.
- */
-export function distractionsAppNamesByCategory(
-  choices: readonly DistractionsAppChoice[],
-): ReadonlyMap<DistractionsCategoryId, readonly string[]> {
-  const names = new Map<DistractionsCategoryId, string[]>();
-  for (const { category, name } of choices) {
-    if (category === null) continue;
-    const covered = names.get(category);
-    if (covered) covered.push(name);
-    else names.set(category, [name]);
-  }
-  for (const covered of names.values()) covered.sort((left, right) => left.localeCompare(right));
-  return names;
-}
-
 /** The apps that the blocked lists of the phone and the computer block now, as one list with the phone apps first. */
 export function distractionsBlockedAppList(
   phoneRules: readonly DistractionsMobileAppRule[],

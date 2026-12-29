@@ -117,7 +117,7 @@
     onScheduleChange={requestConfigurationChange}
   />
 
-  <fieldset disabled={!distractions.mobileEnabled} class={cn("m-0 flex min-w-0 flex-col gap-4 border-0 p-0", !distractions.mobileEnabled && "opacity-50")}>
+  <fieldset disabled={!distractions.mobileEnabled} class={cn("m-0 flex min-w-0 flex-col gap-6 border-0 p-0 transition-opacity", !distractions.mobileEnabled && "opacity-50")}>
     <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
     <section class="flex flex-col gap-4">
       <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.distractions.mobile.blocklist")}</h2>

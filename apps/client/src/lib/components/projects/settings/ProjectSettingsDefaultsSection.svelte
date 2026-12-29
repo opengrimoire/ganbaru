@@ -53,6 +53,7 @@
     pomodoroOptions,
     pomodoroPresetLabel,
     projectDefaultEventNameDraft = $bindable<string>(),
+    eventNamePlaceholder,
     eventColor,
     avatarEventColor,
     eventColorResetLabel,
@@ -84,6 +85,8 @@
     pomodoroOptions: readonly PomodoroPresetKey[];
     pomodoroPresetLabel: (preset: PomodoroPresetKey) => string;
     projectDefaultEventNameDraft: string;
+    /** The name an event starts with while no default name is set: the name of the project or group, or none. */
+    eventNamePlaceholder?: string;
     /** The event color the viewer chose for this place, or undefined while its events follow the avatar color. */
     eventColor: EventColor | undefined;
     /** The color of the avatar of the place, which events without a project do not have. */
@@ -529,7 +532,7 @@
       <span class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.defaultEventName")}</span>
       <input
         bind:value={projectDefaultEventNameDraft}
-        placeholder={t("common.none")}
+        placeholder={eventNamePlaceholder ?? t("common.none")}
         aria-label={t("projects.settings.defaultEventName")}
         class="field w-44 min-w-0 px-2.5 text-left font-medium text-foreground max-[480px]:w-full"
         onpointerdown={moveTextInputCaretToPointer}

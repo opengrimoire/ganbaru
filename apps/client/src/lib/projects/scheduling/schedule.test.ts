@@ -119,6 +119,15 @@ describe("project scheduling helpers", () => {
     });
   });
 
+  it("names a new event after a project that has no default event name", () => {
+    expect(projectCalendarCreateDefaults({
+      project: project({ defaultEventName: null }),
+      start: "2026-06-21 09:00",
+      end: "2026-06-21 09:30",
+      globalIdleDefaults: { idlePauseEnabled: true, idleThresholdMinutes: 5 },
+    }).title).toBe("Launch");
+  });
+
   it("builds all-day calendar defaults without Pomodoro config", () => {
     expect(projectCalendarCreateDefaults({
       project: project({

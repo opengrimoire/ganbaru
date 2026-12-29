@@ -137,6 +137,8 @@ export function projectCalendarCreateDefaults(
   if (!project) return {};
   return {
     ...eventCreateDefaults({ ...slot, defaults: project }),
+    // A project without a default event name gives its own name.
+    title: project.defaultEventName ?? project.name,
     projectId: project.id,
     color: personalColor ?? project.color,
     environmentId: project.workEnvironmentId,

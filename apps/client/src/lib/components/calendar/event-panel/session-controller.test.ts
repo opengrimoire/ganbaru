@@ -351,6 +351,33 @@ describe("EventPanelSessionController", () => {
     expect(session.endTime).toBe("09:30");
   });
 
+  it("names a new event after its project or group where no default name is saved", () => {
+    const unnamed = project({ id: "project-1", name: "Thesis", defaultEventName: null });
+    const { session } = controller(unnamed, { groups: [group()] });
+    session.initializeCreate({}, "2026-07-12 09:00", "2026-07-12 09:30", false);
+
+    session.handlePlaceSelect({ kind: "project", id: "project-1" });
+    expect(session.title).toBe("Thesis");
+    session.handlePlaceSelect({ kind: "group", id: "group-1" });
+    expect(session.title).toBe("Work");
+    session.handlePlaceSelect({ kind: "none" });
+    expect(session.title).toBe("");
+
+    session.title = "Mine";
+    session.handlePlaceSelect({ kind: "project", id: "project-1" });
+    expect(session.title).toBe("Mine");
+  });
+
+  it("keeps the name of an existing event that moves to another place", () => {
+    const unnamed = project({ id: "project-1", name: "Thesis", defaultEventName: null });
+    const { session } = controller(unnamed, { groups: [group()], mode: "edit" });
+    session.initializeEdit(event("named", { title: "Work", projectGroupId: "group-1" }));
+
+    session.handlePlaceSelect({ kind: "project", id: "project-1" });
+
+    expect(session.title).toBe("Work");
+  });
+
   it("replaces a name filled in by the previous place and keeps a typed one", () => {
     const eventDefaults: EventDefaults[] = [NO_PROJECT_EVENT_DEFAULTS_ID, "group-1"].map((id) => ({
       ...EMPTY_EVENT_DEFAULTS,

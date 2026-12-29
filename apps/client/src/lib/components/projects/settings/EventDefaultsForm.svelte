@@ -10,6 +10,7 @@
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { pomodoroPresetChoices, type PomodoroPresetKey } from "$lib/pomodoro/rhythm";
   import { avatarEventColor } from "$lib/projects/event-default-color";
+  import { eventPlaceName } from "$lib/projects/event-defaults";
   import type { EventDefaultColor } from "$lib/projects/settings/event-default-color.svelte";
   import type { EventDefaultMusic } from "$lib/projects/settings/event-default-music.svelte";
   import type { EventDefaultsDraft } from "$lib/projects/settings/project-draft";
@@ -101,6 +102,7 @@
     {pomodoroOptions}
     {pomodoroPresetLabel}
     bind:projectDefaultEventNameDraft={draft.defaultEventName}
+    eventNamePlaceholder={eventPlaceName(projects, place)}
     eventColor={color.value}
     avatarEventColor={avatarEventColor(projects, place)}
     eventColorResetLabel={place.kind === "none" ? t("projects.settings.defaultEventColorResetNone") : t("projects.settings.defaultEventColorReset")}

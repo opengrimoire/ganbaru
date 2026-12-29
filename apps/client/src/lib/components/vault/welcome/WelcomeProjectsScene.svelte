@@ -1253,7 +1253,7 @@
   {@const caretOn = projectsEventNameCaretOn(defaultsElapsed)}
   <span data-cursor="projects-name" class={cn("field relative flex min-w-0 items-center px-2.5 text-left font-medium text-foreground", stackedRows ? "w-full" : "w-44")}>
     <span class="min-w-0 truncate">
-      {#if eventName}{eventName}{#if focused && caretOn}{@render caret()}{/if}{:else}{@render placeholder(t("common.none"), focused && caretOn)}{/if}
+      {#if eventName}{eventName}{#if focused && caretOn}{@render caret()}{/if}{:else}{@render placeholder(t("vaultSetup.projects.project"), focused && caretOn)}{/if}
     </span>
   </span>
 {/snippet}

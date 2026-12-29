@@ -11,13 +11,13 @@ Project settings can define:
 - Project-local statuses, priorities, tags, and custom fields.
 - Working folders where the platform supports them.
 
-Creating a project or group asks only for its name. New projects use the balanced Pomodoro preset and global idle behavior, with no event name or playlists. They start with a General section and the default statuses and priorities.
+Creating a project or group asks only for its name. New projects use the balanced Pomodoro preset and global idle behavior, with no playlists. They start with a General section and the default statuses and priorities.
 
 ### Event defaults
 
 The [Calendar options](../calendar/views-and-navigation.md#calendar-options) open the event defaults of a project, a group, or events without a project, because they only affect Calendar events. They define:
 
-- Optional event name, and timed duration or all-day behavior.
+- Event name, and timed duration or all-day behavior. An empty event name means the name of the project or group. Events without a project then start unnamed.
 - Event color. It follows the color of the project or group until the person chooses another color. The chosen color is personal and other people of a shared project do not get it.
 - Default Pomodoro mode and custom rhythm.
 - Global or own idle behavior.

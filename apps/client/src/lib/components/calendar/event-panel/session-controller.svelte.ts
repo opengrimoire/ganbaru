@@ -13,7 +13,7 @@ import type {
 } from "$lib/calendar/types";
 import { eventPlace, eventPlaceIds, NO_EVENT_PLACE, sameEventPlace, type EventPlace } from "$lib/calendar/event-place";
 import { personalEventColor } from "$lib/projects/event-default-color";
-import { eventDefaultsForPlace } from "$lib/projects/event-defaults";
+import { defaultEventNameForPlace, eventDefaultsForPlace } from "$lib/projects/event-defaults";
 import type { EventDefaults, EventDefaultValues, Project, ProjectGroup } from "$lib/projects/types";
 import type { CalendarTimeFormat } from "$lib/stores/preference-options";
 import {
@@ -417,8 +417,8 @@ export class EventPanelSessionController {
    */
   handlePlaceSelect(place: EventPlace): void {
     const previousDefaultName = this.options.mode() === "create"
-      ? eventDefaultsForPlace(this.options.projects, this.place)?.defaultEventName
-      : undefined;
+      ? defaultEventNameForPlace(this.options.projects, this.place)
+      : null;
     this.place = place;
     const project = place.kind === "project" ? this.options.projects.projectById(place.id) : undefined;
     this.environmentId = project?.workEnvironmentId;
@@ -429,18 +429,20 @@ export class EventPanelSessionController {
     const personalColor = appliesDefaults ? personalEventColor(place) : undefined;
     if (personalColor !== undefined) this.color = personalColor;
     else if (owner) this.color = owner.color;
+    // A name the previous place filled in was not typed, so it leaves with that place.
+    if (previousDefaultName !== null && this.title === previousDefaultName) this.title = "";
+    if (appliesDefaults) {
+      this.title = projectDefaultEventTitleForSelection({
+        currentTitle: this.title,
+        defaultEventName: defaultEventNameForPlace(this.options.projects, place),
+      });
+    }
     const defaults = appliesDefaults ? eventDefaultsForPlace(this.options.projects, place) : undefined;
-    // A name the previous place filled in was not typed, so the name of the new place takes over.
-    if (defaults?.defaultEventName && this.title === previousDefaultName) this.title = "";
     if (defaults) this.applyEventDefaults(defaults);
     this.emitChange();
   }
 
   private applyEventDefaults(defaults: EventDefaultValues): void {
-    this.title = projectDefaultEventTitleForSelection({
-      currentTitle: this.title,
-      defaultEventName: defaults.defaultEventName,
-    });
     const activeEdit = this.options.mode() === "edit" && this.options.lockStartControls();
     if (projectAllDayDefaultForSelection({
       mode: this.options.mode(),

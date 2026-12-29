@@ -61,3 +61,24 @@ export function eventDefaultMusicOwner(place: EventPlace): EventDefaultMusicOwne
     ? { kind: "project-default", id: place.id }
     : { kind: "event-default", id: place.kind === "group" ? place.id : NO_PROJECT_EVENT_DEFAULTS_ID };
 }
+
+/** What gives a place its name. */
+export interface EventPlaceOwners {
+  projectById(id: string | undefined): { name: string } | undefined;
+  groupById(id: string | undefined): { name: string } | undefined;
+}
+
+/** The name of the project or group of a place, which events without a project do not have. */
+export function eventPlaceName(owners: EventPlaceOwners, place: EventPlace): string | undefined {
+  if (place.kind === "project") return owners.projectById(place.id)?.name;
+  if (place.kind === "group") return owners.groupById(place.id)?.name;
+  return undefined;
+}
+
+/**
+ * The name a new event in `place` starts with: the default name saved for the place, or else the name of its project
+ * or group. Events without a project start unnamed unless a default name is saved for them.
+ */
+export function defaultEventNameForPlace(source: EventDefaultsSource & EventPlaceOwners, place: EventPlace): string | null {
+  return eventDefaultsForPlace(source, place)?.defaultEventName ?? eventPlaceName(source, place) ?? null;
+}

@@ -447,3 +447,73 @@ async fn the_run_of_another_device_is_followed_until_the_user_stops_it_or_it_end
     followed("the end of the phase", None).await;
     service.stop().await.expect("stop Focus");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_desktop_that_opens_after_the_break_of_a_phone_ended_waits_for_the_user() {
+    const MINUTE: i64 = 60_000;
+    let bench = bench("focus-take-over").await;
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    seed_short_rhythm_event(&bench.pool, EVENT_ID, now_ms)
+        .await
+        .expect("seed the event");
+    let occurrence_id = {
+        let mut connection = bench.pool.acquire().await.unwrap();
+        ganbaru_calendar::reads::focus_context::resolve(&mut connection, now_ms, None)
+            .await
+            .expect("resolve the event")
+            .commitment
+            .expect("the event that runs now")
+            .occurrence_id
+    };
+    let ended_at_ms = now_ms - 1_000;
+    let segment = serde_json::json!([{
+        "id": "break", "eventDate": "2026-10-03", "rhythmPosition": 1, "phase": "short_break",
+        "status": "completed", "plannedStartMs": ended_at_ms - MINUTE,
+        "plannedEndMs": ended_at_ms, "actualStartMs": ended_at_ms - MINUTE,
+        "actualEndMs": ended_at_ms, "chosenDurationMs": MINUTE, "pauses": [],
+    }]);
+    let companion = serde_json::json!({
+        "version": 1, "mode": "return_wait", "remainingMs": 0, "totalMs": MINUTE,
+        "eventEndsAtMs": now_ms + 59 * MINUTE, "stateChangedAtMs": ended_at_ms,
+        "platform": "android", "handledRequests": [],
+    });
+    sqlx::query(
+        "INSERT INTO pomodoro_device_activity
+             (device_id, state, run_id, occurrence_id, phase_started_at_ms, expires_at_ms,
+              updated_at_ms, segments_json, companion_json)
+         VALUES (?1, 'paused', 'phone-run', ?2, ?3, ?4, ?5, ?6, ?7)",
+    )
+    .bind(OTHER)
+    .bind(occurrence_id)
+    .bind(ended_at_ms - MINUTE)
+    .bind(now_ms + 60 * MINUTE)
+    .bind(ended_at_ms)
+    .bind(segment.to_string())
+    .bind(companion.to_string())
+    .execute(&bench.pool)
+    .await
+    .unwrap();
+
+    let surroundings = RecordingSurroundings::default();
+    let service = start(bench.vault.clone(), &surroundings, bench.clock.clone());
+    wait_until(&service, "the wait for the return", async || {
+        current(&service).await.map(|state| state.0) == Some(FocusMode::ReturnWait)
+    })
+    .await;
+    wait_until(&service, "the finished break screen", async || {
+        matches!(
+            surroundings.received().surfaces.last(),
+            Some(Some(FocusSurface::ReturnWait { .. }))
+        )
+    })
+    .await;
+
+    command(&service, "return", FocusIntent::Advance)
+        .await
+        .expect("return to focus");
+    wait_until(&service, "the focus phase after the return", async || {
+        current(&service).await == Some((FocusMode::Running, Some(FocusPhase::Focus)))
+    })
+    .await;
+    service.stop().await.expect("stop Focus");
+}

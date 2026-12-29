@@ -102,6 +102,7 @@
   <DistractionsMobileAccess />
 
   <DistractionsConfigurationSection
+    statisticsScope="mobile-apps"
     title={t("settings.distractions.mobile.mobileConfiguration")}
     enabled={distractions.mobileEnabled}
     blockDuringFocus={distractions.mobileBlockDuringFocus}
@@ -121,7 +122,7 @@
     <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
     <section class="flex flex-col gap-4">
       <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.distractions.mobile.blocklist")}</h2>
-      <DistractionsBlockedCategories kind="apps" />
+      <DistractionsBlockedCategories kind="apps" showStatistics />
       <DistractionsRuleList
         id="distractions-mobile-blocked-apps"
         heading={t("settings.distractions.mobile.blockedApps")}

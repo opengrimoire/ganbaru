@@ -7,3 +7,4 @@ export * from "./limit-categories";
 export * from "./limit-drafts";
 export * from "./category-limits";
 export * from "./usage-services";
+export * from "./statistics";

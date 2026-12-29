@@ -1,9 +1,10 @@
 <script lang="ts">
-  import type { DistractionsMode } from "$lib/distractions";
+  import type { DistractionsMode, DistractionsStatisticsScope } from "$lib/distractions";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn } from "$lib/utils";
   import DistractionsModeSelector from "./DistractionsModeSelector.svelte";
   import SwitchField from "$lib/components/ui/SwitchField.svelte";
+  import DistractionsStatisticsButton from "./statistics/DistractionsStatisticsButton.svelte";
 
   type ScheduleToggle = "enabled" | "focus" | "shortBreaks" | "longBreaks" | "pause";
 
@@ -25,6 +26,7 @@
     modeDescription = "Choose how listed websites are handled",
     blacklistDescription = "Blocks listed websites",
     whitelistDescription = "Only allows listed websites",
+    statisticsScope,
     onScheduleChange,
     onModeChange,
   }: {
@@ -45,6 +47,8 @@
     modeDescription?: string;
     blacklistDescription?: string;
     whitelistDescription?: string;
+    /** The part of the blocker whose statistics open from the row of the main switch. */
+    statisticsScope?: DistractionsStatisticsScope;
     onScheduleChange: (toggle: ScheduleToggle, checked: boolean) => void;
     onModeChange?: (mode: DistractionsMode) => void;
   } = $props();
@@ -60,7 +64,11 @@
       description={enabledDescription}
       checked={enabled}
       onChange={(checked) => onScheduleChange("enabled", checked)}
-    />
+    >
+      {#snippet trailing()}
+        {#if statisticsScope}<DistractionsStatisticsButton scope={statisticsScope} />{/if}
+      {/snippet}
+    </SwitchField>
 
     <fieldset
       disabled={!enabled}

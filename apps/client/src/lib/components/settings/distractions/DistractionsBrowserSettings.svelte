@@ -11,7 +11,14 @@
 
   const distractions = getDistractions();
   const { t } = getLocalization();
-  let { showConnectionStatus = true }: { showConnectionStatus?: boolean } = $props();
+  let {
+    showConnectionStatus = true,
+    showStatistics = true,
+  }: {
+    showConnectionStatus?: boolean;
+    /** Whether the tab offers its statistics itself. A read-only copy cannot, because its controls are disabled. */
+    showStatistics?: boolean;
+  } = $props();
 
   type BrowserConfigurationToggle = "enabled" | "focus" | "shortBreaks" | "longBreaks" | "pause";
 
@@ -124,6 +131,7 @@
   {#if showConnectionStatus}<DistractionsBrowserConnectionStatus />{/if}
 
   <DistractionsConfigurationSection
+    statisticsScope={showStatistics ? "websites" : undefined}
     title={t("settings.distractions.browser.browserConfiguration")}
     enabled={distractions.enabled}
     blockDuringFocus={distractions.blockDuringFocus}
@@ -157,7 +165,7 @@
     <section class="flex flex-col gap-4">
       {#if distractions.mode === "blacklist"}
         <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.distractions.browser.blacklistMode")}</h2>
-        <DistractionsBlockedCategories kind="websites" />
+        <DistractionsBlockedCategories kind="websites" {showStatistics} />
         <DistractionsWebsiteList list="blocked" />
         <DistractionsWebsiteList list="exception" />
       {:else}

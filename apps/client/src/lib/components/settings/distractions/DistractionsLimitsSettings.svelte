@@ -28,6 +28,7 @@
   import { getTheme } from "$lib/stores/theme.svelte";
   import { cn } from "$lib/utils";
   import DistractionsBrowserConnectionStatus from "$lib/components/settings/distractions/DistractionsBrowserConnectionStatus.svelte";
+  import DistractionsStatisticsButton from "$lib/components/settings/distractions/statistics/DistractionsStatisticsButton.svelte";
   import DistractionsUsageBar, { type UsageBarSegment } from "$lib/components/settings/distractions/DistractionsUsageBar.svelte";
   import SwitchField from "$lib/components/ui/SwitchField.svelte";
   import type { DistractionsLimitEditorTarget } from "$lib/settings/types";
@@ -443,7 +444,9 @@
         description={t("settings.distractions.limits.enableUsageLimitsDescription")}
         checked={distractions.limitsEnabled}
         onChange={requestGlobalEnabledChange}
-      />
+      >
+        {#snippet trailing()}<DistractionsStatisticsButton scope="limits" />{/snippet}
+      </SwitchField>
     </div>
   </section>
 

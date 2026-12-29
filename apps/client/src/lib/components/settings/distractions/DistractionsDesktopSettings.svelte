@@ -16,6 +16,9 @@
   const distractions = getDistractions();
   const { t } = getLocalization();
 
+  /** Whether the tab offers its statistics itself. A read-only copy cannot, because its controls are disabled. */
+  let { showStatistics = true }: { showStatistics?: boolean } = $props();
+
   type DesktopListKind = "blocked";
   type DesktopConfigurationToggle = "enabled" | "focus" | "shortBreaks" | "longBreaks" | "pause";
 
@@ -246,6 +249,7 @@
 
 <div class="flex flex-col gap-6">
   <DistractionsConfigurationSection
+    statisticsScope={showStatistics ? "desktop-apps" : undefined}
     title={t("settings.distractions.desktop.desktopConfiguration")}
     enabled={distractions.desktopEnabled}
     blockDuringFocus={distractions.desktopBlockDuringFocus}
@@ -273,7 +277,7 @@
 
     <section class="flex flex-col gap-4">
       <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.distractions.desktop.blocklist")}</h2>
-      <DistractionsBlockedCategories kind="apps" />
+      <DistractionsBlockedCategories kind="apps" {showStatistics} />
       <DistractionsRuleList
         id={appSections.blocked.id}
         heading={appSections.blocked.heading}

@@ -162,6 +162,7 @@ fn native_focus_reads_its_existing_owner_from_committed_execution_in_the_same_tr
                 local_time: None,
                 planned_blocks: Vec::new(),
                 device_id: None,
+                peer_runs: Vec::new(),
                 commitment: chosen.commitment,
             };
             ganbaru_pomodoro::focus_execute_command_tx(

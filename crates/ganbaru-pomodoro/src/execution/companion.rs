@@ -67,6 +67,10 @@ pub struct FocusCompanion {
     pub event_ends_at_ms: i64,
     /// Start of the current mode and phase on the clock of the executing device.
     pub state_changed_at_ms: i64,
+    /// The platform of the executing device, which ranks it among devices that run one
+    /// occurrence. Absent in a document of a device that does not publish it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<FocusPlatform>,
     /// Absent when the step after this phase waits for the user.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<FocusCompanionNext>,
@@ -92,6 +96,7 @@ impl FocusCompanion {
             total_ms: segment.chosen_duration_ms,
             event_ends_at_ms: run.planned_end_ms,
             state_changed_at_ms: snapshot.observed_at_ms,
+            platform: Some(platform),
             next: next_phase(snapshot, run, segment, platform),
             handled_requests: Vec::new(),
         })
@@ -113,6 +118,7 @@ impl FocusCompanion {
         self.mode == other.mode
             && self.total_ms == other.total_ms
             && self.event_ends_at_ms == other.event_ends_at_ms
+            && self.platform == other.platform
             && self.next == other.next
     }
 

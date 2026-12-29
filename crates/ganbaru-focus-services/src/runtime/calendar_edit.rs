@@ -512,6 +512,7 @@ impl Owner {
                 platform: platform(),
                 foreground: self.foreground,
                 device_id: Some(self.device_id()?),
+                peer_runs: self.peers.clone(),
                 commitment: calendar.commitment,
                 local_time: Some(Arc::new(local_time::NativeLocalTime(self.service.clone()))),
                 planned_blocks: calendar
@@ -554,6 +555,7 @@ impl Owner {
                 platform: platform(),
                 foreground: self.foreground,
                 device_id: Some(self.device_id()?),
+                peer_runs: self.peers.clone(),
                 commitment: calendar.commitment,
                 local_time: Some(Arc::new(local_time::NativeLocalTime(self.service.clone()))),
                 planned_blocks: calendar

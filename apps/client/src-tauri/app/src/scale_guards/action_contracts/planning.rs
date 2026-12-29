@@ -618,6 +618,7 @@ async fn commit_edit(
             platform: FocusPlatform::Desktop,
             foreground: true,
             device_id: Some(crate::benchmark::seeded_vault::names::SEEDED_DEVICE_ID.to_string()),
+            peer_runs: Vec::new(),
             commitment: calendar.commitment,
             local_time: None,
             planned_blocks: Vec::new(),
@@ -701,6 +702,7 @@ async fn observe_focus(
         now,
         crate::benchmark::seeded_vault::names::SEEDED_DEVICE_ID.to_string(),
         true,
+        Vec::new(),
         None,
     )
     .await

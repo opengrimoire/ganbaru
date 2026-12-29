@@ -413,7 +413,8 @@ pub struct FocusCommitment {
 }
 
 /// Platform behavior is explicit in recovery and native deadline decisions.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FocusPlatform {
     Desktop,
     Android,
@@ -458,6 +459,13 @@ pub enum FocusObservation {
         foreground: bool,
     },
     Heartbeat,
+    /// The open runs of other devices changed. The observation itself changes nothing; the
+    /// rules that every observation applies to those runs do.
+    PeerRunsChanged,
+    /// The run of `occurrence_id` ended on the device that executed it.
+    PeerRunEnded {
+        occurrence_id: String,
+    },
 }
 
 /// Clock and platform facts supplied by the native application owner.
@@ -471,6 +479,8 @@ pub struct FocusExecutionContext {
     /// Stable device id whose activity row each transition writes; `None` writes no activity,
     /// as in a vault without a device identity.
     pub device_id: Option<String>,
+    /// The open runs of other devices, which keep one run per occurrence across devices.
+    pub peer_runs: Vec<super::peers::FocusPeerRun>,
 }
 
 /// Native platform adapter for historical local dates. No WebView data is accepted.

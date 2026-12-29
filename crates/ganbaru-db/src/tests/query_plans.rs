@@ -42,6 +42,16 @@ fn hot_domain_queries_use_expected_indexes() {
                 "idx_pomodoro_runs_open",
             ),
             (
+                "last Pomodoro run of an occurrence",
+                "SELECT end_reason, MAX(started_at) FROM pomodoro_runs WHERE original_event_id = 'occurrence-1' AND current_occurrence_id IS NULL AND ended_at IS NOT NULL",
+                "idx_pomodoro_runs_original_event",
+            ),
+            (
+                "last Pomodoro run of a moved occurrence",
+                "SELECT end_reason, MAX(started_at) FROM pomodoro_runs WHERE current_occurrence_id = 'occurrence-1' AND ended_at IS NOT NULL",
+                "idx_pomodoro_runs_current_occurrence",
+            ),
+            (
                 "active Pomodoro segment",
                 "SELECT id FROM pomodoro_segments WHERE status = 'active' LIMIT 1",
                 "idx_pomodoro_segments_active",

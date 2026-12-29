@@ -154,6 +154,7 @@ fn activity_is_not_written_without_a_device_or_for_a_device_that_never_focused()
         let pool = pool().await;
         let anonymous = FocusExecutionContext {
             device_id: None,
+            peer_runs: Vec::new(),
             ..context(START)
         };
         execute(

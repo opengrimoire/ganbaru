@@ -310,6 +310,8 @@ struct Owner {
     next_control_ms: i64,
     /// The run of another device, as the last read found it.
     followed: Option<FollowedFocusRun>,
+    /// The open runs of other devices, as the last read found them.
+    peers: Vec<FocusPeerRun>,
     /// When the followed run needs another read without a wake from sync.
     next_follow_ms: i64,
     last_clock: Option<clock::ClockObservation>,
@@ -450,6 +452,7 @@ impl FocusOwner {
             next_retry_ms: None,
             next_control_ms: 0,
             followed: None,
+            peers: Vec::new(),
             next_follow_ms: 0,
             last_clock: None,
             calendar_undo: None,
@@ -1427,7 +1430,9 @@ impl Owner {
         }
         // A due phase change comes first, because a request must match the state it leaves.
         self.follow_control().await;
-        self.follow_other_device().await;
+        for observation in self.follow_other_device().await {
+            self.observe(observation, now).await?;
+        }
         if let Some(observation) = self.projection.snapshot.as_ref().and_then(|snapshot| {
             self.idle_grace.elapsed_observation(
                 self.projection.vault_generation,
@@ -1449,9 +1454,10 @@ impl Owner {
                     .as_ref()
                     .is_some_and(|run| run.ended_at_ms.is_none())
             });
-            // Automatic admission ignores activity without a current commitment, and
-            // Calendar state reconciles through its own wakes and the date heartbeat.
-            if !active && !self.calendar_commitment {
+            // Automatic admission ignores activity without a current commitment, unless
+            // another device runs a session that presence here takes over. Calendar state
+            // reconciles through its own wakes and the date heartbeat.
+            if !active && !self.calendar_commitment && !self.has_peer_runs() {
                 self.next_activity_ms = now + ACTIVITY_RETRY_INTERVAL_MS;
                 self.deliver_effects(now);
                 return Ok(());

@@ -34,6 +34,8 @@ pub use control::{
     focus_settle_control_request, focus_write_control_request_tx,
 };
 pub use follow::{FollowedFocusRun, focus_followed_run};
+mod peers;
+pub use peers::{FocusPeerRun, focus_ended_peer_occurrences, focus_peer_runs};
 mod adaptive;
 mod calendar;
 mod observations;

@@ -100,6 +100,7 @@ impl Owner {
             platform: platform(),
             foreground: self.foreground,
             device_id: Some(self.device_id()?),
+            peer_runs: self.peers.clone(),
             commitment: calendar.commitment,
             local_time: Some(Arc::new(local_time::NativeLocalTime(self.service.clone()))),
             planned_blocks: calendar
@@ -200,6 +201,7 @@ impl Owner {
             now,
             device_id,
             self.foreground,
+            self.peers.clone(),
             Some(local_time),
         )
         .await?;
@@ -237,13 +239,15 @@ pub fn admission_open(
 }
 
 /// Resolves the Calendar admission context and applies `observation` in `tx`, which the caller
-/// opened with `BEGIN IMMEDIATE` and commits once its own authority checks pass.
+/// opened with `BEGIN IMMEDIATE` and commits once its own authority checks pass. `peer_runs` are the
+/// open runs of other devices, which keep one run per occurrence.
 pub async fn apply_observation_in_transaction(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     observation: &FocusObservation,
     now: i64,
     device_id: String,
     foreground: bool,
+    peer_runs: Vec<FocusPeerRun>,
     local_time: Option<Arc<dyn FocusLocalTimeResolver>>,
 ) -> Result<ObservedInTransaction, FocusExecutionError> {
     let calendar = calendar::resolve_for_admission(tx, now, &device_id).await?;
@@ -252,6 +256,7 @@ pub async fn apply_observation_in_transaction(
         platform: platform(),
         foreground,
         device_id: Some(device_id),
+        peer_runs,
         commitment: calendar.commitment,
         local_time,
         planned_blocks: calendar

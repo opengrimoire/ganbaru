@@ -428,6 +428,7 @@ async fn observe(
         now,
         device_id.to_string(),
         true,
+        Vec::new(),
         None,
     )
     .await
@@ -483,6 +484,7 @@ async fn start_focus_run(pool: &SqlitePool, device_id: &str, now: i64) {
         local_time: None,
         planned_blocks: Vec::new(),
         device_id: Some(device_id.to_string()),
+        peer_runs: Vec::new(),
     };
     let command = FocusCommand {
         command_id: "idle-ledger-start".to_string(),

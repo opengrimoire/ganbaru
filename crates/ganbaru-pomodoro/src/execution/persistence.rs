@@ -501,3 +501,27 @@ pub async fn focus_read_execution_snapshot(
         .map_err(|error| format!("Commit Focus snapshot: {error}"))?;
     Ok(result)
 }
+
+/// Whether the newest ended run of `occurrence_id` in the vault history ended by a stop of the
+/// user. The history holds the runs of every device, so this also sees a stop on another device.
+pub(super) async fn occurrence_was_stopped(
+    tx: &mut Transaction<'_, Sqlite>,
+    occurrence_id: &str,
+) -> Result<bool, FocusExecutionError> {
+    let end_reason = sqlx::query_scalar::<_, Option<String>>(
+        // SQLite takes a bare column of an aggregate query from the row that holds the maximum.
+        "SELECT end_reason, MAX(started_at) FROM (
+            SELECT end_reason, started_at FROM pomodoro_runs
+            WHERE original_event_id = ?1 AND current_occurrence_id IS NULL
+                AND ended_at IS NOT NULL
+            UNION ALL
+            SELECT end_reason, started_at FROM pomodoro_runs
+            WHERE current_occurrence_id = ?1 AND ended_at IS NOT NULL
+         )",
+    )
+    .bind(occurrence_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|error| format!("Read the last Focus run of the occurrence: {error}"))?;
+    Ok(end_reason.flatten().as_deref() == Some("stopped"))
+}

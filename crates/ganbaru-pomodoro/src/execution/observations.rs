@@ -3,6 +3,7 @@ use sqlx::{Sqlite, Transaction};
 use super::decisions::*;
 use super::models::*;
 use super::mutations::{Continuation, Session, expect_one_row};
+use super::peers::{PeerAdmission, peer_admission, yields_to_peer};
 use super::persistence::*;
 
 const ACTIVITY_OBSERVATION_MAX_AGE_MS: i64 = 15_000;
@@ -34,6 +35,8 @@ impl Session {
         } else {
             self.reconcile_calendar(tx, context).await?
         };
+        // A run that another device keeps ends here like an expired one: nothing below acts on it.
+        let expired = expired || self.yield_to_peer(tx, context).await?;
         match observation {
             FocusObservation::AutomaticAdmission(activity) => {
                 if self
@@ -47,7 +50,18 @@ impl Session {
                 let Some(commitment) = &context.commitment else {
                     return Ok(expired || reconciled);
                 };
-                if self.state.dismissed_occurrence_id.as_deref() == Some(&commitment.occurrence_id)
+                let admission = peer_admission(
+                    &context.peer_runs,
+                    &commitment.occurrence_id,
+                    context.platform,
+                    now_ms,
+                );
+                // A run on another device shows that the user started the occurrence again, so
+                // a dismissal counts only while no device runs it.
+                let dismissed = self.state.dismissed_occurrence_id.as_deref()
+                    == Some(&commitment.occurrence_id);
+                if admission == PeerAdmission::Defer
+                    || (admission == PeerAdmission::Free && dismissed)
                 {
                     return Ok(expired || reconciled);
                 }
@@ -70,20 +84,48 @@ impl Session {
                 if !present {
                     return Ok(expired || reconciled);
                 }
-                let continuation = self.adjacent_continuation(commitment, now_ms)?;
-                self.start_run(
-                    tx,
-                    commitment,
-                    now_ms,
-                    if continuation.is_some() {
-                        "block_transition"
-                    } else {
-                        "block_auto"
-                    },
-                    continuation,
-                )
-                .await?;
+                let (trigger, continuation) = match admission {
+                    PeerAdmission::Defer => return Ok(expired || reconciled),
+                    PeerAdmission::TakeOver(peer) => (
+                        "reconfigure",
+                        Some(peer.continuation(&commitment.configuration, now_ms)),
+                    ),
+                    PeerAdmission::Free => {
+                        // A stop is a stop on every device, also on one that opens later.
+                        if occurrence_was_stopped(tx, &commitment.occurrence_id).await? {
+                            self.state.dismissed_occurrence_id =
+                                Some(commitment.occurrence_id.clone());
+                            return Ok(true);
+                        }
+                        match self.adjacent_continuation(commitment, now_ms)? {
+                            Some(continuation) => ("block_transition", Some(continuation)),
+                            None => ("block_auto", None),
+                        }
+                    }
+                };
+                self.start_run(tx, commitment, now_ms, trigger, continuation)
+                    .await?;
                 Ok(true)
+            }
+            FocusObservation::PeerRunsChanged => Ok(expired || reconciled),
+            FocusObservation::PeerRunEnded { occurrence_id } => {
+                let commits = context
+                    .commitment
+                    .as_ref()
+                    .is_some_and(|commitment| &commitment.occurrence_id == occurrence_id);
+                let is_open = self
+                    .run
+                    .as_ref()
+                    .is_some_and(|run| run.ended_at_ms.is_none());
+                let is_dismissed =
+                    self.state.dismissed_occurrence_id.as_ref() == Some(occurrence_id);
+                // The session ended for the user on every device, so this one starts no run of
+                // the occurrence by itself.
+                if commits && !is_open && !is_dismissed {
+                    self.state.dismissed_occurrence_id = Some(occurrence_id.clone());
+                    return Ok(true);
+                }
+                Ok(expired || reconciled)
             }
             FocusObservation::CalendarChanged => {
                 if expired {
@@ -205,6 +247,41 @@ impl Session {
                 unreachable!("handled before expiry")
             }
         }
+    }
+
+    /// Closes the open run when another device keeps the run of the same occurrence; see
+    /// [`yields_to_peer`]. The run closes like a reconfigured one, because the session goes on.
+    async fn yield_to_peer(
+        &mut self,
+        tx: &mut Transaction<'_, Sqlite>,
+        context: &FocusExecutionContext,
+    ) -> Result<bool, FocusExecutionError> {
+        let Some(run) = self.run.as_ref().filter(|run| run.ended_at_ms.is_none()) else {
+            return Ok(false);
+        };
+        let Some(device_id) = context.device_id.as_deref() else {
+            return Ok(false);
+        };
+        if !yields_to_peer(
+            &context.peer_runs,
+            &run.occurrence_id,
+            self.state.mode.kind(),
+            context.platform,
+            device_id,
+            context.now_ms,
+        ) {
+            return Ok(false);
+        }
+        self.close_run(
+            tx,
+            context.now_ms,
+            "reconfigured",
+            "reconfigured",
+            "reconfigure",
+            FocusModeState::Stopped,
+        )
+        .await?;
+        Ok(true)
     }
 
     async fn observe_activity(

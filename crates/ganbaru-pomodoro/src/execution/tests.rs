@@ -7,6 +7,7 @@ mod activity;
 mod adaptive;
 mod calendar;
 mod control;
+mod peers;
 
 const START: i64 = 1_779_444_000_000;
 const MINUTE: i64 = 60_000;
@@ -82,6 +83,7 @@ fn context(now_ms: i64) -> FocusExecutionContext {
         local_time: None,
         planned_blocks: Vec::new(),
         device_id: Some(LOCAL_DEVICE.to_owned()),
+        peer_runs: Vec::new(),
         commitment: Some(FocusCommitment {
             event_id: "focus-event".to_owned(),
             occurrence_id: "focus-event".to_owned(),

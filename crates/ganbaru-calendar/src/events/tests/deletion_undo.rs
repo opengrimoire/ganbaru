@@ -210,6 +210,7 @@ fn calendar_undo_restores_active_run_projections_without_restarting_or_rewinding
             commitment: calendar.commitment,
             planned_blocks: Vec::new(),
             device_id: None,
+            peer_runs: Vec::new(),
             local_time: None,
         };
         let before = focus_execute_command_tx(

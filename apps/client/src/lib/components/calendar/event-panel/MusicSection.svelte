@@ -165,15 +165,16 @@
             <button
               type="button"
               class={cn(
-                "flex h-(--control-height) min-w-0 items-center gap-2 px-2.5 text-left text-[0.8rem] transition-colors disabled:cursor-not-allowed",
-                triggerClass,
-                selected && "bg-foreground/90 text-background hover:bg-foreground/90 disabled:hover:bg-foreground/90 dark:bg-foreground/90 dark:hover:bg-foreground/90 dark:disabled:hover:bg-foreground/90",
+                "flex h-(--control-height) min-w-0 items-center gap-2 rounded px-2.5 text-left text-[0.8rem] transition-colors disabled:cursor-not-allowed",
+                selected
+                  ? "bg-black/10 text-event-panel-input-text dark:bg-black/25"
+                  : "text-muted-foreground hover:bg-black/5 disabled:hover:bg-transparent dark:hover:bg-black/15 dark:disabled:hover:bg-transparent",
               )}
               aria-pressed={selected}
               {disabled}
               onclick={() => { if (!selected) onOutputDeviceChange(device); }}
             >
-              <DeviceIcon size={14} strokeWidth={1.5} class={cn("shrink-0", !selected && "text-muted-foreground")} />
+              <DeviceIcon size={14} strokeWidth={1.5} class="shrink-0 text-muted-foreground" />
               <span class="min-w-0 flex-1 truncate">{t(musicOutputDeviceLabelKey(device))}</span>
             </button>
           {/each}

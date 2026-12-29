@@ -12,6 +12,7 @@
     distractionsLimitEntryName,
     splitDistractionsLimitMinutes,
     type DistractionsEditProblem,
+    type DistractionsLimitPeriod,
     type DistractionsUsageLimit,
   } from "$lib/distractions";
   import { formatList } from "$lib/i18n/formatters";
@@ -28,8 +29,8 @@
   import WelcomeStepHeader from "./WelcomeStepHeader.svelte";
 
   /**
-   * The welcome screen that sets how long each category may take in a day. Every category starts with a limit of an
-   * hour that is on, which the vault gets once, and a new limit can group any categories, apps, and websites. Every
+   * The welcome screen that sets how long each category may take in a day and in a week. Every category starts with a
+   * limit that is on, which the vault gets once, and a new limit can group any categories, apps, and websites. Every
    * change saves as it is made.
    */
   const localization = getLocalization();
@@ -83,8 +84,8 @@
       if (!enabled) return null;
       const problem = await distractions.saveUsageLimit(null, {
         name: row.category.name,
-        minutesPerDay: DEFAULT_CATEGORY_LIMIT_MINUTES,
-        minutesPerWeek: null,
+        minutesPerDay: DEFAULT_CATEGORY_LIMIT_MINUTES.day,
+        minutesPerWeek: DEFAULT_CATEGORY_LIMIT_MINUTES.week,
         entries: [],
         categories: [categoryId],
       });
@@ -100,18 +101,21 @@
     });
   }
 
-  function setMinutes(id: string, minutesPerDay: number): void {
+  function setTime(id: string, period: DistractionsLimitPeriod, minutes: number | null): void {
     change(async () => {
       const limit = distractions.usageLimits.find((candidate) => candidate.id === id);
-      return limit ? distractions.saveUsageLimit(id, { ...distractionsLimitDraft(limit), minutesPerDay }) : null;
+      if (!limit) return null;
+      const draft = distractionsLimitDraft(limit);
+      if (period === "day") draft.minutesPerDay = minutes;
+      else draft.minutesPerWeek = minutes;
+      return draft.minutesPerDay === null && draft.minutesPerWeek === null ? null : distractions.saveUsageLimit(id, draft);
     });
   }
 
-  function timeLabel(limit: DistractionsUsageLimit): string {
-    const perDay = limit.minutesPerDay !== null;
-    const { hours, minutes } = splitDistractionsLimitMinutes(limit.minutesPerDay ?? limit.minutesPerWeek ?? 0);
+  function timeLabel(period: DistractionsLimitPeriod, total: number): string {
+    const { hours, minutes } = splitDistractionsLimitMinutes(total);
     const time = t("vaultSetup.ownLimits.time", hours, minutes);
-    return t(perDay ? "vaultSetup.ownLimits.timePerDay" : "vaultSetup.ownLimits.timePerWeek", time);
+    return t(period === "day" ? "vaultSetup.ownLimits.timePerDay" : "vaultSetup.ownLimits.timePerWeek", time);
   }
 
   function sourcesLabel(limit: DistractionsUsageLimit): string {
@@ -142,7 +146,7 @@
     sourcesLabel,
     onCategoryEnabled: setCategoryEnabled,
     onGroupEnabled: setGroupEnabled,
-    onMinutesChange: setMinutes,
+    onTimeChange: setTime,
     onOpenGroup: (limit: DistractionsUsageLimit | null) => { dialogTarget = { limit }; },
   });
 </script>

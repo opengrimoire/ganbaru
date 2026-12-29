@@ -189,13 +189,16 @@ export const vaultSetup = {
     exceptionsDescription: "Siempre disponibles",
   },
   ownLimits: {
-    headline: "Límites diarios compartidos entre tus sitios web, apps y dispositivos",
+    headline: "Límites de tiempo compartidos entre tus sitios web, apps y dispositivos",
     time: (hours: number, minutes: number) =>
       [hours > 0 ? `${hours} h` : "", minutes > 0 ? `${minutes} min` : ""].filter(Boolean).join(" "),
     timePerDay: (time: string) => `${time} al día`,
     timePerWeek: (time: string) => `${time} a la semana`,
     timeFor: (name: string) => `Tiempo diario de ${name}`,
+    weeklyTimeFor: (name: string) => `Tiempo semanal de ${name}`,
+    limitFor: (name: string) => `Límite de ${name}`,
     dailyTime: "Tiempo diario",
+    weeklyTime: "Tiempo semanal",
     hours: "Horas",
     minutes: "Minutos",
     more: (unit: string) => `Más ${unit.toLowerCase()}`,

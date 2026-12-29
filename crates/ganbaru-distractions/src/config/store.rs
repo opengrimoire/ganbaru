@@ -332,12 +332,14 @@ pub enum RuleEdit {
         id: Option<String>,
         draft: LimitDraft,
     },
-    /// Gives each named category a daily limit of its own, once. A category keeps the limit it
-    /// has, and one whose limit was removed after sync published it stays without. Categories
-    /// that no longer exist are skipped, and so are those past the limit caps.
+    /// Gives each named category a limit of its own, with a daily time and an optional weekly
+    /// one, once. A category keeps the limit it has, and one whose limit was removed after sync
+    /// published it stays without. Categories that no longer exist are skipped, and so are
+    /// those past the limit caps.
     AddCategoryLimits {
         limits: Vec<CategoryLimitDraft>,
         minutes_per_day: i64,
+        minutes_per_week: Option<i64>,
     },
     /// Restores every default: settings switches on, categories at their defaults, and no
     /// custom categories, hosts, apps, or usage limits.
@@ -416,7 +418,11 @@ async fn apply_edit(
         RuleEdit::AddCategoryLimits {
             limits,
             minutes_per_day,
-        } => add_category_limits(conn, limits, *minutes_per_day, now_ms).await,
+            minutes_per_week,
+        } => {
+            let budget = (*minutes_per_day, *minutes_per_week);
+            add_category_limits(conn, limits, budget, now_ms).await
+        }
         RuleEdit::Reset => reset(conn).await,
     }
 }
@@ -1146,10 +1152,11 @@ fn is_category_limit(limit: &LimitRule, category: &str) -> bool {
 async fn add_category_limits(
     conn: &mut SqliteConnection,
     limits: &[CategoryLimitDraft],
-    minutes_per_day: i64,
+    (minutes_per_day, minutes_per_week): (i64, Option<i64>),
     now_ms: i64,
 ) -> Result<(), RulesError> {
     checked_minutes(Some(minutes_per_day), MAX_MINUTES_PER_DAY)?;
+    checked_minutes(minutes_per_week, MAX_MINUTES_PER_WEEK)?;
     let named: Vec<String> = limits.iter().map(|limit| limit.category.clone()).collect();
     let known: HashSet<String> = app_lists::known_limit_categories(conn, named)
         .await?
@@ -1175,7 +1182,7 @@ async fn add_category_limits(
         let draft = LimitDraft {
             name: limit.name.clone(),
             minutes_per_day: Some(minutes_per_day),
-            minutes_per_week: None,
+            minutes_per_week,
             entries: Vec::new(),
             categories: vec![limit.category.clone()],
         };

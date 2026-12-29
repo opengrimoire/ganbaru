@@ -156,14 +156,15 @@ export interface DistractionsCategoryLimitDraft {
 }
 
 /**
- * Give each named category a daily limit of its own, once per vault. A category keeps the limit it has, and one whose
- * limit was removed stays without it once sync published the removal.
+ * Give each named category a limit of its own, with a daily time and an optional weekly one, once per vault. A
+ * category keeps the limit it has, and one whose limit was removed stays without it once sync published the removal.
  */
 export function addDistractionsCategoryLimits(
   limits: readonly DistractionsCategoryLimitDraft[],
   minutesPerDay: number,
+  minutesPerWeek: number | null,
 ): Promise<DistractionsRulesEditOutcome> {
-  return editRules("distractions_rules_add_category_limits", { limits, minutesPerDay });
+  return editRules("distractions_rules_add_category_limits", { limits, minutesPerDay, minutesPerWeek });
 }
 
 /** Restore every default rule. */

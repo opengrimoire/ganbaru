@@ -9,6 +9,7 @@ import {
   type DistractionsCategoryRule,
   type DistractionsConfig,
   type DistractionsCustomCategory,
+  type DistractionsLimitPeriod,
   type DistractionsDesktopConfig,
   type DistractionsHostList,
   type DistractionsHostRule,
@@ -549,15 +550,18 @@ export function getDistractions() {
       return submit(() => saveDistractionsUsageLimit(id, wholeMinuteDraft(draft)));
     },
     /**
-     * Gives each category its own daily limit of `minutesPerDay`, unless it has or had one.
+     * Gives each category its own limit, unless it has or had one.
      *
      * @param limitsOf - Names the limit of each category, given the custom categories as stored when the edit runs.
+     * @param minutes - The daily and the weekly time of every added limit.
      */
     addCategoryLimits(
       limitsOf: (customCategories: readonly DistractionsCustomCategory[]) => readonly DistractionsCategoryLimitDraft[],
-      minutesPerDay: number,
+      minutes: Readonly<Record<DistractionsLimitPeriod, number>>,
     ): Promise<DistractionsEditProblem | null> {
-      return submit(() => addDistractionsCategoryLimits(limitsOf(config.customCategoryStacks), minutesPerDay));
+      return submit(() =>
+        addDistractionsCategoryLimits(limitsOf(config.customCategoryStacks), minutes.day, minutes.week)
+      );
     },
     removeUsageLimit(id: string): void {
       updateLimits(

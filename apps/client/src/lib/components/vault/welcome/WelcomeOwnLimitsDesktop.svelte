@@ -9,16 +9,18 @@
   import WelcomeLimitTimeField from "./WelcomeLimitTimeField.svelte";
   import type { WelcomeOwnLimitsListProps } from "./welcome-own-limits";
 
-  /** The daily limits as a computer shows them: compact rows in two columns, with the time typed in the row. */
+  /**
+   * The limits as a computer shows them: compact rows, in two columns where they fit, with the daily and the weekly
+   * time typed in the row.
+   */
   let {
     rows,
     groups,
     limitsEnabled,
-    timeLabel,
     sourcesLabel,
     onCategoryEnabled,
     onGroupEnabled,
-    onMinutesChange,
+    onTimeChange,
     onOpenGroup,
   }: WelcomeOwnLimitsListProps = $props();
 
@@ -26,17 +28,47 @@
   const theme = getTheme();
 
   const ROW_CLASS = "flex min-h-12 min-w-0 items-center gap-3 border-b border-border py-1.5";
+  /** One width for a time and its heading, so that the headings stand over the times. */
+  const TIME_CELL_CLASS = "flex w-30 shrink-0 justify-end";
 </script>
 
-{#snippet timeField(limit: DistractionsUsageLimit, name: string)}
-  <WelcomeLimitTimeField
-    minutes={limit.minutesPerDay}
-    label={t("vaultSetup.ownLimits.timeFor", name)}
-    onChange={(minutes) => { if (minutes !== null) onMinutesChange(limit.id, minutes); }}
-  />
+{#snippet timeFields(limit: DistractionsUsageLimit, name: string, dayRequired: boolean)}
+  {@const week = limit.minutesPerWeek ?? null}
+  <div class={TIME_CELL_CLASS}>
+    <WelcomeLimitTimeField
+      minutes={limit.minutesPerDay}
+      label={t("vaultSetup.ownLimits.timeFor", name)}
+      optional={!dayRequired && week !== null}
+      onChange={(minutes) => onTimeChange(limit.id, "day", minutes)}
+    />
+  </div>
+  <div class={TIME_CELL_CLASS}>
+    <WelcomeLimitTimeField
+      minutes={week}
+      label={t("vaultSetup.ownLimits.weeklyTimeFor", name)}
+      period="week"
+      optional={limit.minutesPerDay !== null}
+      onChange={(minutes) => onTimeChange(limit.id, "week", minutes)}
+    />
+  </div>
 {/snippet}
 
-<div class="grid min-w-0 gap-x-12 @min-[760px]:grid-cols-2">
+<!-- The headings stand over the two times of each column of rows. -->
+{#snippet timeHeadings(secondColumn: boolean)}
+  <div
+    class={["min-w-0 items-center gap-3 pb-1 text-[0.8rem] text-muted-foreground", secondColumn ? "hidden @min-[960px]:flex" : "flex"]}
+    aria-hidden="true"
+  >
+    <span class="min-w-0 flex-1"></span>
+    <span class={[TIME_CELL_CLASS, "truncate text-right"]}>{t("vaultSetup.ownLimits.dailyTime")}</span>
+    <span class={[TIME_CELL_CLASS, "truncate text-right"]}>{t("vaultSetup.ownLimits.weeklyTime")}</span>
+    <span class="w-10 shrink-0"></span>
+  </div>
+{/snippet}
+
+<div class="grid min-w-0 gap-x-10 @min-[960px]:grid-cols-2">
+  {@render timeHeadings(false)}
+  {@render timeHeadings(true)}
   {#each rows as { category, limit } (category.id)}
     {@const enabled = limitsEnabled && limit?.enabled === true}
     <div class={ROW_CLASS}>
@@ -46,7 +78,7 @@
         aria-hidden="true"
       ></span>
       <span class="min-w-0 flex-1 truncate text-sm text-foreground">{category.name}</span>
-      {#if limit && enabled}{@render timeField(limit, category.name)}{/if}
+      {#if limit && enabled}{@render timeFields(limit, category.name, true)}{/if}
       <Switch checked={enabled} ariaLabel={category.name} onChange={(next) => onCategoryEnabled(category.id, next)} />
     </div>
   {/each}
@@ -63,13 +95,7 @@
         <span class="max-w-full truncate text-sm text-foreground">{limit.name}</span>
         <span class="max-w-full truncate text-[0.8rem] text-muted-foreground">{sourcesLabel(limit)}</span>
       </button>
-      {#if enabled}
-        {#if limit.minutesPerDay !== null}
-          {@render timeField(limit, limit.name)}
-        {:else}
-          <span class="shrink-0 text-[0.8rem] text-muted-foreground">{timeLabel(limit)}</span>
-        {/if}
-      {/if}
+      {#if enabled}{@render timeFields(limit, limit.name, false)}{/if}
       <Switch checked={enabled} ariaLabel={limit.name} onChange={(next) => onGroupEnabled(limit.id, next)} />
     </div>
   {/each}

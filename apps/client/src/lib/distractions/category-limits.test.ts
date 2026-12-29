@@ -62,6 +62,14 @@ describe("distractions category limits", () => {
     expect(joinDistractionsLimitMinutes(0, 0)).toBeNull();
   });
 
+  it("lets a weekly time pass one day and stops it at the end of the week", () => {
+    expect(joinDistractionsLimitMinutes(30, 0, "week")).toBe(1800);
+    expect(joinDistractionsLimitMinutes(200, 0, "week")).toBe(10080);
+    expect(stepDistractionsLimitMinutes(1410, "hours", 1, "week")).toBe(1470);
+    expect(stepDistractionsLimitMinutes(10080, "minutes", 1, "week")).toBeNull();
+    expect(stepDistractionsLimitMinutes(60, "hours", -1, "week")).toBeNull();
+  });
+
   it("steps minutes to multiples of five and stops at the ends of the day", () => {
     expect(stepDistractionsLimitMinutes(62, "minutes", 1)).toBe(65);
     expect(stepDistractionsLimitMinutes(62, "minutes", -1)).toBe(60);

@@ -1,11 +1,23 @@
 import type { DistractionsLimitCategoryOption } from "./limit-categories";
-import type { DistractionsUsageLimit } from "./rules";
+import type { DistractionsLimitPeriod, DistractionsUsageLimit } from "./rules";
 
 const MINUTES_PER_HOUR = 60;
-const MAX_LIMIT_MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR;
+const DAYS_PER_WEEK = 7;
 
-/** The daily time of the limit that a category starts with. */
-export const DEFAULT_CATEGORY_LIMIT_MINUTES = MINUTES_PER_HOUR;
+/** The longest time that a limit can allow in each period. */
+const MAX_LIMIT_MINUTES: Readonly<Record<DistractionsLimitPeriod, number>> = {
+  day: 24 * MINUTES_PER_HOUR,
+  week: DAYS_PER_WEEK * 24 * MINUTES_PER_HOUR,
+};
+
+/**
+ * The times of the limit that a category starts with. The week allows an hour for each day, and one day allows more,
+ * so a long day is paid for by the rest of the week.
+ */
+export const DEFAULT_CATEGORY_LIMIT_MINUTES: Readonly<Record<DistractionsLimitPeriod, number>> = {
+  day: 1.5 * MINUTES_PER_HOUR,
+  week: DAYS_PER_WEEK * MINUTES_PER_HOUR,
+};
 
 /** Daily times that a phone offers with one tap. */
 export const DISTRACTIONS_LIMIT_MINUTE_PRESETS: readonly number[] = [15, 30, 45, 60, 90, 120, 180, 240];
@@ -51,26 +63,32 @@ export function splitDistractionsLimitMinutes(total: number): { hours: number; m
   return { hours: Math.floor(total / MINUTES_PER_HOUR), minutes: total % MINUTES_PER_HOUR };
 }
 
-/** The daily time of typed hours and minutes, at most a day, or `null` for no time at all. */
-export function joinDistractionsLimitMinutes(hours: number, minutes: number): number | null {
-  const total = Math.min(MAX_LIMIT_MINUTES_PER_DAY, hours * MINUTES_PER_HOUR + minutes);
+/** The time of typed hours and minutes, at most the whole period, or `null` for no time at all. */
+export function joinDistractionsLimitMinutes(
+  hours: number,
+  minutes: number,
+  period: DistractionsLimitPeriod = "day",
+): number | null {
+  const total = Math.min(MAX_LIMIT_MINUTES[period], hours * MINUTES_PER_HOUR + minutes);
   return total >= 1 ? total : null;
 }
 
 /**
- * The daily time after one press of a stepper button.
+ * The time of a limit after one press of a stepper button.
  *
  * Hours keep the minutes, and minutes move to the next multiple of {@link DISTRACTIONS_LIMIT_MINUTE_STEP}.
  *
  * @param total - The current time in minutes, or `null` for none.
  * @param unit - The part of the time that the button changes.
  * @param direction - Whether the button adds or takes away.
+ * @param period - The span that the time covers, which bounds it.
  * @returns The new time, or `null` when the button cannot move it.
  */
 export function stepDistractionsLimitMinutes(
   total: number | null,
   unit: "hours" | "minutes",
   direction: 1 | -1,
+  period: DistractionsLimitPeriod = "day",
 ): number | null {
   const current = total ?? 0;
   const step = DISTRACTIONS_LIMIT_MINUTE_STEP;
@@ -79,5 +97,5 @@ export function stepDistractionsLimitMinutes(
     : direction === 1
       ? (Math.floor(current / step) + 1) * step
       : (Math.ceil(current / step) - 1) * step;
-  return next >= 1 && next <= MAX_LIMIT_MINUTES_PER_DAY ? next : null;
+  return next >= 1 && next <= MAX_LIMIT_MINUTES[period] ? next : null;
 }

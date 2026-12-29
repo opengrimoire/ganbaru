@@ -145,18 +145,21 @@ pub async fn distractions_rules_save_usage_limit<R: Runtime>(
     edit(&app, RuleEdit::SaveUsageLimit { id, draft }).await
 }
 
-/// Gives each named category a daily limit of its own, once per vault.
+/// Gives each named category a limit of its own, with a daily time and an optional weekly one,
+/// once per vault.
 #[tauri::command]
 pub async fn distractions_rules_add_category_limits<R: Runtime>(
     app: AppHandle<R>,
     limits: Vec<CategoryLimitDraft>,
     minutes_per_day: i64,
+    minutes_per_week: Option<i64>,
 ) -> Result<RulesEditOutcome, String> {
     edit(
         &app,
         RuleEdit::AddCategoryLimits {
             limits,
             minutes_per_day,
+            minutes_per_week,
         },
     )
     .await

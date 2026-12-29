@@ -60,9 +60,16 @@
 
   const initial = untrack(() => limit
     ? distractionsLimitDraft(limit)
-    : { name: "", minutesPerDay: DEFAULT_CATEGORY_LIMIT_MINUTES, minutesPerWeek: null, entries: [], categories: [] });
+    : {
+      name: "",
+      minutesPerDay: DEFAULT_CATEGORY_LIMIT_MINUTES.day,
+      minutesPerWeek: DEFAULT_CATEGORY_LIMIT_MINUTES.week,
+      entries: [],
+      categories: [],
+    });
   let name = $state(initial.name);
   let minutesPerDay = $state<number | null>(initial.minutesPerDay);
+  let minutesPerWeek = $state<number | null>(initial.minutesPerWeek);
   let entries = $state.raw(initial.entries);
   let chosenCategories = $state.raw<readonly string[]>(initial.categories);
   let hostInput = $state("");
@@ -86,13 +93,14 @@
   const sourceCount = $derived(entries.length + chosenCategories.length);
   const canSave = $derived(
     !saving
-      && (minutesPerDay !== null || initial.minutesPerWeek !== null)
+      && (minutesPerDay !== null || minutesPerWeek !== null)
       && (sourceCount > 0 || hostInput.trim() !== "")
       && (name.trim() !== "" || sourceCount + (hostInput.trim() ? 1 : 0) === 1),
   );
   const dirty = $derived(
     name.trim() !== initial.name
       || minutesPerDay !== initial.minutesPerDay
+      || minutesPerWeek !== initial.minutesPerWeek
       || entries !== initial.entries
       || chosenCategories !== initial.categories
       || hostInput.trim() !== "",
@@ -143,7 +151,7 @@
     const problem = await distractions.saveUsageLimit(limit?.id ?? null, {
       name: name.trim() || (onlyCategory?.name ?? ""),
       minutesPerDay,
-      minutesPerWeek: initial.minutesPerWeek,
+      minutesPerWeek,
       entries,
       categories: chosenCategories,
     });
@@ -200,10 +208,20 @@
     />
 
     {#if TOUCH_PICKERS}
+      <span class={HEADING_CLASS}>{t("vaultSetup.ownLimits.dailyTime")}</span>
       <WelcomeLimitTimePicker
         minutes={minutesPerDay}
         label={t("vaultSetup.ownLimits.dailyTime")}
+        optional={minutesPerWeek !== null}
         onChange={(minutes) => { minutesPerDay = minutes; }}
+      />
+      <span class={HEADING_CLASS}>{t("vaultSetup.ownLimits.weeklyTime")}</span>
+      <WelcomeLimitTimePicker
+        minutes={minutesPerWeek}
+        label={t("vaultSetup.ownLimits.weeklyTime")}
+        period="week"
+        optional={minutesPerDay !== null}
+        onChange={(minutes) => { minutesPerWeek = minutes; }}
       />
     {:else}
       <div class="flex items-center justify-between gap-3">
@@ -211,8 +229,18 @@
         <WelcomeLimitTimeField
           minutes={minutesPerDay}
           label={t("vaultSetup.ownLimits.dailyTime")}
-          optional={initial.minutesPerWeek !== null}
+          optional={minutesPerWeek !== null}
           onChange={(minutes) => { minutesPerDay = minutes; }}
+        />
+      </div>
+      <div class="flex items-center justify-between gap-3">
+        <span class={HEADING_CLASS}>{t("vaultSetup.ownLimits.weeklyTime")}</span>
+        <WelcomeLimitTimeField
+          minutes={minutesPerWeek}
+          label={t("vaultSetup.ownLimits.weeklyTime")}
+          period="week"
+          optional={minutesPerDay !== null}
+          onChange={(minutes) => { minutesPerWeek = minutes; }}
         />
       </div>
     {/if}

@@ -1203,6 +1203,14 @@ fn assembly_skips_replicated_mobile_rules_that_blockers_cannot_enforce() {
 }
 
 fn category_limits(categories: &[&str], minutes_per_day: i64) -> RuleEdit {
+    category_limits_with_week(categories, minutes_per_day, Some(420))
+}
+
+fn category_limits_with_week(
+    categories: &[&str],
+    minutes_per_day: i64,
+    minutes_per_week: Option<i64>,
+) -> RuleEdit {
     RuleEdit::AddCategoryLimits {
         limits: categories
             .iter()
@@ -1212,6 +1220,7 @@ fn category_limits(categories: &[&str], minutes_per_day: i64) -> RuleEdit {
             })
             .collect(),
         minutes_per_day,
+        minutes_per_week,
     }
 }
 
@@ -1227,7 +1236,7 @@ fn category_limits_are_added_once_and_keep_what_the_person_changed() {
             assert!(limit.enabled);
             assert_eq!(limit.name, format!("Limit of {category}"));
             assert_eq!(limit.minutes_per_day, Some(60));
-            assert_eq!(limit.minutes_per_week, None);
+            assert_eq!(limit.minutes_per_week, Some(420));
             assert!(limit.entries.is_empty());
             assert_eq!(limit.categories, [category]);
         }
@@ -1314,9 +1323,19 @@ fn category_limits_skip_a_category_that_another_limit_counts_alone() {
         assert_eq!(config.limits.items.len(), 1);
         assert_eq!(config.limits.items[0].minutes_per_day, Some(20));
 
-        assert_eq!(
-            refusal(apply(&pool, &category_limits(&["news"], 0), NOW_MS).await),
-            RuleRefusal::InvalidMinutes
-        );
+        for edit in [
+            category_limits(&["news"], 0),
+            category_limits_with_week(&["news"], 60, Some(10_081)),
+        ] {
+            assert_eq!(
+                refusal(apply(&pool, &edit, NOW_MS).await),
+                RuleRefusal::InvalidMinutes
+            );
+        }
+        let daily_only = category_limits_with_week(&["news"], 60, None);
+        let config = apply(&pool, &daily_only, NOW_MS)
+            .await
+            .expect("add a limit without a weekly time");
+        assert_eq!(config.limits.items[1].minutes_per_week, None);
     });
 }

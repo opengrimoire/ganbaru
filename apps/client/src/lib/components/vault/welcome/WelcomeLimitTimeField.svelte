@@ -1,5 +1,9 @@
 <script lang="ts">
-  import { joinDistractionsLimitMinutes, splitDistractionsLimitMinutes } from "$lib/distractions";
+  import {
+    joinDistractionsLimitMinutes,
+    splitDistractionsLimitMinutes,
+    type DistractionsLimitPeriod,
+  } from "$lib/distractions";
   import { getLocalization } from "$lib/i18n/translator.svelte";
 
   /**
@@ -9,13 +13,16 @@
   let {
     minutes,
     label,
+    period = "day",
     optional = false,
     onChange,
   }: {
-    /** The daily time, or `null` for none. */
+    /** The time, or `null` for none. */
     minutes: number | null;
     label: string;
-    /** Whether zero hours and minutes mean no daily time instead of an impossible one. */
+    /** The span that the time covers, which bounds it. */
+    period?: DistractionsLimitPeriod;
+    /** Whether zero hours and minutes mean no time instead of an impossible one. */
     optional?: boolean;
     onChange: (minutes: number | null) => void;
   } = $props();
@@ -26,7 +33,7 @@
 
   const parts = $derived(splitDistractionsLimitMinutes(minutes ?? 0));
 
-  const INPUT_CLASS = "w-6 min-w-0 border-0 bg-transparent p-0 text-right text-foreground outline-none";
+  const INPUT_CLASS = "min-w-0 border-0 bg-transparent p-0 text-right text-foreground outline-none";
 
   /** The whole number an input holds; an empty input is zero and anything else is `null`. */
   function typedNumber(input: HTMLInputElement): number | null {
@@ -39,7 +46,7 @@
     if (!hoursInput || !minutesInput) return;
     const hours = typedNumber(hoursInput);
     const rest = typedNumber(minutesInput);
-    const total = hours === null || rest === null ? null : joinDistractionsLimitMinutes(hours, rest);
+    const total = hours === null || rest === null ? null : joinDistractionsLimitMinutes(hours, rest, period);
     const cleared = optional && hours === 0 && rest === 0;
     const next = total ?? (cleared ? null : minutes);
     const shown = splitDistractionsLimitMinutes(next ?? 0);
@@ -55,10 +62,10 @@
     value={parts[kind]}
     type="text"
     inputmode="numeric"
-    maxlength={kind === "hours" ? 2 : 3}
+    maxlength={kind === "hours" && period === "day" ? 2 : 3}
     autocomplete="off"
     aria-label={t(kind === "hours" ? "vaultSetup.ownLimits.hours" : "vaultSetup.ownLimits.minutes")}
-    class={INPUT_CLASS}
+    class={[INPUT_CLASS, kind === "hours" && period === "week" ? "w-7" : "w-6"]}
     onfocus={(event) => event.currentTarget.select()}
     onchange={apply}
   />

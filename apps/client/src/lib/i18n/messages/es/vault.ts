@@ -188,6 +188,21 @@ export const vaultSetup = {
     blockedAppsDescription: "Se bloquean además de las categorías",
     exceptionsDescription: "Siempre disponibles",
   },
+  ownLimits: {
+    headline: "¿Cuánto tiempo al día es suficiente?",
+    body: "Cada límite suma los sitios web y las apps de una categoría en todos tus dispositivos.",
+    time: (hours: number, minutes: number) =>
+      [hours > 0 ? `${hours} h` : "", minutes > 0 ? `${minutes} min` : ""].filter(Boolean).join(" "),
+    timePerDay: (time: string) => `${time} al día`,
+    timePerWeek: (time: string) => `${time} a la semana`,
+    timeFor: (name: string) => `Tiempo diario de ${name}`,
+    dailyTime: "Tiempo diario",
+    hours: "Horas",
+    minutes: "Minutos",
+    more: (unit: string) => `Más ${unit.toLowerCase()}`,
+    less: (unit: string) => `Menos ${unit.toLowerCase()}`,
+    newLimit: "Nuevo límite",
+  },
   extension: {
     headline: "Instala la extensión para bloquear sitios web",
     installed: "La extensión está instalada y conectada.",

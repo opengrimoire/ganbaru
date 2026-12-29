@@ -12,6 +12,7 @@
   import {
     distractionsLimitCategories,
     distractionsLimitCategoryOptions,
+    distractionsLimitEntryName,
     type DistractionsLimitEntry,
     type DistractionsLimitPeriod,
     type DistractionsLimitTotal,
@@ -170,16 +171,8 @@
       });
   }
 
-  function websiteDisplayName(host: string): string {
-    const firstLabel = host.replace(/^www\./, "").split(".", 1)[0] ?? host;
-    return `${firstLabel.charAt(0).toUpperCase()}${firstLabel.slice(1)}`;
-  }
-
   function entryLabel(entry: DistractionsLimitEntry): string {
-    return entry.name
-      ?? entry.mobileAppName
-      ?? entry.desktopAppName
-      ?? (entry.websiteHost ? websiteDisplayName(entry.websiteHost) : t("settings.distractions.limits.linkedSource"));
+    return distractionsLimitEntryName(entry) ?? t("settings.distractions.limits.linkedSource");
   }
 
   function requestLimitEnabledChange(limit: DistractionsUsageLimit, enabled: boolean): void {

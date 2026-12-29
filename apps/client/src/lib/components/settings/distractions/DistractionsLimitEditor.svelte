@@ -8,13 +8,13 @@
   import type { EventColor } from "$lib/calendar/types";
   import { getEventColor } from "$lib/calendar/utils";
   import {
-    DISTRACTIONS_SOURCE_COLOR_ORDER,
-    distractionsEditProblemMessageKey,
     distractionsLimitCategories,
     distractionsLimitCategoryOptions,
-    distractionsSourceColor,
+    distractionsLimitEntryDrafts,
+    distractionsLimitEntryHasSource,
+    distractionsLimitProblemMessageKey,
+    emptyDistractionsLimitEntryDraft,
     isProtectedDistractionsDesktopAppName,
-    type DistractionsEditProblem,
     type DistractionsUsageLimit,
   } from "$lib/distractions";
   import {
@@ -215,44 +215,8 @@
     return Math.round(hours * 60);
   }
 
-  function createEntryId(): string {
-    const suffix = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-      ? crypto.randomUUID().replace(/-/g, "").slice(0, 12)
-      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-    return `entry-${suffix}`;
-  }
-
-  function nextEntryColor(): EventColor {
-    const usedColors = new Set(
-      draftEntries
-        .map((entry) => entry.color)
-        .filter((color): color is EventColor => typeof color === "number"),
-    );
-    return DISTRACTIONS_SOURCE_COLOR_ORDER.find((color) => !usedColors.has(color))
-      ?? distractionsSourceColor(draftEntries.length);
-  }
-
-  function createEntryDraft(color: EventColor = nextEntryColor()): DistractionsUsageLimitEntryDraft {
-    return {
-      id: createEntryId(),
-      name: "",
-      color,
-      websiteHost: "",
-      mobileAppName: "",
-      mobileAppPackage: "",
-      desktopAppName: "",
-      desktopAppMatchNames: [],
-    };
-  }
-
-  function entryHasAnySource(entry: DistractionsUsageLimitEntryDraft): boolean {
-    return entry.websiteHost.trim() !== ""
-      || entry.mobileAppName.trim() !== ""
-      || entry.desktopAppName.trim() !== "";
-  }
-
   function entryHasAnyField(entry: DistractionsUsageLimitEntryDraft): boolean {
-    return entry.name.trim() !== "" || entryHasAnySource(entry);
+    return entry.name.trim() !== "" || distractionsLimitEntryHasSource(entry);
   }
 
   function activeEntries(): DistractionsUsageLimitEntryDraft[] {
@@ -301,16 +265,7 @@
     draftDailyCustomMinutes = String(limit.minutesPerDay ?? 60);
     draftWeeklyBudgetMode = weeklyBudgetModeForMinutes(limit.minutesPerWeek);
     draftWeeklyCustomHours = String((limit.minutesPerWeek ?? 300) / 60);
-    draftEntries = limit.entries.map((entry, index) => ({
-      id: entry.id,
-      name: entry.name ?? "",
-      color: entry.color ?? distractionsSourceColor(index),
-      websiteHost: entry.websiteHost ?? "",
-      mobileAppName: entry.mobileAppName ?? "",
-      mobileAppPackage: entry.mobileAppPackage ?? "",
-      desktopAppName: entry.desktopAppName ?? "",
-      desktopAppMatchNames: entry.desktopAppMatchNames,
-    }));
+    draftEntries = distractionsLimitEntryDrafts(limit.entries);
     draftCategories = limit.categories;
   }
 
@@ -362,7 +317,7 @@
   }
 
   async function addEntry(): Promise<void> {
-    draftEntries = [...draftEntries, createEntryDraft()];
+    draftEntries = [...draftEntries, emptyDistractionsLimitEntryDraft(draftEntries)];
     formError = "";
     await tick();
     editorScrollEl?.scrollTo({
@@ -505,7 +460,7 @@
       formError = t("settings.distractions.limits.editor.addOneSource");
       return null;
     }
-    if (entries.some((entry) => !entryHasAnySource(entry))) {
+    if (entries.some((entry) => !distractionsLimitEntryHasSource(entry))) {
       formError = t("settings.distractions.limits.editor.sourceNeedsTarget");
       return null;
     }
@@ -548,32 +503,11 @@
     saving = false;
     if (problem) {
       if (destroyed) distractions.reportEditProblem(problem);
-      else formError = problemMessage(problem);
+      else formError = t(distractionsLimitProblemMessageKey(problem));
       return;
     }
     void usage.refresh();
     if (!destroyed) onDone();
-  }
-
-  function problemMessage(problem: DistractionsEditProblem): string {
-    switch (problem.kind === "refused" ? problem.reason : null) {
-      case "invalid-name":
-        return t("settings.distractions.limits.editor.enterLimitName");
-      case "invalid-minutes":
-        return t("settings.distractions.limits.editor.validBudget");
-      case "invalid-budget":
-        return t("settings.distractions.limits.editor.chooseBudget");
-      case "invalid-sources":
-        return t("settings.distractions.limits.editor.validSources");
-      case "duplicate-source":
-        return t("settings.distractions.limits.editor.duplicateSource");
-      case "protected-source":
-        return t("settings.distractions.limits.editor.protectedDesktopApps");
-      case "missing":
-        return t("settings.distractions.limits.editor.limitMissing");
-      default:
-        return t(distractionsEditProblemMessageKey(problem));
-    }
   }
 </script>
 

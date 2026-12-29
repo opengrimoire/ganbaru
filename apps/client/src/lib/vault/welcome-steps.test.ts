@@ -17,31 +17,31 @@ describe("welcome steps", () => {
     expect(welcomeStepAt("setup", WELCOME_DATA_STEP)).toBe("data");
   });
 
-  it("tours the features from the Calendar, checks the coding agents after Chat on desktop, then sets up the person, the websites to block, the desktop browser extension, and its YouTube music, and ends on the app's credentials", () => {
+  it("tours the features from the Calendar, checks the coding agents after Chat on desktop, then sets up the person, the websites to block and the daily limits, the desktop browser extension, and its YouTube music, and ends on the app's credentials", () => {
     expect(welcomeTourSteps(desktop)).toEqual([
-      "calendar", "blocking", "limits", "music", "projects", "tasks", "notes", "quickNotes", "chat", "agents", "profile", "ownProjects", "websites", "extension", "musicTabs", "about",
+      "calendar", "blocking", "limits", "music", "projects", "tasks", "notes", "quickNotes", "chat", "agents", "profile", "ownProjects", "websites", "ownLimits", "extension", "musicTabs", "about",
     ]);
     expect(welcomeTourSteps(platformProfileFor("windows"))).toContain("agents");
   });
 
   it("leaves the coding agents screen out where the device does not run agents", () => {
     expect(welcomeTourSteps(android)).not.toContain("agents");
-    expect(welcomeTourSteps(android).slice(-4)).toEqual(["profile", "ownProjects", "apps", "about"]);
-    expect(welcomeStepAt("tour", 12, android)).toBe("about");
+    expect(welcomeTourSteps(android).slice(-4)).toEqual(["ownProjects", "apps", "ownLimits", "about"]);
+    expect(welcomeStepAt("tour", 13, android)).toBe("about");
   });
 
   it("leaves the websites, browser extension, and YouTube music screens out where browsers take no extension", () => {
     expect(welcomeTourSteps(android)).not.toContain("websites");
     expect(welcomeTourSteps(android)).not.toContain("extension");
     expect(welcomeTourSteps(android)).not.toContain("musicTabs");
-    expect(welcomeTourSteps(desktop).slice(-4)).toEqual(["websites", "extension", "musicTabs", "about"]);
+    expect(welcomeTourSteps(desktop).slice(-5)).toEqual(["websites", "ownLimits", "extension", "musicTabs", "about"]);
   });
 
   it("asks a phone for its apps, and a computer only once a phone in sync shared its own", () => {
     expect(welcomeTourSteps(android)).toContain("apps");
     expect(welcomeTourSteps(android, true)).toEqual(welcomeTourSteps(android));
     expect(welcomeTourSteps(desktop)).not.toContain("apps");
-    expect(welcomeTourSteps(desktop, true).slice(-5)).toEqual(["websites", "apps", "extension", "musicTabs", "about"]);
+    expect(welcomeTourSteps(desktop, true).slice(-6)).toEqual(["websites", "apps", "ownLimits", "extension", "musicTabs", "about"]);
   });
 
   it("keeps every screen up to the websites in place when the apps screen joins the tour", () => {

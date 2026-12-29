@@ -7,6 +7,7 @@
   import { loadWelcomeAgentsStep } from "$lib/vault/welcome-agents-loader";
   import { loadWelcomeAppsStep } from "$lib/vault/welcome-apps-loader";
   import { loadWelcomeExtensionStep } from "$lib/vault/welcome-extension-loader";
+  import { loadWelcomeOwnLimitsStep } from "$lib/vault/welcome-own-limits-loader";
   import { loadWelcomeOwnProjectsStep } from "$lib/vault/welcome-own-projects-loader";
   import { loadWelcomeWebsitesStep } from "$lib/vault/welcome-websites-loader";
   import { loadWelcomeMusicTabStep } from "$lib/vault/welcome-music-tab-loader";
@@ -113,6 +114,7 @@
   $effect(() => {
     if (nearing("websites")) preload(loadWelcomeWebsitesStep());
     if (nearing("apps")) preload(loadWelcomeAppsStep());
+    if (nearing("ownLimits")) preload(loadWelcomeOwnLimitsStep());
     if (nearing("extension")) preload(loadWelcomeExtensionStep());
     if (nearing("musicTabs")) preload(loadWelcomeMusicTabStep());
     if (nearing("agents")) preload(loadWelcomeAgentsStep());
@@ -162,6 +164,10 @@
       {:else if current === "apps"}
         {#await loadWelcomeAppsStep() then WelcomeAppsStep}
           <WelcomeAppsStep />
+        {/await}
+      {:else if current === "ownLimits"}
+        {#await loadWelcomeOwnLimitsStep() then WelcomeOwnLimitsStep}
+          <WelcomeOwnLimitsStep />
         {/await}
       {:else if current === "extension"}
         {#await loadWelcomeExtensionStep() then WelcomeExtensionStep}

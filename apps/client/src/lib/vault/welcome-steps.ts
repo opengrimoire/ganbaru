@@ -5,11 +5,11 @@ export const WELCOME_SETUP_STEPS = ["language", "data"] as const;
 
 /**
  * Every welcome screen a tour can show once the vault is open, in order: one per feature, the coding agents this device can
- * run right after Chat, the person's own profile and projects, the websites and the apps to block, the browser extension that
- * blocks the websites, the YouTube music that the same extension plays, then the app's own credentials.
+ * run right after Chat, the person's own profile and projects, the websites and the apps to block, the daily time for each
+ * category, the browser extension that blocks the websites, the YouTube music that the same extension plays, then the app's own credentials.
  * {@link welcomeTourSteps} drops the screens a platform does not offer.
  */
-const ALL_WELCOME_TOUR_STEPS = ["calendar", "blocking", "limits", "music", "projects", "tasks", "notes", "quickNotes", "chat", "agents", "profile", "ownProjects", "websites", "apps", "extension", "musicTabs", "about"] as const;
+const ALL_WELCOME_TOUR_STEPS = ["calendar", "blocking", "limits", "music", "projects", "tasks", "notes", "quickNotes", "chat", "agents", "profile", "ownProjects", "websites", "apps", "ownLimits", "extension", "musicTabs", "about"] as const;
 
 /** One welcome screen before the vault exists. */
 export type WelcomeSetupStep = (typeof WELCOME_SETUP_STEPS)[number];

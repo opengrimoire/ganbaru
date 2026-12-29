@@ -263,62 +263,17 @@
         {@const budgetViews = limitBudgetViews(limit)}
         <article
           class={cn(
-            "flex min-w-0 flex-col gap-1.5 border-b border-border/70 py-4 transition-opacity",
+            "flex min-w-0 flex-col gap-2 border-b border-border/70 py-4 transition-opacity first:pt-0",
             !limit.enabled && "opacity-50",
           )}
           aria-label={limit.enabled
             ? limit.name
             : t("settings.distractions.limits.disabledLabel", limit.name)}
         >
-          <div class="flex min-w-0 flex-wrap items-start justify-between gap-2">
-            <div class="min-w-0 flex-1">
-              <h3 class="truncate text-[0.866667rem] text-foreground">
-                {limit.name}
-              </h3>
-              <div class="mt-0.5 flex min-w-0 flex-col gap-2">
-                {#each budgetViews as view (`${limit.id}:${view.period}`)}
-                  <div class="flex min-w-0 flex-col gap-2 pt-2 first:pt-0">
-                    <div class="text-[0.8rem] text-muted-foreground">
-                      {t(
-                        "settings.distractions.limits.usedOfLimit",
-                        formatMinutes(view.total.usedSeconds),
-                        formatLimitSeconds(view.total.limitSeconds),
-                        periodUsageLabel(view.period),
-                      )}
-                    </div>
-
-                    <div class="flex h-1.5 overflow-hidden rounded-full bg-muted">
-                      {#if view.segments.length > 0}
-                        {#each view.segments as segment (segment.key)}
-                          <div
-                            class="h-full first:rounded-l-full last:rounded-r-full"
-                            style={`width: ${segment.widthPercent}%; background-color: ${segment.color};`}
-                            title={`${segment.label}: ${formatMinutes(segment.usedSeconds)}`}
-                          ></div>
-                        {/each}
-                      {/if}
-                    </div>
-
-                    <div class="flex min-w-0 flex-wrap gap-1.5">
-                      {#each limitSources(limit) as source (source.key)}
-                        <span class="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-transparent px-2 py-1 text-[0.733333rem] text-foreground">
-                          <span
-                            class="h-2 w-2 shrink-0 rounded-full"
-                            style={`background-color: ${source.color};`}
-                            aria-hidden="true"
-                          ></span>
-                          <span class="truncate">{source.label}</span>
-                        </span>
-                      {/each}
-                    </div>
-                  </div>
-                {:else}
-                  <div class="text-[0.8rem] text-muted-foreground">
-                    {t("settings.distractions.limits.totalsUnavailable")}
-                  </div>
-                {/each}
-              </div>
-            </div>
+          <div class="flex min-w-0 flex-wrap items-center justify-between gap-2">
+            <h3 class="min-w-0 flex-1 truncate text-[0.866667rem] text-foreground">
+              {limit.name}
+            </h3>
             <div class="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
@@ -358,6 +313,50 @@
               </button>
             </div>
           </div>
+
+          <!-- The times and their bars take the whole row, under the name and its actions. -->
+          {#each budgetViews as view (`${limit.id}:${view.period}`)}
+            <div class="flex min-w-0 flex-col gap-2">
+              <div class="text-[0.8rem] text-muted-foreground">
+                {t(
+                  "settings.distractions.limits.usedOfLimit",
+                  formatMinutes(view.total.usedSeconds),
+                  formatLimitSeconds(view.total.limitSeconds),
+                  periodUsageLabel(view.period),
+                )}
+              </div>
+
+              <div class="flex h-1.5 overflow-hidden rounded-full bg-muted">
+                {#each view.segments as segment (segment.key)}
+                  <div
+                    class="h-full first:rounded-l-full last:rounded-r-full"
+                    style={`width: ${segment.widthPercent}%; background-color: ${segment.color};`}
+                    title={`${segment.label}: ${formatMinutes(segment.usedSeconds)}`}
+                  ></div>
+                {/each}
+              </div>
+            </div>
+          {:else}
+            <div class="text-[0.8rem] text-muted-foreground">
+              {t("settings.distractions.limits.totalsUnavailable")}
+            </div>
+          {/each}
+
+          <!-- The sources are the same for every period, so they show once. -->
+          {#if budgetViews.length > 0}
+            <div class="flex min-w-0 flex-wrap gap-1.5">
+              {#each limitSources(limit) as source (source.key)}
+                <span class="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-transparent px-2 py-1 text-[0.733333rem] text-foreground">
+                  <span
+                    class="h-2 w-2 shrink-0 rounded-full"
+                    style={`background-color: ${source.color};`}
+                    aria-hidden="true"
+                  ></span>
+                  <span class="truncate">{source.label}</span>
+                </span>
+              {/each}
+            </div>
+          {/if}
         </article>
       {:else}
         <div class="flex h-10 items-center border-b border-border/70 text-[0.8rem] text-muted-foreground">

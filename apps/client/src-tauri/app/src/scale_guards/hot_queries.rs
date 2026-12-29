@@ -354,18 +354,34 @@ async fn focus_actions(recorder: &mut Recorder<'_>, clock: &Clock) {
 
     let trace = recorder.start().await;
     let mut connection = done("acquire", pool.acquire().await);
-    let result = ganbaru_calendar::reads::focus_context::resolve_for_admission(
-        &mut connection,
-        clock.now_ms,
-        names::SEEDED_DEVICE_ID,
-    )
-    .await
-    .map(|_| ());
+    let result =
+        ganbaru_calendar::reads::focus_context::resolve(&mut connection, clock.now_ms, None)
+            .await
+            .map(|_| ());
     drop(connection);
     recorder
         .record(trace, "Focus Calendar admission context", "calendar_events")
         .await;
     done("Focus admission context", result);
+
+    let trace = recorder.start().await;
+    let mut connection = done("acquire", pool.acquire().await);
+    let result = ganbaru_pomodoro::focus_read_other_device_activity(
+        &mut connection,
+        names::SEEDED_DEVICE_ID,
+        clock.now_ms,
+    )
+    .await
+    .map(|_| ());
+    drop(connection);
+    recorder
+        .record(
+            trace,
+            "Focus runs of other devices",
+            "pomodoro_device_activity",
+        )
+        .await;
+    done("Focus runs of other devices", result);
 
     let before = clock.rfc3339();
     let policy = ganbaru_pomodoro::adaptive::decision::POLICY_ID;

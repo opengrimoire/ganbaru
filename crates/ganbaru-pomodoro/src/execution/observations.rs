@@ -477,6 +477,7 @@ impl Session {
                 0
             },
             phase_elapsed_ms: elapsed_ms,
+            awaits_return: false,
         };
         let due =
             elapsed_ms >= phase_duration_ms(&commitment.configuration, segment.phase, position);
@@ -560,6 +561,7 @@ impl Session {
             position,
             focus_elapsed_ms: elapsed_ms,
             phase_elapsed_ms: if due { 0 } else { elapsed_ms },
+            awaits_return: false,
         }))
     }
 

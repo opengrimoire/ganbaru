@@ -5,6 +5,7 @@
 //! device of lower rank closes its own.
 
 use super::activity::FocusDeviceActivity;
+use super::companion::FocusCompanionNext;
 use super::decisions::{break_phase, next_position, normalize_position, phase_duration_ms};
 use super::models::{FocusConfiguration, FocusMode, FocusPhase, FocusPlatform};
 use super::mutations::Continuation;
@@ -22,6 +23,8 @@ pub struct FocusPeerRun {
     pub rhythm_position: i64,
     /// End of a running phase. A phase that stands still has none.
     pub phase_ends_at_ms: Option<i64>,
+    /// The phase that the device enters by itself after a running phase.
+    pub announced_next: Option<FocusCompanionNext>,
     /// Remaining time of a phase that stands still.
     pub standing_remaining_ms: i64,
     /// The row counts until this time, unless a newer one arrives.
@@ -47,6 +50,9 @@ pub fn focus_peer_runs(activities: &[FocusDeviceActivity]) -> Vec<FocusPeerRun> 
                 phase_ends_at_ms: (companion.mode == FocusMode::Running)
                     .then_some(activity.phase_ends_at_ms)
                     .flatten(),
+                announced_next: companion
+                    .next
+                    .filter(|_| companion.mode == FocusMode::Running),
                 standing_remaining_ms: companion.remaining_ms,
                 expires_at_ms: activity.expires_at_ms,
             })
@@ -83,47 +89,73 @@ pub fn focus_ended_peer_occurrences(
 
 impl FocusPeerRun {
     /// Where a run that takes this one over starts at `now_ms`, so the user keeps the phase and
-    /// the time already spent in it. A finished or failed phase continues with its successor.
+    /// the time already spent in it. A failed phase starts again, a finished focus phase continues
+    /// with its successor, and a finished break waits for the user on the new device as well.
     pub(super) fn continuation(
         &self,
         configuration: &FocusConfiguration,
         now_ms: i64,
     ) -> Continuation {
         let position = normalize_position(configuration, self.rhythm_position);
-        let fresh = |phase: FocusPhase, position: i64| Continuation {
+        let at = |phase: FocusPhase, position: i64, elapsed_ms: i64| Continuation {
             run_id: Some(self.run_id.clone()),
             phase,
             position,
-            focus_elapsed_ms: 0,
-            phase_elapsed_ms: 0,
+            focus_elapsed_ms: if phase == FocusPhase::Focus {
+                elapsed_ms
+            } else {
+                0
+            },
+            phase_elapsed_ms: elapsed_ms,
+            awaits_return: false,
         };
-        let after_break = || fresh(FocusPhase::Focus, next_position(configuration, position));
+        let ended_break = |phase: FocusPhase| Continuation {
+            awaits_return: true,
+            ..at(phase, position, 0)
+        };
         let is_focus = self.phase == FocusPhase::Focus;
         match self.mode {
-            FocusMode::IdleFailed => fresh(FocusPhase::Focus, position),
+            FocusMode::IdleFailed => at(FocusPhase::Focus, position, 0),
             FocusMode::ReturnWait if is_focus => {
-                fresh(break_phase(configuration, position), position)
+                at(break_phase(configuration, position), position, 0)
             }
-            FocusMode::ReturnWait => after_break(),
+            FocusMode::ReturnWait => ended_break(self.phase),
             _ => {
                 let remaining_ms = match self.phase_ends_at_ms {
                     Some(ends_at_ms) => ends_at_ms.saturating_sub(now_ms),
                     None => self.standing_remaining_ms,
                 };
                 if !is_focus && remaining_ms <= 0 {
-                    return after_break();
+                    return ended_break(self.phase);
+                }
+                // The device entered the announced phase by itself when its focus phase ended,
+                // also when its row did not arrive here yet.
+                if let Some(next) = self.announced_next.filter(|_| remaining_ms <= 0) {
+                    let since_ms = remaining_ms.saturating_neg();
+                    if next.phase == FocusPhase::Focus {
+                        let position = next_position(configuration, position);
+                        let duration_ms = phase_duration_ms(configuration, next.phase, position);
+                        return at(next.phase, position, since_ms.clamp(0, duration_ms));
+                    }
+                    let left_ms = next.duration_ms.saturating_sub(since_ms);
+                    if left_ms <= 0 {
+                        return ended_break(next.phase);
+                    }
+                    let duration_ms = phase_duration_ms(configuration, next.phase, position);
+                    return at(
+                        next.phase,
+                        position,
+                        duration_ms.saturating_sub(left_ms).clamp(0, duration_ms),
+                    );
                 }
                 let duration_ms = phase_duration_ms(configuration, self.phase, position);
-                let elapsed_ms = duration_ms
-                    .saturating_sub(remaining_ms)
-                    .clamp(0, duration_ms);
-                Continuation {
-                    run_id: Some(self.run_id.clone()),
-                    phase: self.phase,
+                at(
+                    self.phase,
                     position,
-                    focus_elapsed_ms: if is_focus { elapsed_ms } else { 0 },
-                    phase_elapsed_ms: elapsed_ms,
-                }
+                    duration_ms
+                        .saturating_sub(remaining_ms)
+                        .clamp(0, duration_ms),
+                )
             }
         }
     }

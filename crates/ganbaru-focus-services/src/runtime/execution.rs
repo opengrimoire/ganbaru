@@ -250,7 +250,7 @@ pub async fn apply_observation_in_transaction(
     peer_runs: Vec<FocusPeerRun>,
     local_time: Option<Arc<dyn FocusLocalTimeResolver>>,
 ) -> Result<ObservedInTransaction, FocusExecutionError> {
-    let calendar = calendar::resolve_for_admission(tx, now, &device_id).await?;
+    let calendar = calendar::resolve(tx, now, None).await?;
     let context = FocusExecutionContext {
         now_ms: now,
         platform: platform(),

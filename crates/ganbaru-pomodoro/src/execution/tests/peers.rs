@@ -29,6 +29,7 @@ fn running(device_id: &str, platform: FocusPlatform) -> FocusPeerRun {
         phase: FocusPhase::Focus,
         rhythm_position: 1,
         phase_ends_at_ms: Some(START + 2 * MINUTE),
+        announced_next: None,
         standing_remaining_ms: 2 * MINUTE,
         expires_at_ms: START + 12 * MINUTE,
     }
@@ -98,6 +99,130 @@ fn a_desktop_with_a_present_user_takes_the_run_of_a_phone_over_and_keeps_its_tim
             run_history(&pool, &run.id).await,
             ("reconfigure".to_owned(), None, Some("run-phone".to_owned()))
         );
+    });
+}
+
+/// The status, end reason, and length of the phases of a run in the history, oldest first.
+async fn phase_history(pool: &SqlitePool, run_id: &str) -> Vec<(String, String, Option<String>)> {
+    sqlx::query_as(
+        "SELECT phase, status, end_reason FROM pomodoro_segments WHERE run_id = ?
+         ORDER BY actual_start, rowid",
+    )
+    .bind(run_id)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+#[test]
+fn a_desktop_that_takes_a_finished_break_over_waits_for_the_user_before_the_next_focus() {
+    block_on(async {
+        let pool = pool().await;
+        let now = START + 5 * MINUTE;
+        let mut phone = running("phone", FocusPlatform::Android);
+        phone.mode = FocusMode::ReturnWait;
+        phone.phase = FocusPhase::ShortBreak;
+        phone.phase_ends_at_ms = None;
+        phone.standing_remaining_ms = 0;
+        phone.expires_at_ms = START + 30 * MINUTE;
+
+        let waiting = observe(
+            &pool,
+            present(now),
+            &on(FocusPlatform::Desktop, now, vec![phone]),
+        )
+        .await;
+
+        assert_eq!(waiting.mode, FocusMode::ReturnWait);
+        assert_eq!(waiting.phase_deadline_ms, None);
+        let run = waiting.run.clone().unwrap();
+        assert_eq!(
+            run_history(&pool, &run.id).await,
+            ("reconfigure".to_owned(), None, Some("run-phone".to_owned()))
+        );
+        // The break ran on the phone, so the desktop records none of its time.
+        let segment = waiting.segment.clone().unwrap();
+        assert_eq!(segment.phase, FocusPhase::ShortBreak);
+        assert_eq!(segment.rhythm_position, 1);
+        assert_eq!(segment.actual_start_ms, now);
+        assert_eq!(segment.actual_end_ms, Some(now));
+        assert_eq!(
+            phase_history(&pool, &run.id).await,
+            [(
+                "short_break".to_owned(),
+                "interrupted".to_owned(),
+                Some("reconfigured".to_owned())
+            )]
+        );
+
+        // Time alone starts no focus phase.
+        let later = now + 3 * MINUTE;
+        let still = observe(
+            &pool,
+            FocusObservation::Deadline,
+            &on(FocusPlatform::Desktop, later, vec![]),
+        )
+        .await;
+        assert_eq!(still.mode, FocusMode::ReturnWait);
+
+        let returned = execute(
+            &pool,
+            &command("return", still.revision, FocusIntent::Advance),
+            &on(FocusPlatform::Desktop, later, vec![]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(returned.mode, FocusMode::Running);
+        let segment = returned.segment.unwrap();
+        assert_eq!(segment.phase, FocusPhase::Focus);
+        assert_eq!(segment.rhythm_position, 2);
+        assert_eq!(segment.planned_end_ms, later + 2 * MINUTE);
+    });
+}
+
+#[test]
+fn a_desktop_that_takes_a_break_over_after_its_time_waits_for_the_user_too() {
+    block_on(async {
+        let pool = pool().await;
+        let now = START + 4 * MINUTE;
+        // The phone did not report the end of its break.
+        let mut phone = running("phone", FocusPlatform::Android);
+        phone.phase = FocusPhase::ShortBreak;
+        phone.phase_ends_at_ms = Some(START + 3 * MINUTE);
+
+        let waiting = observe(
+            &pool,
+            present(now),
+            &on(FocusPlatform::Desktop, now, vec![phone]),
+        )
+        .await;
+        assert_eq!(waiting.mode, FocusMode::ReturnWait);
+        assert_eq!(waiting.segment.unwrap().phase, FocusPhase::ShortBreak);
+    });
+}
+
+#[test]
+fn a_desktop_enters_the_announced_break_of_a_phone_at_the_time_that_break_has() {
+    block_on(async {
+        let pool = pool().await;
+        // The focus phase of the phone ended 20 seconds ago, and its break row did not arrive.
+        let now = START + 2 * MINUTE + 20_000;
+        let mut phone = running("phone", FocusPlatform::Android);
+        phone.announced_next = Some(FocusCompanionNext {
+            phase: FocusPhase::ShortBreak,
+            duration_ms: MINUTE,
+        });
+
+        let resting = observe(
+            &pool,
+            present(now),
+            &on(FocusPlatform::Desktop, now, vec![phone]),
+        )
+        .await;
+        assert_eq!(resting.mode, FocusMode::Running);
+        let segment = resting.segment.unwrap();
+        assert_eq!(segment.phase, FocusPhase::ShortBreak);
+        assert_eq!(segment.planned_end_ms, START + 3 * MINUTE);
     });
 }
 

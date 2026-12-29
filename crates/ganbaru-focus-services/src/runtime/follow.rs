@@ -37,6 +37,11 @@ impl Owner {
             .map_or(i64::MAX, |followed| followed.valid_until_ms);
         let peers = focus_peer_runs(&activities);
         let observations = self.peer_observations(&peers, now);
+        if self.peers != peers && !peers.is_empty() && !self.has_open_run() {
+            // Presence here may take one of these runs over, so its probe does not wait for the
+            // retry interval.
+            self.next_activity_ms = 0;
+        }
         self.peers = peers;
         observations
     }

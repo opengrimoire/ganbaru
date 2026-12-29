@@ -31,6 +31,7 @@ fn peer(device_id: &str, platform: Option<FocusPlatform>, mode: FocusMode) -> Fo
         phase: FocusPhase::Focus,
         rhythm_position: 1,
         phase_ends_at_ms: (mode == FocusMode::Running).then_some(NOW + 10 * MINUTE),
+        announced_next: None,
         standing_remaining_ms: 10 * MINUTE,
         expires_at_ms: NOW + 20 * MINUTE,
     }
@@ -232,12 +233,23 @@ fn a_run_of_another_occurrence_or_an_expired_row_asks_for_no_yield() {
 fn continued(peer: &FocusPeerRun) -> (FocusPhase, i64, i64, i64) {
     let continuation = peer.continuation(&configuration(), NOW);
     assert_eq!(continuation.run_id.as_deref(), Some(peer.run_id.as_str()));
+    assert!(!continuation.awaits_return);
     (
         continuation.phase,
         continuation.position,
         continuation.phase_elapsed_ms,
         continuation.focus_elapsed_ms,
     )
+}
+
+/// The break and the rhythm position that a takeover of `peer` waits after.
+fn awaited(peer: &FocusPeerRun) -> (FocusPhase, i64) {
+    let continuation = peer.continuation(&configuration(), NOW);
+    assert_eq!(continuation.run_id.as_deref(), Some(peer.run_id.as_str()));
+    assert!(continuation.awaits_return);
+    assert_eq!(continuation.phase_elapsed_ms, 0);
+    assert_eq!(continuation.focus_elapsed_ms, 0);
+    (continuation.phase, continuation.position)
 }
 
 #[test]
@@ -265,7 +277,7 @@ fn a_takeover_keeps_the_phase_and_the_time_spent_in_it() {
 }
 
 #[test]
-fn a_takeover_of_a_phase_that_is_over_continues_with_what_follows_it() {
+fn a_takeover_of_a_focus_phase_that_is_over_continues_with_what_follows_it() {
     let mut due_focus = phone(FocusMode::Running);
     due_focus.phase_ends_at_ms = Some(NOW - MINUTE);
     // The start of the run turns a focus phase with its whole duration spent into the break.
@@ -274,22 +286,71 @@ fn a_takeover_of_a_phase_that_is_over_continues_with_what_follows_it() {
         (FocusPhase::Focus, 1, 25 * MINUTE, 25 * MINUTE)
     );
 
-    let mut due_break = phone(FocusMode::Running);
-    due_break.phase = FocusPhase::ShortBreak;
-    due_break.phase_ends_at_ms = Some(NOW);
-    assert_eq!(continued(&due_break), (FocusPhase::Focus, 2, 0, 0));
-
     let mut after_focus = phone(FocusMode::ReturnWait);
     after_focus.rhythm_position = 4;
     assert_eq!(continued(&after_focus), (FocusPhase::LongBreak, 4, 0, 0));
 
+    let failed = desktop(FocusMode::IdleFailed);
+    assert_eq!(continued(&failed), (FocusPhase::Focus, 1, 0, 0));
+}
+
+#[test]
+fn a_takeover_of_a_break_that_is_over_waits_for_the_user() {
+    let mut due_break = phone(FocusMode::Running);
+    due_break.phase = FocusPhase::ShortBreak;
+    due_break.phase_ends_at_ms = Some(NOW);
+    assert_eq!(awaited(&due_break), (FocusPhase::ShortBreak, 1));
+
     let mut after_break = phone(FocusMode::ReturnWait);
     after_break.phase = FocusPhase::LongBreak;
     after_break.rhythm_position = 4;
-    assert_eq!(continued(&after_break), (FocusPhase::Focus, 1, 0, 0));
+    assert_eq!(awaited(&after_break), (FocusPhase::LongBreak, 4));
 
-    let failed = desktop(FocusMode::IdleFailed);
-    assert_eq!(continued(&failed), (FocusPhase::Focus, 1, 0, 0));
+    let mut left_in_break = desktop(FocusMode::IdlePause);
+    left_in_break.phase = FocusPhase::ShortBreak;
+    left_in_break.standing_remaining_ms = 0;
+    assert_eq!(awaited(&left_in_break), (FocusPhase::ShortBreak, 1));
+}
+
+#[test]
+fn a_takeover_after_a_focus_phase_that_is_over_enters_the_announced_phase_at_its_time() {
+    let announced = |phase: FocusPhase, duration_ms: i64, since_ms: i64| {
+        let mut due_focus = phone(FocusMode::Running);
+        due_focus.phase_ends_at_ms = Some(NOW - since_ms);
+        due_focus.announced_next = Some(FocusCompanionNext { phase, duration_ms });
+        due_focus
+    };
+
+    // Two minutes of the announced break of five are over.
+    assert_eq!(
+        continued(&announced(FocusPhase::ShortBreak, 5 * MINUTE, 2 * MINUTE)),
+        (FocusPhase::ShortBreak, 1, 2 * MINUTE, 0)
+    );
+    // The event cut the announced break to three minutes, of which one is left.
+    assert_eq!(
+        continued(&announced(FocusPhase::ShortBreak, 3 * MINUTE, 2 * MINUTE)),
+        (FocusPhase::ShortBreak, 1, 4 * MINUTE, 0)
+    );
+    assert_eq!(
+        awaited(&announced(FocusPhase::ShortBreak, 5 * MINUTE, 5 * MINUTE)),
+        (FocusPhase::ShortBreak, 1)
+    );
+    // The user skipped the break, so the next focus phase runs since the end of this one.
+    assert_eq!(
+        continued(&announced(FocusPhase::Focus, 25 * MINUTE, 2 * MINUTE)),
+        (FocusPhase::Focus, 2, 2 * MINUTE, 2 * MINUTE)
+    );
+
+    // A phase that still runs keeps its own time, whatever it announces.
+    let mut running = phone(FocusMode::Running);
+    running.announced_next = Some(FocusCompanionNext {
+        phase: FocusPhase::ShortBreak,
+        duration_ms: 5 * MINUTE,
+    });
+    assert_eq!(
+        continued(&running),
+        (FocusPhase::Focus, 1, 15 * MINUTE, 15 * MINUTE)
+    );
 }
 
 #[test]
@@ -369,10 +430,26 @@ fn peer_runs_are_read_from_rows_with_an_open_run_and_readable_facts() {
     assert_eq!(running[0].platform, Some(FocusPlatform::Android));
     assert_eq!(running[0].rhythm_position, 3);
     assert_eq!(running[0].phase_ends_at_ms, Some(NOW + 25 * MINUTE));
+    assert_eq!(running[0].announced_next, None);
 
-    let paused = focus_peer_runs(&[activity(companion("manual_pause", None))]);
+    let next = serde_json::json!({ "phase": "short_break", "durationMs": 5 * MINUTE });
+    let mut announcing = companion("running", Some("android"));
+    announcing["next"] = next.clone();
+    assert_eq!(
+        focus_peer_runs(&[activity(announcing)])[0].announced_next,
+        Some(FocusCompanionNext {
+            phase: FocusPhase::ShortBreak,
+            duration_ms: 5 * MINUTE,
+        })
+    );
+
+    // Only a phase that runs reaches its announced successor by itself.
+    let mut paused = companion("manual_pause", None);
+    paused["next"] = next;
+    let paused = focus_peer_runs(&[activity(paused)]);
     assert_eq!(paused[0].platform, None);
     assert_eq!(paused[0].phase_ends_at_ms, None);
+    assert_eq!(paused[0].announced_next, None);
     assert_eq!(paused[0].standing_remaining_ms, 7 * MINUTE);
 
     let mut unreadable = activity(companion("running", Some("desktop")));

@@ -2,6 +2,7 @@
 identifier = "app-commands"
 description = "Allows every application command registered by the desktop or Android runtime. Granted only to app-owned main and tab webviews."
 commands.allow = [
+  "acknowledge_close_request",
   "app_window_open_tab",
   "benchmark_app_run_claim",
   "benchmark_app_run_report",
@@ -319,6 +320,7 @@ commands.allow = [
   "collaboration_waiting_codes",
   "collaboration_withdraw_invitation",
   "collaboration_withdraw_transfer",
+  "complete_close_request",
   "contacts_accept_request",
   "contacts_block",
   "contacts_cancel_request",
@@ -335,6 +337,7 @@ commands.allow = [
   "contacts_sync_requests",
   "contacts_unblock",
   "contacts_update_trust",
+  "decline_close_request",
   "dismiss_pomodoro_completion",
   "distractions_device_apps_list",
   "distractions_extension_status",

@@ -7,6 +7,8 @@ mod app_windows;
 mod benchmark;
 mod calendar;
 mod chat;
+#[cfg(desktop)]
+mod close_requests;
 mod collaboration;
 mod contacts;
 mod db;

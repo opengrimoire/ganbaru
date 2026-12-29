@@ -25,6 +25,8 @@ use ganbaru_host::Host;
 use tauri::{AppHandle, Manager, Runtime};
 
 #[cfg(desktop)]
+pub(crate) use desktop::quit_app;
+#[cfg(desktop)]
 pub use desktop::run;
 #[cfg(mobile)]
 pub use mobile::run;

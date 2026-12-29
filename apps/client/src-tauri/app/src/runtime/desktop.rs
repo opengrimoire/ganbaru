@@ -150,17 +150,21 @@ fn toggle_devtools(window: tauri::WebviewWindow) -> Result<bool, String> {
     }
 }
 
-#[tauri::command]
-fn force_quit(
-    app: tauri::AppHandle,
-    overlays: tauri::State<'_, pomodoro::overlay::PomodoroOverlayState>,
-) {
+/// Quits the app, unless a Focus overlay is open: the overlay then takes the focus and the app
+/// stays, so a quit cannot skip a break or a block.
+pub(crate) fn quit_app(app: &tauri::AppHandle) {
+    let overlays = app.state::<pomodoro::overlay::PomodoroOverlayState>();
     if overlays.is_active() {
-        overlays.focus(&app);
+        overlays.focus(app);
         return;
     }
-    clear_distractions_enforcement_state_best_effort(&app, "before force quit");
+    clear_distractions_enforcement_state_best_effort(app, "before quit");
     app.exit(0);
+}
+
+#[tauri::command]
+fn force_quit(app: tauri::AppHandle) {
+    quit_app(&app);
 }
 
 /// Move the database files (main, WAL, SHM) into a restorable rollback copy and
@@ -298,12 +302,15 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .manage(chat::preview::ChatBrowserManager::default())
         .plugin(tauri_plugin_dialog::init())
         .manage(file_drops::FileDrops::default())
+        .manage(close_requests::CloseRequests::default())
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 let overlays = window.state::<pomodoro::overlay::PomodoroOverlayState>();
                 if overlays.is_active() {
                     api.prevent_close();
                     overlays.focus(window);
+                } else {
+                    close_requests::watch(window.app_handle(), window.label());
                 }
             }
             tauri::WindowEvent::Focused(true) if window.label() == "main" => {
@@ -312,6 +319,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                 }
             }
             tauri::WindowEvent::Destroyed => {
+                close_requests::window_destroyed(window.app_handle(), window.label());
                 music::handles::release_window(window);
                 pomodoro::handles::release_window_subscriptions(
                     window.app_handle(),
@@ -705,6 +713,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::commands::music_soundscape_recover,
             music::commands::music_soundscape_snapshot,
             force_quit,
+            close_requests::acknowledge_close_request,
+            close_requests::complete_close_request,
+            close_requests::decline_close_request,
             reset_database,
             benchmark::read_benchmark_state,
             benchmark::write_benchmark_state,

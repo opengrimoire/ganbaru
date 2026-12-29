@@ -84,6 +84,16 @@ Tour rules:
 - Without discovery, enrolled devices still follow address changes through the endpoints that the coordinator reports.
 - Users who want a narrower rule can edit it in Windows Defender Firewall.
 
+## Close and quit
+
+The close button of the app and its close shortcuts ask for confirmation before the last window on screen closes, because that quits the app.
+
+A close request from the desktop shell, such as Quit in a dock or Alt+F4, needs no confirmation. The page saves its pending edits first. The app then quits when the shell asked every window on screen. Otherwise only that window closes.
+
+A page that does not answer a shell request within five seconds loses its window without a save. This lets a person quit the app when a window is blank or stuck.
+
+A window stays open when its edits cannot be saved, when a reset waits for its confirmation, or while a Focus overlay is open.
+
 ## Web process recovery
 
 WebKitGTK renders each window in a separate web process. A crash there, for example in the system media stack, leaves the window blank while native services continue.

@@ -1,3 +1,5 @@
+import categories from "./categories.json";
+import serviceNames from "./service-names.json";
 import type { DistractionsLimitSourceTotal, DistractionsUsageSourceType } from "./rules";
 
 /** One website, phone app, or desktop app of a service, with a name to show. */
@@ -29,6 +31,9 @@ const GENERIC_PACKAGE_SEGMENTS: ReadonlySet<string> = new Set([
 /** Names that a service keeps in a host or a package after it changed its name or uses a short link host. */
 const SERVICE_ALIASES: Readonly<Record<string, string>> = {
   fb: "facebook",
+  plentyoffish: "pof",
+  steamcommunity: "steam",
+  steampowered: "steam",
   twitter: "x",
   youtu: "youtube",
 };
@@ -61,6 +66,19 @@ function hostServiceKey(host: string): string {
   if (labels.length > 1) labels.pop();
   if (labels.length > 1 && SUFFIX_SECOND_LEVEL_LABELS.has(labels[labels.length - 1] ?? "")) labels.pop();
   return resolveAlias(labels[labels.length - 1] ?? host.toLowerCase());
+}
+
+/** Names of services that are not their key with a capital letter, by service key. */
+const SERVICE_NAMES: Readonly<Record<string, string>> = serviceNames;
+
+/** Keys of the services that the built-in categories list, whose name is safe to derive from the key. */
+const CATEGORY_SERVICE_KEYS: ReadonlySet<string> = new Set(
+  categories.flatMap((category) => category.hosts).filter((host) => host.includes(".")).map(hostServiceKey),
+);
+
+/** The name people know a service by, when the key is enough to tell it. */
+function knownServiceName(key: string): string | null {
+  return SERVICE_NAMES[key] ?? (CATEGORY_SERVICE_KEYS.has(key) ? capitalize(key) : null);
 }
 
 /** The segment of an Android package that names its app: `youtube` in `com.google.android.youtube`. */
@@ -128,8 +146,9 @@ export function distractionsUsageServices(
     service.sources.sort((left, right) => right.usedSeconds - left.usedSeconds
       || SOURCE_TYPE_ORDER[left.sourceType] - SOURCE_TYPE_ORDER[right.sourceType]
       || left.sourceKey.localeCompare(right.sourceKey));
-    // An app carries the name of the service; a host only stands in when no app was used.
-    service.label = (service.sources.find((source) => source.sourceType !== "website") ?? service.sources[0])?.label
+    // A known service shows its usual name; otherwise an app names it, and a host only stands in when no app was used.
+    service.label = knownServiceName(service.key)
+      ?? (service.sources.find((source) => source.sourceType !== "website") ?? service.sources[0])?.label
       ?? service.key;
   }
   return [...services.values()].sort((left, right) => right.usedSeconds - left.usedSeconds

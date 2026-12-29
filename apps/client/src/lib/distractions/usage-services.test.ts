@@ -42,8 +42,8 @@ describe("usage services", () => {
     ], new Map());
     expect(services.map((service) => [service.key, service.label])).toEqual([
       ["reddit", "Reddit"],
-      ["bbc", "www.bbc.co.uk"],
-      ["youtube", "Youtube"],
+      ["bbc", "BBC"],
+      ["youtube", "YouTube"],
     ]);
   });
 
@@ -53,10 +53,23 @@ describe("usage services", () => {
       source("mobile-app", "com.amazon.mshop.android.shopping", 20),
     ], NAMES);
     expect(withSite.map((service) => [service.key, service.label, service.usedSeconds])).toEqual([
-      ["amazon", "Amazon Shopping", 30],
+      ["amazon", "Amazon", 30],
     ]);
     const alone = distractionsUsageServices([source("mobile-app", "com.zhiliaoapp.musically", 20)], NAMES);
     expect(alone.map((service) => [service.key, service.label])).toEqual([["tiktok", "TikTok"]]);
+  });
+
+  it("names a known service the same from its site alone, and keeps the host of an unknown site", () => {
+    const services = distractionsUsageServices([
+      source("website", "www.youtube.com", 30),
+      source("website", "store.steampowered.com", 20),
+      source("website", "blog.example.org", 10),
+    ], new Map());
+    expect(services.map((service) => [service.key, service.label])).toEqual([
+      ["youtube", "YouTube"],
+      ["steam", "Steam"],
+      ["example", "blog.example.org"],
+    ]);
   });
 
   it("sums a repeated source and leaves out unused ones", () => {
@@ -66,7 +79,7 @@ describe("usage services", () => {
       source("website", "example.org", 0),
     ], new Map());
     expect(services).toEqual([{
-      key: "x", label: "x.com", usedSeconds: 25,
+      key: "x", label: "X", usedSeconds: 25,
       sources: [{ sourceType: "website", sourceKey: "x.com", label: "x.com", usedSeconds: 25 }],
     }]);
   });

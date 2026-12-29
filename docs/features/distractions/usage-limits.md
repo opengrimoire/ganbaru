@@ -9,7 +9,7 @@ A limit has a stable identity, an optional display name, an enabled state, at le
 - A single-entry limit can take its name from the entry. A multi-entry limit needs a group name.
 - New limits default to one hour daily and no weekly budget.
 - Each linked source uses an event-palette color, always paired with a label.
-- The usage bar of a category shows one part for each service that used it. A service joins its website, its phone app, and its computer app under one color when their names match.
+- The usage bar of a category shows one part for each service that used it. A service joins its website, its phone app, and its computer app under one color when their names match. A service of a built-in category shows its usual name, such as YouTube, whether the site or an app was used.
 - The details of a bar list each part with its time and with the place it was used from: a website, a phone app, or a computer app. They open when the pointer rests on the bar, or on a press on a touch screen.
 - Totals keep the twelve longest used sources of each category and entry. The category shows the rest under its own name.
 - A category counts its websites, phone apps, and computer apps together. It can be built-in or custom.

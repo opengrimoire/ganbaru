@@ -153,10 +153,10 @@
       <div class="flex min-w-0 flex-col gap-1">
         <div class="flex min-w-0 items-center gap-2">
           <span class="size-2 shrink-0 rounded-full" style={`background-color: ${segment.color};`} aria-hidden="true"></span>
-          <span class="min-w-0 flex-1 truncate text-foreground">{segment.label}</span>
           {#if only}
             {@render sourceIcon(only.sourceType)}
           {/if}
+          <span class="min-w-0 flex-1 truncate text-foreground">{segment.label}</span>
           <span class="shrink-0 pl-2 text-muted-foreground tabular-nums">{formatSeconds(segment.usedSeconds)}</span>
         </div>
         {#if !only}

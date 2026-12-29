@@ -581,7 +581,7 @@
   onpointerdown={backdropPress.start}
   onclick={(event) => { event.stopPropagation(); if (backdropPress.isClick(event)) onClose(); }}
 >
-  <div class="surface-backdrop absolute inset-0"></div>
+  <div class="surface-backdrop pointer-events-none absolute inset-0"></div>
   <div
     bind:this={dialog}
     class="statistics-dialog surface-dialog relative z-10 flex h-full max-h-192 w-full max-w-240 flex-col overflow-hidden outline-none"
@@ -591,6 +591,7 @@
     aria-labelledby="distractions-statistics-dialog-title"
     tabindex="-1"
     data-floating-root
+    onclick={(event) => event.stopPropagation()}
     onscrollcapture={() => tooltip.clear()}
   >
     <header class="statistics-header">

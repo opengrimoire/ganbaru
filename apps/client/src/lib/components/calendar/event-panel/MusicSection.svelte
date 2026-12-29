@@ -167,8 +167,8 @@
               class={cn(
                 "flex h-(--control-height) min-w-0 items-center gap-2 rounded px-2.5 text-left text-[0.8rem] transition-colors disabled:cursor-not-allowed",
                 selected
-                  ? "bg-black/10 text-event-panel-input-text dark:bg-black/25"
-                  : "text-muted-foreground hover:bg-black/5 disabled:hover:bg-transparent dark:hover:bg-black/15 dark:disabled:hover:bg-transparent",
+                  ? "bg-black/5 text-event-panel-input-text dark:bg-black/15"
+                  : "bg-black/2.5 text-muted-foreground hover:bg-black/5 disabled:hover:bg-black/2.5 dark:bg-black/7.5 dark:hover:bg-black/15 dark:disabled:hover:bg-black/7.5",
               )}
               aria-pressed={selected}
               {disabled}

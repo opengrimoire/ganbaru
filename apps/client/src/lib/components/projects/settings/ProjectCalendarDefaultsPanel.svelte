@@ -13,6 +13,7 @@
   import { projectEditAccess } from "$lib/projects/edit-access";
   import { eventDefaultMusicOwner } from "$lib/projects/event-defaults";
   import { createEventDefaultColor } from "$lib/projects/settings/event-default-color.svelte";
+  import { createEventDefaultGroupMusic } from "$lib/projects/settings/event-default-group-music.svelte";
   import { createEventDefaultMusic } from "$lib/projects/settings/event-default-music.svelte";
   import { createProjectSettingsSession } from "$lib/projects/settings/session.svelte";
   import type { Project } from "$lib/projects/types";
@@ -24,10 +25,16 @@
     projectId,
     onClose,
     onDirtyChange,
+    onOpenIdleSettings,
+    onOpenGroupDefaults,
   }: {
     projectId: string;
     onClose: () => void;
     onDirtyChange: (dirty: boolean) => void;
+    /** Opens the global idle settings, where the host can show them. */
+    onOpenIdleSettings?: () => void;
+    /** Opens the event defaults of a group over this editor, and runs `onReturn` once the person is back. */
+    onOpenGroupDefaults?: (groupId: string, onReturn: () => void) => void;
   } = $props();
 
   /** The task structure of a project settings draft, which this panel never edits. */
@@ -49,9 +56,25 @@
   const color = createEventDefaultColor(() => place);
 
   const project = $derived(projects.projectById(projectId));
+  const groupId = $derived(project?.groupId ?? null);
+  const group = $derived(groupId === null ? undefined : projects.groupById(groupId));
+  /** The default music of the group, which the editor shows while the events of the project take it. */
+  const groupSource = createEventDefaultMusic({
+    available: music.available,
+    owner: () => eventDefaultMusicOwner(groupId === null ? place : { kind: "group", id: groupId }),
+  });
+  const groupMusic = createEventDefaultGroupMusic({
+    projectId: () => projectId,
+    groupId: () => groupId,
+    hasOwnMusic: () => music.hasSaved,
+  });
+
   const editable = $derived(projectEditAccess(projectPeople.read(projectId)).structure);
   const draftReady = $derived(project !== undefined && draft.projectDraftId === project.id);
-  const dirty = $derived(project !== undefined && (session.dirty(project, NO_COLLECTIONS) || music.dirty || color.dirty));
+  const dirty = $derived(
+    project !== undefined
+      && (session.dirty(project, NO_COLLECTIONS) || music.dirty || color.dirty || groupMusic.dirty),
+  );
 
   $effect(() => {
     projectPeople.ensure(projectId);
@@ -65,6 +88,12 @@
     untrack(() => loadDraft(next));
   });
 
+  // The music of the group is read with the group, so a project moved to another group shows the right one.
+  $effect(() => {
+    if (groupId === null) return;
+    untrack(() => { void groupSource.load(); });
+  });
+
   /** Reports the unsaved state without tracking what the parent reads while handling it. */
   $effect(() => {
     const unsaved = dirty;
@@ -73,12 +102,14 @@
 
   onDestroy(() => {
     music.stop();
+    groupSource.stop();
     onDirtyChange(false);
   });
 
   function loadDraft(source: Project): void {
     session.load(source, NO_COLLECTIONS, NO_CREATE_COLORS);
     color.load();
+    groupMusic.load();
     void music.load();
   }
 
@@ -87,6 +118,7 @@
     session.discard(project, NO_COLLECTIONS, NO_CREATE_COLORS);
     music.discard();
     color.discard();
+    groupMusic.discard();
   }
 
   async function save(): Promise<void> {
@@ -105,7 +137,10 @@
       },
     );
     const current = projects.projectById(projectId);
-    if (saved) color.save();
+    if (saved) {
+      color.save();
+      groupMusic.save();
+    }
     if (saved && current) session.load(current, NO_COLLECTIONS, NO_CREATE_COLORS);
   }
 </script>
@@ -123,6 +158,16 @@
     {color}
     {place}
     {editable}
+    groupMusic={group && groupId !== null && music.available ? {
+      followed: groupMusic.followed,
+      groupName: group.name,
+      assignments: groupSource.assignments,
+      error: groupSource.error,
+      onChange: groupMusic.change,
+      onOpen: onOpenGroupDefaults && (() => onOpenGroupDefaults(groupId, () => { void groupSource.load(); })),
+      onRetry: () => { void groupSource.load(); },
+    } : undefined}
+    {onOpenIdleSettings}
     onDiscard={discard}
     {onClose}
     onSave={() => { void save(); }}

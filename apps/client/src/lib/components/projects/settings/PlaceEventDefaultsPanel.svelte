@@ -30,11 +30,14 @@
     title,
     onClose,
     onDirtyChange,
+    onOpenIdleSettings,
   }: {
     place: Exclude<EventDefaultsTarget, { kind: "project" }>;
     title: string;
     onClose: () => void;
     onDirtyChange: (dirty: boolean) => void;
+    /** Opens the global idle settings, where the host can show them. */
+    onOpenIdleSettings?: () => void;
   } = $props();
 
   type SaveState = { phase: "idle" } | { phase: "saving" } | { phase: "failed"; error: string };
@@ -140,6 +143,7 @@
   {music}
   {color}
   {place}
+  {onOpenIdleSettings}
   onDiscard={discard}
   {onClose}
   onSave={() => { void save(); }}

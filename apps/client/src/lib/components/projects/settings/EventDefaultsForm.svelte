@@ -6,6 +6,7 @@
 <script lang="ts">
   import type { EventPlace } from "$lib/calendar/event-place";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import type { MusicContextAssignmentDraft } from "$lib/music/context-assignment";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { pomodoroPresetChoices, type PomodoroPresetKey } from "$lib/pomodoro/rhythm";
   import { avatarEventColor } from "$lib/projects/event-default-color";
@@ -28,6 +29,8 @@
     music,
     color,
     place,
+    groupMusic,
+    onOpenIdleSettings,
     editable = true,
     onDiscard,
     onClose,
@@ -45,6 +48,18 @@
     /** The event color of the viewer for this place, which is personal like the playlists. */
     color: EventDefaultColor;
     place: EventPlace;
+    /** The music of the group of a project and whether its new events take it, with the read behind it. */
+    groupMusic?: {
+      followed: boolean;
+      groupName: string;
+      assignments: readonly MusicContextAssignmentDraft[];
+      error: string | null;
+      onChange: (followed: boolean) => void;
+      onOpen?: () => void;
+      onRetry: () => void;
+    };
+    /** Opens the global idle settings, where the host can show them. */
+    onOpenIdleSettings?: () => void;
     /** Whether the viewer may change the defaults themselves; the playlists are always personal. */
     editable?: boolean;
     onDiscard: () => void;
@@ -105,11 +120,16 @@
     musicPlaylists={music.playlists}
     onMusicAssignmentsChange={music.change}
     loadingMusicPlaylists={music.loading}
-    musicAssignmentsError={music.error}
+    musicAssignmentsError={music.error ?? groupMusic?.error ?? null}
     musicAssignmentsDisabled={saving || !music.ready}
     musicAssignmentsAvailable={music.available}
     {idleDetectionAvailable}
     projectEditable={editable}
-    onRetryMusicAssignments={music.load}
+    onRetryMusicAssignments={() => {
+      groupMusic?.onRetry();
+      return music.load();
+    }}
+    {groupMusic}
+    {onOpenIdleSettings}
   />
 </ProjectSettingsPanelShell>

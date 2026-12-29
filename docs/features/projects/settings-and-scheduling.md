@@ -23,7 +23,7 @@ The [Calendar options](../calendar/views-and-navigation.md#calendar-options) ope
 - Global or own idle behavior.
 - Focus, short break, and long break playlists and soundscapes.
 
-The defaults of a group apply to events assigned to the group itself. Its projects keep their own defaults and never inherit those of the group.
+The defaults of a group apply to events assigned to the group itself. Its projects keep their own defaults and never inherit those of the group, except for the music. A project in a group can use the default music of the group instead of its own. This choice is personal. Until the person chooses, a project follows its group while it has no music of its own.
 
 The defaults for events without a project apply when a new event opens. A time range that the user draws on the grid stays as drawn, so only the name, color, Focus, and music defaults apply to it.
 

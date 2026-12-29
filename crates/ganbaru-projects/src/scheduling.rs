@@ -16,6 +16,9 @@ const MAX_TASK_BYTES: i64 = 8 * 1024;
 /// Prefix of the portable preference rows that hold the event color a person chose for a project, keyed by
 /// project id. A chosen color wins over the color of the project, which every person of the project shares.
 const PERSONAL_EVENT_COLOR_KEY_PREFIX: &str = "calendar.eventColorByPlace.";
+/// Prefix of the portable preference rows that say whether the events of a project take the default music of its
+/// group, keyed by project id.
+const GROUP_MUSIC_KEY_PREFIX: &str = "calendar.groupMusicByProject.";
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -138,17 +141,19 @@ pub async fn read(
     {
         return Err("A scheduled task changed; refresh the selection before scheduling".into());
     }
+    let (music_owner_kind, music_owner_id) = music_owner(tx, project_id).await?;
     let music: Vec<Option<String>> = sqlx::query_scalar(
         "SELECT CASE WHEN length(CAST(payload AS BLOB)) <= ?2 THEN payload END FROM
          (SELECT json_object('phase', phase, 'behavior', behavior, 'playlistId', playlist_id,
           'soundscapePresetId', soundscape_preset_id,
           'soundscapeBehavior', soundscape_behavior,
           'provenanceKind', 'copied-project', 'provenanceId', owner_id) AS payload
-          FROM music_context_assignments WHERE owner_kind = 'project-default' AND owner_id = ?1
+          FROM music_context_assignments WHERE owner_kind = ?3 AND owner_id = ?1
           ORDER BY phase LIMIT 4)",
     )
-    .bind(project_id)
+    .bind(&music_owner_id)
     .bind(MAX_SNAPSHOT_BYTES)
+    .bind(music_owner_kind)
     .fetch_all(&mut **tx)
     .await
     .map_err(|error| format!("read scheduling soundtrack: {error}"))?;
@@ -167,6 +172,33 @@ pub async fn read(
         defaults,
         tasks,
         music,
+    })
+}
+
+/// The owner of the default music that a new event of the project copies: the group the person keeps the project in,
+/// or the project itself.
+///
+/// The person chooses between both in the event defaults of the project. Until then a project with no music of its
+/// own takes the music of its group.
+async fn music_owner(
+    tx: &mut Transaction<'_, Sqlite>,
+    project_id: &str,
+) -> Result<(&'static str, String), String> {
+    let group_id: Option<String> = sqlx::query_scalar(
+        "SELECT group_id FROM collaboration_placements
+         WHERE id = ?1 AND group_id IS NOT NULL AND COALESCE(
+           (SELECT CASE value WHEN 'true' THEN 1 WHEN 'false' THEN 0 END FROM vault_preferences WHERE key = ?2 || ?1),
+           NOT EXISTS (SELECT 1 FROM music_context_assignments
+                       WHERE owner_kind = 'project-default' AND owner_id = ?1))",
+    )
+    .bind(project_id)
+    .bind(GROUP_MUSIC_KEY_PREFIX)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|error| format!("read scheduling soundtrack owner: {error}"))?;
+    Ok(match group_id {
+        Some(group_id) => ("event-default", group_id),
+        None => ("project-default", project_id.to_owned()),
     })
 }
 

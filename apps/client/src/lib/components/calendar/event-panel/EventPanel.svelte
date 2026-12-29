@@ -246,6 +246,7 @@
     initKey: () => session.lastInitKey,
     eventId: () => mode === "edit" && event ? event.recurringParentId ?? event.id : null,
     place: () => session.place,
+    projectGroupId: (projectId) => projects.projectById(projectId)?.groupId ?? null,
   });
   /** Id of the event, or of the series an occurrence belongs to, whose sync conflicts the panel shows. */
   const conflictEventId = $derived(mode === "edit" && !parked && event ? event.recurringParentId ?? event.id : null);

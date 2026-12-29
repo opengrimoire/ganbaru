@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import { commitIntegerDraft, panelInputKeydown } from "$lib/calendar/event-panel-utils";
   import type { EventColor } from "$lib/calendar/types";
@@ -75,6 +76,8 @@
     onRetryMusicAssignments,
     musicAssignmentsDisabled = false,
     musicAssignmentsAvailable = true,
+    groupMusic,
+    onOpenIdleSettings,
     idleDetectionAvailable = true,
     projectEditable = true,
   }: {
@@ -106,6 +109,17 @@
     onRetryMusicAssignments: () => Promise<void> | void;
     musicAssignmentsDisabled?: boolean;
     musicAssignmentsAvailable?: boolean;
+    /** The music of the group of a project, which its new events take while `followed`. Absent outside a group. */
+    groupMusic?: {
+      followed: boolean;
+      groupName: string;
+      assignments: readonly MusicContextAssignmentDraft[];
+      onChange: (followed: boolean) => void;
+      /** Opens the event defaults of the group, where its music is changed. The shortcut shows only with it. */
+      onOpen?: () => void;
+    };
+    /** Opens the global idle settings. The shortcut to them shows only with it. */
+    onOpenIdleSettings?: () => void;
     idleDetectionAvailable?: boolean;
     /** Whether the viewer may change the project's own defaults; music assignments stay personal. */
     projectEditable?: boolean;
@@ -485,6 +499,29 @@
   }
 </script>
 
+<!-- A small button after the label of a switch, which opens the place where the followed values are changed. -->
+{#snippet shortcut(label: string, onOpen: () => void)}
+  <button
+    type="button"
+    class="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+    aria-label={label}
+    data-app-tooltip={label}
+    onclick={onOpen}
+  >
+    <ArrowUpRight size={14} strokeWidth={1.75} />
+  </button>
+{/snippet}
+
+{#snippet idleSettingsShortcut()}
+  {#if onOpenIdleSettings}{@render shortcut(t("projects.settings.openIdleSettings"), onOpenIdleSettings)}{/if}
+{/snippet}
+
+{#snippet groupDefaultsShortcut()}
+  {#if groupMusic?.onOpen}
+    {@render shortcut(t("projects.settings.openGroupEventDefaults", groupMusic.groupName), groupMusic.onOpen)}
+  {/if}
+{/snippet}
+
 <section class="flex flex-col gap-1.5">
   <div class="flex flex-col gap-1.5">
     <fieldset class="contents" disabled={!projectEditable}>
@@ -603,6 +640,7 @@
       label={t("projects.settings.useGlobalIdleSettings")}
       checked={projectIdleSettingsSourceDraft === "global"}
       onChange={setUseGlobalIdleSettings}
+      afterLabel={onOpenIdleSettings ? idleSettingsShortcut : undefined}
     />
 
     <!-- Global idle settings stay visible but off, so the person can see what the project follows. -->
@@ -629,16 +667,27 @@
     </fieldset>
 
     {#if musicAssignmentsAvailable}
-      <div class="flex min-w-0 flex-col gap-1.5">
-        {#if musicAssignmentsError}
-          <Notice class="px-1 py-1 text-xs" message={t("projects.settings.musicLoadFailed")} copy={musicAssignmentsError} onRetry={onRetryMusicAssignments} />
-        {/if}
+      {#if groupMusic}
+        <SwitchField
+          label={t("projects.settings.useGroupMusic")}
+          checked={groupMusic.followed}
+          disabled={musicAssignmentsDisabled}
+          onChange={groupMusic.onChange}
+          afterLabel={groupMusic.onOpen ? groupDefaultsShortcut : undefined}
+        />
+      {/if}
+
+      {#if musicAssignmentsError}
+        <Notice class="px-1 py-1 text-xs" message={t("projects.settings.musicLoadFailed")} copy={musicAssignmentsError} onRetry={onRetryMusicAssignments} />
+      {/if}
+      <!-- The music of the group stays visible but off, so the person can see what the project follows. -->
+      <div class={cn("flex min-w-0 flex-col gap-1.5", groupMusic?.followed && "cursor-not-allowed opacity-50")}>
         <ProjectSettingsPlaylistRows
-          assignments={musicAssignments}
+          assignments={groupMusic?.followed ? groupMusic.assignments : musicAssignments}
           playlists={musicPlaylists}
           onChange={onMusicAssignmentsChange}
           loadingPlaylists={loadingMusicPlaylists}
-          disabled={musicAssignmentsDisabled}
+          disabled={musicAssignmentsDisabled || groupMusic?.followed === true}
         />
       </div>
     {/if}

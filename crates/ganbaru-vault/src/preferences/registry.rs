@@ -348,6 +348,7 @@ pub const REGISTRY: &[PreferenceSpec] = &[
     portable("calendar.hiddenProjectIds", IDS),
     portable("calendar.hideEventsWithoutProject", BOOL),
     per_project("calendar.eventColorByPlace", PALETTE_COLOR),
+    per_project("calendar.groupMusicByProject", BOOL),
     portable("projects.starredViewIds", IDS),
     portable("projects.iconPicker.askEveryTime", BOOL),
     portable("projects.iconPicker.defaultColor", PALETTE_COLOR),
@@ -529,6 +530,7 @@ mod tests {
             "calendar.hiddenProjectIds",
             "calendar.hideEventsWithoutProject",
             "calendar.eventColorByPlace.project-1",
+            "calendar.groupMusicByProject.project-1",
         ];
         let device = [
             "preferences.fontScale",
@@ -549,7 +551,7 @@ mod tests {
         for key in device {
             assert!(device_spec(key).is_some(), "{key}");
         }
-        assert_eq!(specs(Scope::Portable).count(), 65);
+        assert_eq!(specs(Scope::Portable).count(), 66);
         assert_eq!(specs(Scope::Device).count(), 25);
     }
 

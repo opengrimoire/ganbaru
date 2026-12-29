@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick, untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateIsolatingKeyboardLayer, activateModalFocus, trapModalTabKey } from "$lib/modal-focus";
   import type { ProjectSettingsDialogSubject, ProjectSettingsSection } from "$lib/projects/toolbar";
@@ -30,6 +30,9 @@
     onClose,
     onRevealInactive = () => undefined,
     onDirtyChange,
+    suspended = false,
+    onOpenIdleSettings,
+    onOpenGroupDefaults,
   }: {
     /** What the dialog edits, which stays the same while it is open. */
     subject: ProjectSettingsDialogSubject;
@@ -40,6 +43,12 @@
     /** Shows inactive projects, once a save makes this one inactive. */
     onRevealInactive?: () => void;
     onDirtyChange: (dirty: boolean) => void;
+    /** Hides the dialog with its draft and releases the keyboard, while the person is in a place it sent them to. */
+    suspended?: boolean;
+    /** Opens the global idle settings from the event defaults. */
+    onOpenIdleSettings?: () => void;
+    /** Opens the event defaults of a group from those of its project, and runs `onReturn` once the person is back. */
+    onOpenGroupDefaults?: (groupId: string, onReturn: () => void) => void;
   } = $props();
 
   /** How long the panel may wait for its members section before it shows with loaders in the missing places. */
@@ -121,16 +130,22 @@
     return true;
   }
 
-  onMount(() => {
-    const deactivateKeyboard = activateIsolatingKeyboardLayer(handleKeydown);
-    let deactivateFocus = (): void => undefined;
-    void tick().then(() => {
-      if (dialog) deactivateFocus = activateModalFocus(dialog, dialog);
+  // The dialog owns the keyboard and the focus only while it shows.
+  $effect(() => {
+    if (suspended) return;
+    return untrack(() => {
+      const deactivateKeyboard = activateIsolatingKeyboardLayer(handleKeydown);
+      let deactivateFocus = (): void => undefined;
+      let released = false;
+      void tick().then(() => {
+        if (dialog && !released) deactivateFocus = activateModalFocus(dialog, dialog);
+      });
+      return () => {
+        released = true;
+        deactivateKeyboard();
+        deactivateFocus();
+      };
     });
-    return () => {
-      deactivateKeyboard();
-      deactivateFocus();
-    };
   });
 </script>
 
@@ -138,7 +153,8 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   use:portal
-  class={mobileLayout ? "fixed inset-0 z-80" : "fixed inset-0 z-80 flex items-center justify-center p-4 max-sm:p-0"}
+  class={[mobileLayout ? "fixed inset-0 z-80" : "fixed inset-0 z-80 flex items-center justify-center p-4 max-sm:p-0", suspended && "hidden"]}
+  inert={suspended}
   data-project-settings-scope={subject.scope}
   onpointerdown={(event) => { pressedBackdrop = event.target === event.currentTarget || (event.target instanceof Element && event.target.hasAttribute("data-backdrop")); }}
   onclick={() => { if (pressedBackdrop) onClose(); pressedBackdrop = false; }}
@@ -178,10 +194,10 @@
         {:else if panel.kind === "defaults" && subject.scope === "calendar"}
           {#if subject.place.kind === "project"}
             {@const ProjectDefaultsPanel = panel.panels.project}
-            <ProjectDefaultsPanel projectId={subject.place.id} {onClose} {onDirtyChange} />
+            <ProjectDefaultsPanel projectId={subject.place.id} {onClose} {onDirtyChange} {onOpenIdleSettings} {onOpenGroupDefaults} />
           {:else}
             {@const PlaceDefaultsPanel = panel.panels.place}
-            <PlaceDefaultsPanel place={subject.place} {title} {onClose} {onDirtyChange} />
+            <PlaceDefaultsPanel place={subject.place} {title} {onClose} {onDirtyChange} {onOpenIdleSettings} />
           {/if}
         {/if}
       </div>

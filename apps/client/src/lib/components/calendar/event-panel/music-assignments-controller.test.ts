@@ -3,7 +3,9 @@ import type { MusicContextAssignmentDraft } from "$lib/music/context-assignment"
 import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
 import { completeMusicAssignmentDrafts } from "$lib/music/assignment-draft";
 import { NO_EVENT_PLACE, type EventPlace } from "$lib/calendar/event-place";
+import { GROUP_MUSIC_BY_PROJECT_CONFIG_KEY, saveGroupMusicChoice } from "$lib/projects/event-default-group-music";
 import { NO_PROJECT_EVENT_DEFAULTS_ID } from "$lib/projects/types";
+import { setConfigKey } from "$lib/vault/config";
 
 const library = vi.hoisted(() => ({
   getMusicContextAssignments: vi.fn(),
@@ -36,13 +38,14 @@ const playlists: MusicPlaylistSummary[] = [{
   localCount: 2, onlineCount: 0, version: 1,
 }];
 
-function setup(overrides: { eventId?: string | null; place?: EventPlace; available?: boolean } = {}) {
+function setup(overrides: { eventId?: string | null; place?: EventPlace; available?: boolean; groupId?: string } = {}) {
   const state = { initKey: "key-1", eventId: overrides.eventId ?? null, place: overrides.place ?? NO_EVENT_PLACE };
   const controller = new EventPanelMusicAssignmentsController({
     available: overrides.available ?? true,
     initKey: () => state.initKey,
     eventId: () => state.eventId,
     place: () => state.place,
+    projectGroupId: () => overrides.groupId ?? null,
   });
   return { controller, state };
 }
@@ -51,6 +54,7 @@ beforeEach(() => {
   library.getMusicContextAssignments.mockReset();
   library.getMusicPlaylistSummaries.mockReset();
   library.getMusicPlaylistSummaries.mockResolvedValue(playlists);
+  setConfigKey(GROUP_MUSIC_BY_PROJECT_CONFIG_KEY, undefined);
 });
 
 describe("EventPanelMusicAssignmentsController", () => {
@@ -153,6 +157,48 @@ describe("EventPanelMusicAssignmentsController", () => {
     await controller.adoptPlaceMusicSnapshot({ kind: "group", id: "group-1" });
     expect(library.getMusicContextAssignments).toHaveBeenCalledWith("event-default", "group-1");
     expect(controller.musicSnapshots[0]).toMatchObject({ playlistId: "group", provenanceId: "group-1" });
+  });
+
+  it("copies the music of the group for a project in it that has none of its own", async () => {
+    library.getMusicContextAssignments.mockImplementation(async (kind: string) =>
+      kind === "event-default" ? playlistAssignment("group") : []);
+    const { controller } = setup({ groupId: "group-1" });
+    await controller.adoptPlaceMusicSnapshot({ kind: "project", id: "project-1" });
+    expect(library.getMusicContextAssignments).toHaveBeenCalledWith("event-default", "group-1");
+    expect(controller.musicSnapshots[0]).toMatchObject({ playlistId: "group", provenanceId: "group-1" });
+  });
+
+  it("keeps the music of a project in a group that has its own, reading it once", async () => {
+    library.getMusicContextAssignments.mockResolvedValue(playlistAssignment("project"));
+    const { controller } = setup({ groupId: "group-1" });
+    await controller.adoptPlaceMusicSnapshot({ kind: "project", id: "project-1" });
+    expect(library.getMusicContextAssignments.mock.calls).toEqual([["project-default", "project-1"]]);
+    expect(controller.musicSnapshots[0]).toMatchObject({ playlistId: "project", provenanceId: "project-1" });
+  });
+
+  it("follows what the person chose for the project over the music it has", async () => {
+    library.getMusicContextAssignments.mockImplementation(async (kind: string) =>
+      playlistAssignment(kind === "event-default" ? "group" : "project"));
+    const { controller } = setup({ groupId: "group-1" });
+
+    saveGroupMusicChoice("project-1", true);
+    await controller.adoptPlaceMusicSnapshot({ kind: "project", id: "project-1" });
+    expect(library.getMusicContextAssignments.mock.calls).toEqual([["event-default", "group-1"]]);
+    expect(controller.musicSnapshots[0]).toMatchObject({ playlistId: "group", provenanceId: "group-1" });
+
+    library.getMusicContextAssignments.mockClear();
+    saveGroupMusicChoice("project-1", false);
+    await controller.adoptPlaceMusicSnapshot({ kind: "project", id: "project-1" });
+    expect(library.getMusicContextAssignments.mock.calls).toEqual([["project-default", "project-1"]]);
+    expect(controller.musicSnapshots[0]).toMatchObject({ playlistId: "project", provenanceId: "project-1" });
+  });
+
+  it("ignores a choice to follow a group once the project is outside every group", async () => {
+    library.getMusicContextAssignments.mockResolvedValue(playlistAssignment("project"));
+    saveGroupMusicChoice("project-1", true);
+    const { controller } = setup();
+    await controller.adoptPlaceMusicSnapshot({ kind: "project", id: "project-1" });
+    expect(library.getMusicContextAssignments.mock.calls).toEqual([["project-default", "project-1"]]);
   });
 
   it("copies the default music of events without a project into a new one", async () => {

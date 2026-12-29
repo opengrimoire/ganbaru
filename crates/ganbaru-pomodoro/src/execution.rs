@@ -25,7 +25,7 @@ pub(crate) use activity_segments::load_open_run_segments_tx;
 pub use activity_segments::{FocusActivityPause, FocusActivitySegment};
 pub use companion::{
     FocusCompanion, FocusCompanionNext, FocusControlOutcome, FocusControlRejection,
-    FocusHandledRequest, focus_record_control_outcome_tx,
+    FocusHandledRequest, focus_announced_next, focus_record_control_outcome_tx,
 };
 pub use control::{
     FOCUS_CONTROL_TIMEOUT_MS, FocusControlDecision, FocusControlIntent, FocusControlRequest,

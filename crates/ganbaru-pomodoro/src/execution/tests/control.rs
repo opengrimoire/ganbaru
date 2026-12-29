@@ -118,10 +118,24 @@ fn companion_names_no_next_phase_that_needs_the_user() {
         let pool = pool().await;
         let started = start(&pool).await;
         let android = FocusCompanion::project(&started, FocusPlatform::Android).unwrap();
-        assert_eq!(android.next, None, "Android may be in the background");
+        assert_eq!(
+            android.next,
+            Some(FocusCompanionNext {
+                phase: FocusPhase::ShortBreak,
+                duration_ms: MINUTE
+            }),
+            "a break asks nothing of the user"
+        );
 
         let mut skipping = started.clone();
         skipping.skip_next_break = true;
+        assert_eq!(
+            FocusCompanion::project(&skipping, FocusPlatform::Android)
+                .unwrap()
+                .next,
+            None,
+            "Android may be in the background"
+        );
         assert_eq!(
             FocusCompanion::project(&skipping, FocusPlatform::Desktop)
                 .unwrap()

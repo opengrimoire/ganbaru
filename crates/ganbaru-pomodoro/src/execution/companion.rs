@@ -167,17 +167,17 @@ impl FocusCompanion {
 }
 
 /// The phase that follows a running focus phase without the user. A finished break always waits
-/// for the user, and Android enters the next phase only in the foreground, which can end at any
-/// time.
+/// for the user. Android starts the break by itself, and a focus phase that follows a skipped
+/// break only in the foreground, which can end at any time.
 fn next_phase(
     snapshot: &FocusExecutionSnapshot,
     run: &FocusRunSnapshot,
     segment: &FocusSegmentSnapshot,
     platform: FocusPlatform,
 ) -> Option<FocusCompanionNext> {
-    if platform != FocusPlatform::Desktop
-        || snapshot.mode != FocusMode::Running
+    if snapshot.mode != FocusMode::Running
         || segment.phase != FocusPhase::Focus
+        || (platform != FocusPlatform::Desktop && snapshot.skip_next_break)
     {
         return None;
     }
@@ -197,6 +197,19 @@ fn next_phase(
     let duration_ms = phase_duration_ms(config, phase, position)
         .min(run.planned_end_ms.saturating_sub(starts_at_ms));
     (duration_ms > 0).then_some(FocusCompanionNext { phase, duration_ms })
+}
+
+/// The phase that the device on `platform` enters without the user after the running phase of
+/// `snapshot`, or `None` when the next step waits for the user.
+pub fn focus_announced_next(
+    snapshot: &FocusExecutionSnapshot,
+    platform: FocusPlatform,
+) -> Option<FocusCompanionNext> {
+    let run = snapshot
+        .run
+        .as_ref()
+        .filter(|run| run.ended_at_ms.is_none())?;
+    next_phase(snapshot, run, snapshot.segment.as_ref()?, platform)
 }
 
 /// The companion document that `device_id` publishes for its open run.

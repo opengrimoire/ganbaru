@@ -394,6 +394,45 @@ impl Session {
         self.start_segment(tx, now_ms, next_phase, position).await
     }
 
+    /// Completes a phase whose end nobody attended on Android.
+    ///
+    /// A break asks nothing of the user, so the break after a focus phase starts at the end of
+    /// that phase, and it ends at its planned end when that passed as well. The next focus phase
+    /// always waits, because only the user can say that they are back.
+    pub(super) async fn complete_unattended(
+        &mut self,
+        tx: &mut Transaction<'_, Sqlite>,
+        now_ms: i64,
+    ) -> Result<(), FocusExecutionError> {
+        let segment = self.active_segment()?;
+        let phase = segment.phase;
+        let position = segment.rhythm_position;
+        let mut ended_at_ms = segment.planned_end_ms.min(now_ms);
+        self.close_segment(tx, ended_at_ms, FocusSegmentStatus::Completed, "completed")
+            .await?;
+        if phase == FocusPhase::Focus && !self.state.skip_next_break {
+            let next_phase = break_phase(&self.live_run()?.configuration, position);
+            self.start_segment(tx, ended_at_ms, next_phase, position)
+                .await?;
+            let break_ends_at_ms = self.active_segment()?.planned_end_ms;
+            if now_ms < break_ends_at_ms {
+                return Ok(());
+            }
+            self.close_segment(
+                tx,
+                break_ends_at_ms,
+                FocusSegmentStatus::Completed,
+                "completed",
+            )
+            .await?;
+            ended_at_ms = break_ends_at_ms;
+        }
+        self.enter_mode(FocusModeState::ReturnWait {
+            return_started_at_ms: ended_at_ms,
+            paused_prompts_dismissed: false,
+        })
+    }
+
     pub(super) async fn advance(
         &mut self,
         tx: &mut Transaction<'_, Sqlite>,
@@ -418,6 +457,9 @@ impl Session {
             )
             .await?;
         }
+        if !is_explicit && context.platform == FocusPlatform::Android && !context.foreground {
+            return self.complete_unattended(tx, now_ms).await;
+        }
         let close_at = if is_explicit {
             now_ms
         } else {
@@ -425,10 +467,7 @@ impl Session {
         };
         self.close_segment(tx, close_at, FocusSegmentStatus::Completed, "completed")
             .await?;
-        if !is_explicit
-            && (phase != FocusPhase::Focus
-                || (context.platform == FocusPlatform::Android && !context.foreground))
-        {
+        if !is_explicit && phase != FocusPhase::Focus {
             self.enter_mode(FocusModeState::ReturnWait {
                 return_started_at_ms: close_at,
                 paused_prompts_dismissed: false,

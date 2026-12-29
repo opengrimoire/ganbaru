@@ -70,12 +70,22 @@ fn a_running_phase_holds_until_its_planned_end() {
     assert_eq!(followed.valid_until_ms, PHASE_END);
     assert_eq!(followed.paused_remaining_ms, None);
     assert!(!followed.projected);
+    assert_eq!(followed.announced_next, None);
+    assert_eq!(followed.run_ends_at_ms, EVENT_END);
     assert_eq!(focus_followed_run(&[focusing(None)], PHASE_END), None);
 }
 
 #[test]
 fn an_announced_break_continues_the_run_for_its_length_only() {
     let activities = [focusing(Some(5))];
+    let published = focus_followed_run(&activities, START + MINUTE).expect("followed");
+    assert_eq!(
+        published.announced_next,
+        Some(FocusCompanionNext {
+            phase: FocusPhase::ShortBreak,
+            duration_ms: 5 * MINUTE,
+        })
+    );
     let followed = focus_followed_run(&activities, PHASE_END).expect("followed");
     assert_eq!(followed.phase, FocusPhase::ShortBreak);
     assert_eq!(followed.phase_id, "segment:next");
@@ -83,6 +93,7 @@ fn an_announced_break_continues_the_run_for_its_length_only() {
     assert_eq!(followed.phase_ends_at_ms, PHASE_END + 5 * MINUTE);
     assert_eq!(followed.total_ms, 5 * MINUTE);
     assert!(followed.projected);
+    assert_eq!(followed.announced_next, None);
     assert_eq!(
         focus_followed_run(&activities, PHASE_END + 5 * MINUTE),
         None

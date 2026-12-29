@@ -123,13 +123,21 @@ class MobileNotificationsPluginTest {
   }
 
   @Test
-  fun acceptedPhaseCannotAdvanceFromHistoryOrAStaleOrFutureProjection() {
+  fun acceptedPhaseAdvancesOnlyToTheBreakAnnouncedAfterARunningPhase() {
     val current = projection()
     assertEquals("phase-a", acceptedPomodoroPhase(current, 2_000)?.id)
     assertEquals(null, acceptedPomodoroPhase(current, 500))
     assertEquals(null, acceptedPomodoroPhase(current, 5_000))
     val future = current.phases.single().copy(id = "future", startsAtEpochMs = 5_000, endsAtEpochMs = 8_000)
-    assertEquals(null, acceptedPomodoroPhase(current.copy(phases = current.phases + future), 6_000))
+    val announced = current.copy(
+      phases = current.phases + PomodoroNotificationPhase("phase-a:next", "short_break", 1, 5_000, 8_000),
+    )
+    assertEquals("phase-a", acceptedPomodoroPhase(announced, 4_999)?.id)
+    assertEquals("phase-a:next", acceptedPomodoroPhase(announced, 5_000)?.id)
+    assertEquals("phase-a:next", acceptedPomodoroPhase(announced, 7_999)?.id)
+    assertEquals(null, acceptedPomodoroPhase(announced, 8_000))
+    assertEquals(null, acceptedPomodoroPhase(announced.copy(eventEndsAtEpochMs = 6_000), 6_000))
+    assertEquals("phase-a", acceptedPomodoroPhase(announced.copy(isRunning = false), 6_000)?.id)
     assertEquals(null, acceptedPomodoroPhase(current.copy(phases = listOf(future)), 2_000))
     assertEquals(null, acceptedPomodoroPhase(current.copy(generatedAtEpochMs = 3_000), 2_000))
     assertEquals("phase-a", acceptedPomodoroPhase(current.copy(isRunning = false), 6_000)?.id)
@@ -139,8 +147,9 @@ class MobileNotificationsPluginTest {
   }
 
   @Test
-  fun focusNotificationActionsAcceptOnlyResumeForBoundedPhaseIdentity() {
+  fun focusNotificationActionsAcceptOnlyKnownCommandsForBoundedPhaseIdentity() {
     assertTrue(FocusNotificationAction("resume", "run-a", "phase-a").isValid())
+    assertTrue(FocusNotificationAction("return", "run-a", "phase-a:next").isValid())
     assertFalse(FocusNotificationAction("stop", "run-a", "phase-a").isValid())
     assertFalse(FocusNotificationAction("resume", "", "phase-a").isValid())
     assertFalse(FocusNotificationAction("resume", "run-a", " ").isValid())
@@ -154,6 +163,7 @@ class MobileNotificationsPluginTest {
     phases = listOf(PomodoroNotificationPhase("phase-a", "focus", 1, 1_000, 5_000)),
     copy = PomodoroNotificationCopy(
       "Focus", "Focus", "Alerts", "Alerts", "Focus", "Short break", "Long break", "Paused", "Resume focus",
+      "Return to focus",
       "Focus interval ended", "Ready to return", "Open the app to continue",
     ),
   )

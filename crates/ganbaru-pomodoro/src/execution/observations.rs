@@ -207,23 +207,12 @@ impl Session {
                 if self.state.mode == FocusMode::Running {
                     let segment = self.active_segment()?;
                     if now_ms >= segment.planned_end_ms {
-                        // Foreground recovery reconciles the accepted phase only.
-                        // Opening the application is not acceptance of its successor.
+                        // The phase ended while the application was away. Opening it is not
+                        // acceptance of the next focus phase.
                         if context.platform == FocusPlatform::Android
                             && matches!(observation, FocusObservation::ForegroundChanged { .. })
                         {
-                            let ended_at_ms = segment.planned_end_ms;
-                            self.close_segment(
-                                tx,
-                                ended_at_ms,
-                                FocusSegmentStatus::Completed,
-                                "completed",
-                            )
-                            .await?;
-                            self.enter_mode(FocusModeState::ReturnWait {
-                                return_started_at_ms: ended_at_ms,
-                                paused_prompts_dismissed: false,
-                            })?;
+                            self.complete_unattended(tx, now_ms).await?;
                         } else {
                             self.advance(tx, now_ms, false, context).await?;
                         }
@@ -631,13 +620,7 @@ impl Session {
         if self.state.mode == FocusMode::Running {
             let segment = self.active_segment()?;
             if context.now_ms >= segment.planned_end_ms {
-                let ended_at_ms = segment.planned_end_ms;
-                self.close_segment(tx, ended_at_ms, FocusSegmentStatus::Completed, "completed")
-                    .await?;
-                self.enter_mode(FocusModeState::ReturnWait {
-                    return_started_at_ms: ended_at_ms,
-                    paused_prompts_dismissed: false,
-                })?;
+                self.complete_unattended(tx, context.now_ms).await?;
             }
         }
         Ok(true)

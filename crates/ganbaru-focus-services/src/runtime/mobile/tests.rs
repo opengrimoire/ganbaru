@@ -7,7 +7,8 @@ fn copy() -> FocusNotificationCopy {
         "channelName": "Focus", "channelDescription": "Progress",
         "alertsChannelName": "Alerts", "alertsChannelDescription": "Phase alerts",
         "focusTitle": "Focus", "shortBreakTitle": "Short break", "longBreakTitle": "Long break",
-        "pausedText": "Paused", "resumeLabel": "Resume focus", "focusCompleteTitle": "Focus complete",
+        "pausedText": "Paused", "resumeLabel": "Resume focus", "returnLabel": "Back to focus",
+        "focusCompleteTitle": "Focus complete",
         "breakCompleteTitle": "Return", "sessionCompleteText": "Open the app to continue"
     }))
     .unwrap()
@@ -55,9 +56,9 @@ fn encoded_with(
 }
 
 #[test]
-fn android_publishes_one_accepted_phase_with_a_latency_adjusted_deadline() {
+fn android_publishes_the_accepted_phase_with_a_latency_adjusted_deadline() {
     let notification = encoded(&snapshot(FocusMode::Running), 100_001).unwrap();
-    assert_eq!(notification["phases"].as_array().unwrap().len(), 1);
+    assert_eq!(notification["phases"].as_array().unwrap().len(), 2);
     assert_eq!(notification["phases"][0]["id"], "phase");
     assert_eq!(notification["phases"][0]["endsAtEpochMs"], 220_000);
     assert_eq!(notification["remainingSeconds"], 120);
@@ -71,6 +72,39 @@ fn android_publishes_one_accepted_phase_with_a_latency_adjusted_deadline() {
     let configuration: Value =
         serde_json::from_str(notification["configJson"].as_str().unwrap()).unwrap();
     assert_eq!(configuration["rhythm"]["focusDurationMinutes"], 2);
+}
+
+#[test]
+fn a_running_focus_phase_announces_the_break_that_starts_without_the_user() {
+    let notification = encoded(&snapshot(FocusMode::Running), 100_001).unwrap();
+    assert_eq!(
+        notification["phases"][1],
+        json!({
+            "id": "phase:next", "phase": "short_break", "rhythmPosition": 1,
+            "startsAtEpochMs": 220_000, "endsAtEpochMs": 280_000
+        })
+    );
+
+    let mut near_the_end = snapshot(FocusMode::Running);
+    near_the_end.run.as_mut().unwrap().planned_end_ms = 250_000;
+    let clipped = encoded(&near_the_end, 100_001).unwrap();
+    assert_eq!(clipped["phases"][1]["endsAtEpochMs"], 250_000);
+    near_the_end.run.as_mut().unwrap().planned_end_ms = 220_000;
+    let last = encoded(&near_the_end, 100_001).unwrap();
+    assert_eq!(last["phases"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn only_a_running_focus_phase_with_a_break_ahead_announces_a_phase() {
+    let mut skipped = snapshot(FocusMode::Running);
+    skipped.skip_next_break = true;
+    let mut on_break = snapshot(FocusMode::Running);
+    on_break.segment.as_mut().unwrap().phase = FocusPhase::ShortBreak;
+    for snapshot in [skipped, on_break, snapshot(FocusMode::ManualPause)] {
+        let notification = encoded(&snapshot, 100_001).unwrap();
+        assert_eq!(notification["phases"].as_array().unwrap().len(), 1);
+        assert_eq!(notification["phases"][0]["id"], "phase");
+    }
 }
 
 #[test]
@@ -252,6 +286,8 @@ fn followed(mode: FocusMode) -> FollowedFocusRun {
         updated_at_ms: 100_000,
         valid_until_ms: 220_000,
         projected: false,
+        announced_next: None,
+        run_ends_at_ms: 500_000,
     }
 }
 
@@ -278,6 +314,40 @@ fn a_followed_phase_counts_down_to_its_planned_end_without_a_rhythm() {
 }
 
 #[test]
+fn a_followed_focus_phase_announces_the_break_of_its_device() {
+    let mut run = followed(FocusMode::Running);
+    run.announced_next = Some(FocusCompanionNext {
+        phase: FocusPhase::LongBreak,
+        duration_ms: 400_000,
+    });
+    let notification = encoded_followed(&run, 130_000).unwrap();
+    assert_eq!(notification["eventEndsAtEpochMs"], 500_000);
+    assert_eq!(
+        notification["phases"][1],
+        json!({
+            "id": "phase:next", "phase": "long_break", "rhythmPosition": 1,
+            "startsAtEpochMs": 220_000, "endsAtEpochMs": 500_000
+        })
+    );
+
+    run.announced_next = Some(FocusCompanionNext {
+        phase: FocusPhase::Focus,
+        duration_ms: 120_000,
+    });
+    let focus_next = encoded_followed(&run, 130_000).unwrap();
+    assert_eq!(focus_next["phases"].as_array().unwrap().len(), 1);
+
+    let mut paused = followed(FocusMode::ManualPause);
+    paused.announced_next = Some(FocusCompanionNext {
+        phase: FocusPhase::ShortBreak,
+        duration_ms: 60_000,
+    });
+    let standing = encoded_followed(&paused, 130_000).unwrap();
+    assert_eq!(standing["phases"].as_array().unwrap().len(), 1);
+    assert_eq!(standing["eventEndsAtEpochMs"], 220_000);
+}
+
+#[test]
 fn a_followed_phase_of_a_device_with_a_clock_ahead_starts_now() {
     let notification = encoded_followed(&followed(FocusMode::Running), 99_000).unwrap();
     assert_eq!(notification["phases"][0]["startsAtEpochMs"], 99_000);
@@ -297,4 +367,33 @@ fn a_followed_pause_offers_resume_only_when_the_user_paused() {
         encoded_followed(&followed(FocusMode::ReturnWait), 130_000),
         None
     );
+}
+
+#[test]
+fn the_return_alert_stays_only_while_an_open_run_waits_for_the_user() {
+    let waiting = snapshot(FocusMode::ReturnWait);
+    assert!(waits_for_return(&waiting, None, 300_000));
+    assert!(!waits_for_return(&waiting, None, 500_000));
+    let mut closed = snapshot(FocusMode::ReturnWait);
+    closed.run.as_mut().unwrap().ended_at_ms = Some(300_000);
+    assert!(!waits_for_return(&closed, None, 300_000));
+    for mode in [
+        FocusMode::Running,
+        FocusMode::ManualPause,
+        FocusMode::Stopped,
+    ] {
+        assert!(!waits_for_return(&snapshot(mode), None, 300_000));
+    }
+
+    let stopped = snapshot(FocusMode::Stopped);
+    assert!(waits_for_return(
+        &stopped,
+        Some(&followed(FocusMode::ReturnWait)),
+        300_000
+    ));
+    assert!(!waits_for_return(
+        &stopped,
+        Some(&followed(FocusMode::ManualPause)),
+        300_000
+    ));
 }

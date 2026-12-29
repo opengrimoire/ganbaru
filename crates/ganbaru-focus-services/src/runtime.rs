@@ -237,6 +237,11 @@ enum Request {
         run_id: String,
         segment_id: String,
     },
+    /// Back to focus pressed on the Android alert of a finished break of the run it displayed.
+    #[cfg(target_os = "android")]
+    NotificationReturn {
+        run_id: String,
+    },
     Snapshot,
     Freeze {
         revision: u64,
@@ -734,6 +739,17 @@ impl FocusService {
         }
     }
 
+    /// Back to focus pressed on the Android alert of a finished break of the run it displayed.
+    #[cfg(target_os = "android")]
+    pub fn notification_return(&self, run_id: String) {
+        if let Err(error) = self.state.sender.try_send(Message {
+            request: Request::NotificationReturn { run_id },
+            response: None,
+        }) {
+            eprintln!("Enqueue Android Focus notification return: {error}");
+        }
+    }
+
     /// Records whether the Android app is in the foreground. An older observation is ignored.
     #[cfg(target_os = "android")]
     pub fn foreground_changed(&self, sequence: u64, foreground: bool, observed_at_ms: i64) {
@@ -1123,23 +1139,46 @@ impl Owner {
                     ));
                 }
                 let revision = snapshot.revision;
-                let generation = self.projection.vault_generation;
-                self.native_command_sequence =
-                    self.native_command_sequence.checked_add(1).ok_or_else(|| {
-                        error(
-                            FocusErrorCode::Unavailable,
-                            "Native Focus command sequence is exhausted",
-                        )
-                    })?;
-                let command = FocusCommand {
-                    command_id: format!(
-                        "android-notification-focus-{generation}-{revision}-{}",
-                        self.native_command_sequence
-                    ),
-                    expected_revision: revision,
-                    intent: FocusIntent::Resume,
-                };
-                self.execute(&command, observed_now, Some(generation))
+                self.execute_notification_action(FocusIntent::Resume, revision, observed_now)
+                    .await?;
+            }
+            #[cfg(target_os = "android")]
+            Request::NotificationReturn { run_id } => {
+                let followed = self.followed_run().filter(|followed| {
+                    followed.run_id == run_id
+                        && (followed.mode == FocusMode::ReturnWait
+                            || followed.phase != FocusPhase::Focus)
+                });
+                if let Some(followed) = followed {
+                    let request = RemoteControlRequest {
+                        target_device_id: followed.device_id.clone(),
+                        run_id,
+                        intent: FocusControlIntent::SkipBreak,
+                        seconds: None,
+                        seen_updated_at_ms: followed.updated_at_ms,
+                    };
+                    self.send_control_request(request).await?;
+                    return Ok(self.projection.clone().into());
+                }
+                let now = observed_now?;
+                // The break can end while the application is away, before its deadline is read.
+                self.observe(FocusObservation::Deadline, now).await?;
+                let snapshot = self.projection.snapshot.as_ref().ok_or_else(|| {
+                    error(
+                        FocusErrorCode::Unavailable,
+                        "Notification return has no current execution",
+                    )
+                })?;
+                let waits = snapshot.mode == FocusMode::ReturnWait
+                    && snapshot.run.as_ref().is_some_and(|run| run.id == run_id);
+                if !waits {
+                    return Err(error(
+                        FocusErrorCode::StaleRevision,
+                        "Notification return belongs to a superseded run or to a phase that runs",
+                    ));
+                }
+                let revision = snapshot.revision;
+                self.execute_notification_action(FocusIntent::Advance, revision, Ok(now))
                     .await?;
             }
             read @ (Request::Snapshot | Request::Resume { .. }) => {
@@ -1174,6 +1213,36 @@ impl Owner {
             }
         }
         Ok(self.projection.clone().into())
+    }
+
+    /// Executes `intent` for an action that the user pressed on an Android notification, against
+    /// the `revision` that the action was checked with.
+    #[cfg(target_os = "android")]
+    async fn execute_notification_action(
+        &mut self,
+        intent: FocusIntent,
+        revision: i64,
+        observed_now: Result<i64, FocusExecutionError>,
+    ) -> Result<(), FocusExecutionError> {
+        let generation = self.projection.vault_generation;
+        self.native_command_sequence =
+            self.native_command_sequence.checked_add(1).ok_or_else(|| {
+                error(
+                    FocusErrorCode::Unavailable,
+                    "Native Focus command sequence is exhausted",
+                )
+            })?;
+        let command = FocusCommand {
+            command_id: format!(
+                "android-notification-focus-{generation}-{revision}-{}",
+                self.native_command_sequence
+            ),
+            expected_revision: revision,
+            intent,
+        };
+        self.execute(&command, observed_now, Some(generation))
+            .await
+            .map(|_| ())
     }
 
     async fn ensure_context(&mut self, recover: bool) -> Result<(), FocusExecutionError> {

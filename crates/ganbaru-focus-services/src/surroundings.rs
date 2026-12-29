@@ -175,9 +175,10 @@ pub trait FocusSurroundings: Send + Sync {
         revision: i64,
     ) -> Result<(), String>;
 
-    /// Removes the phase notification.
+    /// Removes the phase notification. With `waits_for_return`, the run waits for the user after a
+    /// finished phase, so the alert that offers the return stays.
     #[cfg(target_os = "android")]
-    fn cancel_notification(&self) -> Result<(), String>;
+    fn cancel_notification(&self, waits_for_return: bool) -> Result<(), String>;
 
     /// Reads whether the user is at the device. Blocks on system calls.
     #[cfg(desktop)]

@@ -3,6 +3,7 @@
 //! facts carry their own end, so a device that stops publishing cannot hold a follower.
 
 use super::activity::FocusDeviceActivity;
+use super::companion::FocusCompanionNext;
 use super::models::{FocusMode, FocusPhase, FocusSegmentStatus};
 
 /// The phase of another device's run that holds on this device now.
@@ -29,6 +30,11 @@ pub struct FollowedFocusRun {
     pub valid_until_ms: i64,
     /// Whether the phase is the announced successor of the published one.
     pub projected: bool,
+    /// The phase that the executing device enters by itself after a running phase. A phase that
+    /// stands still, and an announced phase itself, name none.
+    pub announced_next: Option<FocusCompanionNext>,
+    /// The planned end of the run on the executing device.
+    pub run_ends_at_ms: i64,
 }
 
 /// The run to follow among the fresh rows of other devices, which come newest first. A row whose
@@ -69,6 +75,8 @@ fn follow(activity: &FocusDeviceActivity, now_ms: i64) -> Option<FollowedFocusRu
         updated_at_ms: activity.updated_at_ms,
         valid_until_ms: 0,
         projected: false,
+        announced_next: None,
+        run_ends_at_ms: companion.event_ends_at_ms,
     };
     let followed = match companion.mode {
         FocusMode::Running => {
@@ -77,6 +85,7 @@ fn follow(activity: &FocusDeviceActivity, now_ms: i64) -> Option<FollowedFocusRu
                 FollowedFocusRun {
                     phase_ends_at_ms: ends_at_ms,
                     valid_until_ms: ends_at_ms,
+                    announced_next: companion.next,
                     ..current
                 }
             } else {

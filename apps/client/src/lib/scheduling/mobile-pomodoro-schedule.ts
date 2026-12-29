@@ -19,6 +19,7 @@ export function buildMobileFocusNotificationCopy(t: Translate) {
     longBreakTitle: t("pomodoroNotification.longBreakTitle"),
     pausedText: t("pomodoroNotification.pausedText"),
     resumeLabel: t("pomodoroNotification.resumeFocusLabel"),
+    returnLabel: t("pomodoroOverlay.returnToFocus"),
     focusCompleteTitle: t("pomodoroNotification.focusCompleteTitle"),
     breakCompleteTitle: t("pomodoroNotification.breakCompleteTitle"),
     sessionCompleteText: t("pomodoroNotification.sessionCompleteText"),

@@ -83,6 +83,7 @@ internal class PomodoroNotificationCopyArgs {
   lateinit var longBreakTitle: String
   lateinit var pausedText: String
   lateinit var resumeLabel: String
+  lateinit var returnLabel: String
   lateinit var focusCompleteTitle: String
   lateinit var breakCompleteTitle: String
   lateinit var sessionCompleteText: String
@@ -115,8 +116,10 @@ internal class PomodoroNotificationUpdateArgs {
 }
 
 @InvokeArg
-internal class FocusNotificationProcessArgs {
+internal class PomodoroNotificationCancelArgs {
   var processNonce: Long = 0
+  /** Whether the run waits for the user after a finished phase, so the boundary alerts stay. */
+  var waitsForReturn: Boolean = false
 }
 
 @InvokeArg
@@ -428,10 +431,10 @@ class MobileNotificationsPlugin(private val activity: Activity) : Plugin(activit
   @Command
   fun cancelPomodoroNotification(invoke: Invoke) {
     try {
-      val args = invoke.parseArgs(FocusNotificationProcessArgs::class.java)
+      val args = invoke.parseArgs(PomodoroNotificationCancelArgs::class.java)
       val scope = NativeFocusProcessScope(args.processNonce)
       scope.publish(NativeFocusAuthority::processOrUnavailable) {
-        PomodoroGuardianClient(activity).cancel(scope)
+        PomodoroGuardianClient(activity).cancel(scope, args.waitsForReturn)
       }
       invoke.resolve()
     } catch (error: Exception) {
@@ -676,7 +679,7 @@ class MobileNotificationsPlugin(private val activity: Activity) : Plugin(activit
 private fun PomodoroNotificationCopyArgs.toCopy(): PomodoroNotificationCopy =
   PomodoroNotificationCopy(
     channelName, channelDescription, alertsChannelName, alertsChannelDescription,
-    focusTitle, shortBreakTitle, longBreakTitle, pausedText, resumeLabel,
+    focusTitle, shortBreakTitle, longBreakTitle, pausedText, resumeLabel, returnLabel,
     focusCompleteTitle, breakCompleteTitle, sessionCompleteText,
   )
 
@@ -713,6 +716,7 @@ private fun PomodoroNotificationStateArgs.toProjection(): PomodoroNotificationPr
       longBreakTitle = copy.longBreakTitle,
       pausedText = copy.pausedText,
       resumeLabel = copy.resumeLabel,
+      returnLabel = copy.returnLabel,
       focusCompleteTitle = copy.focusCompleteTitle,
       breakCompleteTitle = copy.breakCompleteTitle,
       sessionCompleteText = copy.sessionCompleteText,

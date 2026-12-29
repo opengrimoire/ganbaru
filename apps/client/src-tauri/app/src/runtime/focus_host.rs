@@ -23,6 +23,10 @@ use ganbaru_focus_services::FocusService;
 #[cfg(target_os = "android")]
 const NOTIFICATION_RESUME_ACTION: &str = "resume";
 
+/// The Android alert action that returns from a finished break to focus.
+#[cfg(target_os = "android")]
+const NOTIFICATION_RETURN_ACTION: &str = "return";
+
 /// The surfaces of this app that show Focus.
 pub(super) fn platform(app: &AppHandle) -> FocusPlatform {
     FocusPlatform {
@@ -113,10 +117,12 @@ impl FocusSurroundings for AppSurroundings {
         let resumer = service.clone();
         let actions = tauri::ipc::Channel::new(move |body| {
             let action: NativeFocusNotificationAction = body.deserialize()?;
-            if action.action == NOTIFICATION_RESUME_ACTION {
-                resumer.notification_resume(action.run_id, action.phase_id);
-            } else {
-                eprintln!("Ignored unknown Android Focus notification action");
+            match action.action.as_str() {
+                NOTIFICATION_RESUME_ACTION => {
+                    resumer.notification_resume(action.run_id, action.phase_id);
+                }
+                NOTIFICATION_RETURN_ACTION => resumer.notification_return(action.run_id),
+                _ => eprintln!("Ignored unknown Android Focus notification action"),
             }
             Ok(())
         });
@@ -175,9 +181,11 @@ impl FocusSurroundings for AppSurroundings {
     }
 
     #[cfg(target_os = "android")]
-    fn cancel_notification(&self) -> Result<(), String> {
+    fn cancel_notification(&self, waits_for_return: bool) -> Result<(), String> {
         use ganbaru_mobile_notifications::MobileNotificationsExt;
-        self.app.mobile_notifications().cancel_focus_notification()
+        self.app
+            .mobile_notifications()
+            .cancel_focus_notification(waits_for_return)
     }
 
     #[cfg(desktop)]

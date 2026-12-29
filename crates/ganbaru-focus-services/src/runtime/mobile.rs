@@ -1,8 +1,9 @@
 //! Android presentation receives only canonical accepted phases and localized copy.
 
 use ganbaru_pomodoro::{
-    FocusExecutionError, FocusExecutionSnapshot, FocusMode, FocusPhase, FocusRunSnapshot,
-    FocusSegmentSnapshot, FocusSegmentStatus, FollowedFocusRun,
+    FocusCompanionNext, FocusExecutionError, FocusExecutionSnapshot, FocusMode, FocusPhase,
+    FocusPlatform, FocusRunSnapshot, FocusSegmentSnapshot, FocusSegmentStatus, FollowedFocusRun,
+    focus_announced_next,
 };
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +23,7 @@ pub struct FocusNotificationCopy {
     long_break_title: String,
     paused_text: String,
     resume_label: String,
+    return_label: String,
     focus_complete_title: String,
     break_complete_title: String,
     session_complete_text: String,
@@ -39,6 +41,7 @@ impl FocusNotificationCopy {
             &self.long_break_title,
             &self.paused_text,
             &self.resume_label,
+            &self.return_label,
             &self.focus_complete_title,
             &self.break_complete_title,
             &self.session_complete_text,
@@ -83,7 +86,9 @@ pub struct AcceptedNotification {
     total_seconds: i64,
     /// The rhythm of the run. A followed run has none, because its device owns the rhythm.
     config_json: Option<String>,
-    phases: [AcceptedPhase; 1],
+    /// The phase that holds now. A break that the executing device starts without the user
+    /// follows a running focus phase, so that Android shows it while the application is away.
+    phases: Vec<AcceptedPhase>,
     copy: FocusNotificationCopy,
 }
 
@@ -172,6 +177,7 @@ fn accepted_notification(
             running,
             resumable: snapshot.mode == FocusMode::ManualPause,
             pause_lifts_blocking,
+            announced: focus_announced_next(snapshot, FocusPlatform::Android),
         },
         copy,
     )
@@ -185,6 +191,34 @@ struct NotificationTiming {
     running: bool,
     resumable: bool,
     pause_lifts_blocking: bool,
+    /// The phase that follows the running one without the user.
+    announced: Option<FocusCompanionNext>,
+}
+
+/// The current phase, and after a running focus phase the break that its device starts without
+/// the user. The next focus phase is never announced, because only the user starts it.
+fn shown_phases(
+    current: AcceptedPhase,
+    running: bool,
+    announced: Option<FocusCompanionNext>,
+    run_ends_at_ms: i64,
+) -> Vec<AcceptedPhase> {
+    let announced = announced
+        .filter(|next| {
+            running && current.phase == FocusPhase::Focus && next.phase != FocusPhase::Focus
+        })
+        .map(|next| AcceptedPhase {
+            id: format!("{}:next", current.id),
+            phase: next.phase,
+            rhythm_position: current.rhythm_position,
+            starts_at_epoch_ms: current.ends_at_epoch_ms,
+            ends_at_epoch_ms: current
+                .ends_at_epoch_ms
+                .saturating_add(next.duration_ms)
+                .min(run_ends_at_ms),
+        })
+        .filter(|next| next.starts_at_epoch_ms < next.ends_at_epoch_ms);
+    std::iter::once(current).chain(announced).collect()
 }
 
 fn notification_payload(
@@ -214,13 +248,18 @@ fn notification_payload(
             serde_json::to_string(&run.configuration)
                 .map_err(|error| format!("Encode accepted Focus configuration: {error}"))?,
         ),
-        phases: [AcceptedPhase {
-            id: segment.id.clone(),
-            phase: segment.phase,
-            rhythm_position: segment.rhythm_position,
-            starts_at_epoch_ms: segment.actual_start_ms,
-            ends_at_epoch_ms: timing.phase_end,
-        }],
+        phases: shown_phases(
+            AcceptedPhase {
+                id: segment.id.clone(),
+                phase: segment.phase,
+                rhythm_position: segment.rhythm_position,
+                starts_at_epoch_ms: segment.actual_start_ms,
+                ends_at_epoch_ms: timing.phase_end,
+            },
+            timing.running,
+            timing.announced,
+            run.planned_end_ms,
+        ),
         copy,
     })
 }
@@ -256,7 +295,13 @@ fn followed_notification(
         event_id: followed.event_id.clone(),
         event_title: bounded_title(followed.event_title.as_deref()),
         event_date: followed.event_date.clone(),
-        event_ends_at_epoch_ms: followed.phase_ends_at_ms,
+        // A phase that stands still holds until its facts end. A running one ends by itself, so
+        // the end of the run tells whether a finished break still has a focus phase to return to.
+        event_ends_at_epoch_ms: if running {
+            followed.run_ends_at_ms.max(followed.phase_ends_at_ms)
+        } else {
+            followed.phase_ends_at_ms
+        },
         generated_at_epoch_ms: now,
         is_running: running,
         is_resumable: resumable,
@@ -264,14 +309,19 @@ fn followed_notification(
         remaining_seconds: seconds(remaining_ms).min(total_seconds),
         total_seconds,
         config_json: None,
-        phases: [AcceptedPhase {
-            id: followed.phase_id.clone(),
-            phase: followed.phase,
-            rhythm_position: followed.rhythm_position,
-            // The clock of the other device may be ahead of this one.
-            starts_at_epoch_ms: followed.phase_started_at_ms.min(now),
-            ends_at_epoch_ms: followed.phase_ends_at_ms,
-        }],
+        phases: shown_phases(
+            AcceptedPhase {
+                id: followed.phase_id.clone(),
+                phase: followed.phase,
+                rhythm_position: followed.rhythm_position,
+                // The clock of the other device may be ahead of this one.
+                starts_at_epoch_ms: followed.phase_started_at_ms.min(now),
+                ends_at_epoch_ms: followed.phase_ends_at_ms,
+            },
+            running,
+            followed.announced_next,
+            followed.run_ends_at_ms,
+        ),
         copy,
     }))
 }
@@ -317,9 +367,29 @@ fn completion_notification(
             running: false,
             resumable: false,
             pause_lifts_blocking: false,
+            announced: None,
         },
         copy,
     )
+}
+
+/// Whether the run that this device shows waits for the user after a finished phase. The alert
+/// that offers the return stays while it does.
+fn waits_for_return(
+    snapshot: &FocusExecutionSnapshot,
+    followed: Option<&FollowedFocusRun>,
+    now: i64,
+) -> bool {
+    match followed {
+        Some(followed) => followed.mode == FocusMode::ReturnWait,
+        None => {
+            snapshot.mode == FocusMode::ReturnWait
+                && snapshot
+                    .run
+                    .as_ref()
+                    .is_some_and(|run| run.ended_at_ms.is_none() && now < run.planned_end_ms)
+        }
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -432,6 +502,7 @@ impl AndroidPresentation {
                     .phase_deadline_ms
                     .is_some_and(|deadline| now < deadline));
         let followed = followed.filter(|_| !has_phase);
+        let waits = waits_for_return(snapshot, followed, now);
         let key = PublishedPhase {
             generation: projection.vault_generation,
             revision: snapshot.revision,
@@ -541,7 +612,7 @@ impl AndroidPresentation {
                         host.publish_notification(&notification, generation, revision)
                     }
                     None if completed => Ok(()),
-                    None => host.cancel_notification(),
+                    None => host.cancel_notification(waits),
                 }
             })
             .await
@@ -562,7 +633,7 @@ impl AndroidPresentation {
             .state
             .vault
             .runtime()
-            .spawn_blocking(move || host.cancel_notification())
+            .spawn_blocking(move || host.cancel_notification(false))
             .await
             .map_err(|error| format!("Revoke native Focus phase: {error}"))??;
         self.published = None;

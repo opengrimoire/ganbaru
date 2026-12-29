@@ -88,3 +88,17 @@ Built-in presets may cover social media, streaming, news, sports, adult content,
 Presets are maintained rule bundles, not a browsing catalog. Users can disable a broad preset and create a precise custom stack when it causes false positives.
 
 A preset matches listed sites, and keywords in the host or subreddit name. Avoiding a false positive on a common site is more important than catching every distracting site. A keyword must therefore be unlikely inside ordinary words, or the preset must list exceptions for known harmless matches, such as `cryptography` for the `crypto` keyword. NSFW subreddit keywords are broad on purpose, because Reddit itself is a distraction during Focus.
+
+### App categories
+
+The same categories cover phone and computer apps. Each category has one toggle for websites and one for apps, because a user can want only one of them. The app toggles start with the same defaults as the website toggles. A custom category has one toggle for its websites and its apps.
+
+- **Phone apps** match by package name, because it is unique and does not change with the language. Only the keywords also look at the display name.
+- **Computer apps** match by the names and process names of the installed application catalog.
+- A shipped catalog lists the common packages, including popular ones from outside Google Play. It also lists the package prefixes of known publishers, and keywords with exceptions for known harmless matches. Keywords never match system apps.
+- Android declares which apps are games, and so do Linux desktop entries. The gaming category uses this declaration for every game that the catalog does not list, so the catalog does not have to name every game.
+- An app belongs to one built-in category. The most specific match wins: package, publisher prefix, keyword, then the declaration of the system.
+- Messaging apps belong to no category, because people need them to reach each other.
+- An app exception keeps one app available while its category is blocked. Turning off the separate rule of an app is not an exception.
+
+Only installed apps are classified. The phone therefore enforces a short exact list, and the size of the catalog does not affect its battery or memory. A game that only its Linux desktop entry declares is known on that computer alone.

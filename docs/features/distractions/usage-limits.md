@@ -4,12 +4,14 @@ Usage limits are independent daily or weekly budgets. They apply whenever a loca
 
 ## Limit model
 
-A limit has a stable identity, an optional display name, an enabled state, at least one daily or weekly budget, and one or more linked entries. Entries can represent the same habit across platforms, such as a website host, an Android package, and a desktop application. Overlapping sources count once per limit.
+A limit has a stable identity, an optional display name, an enabled state, at least one daily or weekly budget, and at least one linked entry or category. Entries can represent the same habit across platforms, such as a website host, an Android package, and a desktop application. Overlapping sources count once per limit.
 
 - A single-entry limit can take its name from the entry. A multi-entry limit needs a group name.
 - New limits default to one hour daily and no weekly budget.
 - Each linked source uses an event-palette color, always paired with a label.
-- Browser categories are rule presets, not limit entries. Limits target explicit hosts and apps.
+- A category counts its websites, phone apps, and computer apps together. It can be built-in or custom.
+- A category limit counts the category even when the category is not blocked during Focus, because the two choices are independent. It leaves out the website and app exceptions.
+- A limit that names one category and nothing else takes the name of that category. The welcome tour offers one such limit per category, off until the user switches it on, with one hour a day to start.
 - Disabled limits stay visible but never authorize enforcement.
 
 ## Time windows
@@ -41,7 +43,8 @@ A read counts only the sources a budget can count, and cannot fail because of wh
 
 One bad row cannot switch off every budget.
 
-- Sync admission refuses a limit with no entries or an oversized name. It refuses an entry whose id is not a rule id or repeats another, or that has no usable source (none set, blank or oversized text, or an invalid package).
+- Load skips a limit with no entries and no categories, because its categories are separate rows that can arrive later.
+- Sync admission refuses a limit with an oversized name. It refuses an entry whose id is not a rule id or repeats another, or that has no usable source (none set, blank or oversized text, or an invalid package).
 - Load skips any such row that arrives another way. The limit count and entry caps count only the limits that load assembles, so skipped rows never block saving a new limit.
 - Sync admission refuses a usage total dated off the calendar, and the usage read skips any such row.
 - If the configuration still fails to parse, desktop and Android turn limits off, log it once, and keep phase enforcement and valid rules running. Desktop closes for a budget stay refused meanwhile.

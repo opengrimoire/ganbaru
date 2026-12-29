@@ -4,7 +4,7 @@ Desktop and Android enforce selected applications through different operating-sy
 
 ## Shared safety rules
 
-- Only explicitly selected applications can be targets.
+- Only applications that the user selected, or that belong to a category the user left on, can be targets.
 - Selection records a platform identity plus a user-facing label. On Android the identity is the package name. On desktop it is the application name, and the process names come from the installed application catalog at enforcement time, not from the vault.
 - Protected applications are rejected at selection and enforcement time.
 - Stale, disabled, removed, mismatched, or unauthorized rules perform no destructive action.
@@ -18,6 +18,7 @@ Application discovery is on demand. The picker excludes system and basic utility
 A desktop rule stores its identity, application name, and normalized match names.
 
 - A local add derives the identity from the name, but a synced row may carry another one. Settings actions and close authorization use the stored identity and never recompute it.
+- A blocked [app category](rules-and-activation.md#app-categories) adds the installed applications that it matches. The same protected-app policy applies to them.
 - Such a rule stays removable, and any rule can always be disabled. A rule that names a protected app cannot be enabled.
 - The vault configuration never chooses process names. Enforcement uses only the rule's own name and the process names that the installed application catalog lists for it, including entries the picker hides in the current session. A typed rule therefore matches its own name, and a picked app also matches its desktop entry's executable.
 - Generic runtimes, shell hosts, session services (systemd, PipeWire, agents), multiplexers, terminal emulators, and compositors are protected and never sufficient targets, because closing them could affect unrelated work.

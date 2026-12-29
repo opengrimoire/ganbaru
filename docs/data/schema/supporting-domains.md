@@ -69,9 +69,10 @@ Native session checkpoints are keyed by device. They hold portable item and memb
 Portable rules are rows in replicated tables. Browser, desktop, and Android have separate settings and rules, because each surface can carry a different intent.
 
 - **Settings.** One row per vault. Each switch merges on its own, so concurrent toggles of different switches all survive.
-- **Category rules.** A built-in category has a row only when toggled away from its default. Custom categories are rows, and their hosts are host rules scoped to the category.
+- **Category rules.** A built-in category has a row only when toggled away from its default. Custom categories are rows, and their hosts are host rules scoped to the category. The app toggle of a built-in category is a separate row, so it merges apart from the website toggle.
 - **Host and app rules.** Rules are keyed by content, so a removed rule can be added again on another device.
-- **Usage limits.** A limit and its entries merge as one value.
+- **App lists.** The apps of a custom category and the app exceptions are rows keyed by list, platform, and app identity.
+- **Usage limits.** A limit and its entries merge as one value. Each category of a limit is its own row, so concurrent additions of different categories both survive.
 - **Usage totals.** One row per device, source, and local date. Only its device writes it, seconds merge by maximum, and rows are never deleted. A later timezone change never reassigns past usage.
 - **Usage samples.** A local table: each device's usage journal, from which it derives its totals.
 - **Phone apps.** One row per phone with its selectable apps as one value, written only by that phone. Rules never depend on it: a rule keeps its own app name and package.

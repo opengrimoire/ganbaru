@@ -8,6 +8,7 @@ The distraction blocker adds calm, explainable friction when a selected website 
 | --- | --- |
 | Chromium extension and local native messaging | Implemented |
 | Browser domains, categories, allowlists, phase schedules, block page, and usage counting | Implemented |
+| App categories on desktop and Android, app exceptions, and category limits | Implemented, physical acceptance pending |
 | Desktop application selection, protected-process enforcement, and usage counting | Partial across operating-system adapters |
 | Android selected-app usage and Accessibility-based Home redirection | Implemented in source; release validation pending |
 | Firefox extension | Planned |

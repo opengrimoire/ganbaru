@@ -64,7 +64,7 @@ First use runs these screens in order:
 1. A localized language screen.
 2. The vault choice. Its primary action starts from zero in private storage. Restore a backup and import a folder are secondary actions.
 3. The add-device screen. A phone that joins an existing vault does so before onboarding writes anything to the starter vault.
-4. The welcome tour. It shows one screen per feature with a short scene of the real UI. It then asks for the display name, which is required, and optional full name, picture, and projects. It ends with an about screen with the source repository, the full AGPL 3.0 text, and acknowledgments.
+4. The welcome tour. It shows one screen per feature with a short scene of the real UI. It then asks for the display name, which is required, and optional full name, picture, and projects. Next it asks which app categories and apps to block, and how much time each category gets in a day. It ends with an about screen with the source repository, the full AGPL 3.0 text, and acknowledgments.
 5. The Android access review.
 
 Onboarding follows these rules:

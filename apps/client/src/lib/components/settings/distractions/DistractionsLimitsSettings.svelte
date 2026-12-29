@@ -392,7 +392,14 @@
                 )}
               </div>
 
-              <DistractionsUsageBar segments={budget.segments} formatSeconds={formatMinutes} onOpen={loadPhoneAppNames} />
+              <DistractionsUsageBar
+                segments={budget.segments}
+                heading={budget.period === "week"
+                  ? t("settings.distractions.limits.usageDetailsThisWeek")
+                  : t("settings.distractions.limits.usageDetailsToday")}
+                formatSeconds={formatMinutes}
+                onOpen={loadPhoneAppNames}
+              />
             </div>
           {:else}
             <div class="text-[0.8rem] text-muted-foreground">

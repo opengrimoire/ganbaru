@@ -35,10 +35,13 @@
    */
   let {
     segments,
+    heading,
     formatSeconds,
     onOpen = () => {},
   }: {
     segments: readonly UsageBarSegment[];
+    /** Names the period of the bar above its details. */
+    heading: string;
     formatSeconds: (seconds: number) => string;
     /** Runs when the details open, for data that only they need. */
     onOpen?: () => void;
@@ -148,6 +151,7 @@
     class:invisible={details.style === null}
     style={details.style ?? "left: 0; top: 0;"}
   >
+    <div class="font-medium text-foreground">{heading}</div>
     {#each segments as segment (segment.key)}
       {@const only = segment.sources.length === 1 ? segment.sources[0] : undefined}
       <div class="flex min-w-0 flex-col gap-1">

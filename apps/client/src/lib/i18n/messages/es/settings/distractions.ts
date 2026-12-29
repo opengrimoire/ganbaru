@@ -129,6 +129,8 @@ export const distractions = {
     today: "hoy",
     linkedSource: "Fuente vinculada",
     usageDetails: "Uso por sitio y aplicación",
+    usageDetailsToday: "Hoy",
+    usageDetailsThisWeek: "Esta semana",
     sourceWebsite: "Sitio web",
     sourcePhoneApp: "Aplicación del teléfono",
     sourceDesktopApp: "Aplicación de escritorio",

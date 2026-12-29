@@ -36,5 +36,7 @@ fn focus_state() -> DistractionsRuntimeState {
 mod catalog;
 mod close_authorization;
 mod contract;
+#[cfg(target_os = "linux")]
+mod process_scan;
 mod rules;
 mod state_files;

@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+use super::catalog::last_desktop_catalog_index;
 use super::*;
 
 #[cfg(target_os = "linux")]
@@ -82,7 +84,11 @@ impl DesktopProcessController for SystemDesktopProcessController {
         if !process_path.exists() {
             return Ok(None);
         }
-        Ok(observe_linux_process(&process_path, process_id))
+        Ok(observe_linux_process(
+            &process_path,
+            process_id,
+            last_desktop_catalog_index().store_games(),
+        ))
     }
 
     fn signal(

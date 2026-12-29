@@ -8,6 +8,7 @@ use super::authorization::{
 use super::catalog::{DesktopCatalogIndex, desktop_catalog_index};
 use super::*;
 use ganbaru_distractions::accounting;
+use ganbaru_distractions::app_categories::excepted_desktop_names;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -115,6 +116,8 @@ struct Context {
     rules_revision: u64,
     config: Value,
     limits: limits::LimitsConfig,
+    /// Name keys of the apps that no category covers.
+    excepted: HashSet<String>,
     observation: accounting::Observation,
     foreground: DistractionsForegroundDesktopAppStatus,
     phase: Option<DistractionsRuntimeState>,
@@ -593,6 +596,7 @@ impl Owner {
                 let limits = limits.with_category_desktop_apps();
                 let phase_rules = policy::phase_rules(&config, phase.as_ref(), &catalog)?;
                 let usage_rules = policy::usage_rules(&limits, &catalog);
+                let excepted = excepted_desktop_names(&config)?;
                 let monotonic = Instant::now();
                 let wall_ms = now_epoch_ms();
                 let foreground = if usage_rules.is_empty() {
@@ -606,18 +610,20 @@ impl Owner {
                     control.generation.load(Ordering::Acquire) != generation
                         || monotonic.elapsed() > MAX_ACTION_AGE
                 };
-                let phase_matches = list_blocked_desktop_app_matches(phase_rules, cancelled);
+                let phase_matches =
+                    list_blocked_desktop_app_matches(phase_rules, &excepted, cancelled);
                 let open_matches = if !foreground.available
                     && foreground
                         .reason
                         .as_deref()
                         .is_some_and(|reason| reason.to_ascii_lowercase().contains("wayland"))
                 {
-                    list_blocked_desktop_app_matches(usage_rules, cancelled)
+                    list_blocked_desktop_app_matches(usage_rules, &excepted, cancelled)
                 } else {
                     Vec::new()
                 };
-                let sources = if let Some(source) = policy::foreground_source(&limits, &foreground)
+                let sources = if let Some(source) =
+                    policy::foreground_source(&limits, &foreground, &excepted)
                 {
                     vec![source]
                 } else {
@@ -637,6 +643,7 @@ impl Owner {
                     rules_revision: rules.revision,
                     config,
                     limits,
+                    excepted,
                     observation,
                     foreground,
                     phase,
@@ -885,13 +892,15 @@ impl Owner {
                 }
             }
         }
-        let foreground_limit = policy::foreground_source(&context.limits, &context.foreground)
-            .and_then(|source| {
-                policy::exhausted_rule(&context.limits, &totals, &source).map(|rule| (source, rule))
-            })
-            .filter(|(source, (identity, _))| {
-                self.allow_limit_attempt(format!("{:?}|{}", identity, source.key))
-            });
+        let foreground_limit =
+            policy::foreground_source(&context.limits, &context.foreground, &context.excepted)
+                .and_then(|source| {
+                    policy::exhausted_rule(&context.limits, &totals, &source)
+                        .map(|rule| (source, rule))
+                })
+                .filter(|(source, (identity, _))| {
+                    self.allow_limit_attempt(format!("{:?}|{}", identity, source.key))
+                });
         let context = Arc::new(context);
         let mut closed = Vec::new();
         for (observed, limit_name) in targets.into_iter().take(MAX_CLOSES_PER_OBSERVATION) {

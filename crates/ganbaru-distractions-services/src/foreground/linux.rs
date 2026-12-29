@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(target_os = "linux")]
+use crate::catalog::last_desktop_catalog_index;
 
 #[cfg(target_os = "linux")]
 pub fn is_wayland_session() -> bool {
@@ -99,10 +101,18 @@ fn x11_window_status<C: x11rb::connection::Connection>(
     let mut match_names = Vec::new();
     match_names.extend(wm_class_names);
     match_names.extend(process_names);
+    let observed = process_id.and_then(|id| {
+        observe_linux_process(
+            &PathBuf::from("/proc").join(id.to_string()),
+            id,
+            last_desktop_catalog_index().store_games(),
+        )
+    });
+    if let Some(observed) = &observed {
+        match_names.extend(observed.match_names.iter().cloned());
+    }
     let mut status = foreground_status_from_parts(app_name, process_name, process_id, match_names);
-    status.process_identity = process_id
-        .and_then(|id| observe_linux_process(&PathBuf::from("/proc").join(id.to_string()), id))
-        .map(|observed| observed.process_identity);
+    status.process_identity = observed.map(|observed| observed.process_identity);
     Ok(status)
 }
 

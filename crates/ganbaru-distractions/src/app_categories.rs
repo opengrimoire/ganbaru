@@ -33,6 +33,11 @@ pub const PHONE_APPS_KEY: &str = "phoneApps";
 struct Catalog {
     /// Launchers and runtimes that start many apps, so their process name identifies none.
     shared_process_names: HashSet<String>,
+    /// Game stores and launchers whose games are recognized on their own. Blocking a category closes
+    /// them, but a usage limit leaves them out, so downloading a game uses up no time.
+    launcher_names: HashSet<String>,
+    /// Steam apps that are programs rather than games, whatever type Steam gives them.
+    steam_software_ids: HashSet<u32>,
     /// Packages of the system and the phone maker, which only an exact entry may categorize.
     system_package_prefixes: Vec<String>,
     categories: Vec<CatalogCategory>,
@@ -64,6 +69,43 @@ fn catalog() -> &'static Catalog {
         serde_json::from_str(include_str!("app_categories/catalog.json"))
             .expect("embedded app categories must be valid JSON")
     })
+}
+
+/// Match name of an installed Steam app. Proton gives its windows the same name.
+pub fn steam_app_key(app_id: u32) -> String {
+    format!("{STEAM_APP_PREFIX}{app_id}")
+}
+
+const STEAM_APP_PREFIX: &str = "steam_app_";
+
+/// Prefix of the match name of a game installed from the Epic Games Store.
+pub const EPIC_GAME_PREFIX: &str = "epic_app_";
+
+/// Prefix of the match name of a game installed from GOG.
+pub const GOG_GAME_PREFIX: &str = "gog_app_";
+
+/// Whether a Steam app is a known program, such as a wallpaper or drawing tool.
+pub fn is_steam_software(app_id: u32) -> bool {
+    catalog().steam_software_ids.contains(&app_id)
+}
+
+/// Whether a process name key stands for a game of a store. It also holds for a game that is not
+/// installed here, whose recorded time came from another computer or from before it was removed.
+fn is_store_game_key(key: &str) -> bool {
+    match key.strip_prefix(STEAM_APP_PREFIX) {
+        Some(app_id) => app_id
+            .parse()
+            .is_ok_and(|app_id| !is_steam_software(app_id)),
+        None => key.starts_with(EPIC_GAME_PREFIX) || key.starts_with(GOG_GAME_PREFIX),
+    }
+}
+
+/// Whether a process name belongs to a launcher whose games are recognized on their own.
+fn is_launcher_name(name: &str) -> bool {
+    let key = app_name_key(name);
+    catalog()
+        .launcher_names
+        .contains(key.strip_suffix(".exe").unwrap_or(&key))
 }
 
 /// The built-in category of an Android app. An exact package decides first, then the prefix of a
@@ -157,10 +199,17 @@ pub struct CategoryDesktopApp {
 }
 
 impl CategoryDesktopApp {
+    const IDENTITY_PREFIX: &str = "category:";
+
     /// Address of the app in the close rules of a category. The same name always gives the same
     /// identity, so close authorization finds the app again in newly read rules.
     pub fn identity(&self) -> String {
-        format!("category:{}", app_name_key(&self.name))
+        format!("{}{}", Self::IDENTITY_PREFIX, app_name_key(&self.name))
+    }
+
+    /// Whether a close rule stands for an app of a category instead of an app picked by hand.
+    pub fn is_identity(identity: &str) -> bool {
+        identity.starts_with(Self::IDENTITY_PREFIX)
     }
 }
 
@@ -331,7 +380,9 @@ impl CategoryMembers {
                     .installed_categories
                     .get(&process)
                     .or_else(|| desktop_process_categories().get(&process))
-                    .copied();
+                    .copied()
+                    .or_else(|| is_store_game_key(&process).then_some(GAMING_CATEGORY))
+                    .filter(|_| !is_launcher_name(&process));
                 positions(&|id| match self.custom.get(id) {
                     Some(custom) => custom.processes.contains(&process),
                     None => built_in == Some(id),
@@ -427,6 +478,19 @@ impl CategoryMembers {
         apps.retain(|app| !app.match_names.is_empty());
         apps
     }
+
+    /// The desktop apps whose time a limit on the category `id` counts. Launchers are left out
+    /// unless a custom category lists them.
+    pub fn limited_desktop_apps(&self, id: &str) -> Vec<CategoryDesktopApp> {
+        let mut apps = self.desktop_apps(id);
+        if !self.custom.contains_key(id) {
+            for app in &mut apps {
+                app.match_names.retain(|name| !is_launcher_name(name));
+            }
+            apps.retain(|app| !app.match_names.is_empty());
+        }
+        apps
+    }
 }
 
 /// The catalog's own copy of a built-in category id.
@@ -471,6 +535,12 @@ pub fn blocked_packages(root: &Value) -> Result<Vec<String>, String> {
         .flat_map(|id| members.packages(id))
         .filter(|package| seen.insert(package.clone()))
         .collect())
+}
+
+/// Name keys of the desktop apps that no category covers. A process with one of these names stays
+/// out of every category, also when a category knows it by another name.
+pub fn excepted_desktop_names(root: &Value) -> Result<HashSet<String>, String> {
+    Ok(CategoryMembers::from_root(root)?.exceptions.processes)
 }
 
 /// The desktop apps the category toggles block, once each.

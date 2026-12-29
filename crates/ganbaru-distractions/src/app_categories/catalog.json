@@ -41,6 +41,160 @@
     "wine64-preloader",
     "xdg-open"
   ],
+  "launcherNames": [
+    "app.twintaillauncher.ttl",
+    "battle.net",
+    "battle.net launcher",
+    "com.epicgames.eglv2",
+    "com.epicgames.launcher",
+    "com.github.tkashkin.gamehub",
+    "com.heroicgameslauncher.hgl",
+    "com.overwolf.curseforge",
+    "com.valvesoftware.steam",
+    "curseforge",
+    "dev.goats.xivlauncher",
+    "ea",
+    "ea app",
+    "ea desktop",
+    "eabackgroundservice",
+    "eadesktop",
+    "ealauncher",
+    "emulationstation",
+    "epic games launcher",
+    "epicgameslauncher",
+    "epicwebhelper",
+    "es-de",
+    "evelauncher",
+    "faugus launcher",
+    "faugus-launcher",
+    "ffxivlauncher",
+    "ffxivlauncher64",
+    "fortnitelauncher",
+    "galaxyclient",
+    "galaxyclient helper",
+    "gamehub",
+    "gog galaxy",
+    "heroic",
+    "heroic games launcher",
+    "hytale-launcher",
+    "io.github.faugus.faugus-launcher",
+    "io.itch.itch",
+    "itch",
+    "itch.io",
+    "jagexlauncher",
+    "lutris",
+    "marvelrivals_launcher",
+    "moe.launcher.an-anime-game-launcher",
+    "moe.launcher.sleepy-launcher",
+    "moe.launcher.the-honkers-railway-launcher",
+    "net.lutris.lutris",
+    "nikke_launcher",
+    "riot client",
+    "riot client services",
+    "riotclientcrashhandler",
+    "riotclientservices",
+    "riotclientux",
+    "robloxplayerlauncher",
+    "steam",
+    "steam (runtime)",
+    "steam-native",
+    "steam-runtime",
+    "steamwebhelper",
+    "twintail launcher",
+    "ubisoft connect",
+    "ubisoftconnect",
+    "upc",
+    "uplaywebcore"
+  ],
+  "steamSoftwareIds": [
+    220700,
+    223850,
+    227260,
+    228980,
+    235900,
+    248170,
+    250820,
+    280680,
+    363890,
+    365670,
+    382110,
+    388080,
+    404790,
+    431730,
+    431960,
+    458750,
+    464170,
+    524390,
+    571890,
+    616720,
+    629520,
+    665300,
+    721090,
+    857320,
+    861590,
+    920490,
+    993090,
+    1009850,
+    1036640,
+    1068820,
+    1070560,
+    1096900,
+    1173510,
+    1174860,
+    1234730,
+    1244040,
+    1283970,
+    1325860,
+    1364390,
+    1366800,
+    1391110,
+    1463740,
+    1477830,
+    1628350,
+    1692080,
+    1745780,
+    1787090,
+    1812620,
+    1898830,
+    1905180,
+    2370570,
+    2375780,
+    2485190,
+    2888120,
+    2987180,
+    3046550,
+    3056390,
+    3116010,
+    3138960,
+    3165690,
+    3174550,
+    3301060,
+    3326890,
+    3474900,
+    3477300,
+    3625270,
+    3832010,
+    3882070,
+    3911020,
+    3990740,
+    4006040,
+    4036790,
+    4055380,
+    4059160,
+    4255580,
+    4301100,
+    4329260,
+    4329280,
+    4484970,
+    4505440,
+    4544470,
+    4601350,
+    4776250,
+    4818300,
+    4940750,
+    4989960,
+    5493950
+  ],
   "systemPackagePrefixes": [
     "android",
     "com.android.",
@@ -2260,6 +2414,7 @@
         {
           "name": "Epic Games Launcher",
           "matchNames": [
+            "com.epicgames.eglv2",
             "com.epicgames.launcher",
             "epicgameslauncher",
             "epicwebhelper"
@@ -2276,6 +2431,7 @@
         {
           "name": "Ubisoft Connect",
           "matchNames": [
+            "upc",
             "uplaywebcore"
           ]
         },
@@ -2734,6 +2890,8 @@
             "com.jagex.runescape",
             "jagexlauncher",
             "net.runelite.runelite",
+            "osclient",
+            "rs2client",
             "runelite",
             "runescape"
           ]
@@ -3641,15 +3799,23 @@
           "name": "Yuzu family (Switch)",
           "matchNames": [
             "app.ryujinx.ryujinx",
+            "citron",
             "dev.eden_emu.eden",
+            "eden",
             "ryujinx",
+            "sudachi",
             "suyu",
             "yuzu"
           ]
         },
         {
-          "name": "Azahar",
+          "name": "Nintendo 3DS emulators",
           "matchNames": [
+            "azahar",
+            "citra",
+            "citra-qt",
+            "lime3ds",
+            "lime3ds-gui",
             "org.azahar_emu.azahar"
           ]
         },
@@ -3657,6 +3823,7 @@
           "name": "PCSX2",
           "matchNames": [
             "net.pcsx2.pcsx2",
+            "pcsx2",
             "pcsx2-qt"
           ]
         },
@@ -3677,6 +3844,7 @@
         {
           "name": "DuckStation",
           "matchNames": [
+            "duckstation-qt",
             "duckstation-qt-x64-releaseltcg",
             "duckstation-x64",
             "org.duckstation.duckstation"
@@ -3705,17 +3873,23 @@
           ]
         },
         {
-          "name": "mGBA",
+          "name": "Game Boy emulators",
           "matchNames": [
+            "com.vba_m.visualboyadvance-m",
             "io.mgba.mgba",
             "mgba",
-            "mgba-qt"
+            "mgba-qt",
+            "skyemu",
+            "visualboyadvance-m"
           ]
         },
         {
           "name": "Snes9x",
           "matchNames": [
-            "com.snes9x.snes9x"
+            "com.snes9x.snes9x",
+            "snes9x",
+            "snes9x-gtk",
+            "snes9x-x64"
           ]
         },
         {
@@ -3738,12 +3912,21 @@
         {
           "name": "Nintendo 64 emulators",
           "matchNames": [
-            "cen64"
+            "cen64",
+            "com.github.rosalie241.rmg",
+            "gopher64",
+            "mupen64plus",
+            "mupen64plus-gui",
+            "net.sourceforge.m64py.m64py",
+            "project64",
+            "rmg",
+            "simple64-gui"
           ]
         },
         {
           "name": "Dreamcast emulators",
           "matchNames": [
+            "flycast",
             "org.flycast.flycast",
             "redream"
           ]
@@ -3759,7 +3942,9 @@
         {
           "name": "Mednafen",
           "matchNames": [
-            "mednafen"
+            "com.github.amatcoder.mednaffe",
+            "mednafen",
+            "mednaffe"
           ]
         },
         {
@@ -3803,6 +3988,46 @@
           "name": "EasyRPG Player",
           "matchNames": [
             "easyrpg-player"
+          ]
+        },
+        {
+          "name": "NES emulators",
+          "matchNames": [
+            "ca._0ldsk00l.nestopia",
+            "fceux",
+            "io.github.punesemu.punes",
+            "nestopia",
+            "punes"
+          ]
+        },
+        {
+          "name": "Sega emulators",
+          "matchNames": [
+            "blastem",
+            "com.retrodev.blastem",
+            "io.github.strikerx3.ymir",
+            "yabause",
+            "ymir-sdl3"
+          ]
+        },
+        {
+          "name": "Vita3K",
+          "matchNames": [
+            "vita3k"
+          ]
+        },
+        {
+          "name": "EmulationStation",
+          "matchNames": [
+            "emulationstation",
+            "es-de"
+          ]
+        },
+        {
+          "name": "Faugus Launcher",
+          "matchNames": [
+            "faugus-launcher",
+            "io.github.faugus.faugus-launcher"
           ]
         }
       ]

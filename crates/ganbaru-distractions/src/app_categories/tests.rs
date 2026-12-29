@@ -226,3 +226,64 @@ fn categories_cover_usage_even_while_they_are_not_blocked() {
     assert!(covering("desktop-app", "steam").is_empty());
     assert!(covering("mobile-app", "com.example.calculator").is_empty());
 }
+
+#[test]
+fn a_gaming_limit_counts_the_games_of_a_launcher_and_not_the_launcher() {
+    let mut root = root();
+    root["distractions"]["exceptionApps"] = json!([]);
+    root["distractions"]["customCategoryStacks"][0]["apps"] = json!([
+        { "platform": "desktop", "identity": "steam", "name": "Steam", "matchNames": ["steam"] }
+    ]);
+    let apps = [
+        installed("Steam", "gaming", &["steam", "steam.exe"]),
+        installed("Hollow Cave", "gaming", &["steam_app_10"]),
+    ];
+    let mut members = CategoryMembers::from_root(&root).unwrap();
+    members.add_installed_apps(&apps);
+    let has = |apps: &[CategoryDesktopApp], name: &str| {
+        apps.iter().any(|app| {
+            app.match_names
+                .iter()
+                .any(|known| app_name_key(known) == name)
+        })
+    };
+
+    let blocked = blocked_desktop_apps(&root, &apps).unwrap();
+    assert!(has(&blocked, "steam") && has(&blocked, "steam_app_10"));
+    let limited = members.limited_desktop_apps("gaming");
+    assert!(has(&limited, "steam_app_10") && has(&limited, "minecraft-launcher"));
+    assert!(!has(&limited, "steam") && !has(&limited, "steam.exe"));
+    assert!(has(
+        &members.limited_desktop_apps("custom-reading"),
+        "steam"
+    ));
+
+    let ids = ["gaming", "custom-reading"];
+    let covering = |key| members.covering(&ids, "desktop-app", key);
+    assert_eq!(covering("steam"), [1]);
+    assert!(covering("Steam.exe") == [0; 0] && covering("heroic").is_empty());
+}
+
+#[test]
+fn a_store_game_of_another_computer_counts_as_a_game() {
+    let members = CategoryMembers::from_root(&root()).unwrap();
+    let covering = |key: &str| members.covering(&["gaming"], "desktop-app", key);
+    for key in [&steam_app_key(730), "epic_app_isles", "gog_app_1207"] {
+        assert_eq!(covering(key), [0], "{key}");
+    }
+    for key in [&steam_app_key(431_960), "steam_app_", "steam_app_x"] {
+        assert!(covering(key).is_empty(), "{key}");
+    }
+}
+
+#[test]
+fn every_launcher_name_belongs_to_a_known_game_app() {
+    let known = desktop_process_categories();
+    for name in &catalog().launcher_names {
+        assert_eq!(name, &app_name_key(name));
+        assert!(!name.ends_with(".exe"), "{name}");
+    }
+    for name in ["steam", "lutris", "com.heroicgameslauncher.hgl"] {
+        assert!(is_launcher_name(name) && known.get(name) == Some(&GAMING_CATEGORY));
+    }
+}

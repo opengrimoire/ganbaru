@@ -833,14 +833,21 @@ fn status_real_uid_reads_the_first_uid_field() {
 #[test]
 fn observation_skips_processes_of_other_users() {
     let own_id = std::process::id();
-    let own = super::observe_linux_process(std::path::Path::new("/proc/self"), own_id);
+    let own = super::observe_linux_process(
+        std::path::Path::new("/proc/self"),
+        own_id,
+        &Default::default(),
+    );
     assert!(own.is_some());
     let init_status = std::fs::read_to_string("/proc/1/status").unwrap_or_default();
     let own_status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
     let init_uid = super::processes::linux_status_real_uid(&init_status);
     let own_uid = super::processes::linux_status_real_uid(&own_status);
     if init_uid.is_some() && init_uid != own_uid {
-        assert!(super::observe_linux_process(std::path::Path::new("/proc/1"), 1).is_none());
+        assert!(
+            super::observe_linux_process(std::path::Path::new("/proc/1"), 1, &Default::default())
+                .is_none()
+        );
     }
 }
 

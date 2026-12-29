@@ -132,9 +132,11 @@ pub(super) fn usage_rules(
 }
 
 /// Match configured identities only. Never use a window title or collect unselected applications.
+/// An app with a name key in `excepted` counts only where a limit names it.
 pub(super) fn foreground_source(
     config: &limits::LimitsConfig,
     status: &DistractionsForegroundDesktopAppStatus,
+    excepted: &HashSet<String>,
 ) -> Option<accounting::UsageSource> {
     if !status.available || !config.enabled {
         return None;
@@ -146,12 +148,15 @@ pub(super) fn foreground_source(
     {
         return None;
     }
+    let is_excepted = observed
+        .iter()
+        .any(|name| excepted.contains(&app_name_key(name)));
     for limit in &config.items {
         if !limit.enabled {
             continue;
         }
         for entry in &limit.entries {
-            if !is_safe_entry(entry) {
+            if !is_safe_entry(entry) || (is_excepted && entry.from_category) {
                 continue;
             }
             let configured = if entry.desktop_app_match_names.is_empty() {
@@ -255,21 +260,21 @@ mod tests {
             Some(42),
             vec!["game.exe".into()],
         );
-        let selected = foreground_source(&config, &status).unwrap();
+        let selected = foreground_source(&config, &status, &HashSet::new()).unwrap();
         assert_eq!(selected.key, "game.exe");
         assert_eq!(selected.label, "My game");
         status.match_names.push("bash".into());
-        assert!(foreground_source(&config, &status).is_none());
+        assert!(foreground_source(&config, &status, &HashSet::new()).is_none());
         status = foreground_status_from_parts(
             "Unselected app",
             Some("other.exe".into()),
             Some(43),
             vec![],
         );
-        assert!(foreground_source(&config, &status).is_none());
+        assert!(foreground_source(&config, &status, &HashSet::new()).is_none());
         let mut disabled = config;
         disabled.enabled = false;
-        assert!(foreground_source(&disabled, &status).is_none());
+        assert!(foreground_source(&disabled, &status, &HashSet::new()).is_none());
     }
 
     #[test]
@@ -297,7 +302,7 @@ mod tests {
             Some(42),
             vec!["tinyquest".into()],
         );
-        let source = foreground_source(&config, &status).unwrap();
+        let source = foreground_source(&config, &status, &HashSet::new()).unwrap();
         assert_eq!(source.label, "Tiny Quest");
         let budgets = limits::totals(
             &counted,
@@ -318,6 +323,8 @@ mod tests {
                 entry_id: "category:tiny quest".into()
             }
         );
+        let excepted = HashSet::from(["tinyquest".to_string()]);
+        assert!(foreground_source(&config, &status, &excepted).is_none());
     }
 
     #[test]

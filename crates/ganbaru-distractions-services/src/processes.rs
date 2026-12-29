@@ -1,4 +1,8 @@
+#[cfg(target_os = "linux")]
+use super::catalog::{last_desktop_catalog_index, store_games::StoreGames};
 use super::*;
+#[cfg(target_os = "linux")]
+use ganbaru_distractions::app_categories::CategoryDesktopApp;
 #[cfg(target_os = "linux")]
 use std::sync::Arc;
 
@@ -10,17 +14,46 @@ pub(super) fn read_linux_process_names(path: &Path) -> Vec<String> {
             names.push(name);
         }
     }
-    if let Ok(cmdline) = std::fs::read(path.join("cmdline")) {
-        if let Some(first_arg) = cmdline.split(|byte| *byte == 0).next() {
-            if !first_arg.is_empty() {
-                let command = String::from_utf8_lossy(first_arg);
-                if let Some(name) = normalize_process_match_name(&command) {
-                    names.push(name);
-                }
-            }
-        }
+    if let Some(name) =
+        linux_process_command(path).and_then(|command| normalize_process_match_name(&command))
+    {
+        names.push(name);
     }
     names
+}
+
+/// The command a process was started with, without its arguments.
+#[cfg(target_os = "linux")]
+fn linux_process_command(path: &Path) -> Option<String> {
+    let cmdline = std::fs::read(path.join("cmdline")).ok()?;
+    let command = cmdline.split(|byte| *byte == 0).next()?;
+    (!command.is_empty()).then(|| String::from_utf8_lossy(command).into_owned())
+}
+
+/// Start of the file names of the Wine loaders, which every Windows program runs in.
+#[cfg(target_os = "linux")]
+const WINE_LOADER_PREFIX: &str = "wine";
+
+/// The match name of the store game that a process belongs to, by the program it runs.
+#[cfg(target_os = "linux")]
+fn linux_store_game(path: &Path, executable: &str, games: &StoreGames) -> Option<String> {
+    let runs_in_wine = executable
+        .rsplit('/')
+        .next()
+        .is_some_and(|name| name.starts_with(WINE_LOADER_PREFIX));
+    if !executable.is_empty() && !runs_in_wine {
+        return games.key_for_program(executable).map(ToOwned::to_owned);
+    }
+    // Wine shows the Windows path of the program as its command.
+    let command = linux_process_command(path)?;
+    let is_relative = !command.starts_with(['/', '\\']) && !command.contains(':');
+    let program = if is_relative {
+        let folder = std::fs::read_link(path.join("cwd")).ok()?;
+        format!("{}/{command}", folder.to_string_lossy())
+    } else {
+        command
+    };
+    games.key_for_program(&program).map(ToOwned::to_owned)
 }
 
 /// Start time from `/proc/<pid>/stat`, in clock ticks since boot. Together with the process ID
@@ -95,6 +128,7 @@ fn update_process_identity_hash(hasher: &mut Sha256, value: &str) {
 pub(super) fn observe_linux_process(
     path: &Path,
     process_id: u32,
+    games: &StoreGames,
 ) -> Option<ObservedDesktopProcess> {
     if !is_current_user_process(path) {
         return None;
@@ -116,6 +150,12 @@ pub(super) fn observe_linux_process(
         update_process_identity_hash(&mut hasher, &app_name_key(name));
     }
     let process_identity = format!("{:x}", hasher.finalize());
+    // Added after the identity, which must stay the same when the installed games change.
+    match_names.extend(linux_store_game(
+        path,
+        strip_deleted_suffix(&executable),
+        games,
+    ));
     Some(ObservedDesktopProcess {
         process_name,
         match_names,
@@ -129,22 +169,44 @@ pub(super) fn observe_linux_process(
 const DELETED_EXECUTABLE_SUFFIX: &str = " (deleted)";
 
 #[cfg(target_os = "linux")]
-pub(super) fn linux_executable_name(executable: &str) -> Option<String> {
-    let executable = executable
+fn strip_deleted_suffix(executable: &str) -> &str {
+    executable
         .strip_suffix(DELETED_EXECUTABLE_SUFFIX)
-        .unwrap_or(executable);
-    normalize_process_match_name(executable)
+        .unwrap_or(executable)
 }
 
 #[cfg(target_os = "linux")]
+pub(super) fn linux_executable_name(executable: &str) -> Option<String> {
+    normalize_process_match_name(strip_deleted_suffix(executable))
+}
+
+/// Whether a close rule covers its app through a category instead of naming it.
+#[cfg(target_os = "linux")]
+fn is_category_rule(identity: &DistractionsDesktopRuleIdentity) -> bool {
+    match identity {
+        DistractionsDesktopRuleIdentity::DesktopApp { rule_id } => {
+            CategoryDesktopApp::is_identity(rule_id)
+        }
+        DistractionsDesktopRuleIdentity::UsageLimit { entry_id, .. } => {
+            CategoryDesktopApp::is_identity(entry_id)
+        }
+    }
+}
+
+/// Lists the running apps that match `apps`. A process with a name key in `excepted` matches no
+/// rule of a category.
+#[cfg(target_os = "linux")]
 pub(super) fn list_blocked_desktop_app_matches(
     apps: Vec<DistractionsDesktopAppRuleInput>,
+    excepted: &HashSet<String>,
     is_cancelled: impl Fn() -> bool,
 ) -> Vec<DistractionsRunningDesktopAppMatch> {
     scan_blocked_desktop_app_matches(
         Path::new("/proc"),
         std::process::id(),
         apps,
+        excepted,
+        last_desktop_catalog_index().store_games(),
         |is_cancelled| current_session_anchors(is_cancelled),
         is_cancelled,
     )
@@ -157,6 +219,8 @@ pub(super) fn scan_blocked_desktop_app_matches(
     proc_root: &Path,
     current_process_id: u32,
     apps: Vec<DistractionsDesktopAppRuleInput>,
+    excepted: &HashSet<String>,
+    games: &StoreGames,
     session_anchors: impl FnOnce(&dyn Fn() -> bool) -> Option<Arc<SessionAnchors>>,
     is_cancelled: impl Fn() -> bool,
 ) -> Vec<DistractionsRunningDesktopAppMatch> {
@@ -183,14 +247,21 @@ pub(super) fn scan_blocked_desktop_app_matches(
         if process_id <= 1 || process_id == current_process_id {
             continue;
         }
-        let Some(observed) = observe_linux_process(&entry.path(), process_id) else {
+        let Some(observed) = observe_linux_process(&entry.path(), process_id, games) else {
             continue;
         };
+        let is_excepted = observed
+            .match_names
+            .iter()
+            .any(|name| excepted.contains(&app_name_key(name)));
         for process_name in &observed.match_names {
             let key = app_name_key(process_name);
             let Some(rule_matcher) = matchers.get(&key) else {
                 continue;
             };
+            if is_excepted && is_category_rule(&rule_matcher.rule_identity) {
+                continue;
+            }
             if !seen_processes.insert(process_id) {
                 break;
             }
@@ -224,6 +295,7 @@ pub(super) fn scan_blocked_desktop_app_matches(
 #[cfg(not(target_os = "linux"))]
 pub(super) fn list_blocked_desktop_app_matches(
     apps: Vec<DistractionsDesktopAppRuleInput>,
+    _excepted: &HashSet<String>,
     _is_cancelled: impl Fn() -> bool,
 ) -> Vec<DistractionsRunningDesktopAppMatch> {
     for app in apps {

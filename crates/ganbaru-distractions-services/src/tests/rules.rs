@@ -82,6 +82,6 @@ fn process_scan_cancellation_discards_partial_matches() {
         name: "Steam".to_string(),
         match_names: vec!["steam".to_string()],
     }];
-    let matches = super::list_blocked_desktop_app_matches(apps, || true);
+    let matches = super::list_blocked_desktop_app_matches(apps, &Default::default(), || true);
     assert!(matches.is_empty());
 }

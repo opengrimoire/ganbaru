@@ -708,6 +708,8 @@ mod tests {
                 &fixture.root,
                 400,
                 apps,
+                &Default::default(),
+                &Default::default(),
                 |_| anchors,
                 || false,
             )

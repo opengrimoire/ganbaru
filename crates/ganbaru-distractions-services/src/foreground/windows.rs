@@ -5,6 +5,8 @@
 
 #[cfg(windows)]
 use super::*;
+#[cfg(windows)]
+use crate::catalog::last_desktop_catalog_index;
 
 #[cfg(any(windows, test))]
 fn validated_window_process_id(thread_id: u32, process_id: u32) -> Option<u32> {
@@ -89,6 +91,12 @@ fn windows_status_for_window(
         .unwrap_or_else(|| format!("process-{process_id}"));
     let mut match_names = Vec::new();
     if let Some(path) = process_path {
+        match_names.extend(
+            last_desktop_catalog_index()
+                .store_games()
+                .key_for_program(&path)
+                .map(ToOwned::to_owned),
+        );
         match_names.push(path);
     }
     foreground_status_from_parts(app_name, process_name, Some(process_id), match_names)

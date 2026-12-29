@@ -125,7 +125,7 @@ impl LimitsConfig {
             let mut seen = HashSet::new();
             let apps = std::mem::take(&mut limit.categories)
                 .into_iter()
-                .flat_map(|id| members.desktop_apps(&id));
+                .flat_map(|id| members.limited_desktop_apps(&id));
             for app in apps {
                 let id = app.identity();
                 if seen.insert(id.clone()) {

@@ -2,9 +2,9 @@
 
 use super::handles;
 use ganbaru_distractions::config::store::{self, HostList, LimitDraft, RuleEdit, RuleTarget};
-use ganbaru_distractions::config::{DistractionsConfig, DistractionsMode};
+use ganbaru_distractions::config::{DistractionsConfig, DistractionsMode, ListedApp};
+use ganbaru_distractions::device_apps::PhoneApp;
 use ganbaru_distractions_services::rule_store::{self, RulesEditOutcome};
-use ganbaru_sync::domains::distractions::DeviceApp;
 use tauri::{AppHandle, Runtime};
 
 /// Applies `edit` to the active vault for the composed blockers.
@@ -76,13 +76,31 @@ pub async fn distractions_rules_add_mobile_app<R: Runtime>(
     edit(&app, RuleEdit::AddMobileApp { name, package_name }).await
 }
 
-/// Lists the apps of the phones in sync, which rules and limits written on any device can name.
+/// Keeps apps out of every category; apps already listed stay as they are.
+#[tauri::command]
+pub async fn distractions_rules_add_exception_apps<R: Runtime>(
+    app: AppHandle<R>,
+    apps: Vec<ListedApp>,
+) -> Result<RulesEditOutcome, String> {
+    edit(&app, RuleEdit::AddExceptionApps { apps }).await
+}
+
+/// Lists the phone apps that rules and limits can name: the phone's own on Android, and the ones the
+/// phones in sync share anywhere else.
 #[tauri::command]
 pub async fn distractions_device_apps_list<R: Runtime>(
     app: AppHandle<R>,
-) -> Result<Vec<DeviceApp>, String> {
-    let pool = crate::db::connect_vault(&app).await?;
-    ganbaru_distractions::device_apps::list(&pool).await
+) -> Result<Vec<PhoneApp>, String> {
+    #[cfg(target_os = "android")]
+    let apps =
+        ganbaru_distractions_services::android::runtime::launchable_apps(handles::service(&app)?)
+            .await?;
+    #[cfg(not(target_os = "android"))]
+    let apps = {
+        let pool = crate::db::connect_vault(&app).await?;
+        ganbaru_distractions::device_apps::list(&pool).await?
+    };
+    Ok(apps.into_iter().map(PhoneApp::from).collect())
 }
 
 /// Removes a custom category, host, app, or usage limit.
@@ -101,8 +119,18 @@ pub async fn distractions_rules_save_custom_category<R: Runtime>(
     id: Option<String>,
     name: String,
     hosts: Vec<String>,
+    apps: Vec<ListedApp>,
 ) -> Result<RulesEditOutcome, String> {
-    edit(&app, RuleEdit::SaveCustomCategory { id, name, hosts }).await
+    edit(
+        &app,
+        RuleEdit::SaveCustomCategory {
+            id,
+            name,
+            hosts,
+            apps,
+        },
+    )
+    .await
 }
 
 /// Creates a usage limit, or replaces the name, budget, and ordered entries of one.

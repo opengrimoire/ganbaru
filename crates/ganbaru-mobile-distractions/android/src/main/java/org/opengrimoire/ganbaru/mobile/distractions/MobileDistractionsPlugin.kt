@@ -3,6 +3,7 @@ package org.opengrimoire.ganbaru.mobile.distractions
 import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.Process
 import android.provider.Settings
@@ -28,10 +29,22 @@ internal class AccountingVaultArgs {
   lateinit var vaultId: String
 }
 
-internal fun launchableAppResponse(name: String, packageName: String): Map<String, String> = mapOf(
-  "name" to name,
-  "packageName" to packageName,
-)
+/** The kind Android lets an app declare for itself, when it is one the blocker sorts by. */
+internal fun launchableAppKind(category: Int, flags: Int): String? {
+  @Suppress("DEPRECATION")
+  val flaggedAsGame = flags and ApplicationInfo.FLAG_IS_GAME != 0
+  return if (category == ApplicationInfo.CATEGORY_GAME || flaggedAsGame) "game" else null
+}
+
+internal fun launchableAppResponse(
+  name: String,
+  packageName: String,
+  kind: String? = null,
+): Map<String, String> = buildMap {
+  put("name", name)
+  put("packageName", packageName)
+  if (kind != null) put("kind", kind)
+}
 
 internal fun JournalEvent.toResponse(): Map<String, Any?> = mapOf(
   "id" to id,
@@ -97,12 +110,15 @@ class MobileDistractionsPlugin(private val activity: Activity) : Plugin(activity
             val activityInfo = resolved.activityInfo ?: return@mapNotNull null
             val packageName = activityInfo.packageName?.trim().orEmpty()
             if (packageName.isEmpty() || packageName in protected) return@mapNotNull null
-            if (activityInfo.applicationInfo?.uid?.let { it < Process.FIRST_APPLICATION_UID } != false) {
-              return@mapNotNull null
-            }
+            val applicationInfo = activityInfo.applicationInfo ?: return@mapNotNull null
+            if (applicationInfo.uid < Process.FIRST_APPLICATION_UID) return@mapNotNull null
             val label = resolved.loadLabel(manager).toString().trim().take(120)
               .ifBlank { packageName }
-            launchableAppResponse(label, packageName)
+            launchableAppResponse(
+              label,
+              packageName,
+              launchableAppKind(applicationInfo.category, applicationInfo.flags),
+            )
           }
           .distinctBy { it.getValue("packageName").lowercase() }
           .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.getValue("name") })

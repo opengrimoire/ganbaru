@@ -3,6 +3,7 @@ import {
   isProtectedDistractionsDesktopAppName,
   distractionsEditProblem,
   type DistractionsEditProblem,
+  type DistractionsAppPlatform,
   type DistractionsAppRule,
   type DistractionsCategoryId,
   type DistractionsCategoryRule,
@@ -11,6 +12,7 @@ import {
   type DistractionsDesktopConfig,
   type DistractionsHostList,
   type DistractionsHostRule,
+  type DistractionsListedApp,
   type DistractionsMobileAppRule,
   type DistractionsMobileConfig,
   type DistractionsMode,
@@ -21,6 +23,7 @@ import {
 } from "$lib/distractions";
 import {
   addDistractionsDesktopApp,
+  addDistractionsExceptionApps,
   addDistractionsHosts,
   addDistractionsMobileApp,
   loadDistractionsRules,
@@ -46,11 +49,14 @@ const RULES_SYNC_TABLES: ReadonlySet<string> = new Set([
   "distractions_rules",
   "distractions_settings",
   "distractions_category_rules",
+  "distractions_app_category_rules",
+  "distractions_app_list_rules",
   "distractions_custom_categories",
   "distractions_host_rules",
   "distractions_app_rules",
   "distractions_usage_limits",
   "distractions_usage_limit_entries",
+  "distractions_usage_limit_categories",
 ]);
 
 /** An own copy of the defaults: reactive state cannot wrap the frozen shared object. */
@@ -300,6 +306,10 @@ export function getDistractions() {
     get blockedCategories(): readonly DistractionsCategoryRule[] {
       return config.blockedCategories;
     },
+    /** The categories of phone and desktop apps that blocking covers. */
+    get blockedAppCategories(): readonly DistractionsCategoryRule[] {
+      return config.blockedAppCategories;
+    },
     get customCategories(): readonly DistractionsCustomCategory[] {
       return config.customCategoryStacks;
     },
@@ -308,6 +318,10 @@ export function getDistractions() {
     },
     get exceptionHosts(): readonly DistractionsHostRule[] {
       return config.exceptionHosts;
+    },
+    /** Apps that stay open while a category that covers them is blocked. */
+    get exceptionApps(): readonly DistractionsListedApp[] {
+      return config.exceptionApps;
     },
     get allowedHosts(): readonly DistractionsHostRule[] {
       return config.allowedHosts;
@@ -417,9 +431,32 @@ export function getDistractions() {
         setTarget({ kind: "category", id }, enabled),
       );
     },
+    setBlockedAppCategoryEnabled(id: DistractionsCategoryId, enabled: boolean): void {
+      update(
+        { blockedAppCategories: setCategoryEnabled(config.blockedAppCategories, id, enabled) },
+        setTarget({ kind: "appCategory", id }, enabled),
+      );
+    },
     /** Creates a custom category, or replaces the one stored under `id`. */
-    saveCustomCategory(id: string | null, name: string, hosts: readonly string[]): Promise<DistractionsEditProblem | null> {
-      return submit(() => saveDistractionsCustomCategory(id, name, hosts));
+    saveCustomCategory(
+      id: string | null,
+      name: string,
+      hosts: readonly string[],
+      apps: readonly DistractionsListedApp[],
+    ): Promise<DistractionsEditProblem | null> {
+      return submit(() => saveDistractionsCustomCategory(id, name, hosts, apps));
+    },
+    /** Keeps apps open while a category that covers them is blocked. */
+    addExceptionApps(apps: readonly DistractionsListedApp[]): void {
+      edit(null, () => addDistractionsExceptionApps(apps));
+    },
+    removeExceptionApp(platform: DistractionsAppPlatform, identity: string): void {
+      update(
+        {
+          exceptionApps: config.exceptionApps.filter((app) => app.platform !== platform || app.identity !== identity),
+        },
+        removeTarget({ kind: "exceptionApp", platform, identity }),
+      );
     },
     removeCustomCategory(id: string): void {
       update(

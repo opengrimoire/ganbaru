@@ -19,6 +19,12 @@ describe("DEFAULT_DISTRACTIONS_CONFIG", () => {
     expect(disabled.map((rule) => rule.id)).toEqual(["news"]);
     expect(DEFAULT_DISTRACTIONS_CONFIG.blockedCategories.length).toBeGreaterThan(1);
   });
+
+  it("enables every built-in category of apps", () => {
+    expect(DEFAULT_DISTRACTIONS_CONFIG.blockedAppCategories.map((rule) => rule.id))
+      .toEqual(DEFAULT_DISTRACTIONS_CONFIG.blockedCategories.map((rule) => rule.id));
+    expect(DEFAULT_DISTRACTIONS_CONFIG.blockedAppCategories.every((rule) => rule.enabled)).toBe(true);
+  });
 });
 
 describe("isProtectedDistractionsDesktopAppName", () => {
@@ -52,7 +58,7 @@ describe("parseDistractionsConfig", () => {
       limits: {
         enabled: false,
         items: [{
-          id: "video", name: "Video", enabled: true, minutesPerDay: null, minutesPerWeek: 120,
+          id: "video", name: "Video", enabled: true, minutesPerDay: null, minutesPerWeek: 120, categories: ["streaming"],
           entries: [{
             id: "tube", name: null, color: 3, websiteHost: "youtube.com", mobileAppName: null,
             mobileAppPackage: null, desktopAppName: null, desktopAppMatchNames: [],
@@ -101,6 +107,21 @@ describe("parseDistractionsConfig", () => {
     expect(desktop.blockedApps.map((rule) => rule.identity)).toEqual(["first", "Second  Row", byteOrderMark]);
   });
 
+  it("keeps the apps of custom categories and exceptions, and the categories of a limit", () => {
+    const phone = { platform: "mobile", identity: "com.example.game", name: "Game", matchNames: [] };
+    const desktop = { platform: "desktop", identity: "steam", name: "Steam", matchNames: ["steam"] };
+    const parsed = parseDistractionsConfig({
+      ...nativeRules(),
+      blockedAppCategories: [{ id: "gaming", enabled: false }],
+      customCategoryStacks: [{ id: "mine", name: "Mine", enabled: true, hosts: [], apps: [phone, desktop, { ...phone, identity: "" }] }],
+      exceptionApps: [phone],
+    });
+    expect(parsed.blockedAppCategories).toEqual([{ id: "gaming", enabled: false }]);
+    expect(parsed.customCategoryStacks[0]?.apps).toEqual([phone, desktop]);
+    expect(parsed.exceptionApps).toEqual([phone]);
+    expect(parsed.limits.items[0]?.categories).toEqual(["streaming"]);
+  });
+
   it("shows a color outside the palette as no color", () => {
     const rules = nativeRules();
     const limits = rules.limits as { items: { entries: { color: number }[] }[] };
@@ -113,10 +134,13 @@ describe("parseDistractionsConfig", () => {
       { blockedHosts: ["reddit.com"] },
       { exceptionHosts: [{ host: "reddit.com" }] },
       { blockedCategories: [{ id: "unknown", enabled: true }] },
-      { customCategoryStacks: [{ id: "a", name: "A", enabled: true }] },
+      { customCategoryStacks: [{ id: "a", name: "A", enabled: true, apps: [] }] },
+      { customCategoryStacks: [{ id: "a", name: "A", enabled: true, hosts: [] }] },
+      { blockedAppCategories: undefined },
+      { exceptionApps: [{ platform: "tv", identity: "a", name: "A", matchNames: [] }] },
       { desktop: { ...DEFAULT_DISTRACTIONS_CONFIG.desktop, blockedApps: [{ name: "Steam", enabled: true, matchNames: [] }] } },
       { mobile: { ...DEFAULT_DISTRACTIONS_CONFIG.mobile, blockedApps: [{ name: "YouTube", enabled: true }] } },
-      { limits: { enabled: true, items: [{ id: "a", name: "A", enabled: true, minutesPerDay: 1.5, minutesPerWeek: null, entries: [] }] } },
+      { limits: { enabled: true, items: [{ id: "a", name: "A", enabled: true, minutesPerDay: 1.5, minutesPerWeek: null, entries: [], categories: [] }] } },
     ]) {
       expect(() => parseDistractionsConfig({ ...nativeRules(), ...broken })).toThrow();
     }

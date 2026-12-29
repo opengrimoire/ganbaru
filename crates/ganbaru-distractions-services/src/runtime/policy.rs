@@ -26,11 +26,12 @@ pub(super) fn phase_rules(
     phase: Option<&DistractionsRuntimeState>,
     catalog: &DesktopCatalogIndex,
 ) -> Result<Vec<DistractionsDesktopAppRuleInput>, String> {
-    let Some(rules) = root.pointer("/distractions/desktop/blockedApps") else {
-        return Ok(Vec::new());
+    let rules: Vec<DesktopRule> = match root.pointer("/distractions/desktop/blockedApps") {
+        Some(rules) => {
+            Vec::deserialize(rules).map_err(|error| format!("invalid desktop rules: {error}"))?
+        }
+        None => Vec::new(),
     };
-    let rules: Vec<DesktopRule> = serde_json::from_value(rules.clone())
-        .map_err(|error| format!("invalid desktop rules: {error}"))?;
     if rules.len() > MAX_DESKTOP_RULES {
         return Err("desktop rule count exceeds its limit".into());
     }
@@ -58,7 +59,33 @@ pub(super) fn phase_rules(
             });
         }
     }
+    result.extend(category_rules(root, phase, catalog)?);
     Ok(result)
+}
+
+/// Close rules for the apps of the blocked categories, after the apps listed one by one, whose
+/// identity wins when both match a process.
+fn category_rules(
+    root: &Value,
+    phase: Option<&DistractionsRuntimeState>,
+    catalog: &DesktopCatalogIndex,
+) -> Result<Vec<DistractionsDesktopAppRuleInput>, String> {
+    let enforced = root
+        .get("distractions")
+        .is_some_and(|distractions| desktop_blocker_for_phase(distractions, phase).is_ok());
+    if !enforced {
+        return Ok(Vec::new());
+    }
+    Ok(blocked_desktop_apps(root, catalog.apps())?
+        .into_iter()
+        .map(|app| DistractionsDesktopAppRuleInput {
+            rule_identity: DistractionsDesktopRuleIdentity::DesktopApp {
+                rule_id: app.identity(),
+            },
+            name: app.name,
+            match_names: app.match_names,
+        })
+        .collect())
 }
 
 fn is_safe_entry(entry: &limits::LimitEntry) -> bool {
@@ -90,20 +117,15 @@ pub(super) fn usage_rules(
                 .entries
                 .iter()
                 .filter(|entry| is_safe_entry(entry))
-                .map(|entry| {
-                    let name = entry.desktop_app_name.clone().unwrap_or_default();
-                    DistractionsDesktopAppRuleInput {
-                        match_names: trusted_process_match_names(
-                            &name,
-                            entry.desktop_app_match_names.clone(),
-                            catalog.process_names(&name),
-                        ),
-                        name,
+                .filter_map(|entry| {
+                    Some(DistractionsDesktopAppRuleInput {
+                        match_names: limit_entry_process_names(entry, catalog)?,
+                        name: entry.desktop_app_name.clone()?,
                         rule_identity: DistractionsDesktopRuleIdentity::UsageLimit {
                             rule_id: limit.id.clone(),
                             entry_id: entry.id.clone(),
                         },
-                    }
+                    })
                 })
         })
         .collect()
@@ -248,6 +270,54 @@ mod tests {
         let mut disabled = config;
         disabled.enabled = false;
         assert!(foreground_source(&disabled, &status).is_none());
+    }
+
+    #[test]
+    fn a_category_limit_observes_and_exhausts_on_the_apps_of_the_category() {
+        let root = serde_json::json!({"distractions": {"limits": {"items": [{"id": "games", "name": "Games",
+            "minutesPerDay": 1, "entries": [], "categories": ["gaming"]}]}}});
+        let catalog = DesktopCatalogIndex::from_candidates(vec![DistractionsDesktopAppCandidate {
+            name: "Tiny Quest".into(),
+            source: "Installed app".into(),
+            detail: None,
+            category: Some("gaming".into()),
+            process_names: vec!["tinyquest".into()],
+        }]);
+        let mut counted = limits::parse_config(&root).unwrap();
+        counted.add_installed_apps(catalog.apps());
+        let config = counted.clone().with_category_desktop_apps();
+        assert!(
+            usage_rules(&config, &catalog)
+                .iter()
+                .any(|rule| rule.match_names == ["tinyquest"])
+        );
+        let status = foreground_status_from_parts(
+            "Level 3",
+            Some("tinyquest".into()),
+            Some(42),
+            vec!["tinyquest".into()],
+        );
+        let source = foreground_source(&config, &status).unwrap();
+        assert_eq!(source.label, "Tiny Quest");
+        let budgets = limits::totals(
+            &counted,
+            &[limits::UsageSourceDay {
+                source_type: "desktop-app".into(),
+                source_key: source.key.clone(),
+                local_date: "2026-10-02".into(),
+                elapsed_seconds: 60,
+            }],
+            "2026-10-02",
+        )
+        .unwrap()
+        .budgets;
+        assert_eq!(
+            exhausted_rule(&config, &budgets, &source).unwrap().0,
+            DistractionsDesktopRuleIdentity::UsageLimit {
+                rule_id: "games".into(),
+                entry_id: "category:tiny quest".into()
+            }
+        );
     }
 
     #[test]

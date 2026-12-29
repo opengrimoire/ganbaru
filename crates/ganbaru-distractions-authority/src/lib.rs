@@ -4,14 +4,16 @@
 //! The app writes [`DistractionsRuntimeState`] to the device-local `distractions-state.json` file
 //! from committed Focus execution. Desktop close authorization in the app and the Chromium native
 //! messaging host both read that file through [`DistractionsRuntimeState::parse`] and decide with
-//! [`RuntimeAuthority::enforces_blocking`], so the two can never disagree. The crate depends only
-//! on serde so the browser host stays small. Freshness bounds and the `enabled` switches stay with
-//! each reader. [`spool`] holds the schema of the device-local spool both of them write.
+//! [`RuntimeAuthority::enforces_blocking`], so the two can never disagree. The crate has few
+//! dependencies so the browser host stays small. Freshness bounds and the `enabled` switches stay
+//! with each reader. [`spool`] holds the schema of the device-local spool both of them write, and
+//! [`website_categories`] decides which sites a category covers for both of them.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub mod spool;
+pub mod website_categories;
 
 #[cfg(test)]
 mod tests;

@@ -5,10 +5,11 @@
 //! revokes decisions made from older rules.
 
 use super::service::DistractionsService;
+use ganbaru_distractions::app_categories::PHONE_APPS_KEY;
 use ganbaru_distractions::config::DistractionsConfig;
 use ganbaru_distractions::config::store::{self, RuleEdit, RuleRefusal, RulesError};
 use ganbaru_sync::domains::distractions::{RULES_TOPIC, is_rule_table};
-use ganbaru_sync::manifest::vault::distractions::DOMAIN;
+use ganbaru_sync::manifest::vault::distractions::{DEVICE_APPS, DOMAIN};
 use ganbaru_vault::access::VaultAccess;
 use serde::Serialize;
 use serde_json::Value;
@@ -58,7 +59,8 @@ pub struct RulesSnapshot {
     pub revision: u64,
     /// Vault the rules were read from.
     pub vault_id: String,
-    /// The rules under a `distractions` key, the shape policy and budget readers take.
+    /// The rules under a `distractions` key, the shape policy and budget readers take, and the
+    /// apps of the phones in sync under [`PHONE_APPS_KEY`], which app categories resolve.
     pub root: Value,
 }
 
@@ -69,13 +71,17 @@ pub async fn snapshot(vault: &VaultAccess) -> Result<RulesSnapshot, String> {
     let config = store::read(&active.pool)
         .await
         .map_err(|error| error.to_string())?;
+    let phone_apps = ganbaru_distractions::device_apps::list(&active.pool).await?;
+    let mut root = config.to_root_value()?;
+    root[PHONE_APPS_KEY] =
+        serde_json::to_value(phone_apps).map_err(|error| format!("encode phone apps: {error}"))?;
     if !active.is_current() && vault.vault_id()? != active.vault_id {
         return Err("vault changed while reading distraction rules".into());
     }
     Ok(RulesSnapshot {
         revision,
         vault_id: active.vault_id,
-        root: config.to_root_value()?,
+        root,
     })
 }
 
@@ -125,12 +131,13 @@ pub fn on_sync_changes(service: Option<&DistractionsService>, changed: &[String]
     }
 }
 
-/// Whether `changed` names a rule table, an owned table of one, or the rules notice topic.
+/// Whether `changed` names a rule table, an owned table of one, the app lists that categories
+/// resolve, or the rules notice topic.
 /// Usage totals and block events carry no rules, so applying them republishes nothing.
 fn rules_changed(changed: &[String]) -> bool {
     changed
         .iter()
-        .any(|name| name == RULES_TOPIC || is_rule_table_name(name))
+        .any(|name| name == RULES_TOPIC || name == DEVICE_APPS.name || is_rule_table_name(name))
 }
 
 fn is_rule_table_name(name: &str) -> bool {
@@ -174,6 +181,7 @@ mod tests {
             APP_RULES.name,
             USAGE_LIMITS.name,
             LIMIT_ENTRIES_OWNED,
+            DEVICE_APPS.name,
         ] {
             assert!(rules_changed(&names(&[table])), "{table} holds rules");
         }
@@ -181,13 +189,12 @@ mod tests {
     }
 
     #[test]
-    fn applied_usage_block_history_and_app_lists_do_not_republish_the_rules() {
+    fn applied_usage_and_block_history_do_not_republish_the_rules() {
         assert!(!rules_changed(&names(&[
             USAGE_TOTALS.name,
             BLOCK_EVENTS.name,
             BLOCK_RULE_SNAPSHOTS_OWNED,
             USAGE_SAMPLES_LOCAL,
-            DEVICE_APPS.name,
             "calendar_events",
         ])));
         assert!(!rules_changed(&[]));

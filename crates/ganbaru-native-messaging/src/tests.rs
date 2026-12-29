@@ -2,10 +2,11 @@ use super::{
     config::{DistractionsConfig, DistractionsMode, UsageLimitsConfig},
     events::{block_event_context, spool_block_event},
     popup_state::{AppState, PopupState, SessionState, popup_state_at},
-    rules::{HostDecision, decide_url, host_from_url, host_matches_rule},
+    rules::{HostDecision, decide_url, host_from_url},
     snapshot::{InactiveReason, RuntimeStatus, StateSnapshot, runtime_status_at, should_enforce},
 };
 use chrono::{DateTime, SecondsFormat, Utc};
+use ganbaru_distractions_authority::website_categories::{CategoryWebsites, host_matches_rule};
 use ganbaru_distractions_authority::{
     ActivePhase, BlockingPhase, DistractionsRuntimeState, PauseReason, PhaseBlockingSettings,
     PhaseClock, RuntimeAuthority,
@@ -26,6 +27,7 @@ fn config() -> DistractionsConfig {
             enabled: true,
             items: Vec::new(),
         },
+        category_websites: CategoryWebsites::default(),
         limit_configuration_digest: Some("native-test-digest".into()),
     }
 }
@@ -666,6 +668,56 @@ fn blocks_matching_parent_domain() {
 }
 
 #[test]
+fn exhausted_category_limits_close_every_site_of_the_category_but_exceptions() {
+    let rules = serde_json::json!({ "distractions": {
+        "mode": "blacklist",
+        "blockedCategories": [],
+        "customCategoryStacks": [{
+            "id": "forums",
+            "name": "Forums",
+            "enabled": false,
+            "hosts": [{ "host": "forum.example", "enabled": true }],
+        }],
+        "exceptionHosts": [{ "host": "business.instagram.com", "enabled": true }],
+        "limits": { "enabled": true, "items": [{
+            "id": "social",
+            "name": "Social media",
+            "enabled": true,
+            "minutesPerDay": 60,
+            "entries": [],
+            "categories": ["social-media", "forums"],
+        }]},
+    }});
+    let config = super::config::parse_rules(&rules).expect("rules with a category limit");
+    let limit_state = super::snapshot::LimitState {
+        local_date: "2026-05-28".to_string(),
+        week_start_local_date: "2026-05-25".to_string(),
+        updated_at: super::now_utc().to_rfc3339_opts(SecondsFormat::Millis, true),
+        database_path: "/tmp/ganbaru-vault/ganbaru.sqlite".to_string(),
+        configuration_digest: config.limit_configuration_digest.clone(),
+        limits: vec![super::snapshot::LimitStateItem {
+            id: "social".to_string(),
+            period: "day".to_string(),
+            window_start_local_date: "2026-05-28".to_string(),
+            window_end_local_date: "2026-05-28".to_string(),
+            used_seconds: 3_600,
+            limit_seconds: 3_600,
+            remaining_seconds: 0,
+            exhausted: true,
+        }],
+    };
+    let blocks = |host: &str| {
+        super::rules::decide_url_with_limits(host, None, &config, Some(&limit_state), false)
+            .is_blocked()
+    };
+
+    assert!(blocks("www.instagram.com"));
+    assert!(blocks("forum.example"));
+    assert!(!blocks("business.instagram.com"));
+    assert!(!blocks("docs.example"));
+}
+
+#[test]
 fn blocks_exhausted_daily_website_limits_without_active_pomodoro_rules() {
     let mut config = config();
     config.blocked_hosts.clear();
@@ -682,6 +734,7 @@ fn blocks_exhausted_daily_website_limits_without_active_pomodoro_rules() {
             mobile_app_name: None,
             desktop_app_name: None,
         }],
+        categories: Vec::new(),
     }];
     let mut limit_state = super::snapshot::LimitState {
         local_date: "2026-05-28".to_string(),
@@ -766,6 +819,7 @@ fn active_focus_rules_win_over_limit_blocks() {
             mobile_app_name: None,
             desktop_app_name: None,
         }],
+        categories: Vec::new(),
     }];
     let limit_state = super::snapshot::LimitState {
         local_date: "2026-05-28".to_string(),

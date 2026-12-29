@@ -37,7 +37,8 @@ interface DistractionsCategoryDefinition {
 
 const DISTRACTIONS_CATEGORY_ID_SET = new Set<string>(DISTRACTIONS_CATEGORY_IDS);
 
-function isKnownDistractionsCategoryId(value: string): value is DistractionsCategoryId {
+/** Whether `value` names a built-in category. */
+export function isKnownDistractionsCategoryId(value: string): value is DistractionsCategoryId {
   return DISTRACTIONS_CATEGORY_ID_SET.has(value);
 }
 
@@ -142,11 +143,25 @@ export interface DistractionsCategoryRule {
   enabled: boolean;
 }
 
+/** Where an app of a list runs. */
+export type DistractionsAppPlatform = "desktop" | "mobile";
+
+/** An app of a custom category, or one that no category covers. */
+export interface DistractionsListedApp {
+  platform: DistractionsAppPlatform;
+  /** The Android package, or the lowercase name of a desktop app. */
+  identity: string;
+  name: string;
+  /** Process names of a desktop app. */
+  matchNames: string[];
+}
+
 export interface DistractionsCustomCategory {
   id: string;
   name: string;
   enabled: boolean;
   hosts: DistractionsHostRule[];
+  apps: DistractionsListedApp[];
 }
 
 export interface DistractionsDesktopConfig {
@@ -185,6 +200,8 @@ export interface DistractionsUsageLimit {
   minutesPerDay: number | null;
   minutesPerWeek?: number | null;
   entries: DistractionsLimitEntry[];
+  /** Built-in and custom categories whose sites and apps all count. */
+  categories: string[];
 }
 
 export interface DistractionsUsageLimitsConfig {
@@ -199,10 +216,15 @@ export interface DistractionsConfig {
   blockDuringShortBreaks: boolean;
   blockDuringLongBreaks: boolean;
   pauseDuringFocusPause: boolean;
+  /** Categories of websites that blocking covers. */
   blockedCategories: DistractionsCategoryRule[];
+  /** Categories of phone and desktop apps that blocking covers. */
+  blockedAppCategories: DistractionsCategoryRule[];
   customCategoryStacks: DistractionsCustomCategory[];
   blockedHosts: DistractionsHostRule[];
   exceptionHosts: DistractionsHostRule[];
+  /** Apps that stay open while a category that covers them is blocked. */
+  exceptionApps: DistractionsListedApp[];
   allowedHosts: DistractionsHostRule[];
   mobile: DistractionsMobileConfig;
   desktop: DistractionsDesktopConfig;
@@ -227,11 +249,22 @@ export interface DistractionsDailyLimitEntryTotal {
   usedSeconds: number;
 }
 
+/** What the sites and apps of one category used of a limit, without the ones an entry of the limit names. */
+export interface DistractionsLimitCategoryTotal {
+  categoryId: string;
+  usedSeconds: number;
+}
+
 function defaultCategoryRules(): DistractionsCategoryRule[] {
   return DISTRACTIONS_CATEGORY_DEFINITIONS.map((category) => ({
     id: category.id,
     enabled: category.defaultEnabled,
   }));
+}
+
+/** Every category blocks its apps until the vault records a choice, as the native defaults do. */
+function defaultAppCategoryRules(): DistractionsCategoryRule[] {
+  return DISTRACTIONS_CATEGORY_IDS.map((id) => ({ id, enabled: true }));
 }
 
 function defaultDesktopConfig(): DistractionsDesktopConfig {
@@ -271,9 +304,11 @@ export const DEFAULT_DISTRACTIONS_CONFIG: DistractionsConfig = Object.freeze({
   blockDuringLongBreaks: true,
   pauseDuringFocusPause: true,
   blockedCategories: defaultCategoryRules(),
+  blockedAppCategories: defaultAppCategoryRules(),
   customCategoryStacks: [],
   blockedHosts: [],
   exceptionHosts: [],
+  exceptionApps: [],
   allowedHosts: [],
   mobile: defaultMobileConfig(),
   desktop: defaultDesktopConfig(),
@@ -330,10 +365,12 @@ export type DistractionsHostList = "blocked" | "exception" | "allowed";
 export type DistractionsRuleTarget =
   | { kind: "setting"; setting: DistractionsSettingFlag }
   | { kind: "category"; id: DistractionsCategoryId }
+  | { kind: "appCategory"; id: DistractionsCategoryId }
   | { kind: "customCategory"; id: string }
   | { kind: "host"; list: DistractionsHostList; host: string }
   | { kind: "desktopApp"; identity: string }
   | { kind: "mobileApp"; packageName: string }
+  | { kind: "exceptionApp"; platform: DistractionsAppPlatform; identity: string }
   | { kind: "usageLimit"; id: string };
 
 /** Why the native rules refused an edit without changing anything. */
@@ -415,8 +452,7 @@ function parseHostRules(value: unknown, label: string): DistractionsHostRule[] {
   });
 }
 
-function parseCategoryRules(value: unknown): DistractionsCategoryRule[] {
-  const label = "blockedCategories";
+function parseCategoryRules(value: unknown, label: string): DistractionsCategoryRule[] {
   return parseRows(value, label, (row) => {
     requireBooleans(row, ["enabled"], label);
     if (typeof row.id !== "string" || !isKnownDistractionsCategoryId(row.id)) {
@@ -424,6 +460,22 @@ function parseCategoryRules(value: unknown): DistractionsCategoryRule[] {
     }
     return { id: row.id, enabled: row.enabled as boolean };
   });
+}
+
+/** Apps with an empty identity are left out: no action can address them and enforcement skips them. */
+function parseListedApps(value: unknown, label: string): DistractionsListedApp[] {
+  return parseRows(value, label, (row): DistractionsListedApp => {
+    requireStrings(row, ["identity", "name"], label);
+    if (row.platform !== "desktop" && row.platform !== "mobile") {
+      throw new Error(`Invalid native Distractions ${label}.platform`);
+    }
+    return {
+      platform: row.platform,
+      identity: row.identity as string,
+      name: row.name as string,
+      matchNames: parseNames(row.matchNames, `${label}.matchNames`),
+    };
+  }).filter((app) => app.identity !== "");
 }
 
 function parseCustomCategories(value: unknown): DistractionsCustomCategory[] {
@@ -436,6 +488,7 @@ function parseCustomCategories(value: unknown): DistractionsCustomCategory[] {
       name: row.name as string,
       enabled: row.enabled as boolean,
       hosts: parseHostRules(row.hosts, `${label}.hosts`),
+      apps: parseListedApps(row.apps, `${label}.apps`),
     };
   });
 }
@@ -502,6 +555,7 @@ function parseUsageLimits(value: unknown): DistractionsUsageLimit[] {
       minutesPerDay: parseOptionalMinutes(row.minutesPerDay, `${label}.minutesPerDay`),
       minutesPerWeek: parseOptionalMinutes(row.minutesPerWeek, `${label}.minutesPerWeek`),
       entries: parseLimitEntries(row.entries),
+      categories: parseNames(row.categories, `${label}.categories`),
     };
   });
 }
@@ -539,15 +593,26 @@ export function parseDistractionsConfig(value: unknown): DistractionsConfig {
   return {
     mode: record.mode,
     ...parseSwitches(record, "rules"),
-    blockedCategories: parseCategoryRules(record.blockedCategories),
+    blockedCategories: parseCategoryRules(record.blockedCategories, "blockedCategories"),
+    blockedAppCategories: parseCategoryRules(record.blockedAppCategories, "blockedAppCategories"),
     customCategoryStacks: parseCustomCategories(record.customCategoryStacks),
     blockedHosts: parseHostRules(record.blockedHosts, "blockedHosts"),
     exceptionHosts: parseHostRules(record.exceptionHosts, "exceptionHosts"),
+    exceptionApps: parseListedApps(record.exceptionApps, "exceptionApps"),
     allowedHosts: parseHostRules(record.allowedHosts, "allowedHosts"),
     mobile: { ...parseSwitches(mobile, "mobile"), blockedApps: parseMobileAppRules(mobile.blockedApps) },
     desktop: { ...parseSwitches(desktop, "desktop"), blockedApps: parseDesktopAppRules(desktop.blockedApps) },
     limits: { enabled: limits.enabled as boolean, items: parseUsageLimits(limits.items) },
   };
+}
+
+/**
+ * Tell listed apps apart, since a phone app and a desktop app can share an identity.
+ *
+ * @param app App of a custom category or exception list.
+ */
+export function distractionsListedAppKey(app: Pick<DistractionsListedApp, "platform" | "identity">): string {
+  return `${app.platform}:${app.identity.toLowerCase()}`;
 }
 
 function isDistractionsRuleRefusal(value: unknown): value is DistractionsRuleRefusal {

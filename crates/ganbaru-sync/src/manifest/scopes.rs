@@ -721,6 +721,9 @@ pub const DISTRACTIONS: &[TableScope] = &[
     personal(distractions::USAGE_TOTALS_TABLE),
     personal(distractions::BLOCK_EVENTS_TABLE),
     personal(distractions::DEVICE_APPS_TABLE),
+    personal(distractions::APP_CATEGORY_RULES_TABLE),
+    personal(distractions::APP_LIST_RULES_TABLE),
+    personal(distractions::LIMIT_CATEGORIES_TABLE),
 ];
 
 /// Notes folders and pages root spaces; content lives with its page. Assets, which no reference

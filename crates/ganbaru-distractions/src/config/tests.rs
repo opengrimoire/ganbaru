@@ -20,6 +20,8 @@ use super::{
 };
 use crate::test_support::block_on;
 
+mod app_lists;
+
 const NOW_MS: i64 = 1_700_000_000_000;
 
 async fn migrated_pool() -> SqlitePool {
@@ -55,6 +57,7 @@ fn limit(name: &str, entries: Vec<LimitEntryDraft>) -> RuleEdit {
             minutes_per_day: Some(30),
             minutes_per_week: None,
             entries,
+            categories: Vec::new(),
         },
     }
 }
@@ -102,7 +105,9 @@ fn fresh_vault_assembles_the_settings_defaults() {
                 "blockDuringShortBreaks": true,
                 "blockDuringLongBreaks": true,
                 "pauseDuringFocusPause": true,
-                "blockedCategories": categories,
+                "blockedCategories": categories.clone(),
+                "blockedAppCategories": categories,
+                "exceptionApps": [],
                 "customCategoryStacks": [],
                 "blockedHosts": [],
                 "exceptionHosts": [],
@@ -151,6 +156,7 @@ fn edits_round_trip_and_reset_restores_defaults() {
                 id: None,
                 name: "  Games   and fun ".to_string(),
                 hosts: vec!["play.example.com".to_string()],
+                apps: Vec::new(),
             },
             NOW_MS,
         )
@@ -163,6 +169,7 @@ fn edits_round_trip_and_reset_restores_defaults() {
                 id: None,
                 name: "games AND fun".to_string(),
                 hosts: vec!["other.example.com".to_string()],
+                apps: Vec::new(),
             },
             NOW_MS,
         )
@@ -370,6 +377,7 @@ fn recovery_restores_a_category_under_a_free_name_and_a_limit_with_its_entries()
             id: None,
             name: "Social".to_string(),
             hosts: vec!["example.org".to_string()],
+            apps: Vec::new(),
         };
         apply(&pool, &edit, NOW_MS).await.expect("save category");
         let mut conn = pool.acquire().await.expect("acquire connection");
@@ -415,7 +423,7 @@ fn recovery_restores_a_category_under_a_free_name_and_a_limit_with_its_entries()
                 )]),
             ),
         ];
-        let limit_id = restore_recovered_limit(&mut conn, &limit, NOW_MS)
+        let limit_id = restore_recovered_limit(&mut conn, &limit, &[], NOW_MS)
             .await
             .expect("restore limit");
         drop(conn);
@@ -1081,6 +1089,7 @@ fn custom_categories_store_the_typed_name_and_hosts_normalized() {
             id: id.map(str::to_string),
             name: name.to_string(),
             hosts: hosts.iter().map(|host| (*host).to_string()).collect(),
+            apps: Vec::new(),
         };
         let hosts = [
             "news.ycombinator.com",

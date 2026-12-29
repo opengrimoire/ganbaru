@@ -2,6 +2,7 @@
 
 use super::{MAX_JOURNAL_EVENTS, PendingEvent, normalize_event};
 use crate::limits::{self as limits, BudgetTotal, UsageSourceDay, UsageWindow};
+use ganbaru_distractions::app_categories::{PHONE_APPS_KEY, blocked_packages};
 use ganbaru_sync::domains::distractions::is_android_package_name;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -353,6 +354,30 @@ fn publishable_rules(mut rules: Vec<MobileRule>) -> Vec<MobileRule> {
     publishable
 }
 
+/// The apps of the blocked categories as rules, after the apps listed one by one. A package that
+/// is both keeps its own row, except that a row turned off gives way to its blocked category.
+fn category_rules(root: &Value) -> Result<Vec<MobileRule>, String> {
+    let names: HashMap<String, &str> = root[PHONE_APPS_KEY]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|app| {
+            let package = app["packageName"].as_str()?.to_ascii_lowercase();
+            Some((package, app["name"].as_str()?))
+        })
+        .collect();
+    Ok(blocked_packages(root)?
+        .into_iter()
+        .map(|package| MobileRule {
+            name: names
+                .get(&package)
+                .map_or_else(|| package.clone(), |name| (*name).to_owned()),
+            package_name: Some(package),
+            enabled: true,
+        })
+        .collect())
+}
+
 /// Build enforcement and display views from one accepted source window and one captured baseline.
 pub(super) fn build(
     root: &Value,
@@ -370,9 +395,10 @@ pub(super) fn build(
             .unwrap_or_else(|| json!({})),
     )
     .map_err(|error| format!("invalid persisted Guardian schedule: {error}"))?;
+    mobile.blocked_apps.extend(category_rules(root)?);
     mobile.blocked_apps = publishable_rules(mobile.blocked_apps);
     let mut items = Vec::new();
-    for PackageLimit { limit, packages } in publishable_limits(&config.items) {
+    for PackageLimit { limit, packages } in publishable_limits(&config) {
         let accepted = |period: &str| -> Result<Value, String> {
             let Some(budget) = budgets
                 .iter()
@@ -418,20 +444,22 @@ struct PackageLimit<'a> {
 }
 
 /// The usage limits Guardian enforces: limits with at least one valid package, each with its
-/// first [`MAX_MOBILE_RULES`] distinct packages in entry order, enabled limits ranked before
+/// first [`MAX_MOBILE_RULES`] distinct packages, its own entries before its categories, enabled limits ranked before
 /// disabled ones and then in their given order, up to [`MAX_MOBILE_LIMITS`]. An invalid package
 /// or a surplus package or limit is dropped with a diagnostic, because failing publication would
 /// revoke every rule Guardian holds.
-fn publishable_limits(items: &[limits::UsageLimit]) -> Vec<PackageLimit<'_>> {
+fn publishable_limits(config: &limits::LimitsConfig) -> Vec<PackageLimit<'_>> {
     let mut skipped = 0_usize;
     let mut capped = 0_usize;
     let mut publishable = Vec::new();
-    for limit in items {
+    for limit in &config.items {
         let mut packages = HashSet::new();
+        let category_packages = config.category_packages(limit);
         for package in limit
             .entries
             .iter()
             .filter_map(|entry| entry.mobile_app_package.as_deref())
+            .chain(category_packages.iter().map(String::as_str))
         {
             if !is_android_package_name(package) {
                 skipped += 1;
@@ -542,6 +570,45 @@ mod tests {
                 {"id": "duplicate", "mobileAppPackage": "com.example.video"},
                 {"id": "browser", "websiteHost": "video.example"}]},
             {"id": "manual-name", "minutesPerDay": 10, "entries": [{"id": "name", "mobileAppName": "Video"}]}]}}})
+    }
+
+    #[test]
+    fn blocked_and_limited_categories_publish_the_apps_the_phone_has() {
+        let mut root = root();
+        root["phoneApps"] = json!([
+            {"name": "Instagram", "packageName": "com.instagram.android"},
+            {"name": "Tiny quest", "packageName": "com.example.quest", "kind": "game"},
+            {"name": "Chess", "packageName": "com.chess", "kind": "game"},
+            {"name": "Files", "packageName": "com.example.files"}]);
+        root["distractions"]["blockedAppCategories"] =
+            json!([{"id": "gaming", "enabled": true}, {"id": "social-media", "enabled": false}]);
+        root["distractions"]["exceptionApps"] = json!([
+            {"platform": "mobile", "identity": "com.chess", "name": "Chess", "matchNames": []}]);
+        root["distractions"]["limits"]["items"] = json!([{"id": "fun", "name": "Fun",
+            "minutesPerDay": 60, "entries": [], "categories": ["social-media", "gaming"]}]);
+        let (rules, _) = build(&root, &capture(), &[], &copy(), "revision").unwrap();
+        let blocked: Vec<_> = rules["mobile"]["blockedApps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|rule| {
+                (
+                    rule["name"].as_str().unwrap(),
+                    rule["packageName"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            blocked,
+            [
+                ("Video", "com.example.video"),
+                ("Tiny quest", "com.example.quest")
+            ]
+        );
+        assert_eq!(
+            rules["limits"]["items"][0]["packages"],
+            json!(["com.example.quest", "com.instagram.android"])
+        );
     }
 
     #[test]

@@ -7,6 +7,7 @@ use super::{
 };
 use crate::{limits, service::DistractionsService};
 use ganbaru_distractions::device_apps::{self, PublishSchedule};
+use ganbaru_sync::domains::distractions::DeviceApp;
 use ganbaru_vault::quiescence::RUNTIME_PAUSE_LIMIT;
 use serde_json::Value;
 use std::{
@@ -162,22 +163,35 @@ async fn publish_device_apps(
         return Ok(());
     }
     let result = store_device_apps(service, &vault_id).await;
-    let mut schedule = device_apps_schedule(schedule);
-    match result {
-        Ok(()) => schedule.succeeded(&vault_id, started),
-        Err(_) => schedule.failed(started),
+    {
+        let mut schedule = device_apps_schedule(schedule);
+        match result {
+            Ok(_) => schedule.succeeded(&vault_id, started),
+            Err(_) => schedule.failed(started),
+        }
     }
-    result
+    if result? {
+        // App categories cover the apps of this list, so the blocked packages may have changed.
+        crate::rule_store::after_rules_changed(Some(service));
+    }
+    Ok(())
 }
 
-async fn store_device_apps(service: &DistractionsService, vault_id: &str) -> Result<(), String> {
-    let vault = service.vault();
+/// Reads this phone's launchable apps from Android.
+pub async fn launchable_apps(service: &DistractionsService) -> Result<Vec<DeviceApp>, String> {
     let guardian = service.guardian().clone();
-    let apps = vault
+    service
+        .vault()
         .runtime()
         .spawn_blocking(move || guardian.launchable_apps())
         .await
-        .map_err(|error| format!("phone app list worker: {error}"))??;
+        .map_err(|error| format!("phone app list worker: {error}"))?
+}
+
+/// Stores this phone's launchable apps and returns whether the stored list changed.
+async fn store_device_apps(service: &DistractionsService, vault_id: &str) -> Result<bool, String> {
+    let vault = service.vault();
+    let apps = launchable_apps(service).await?;
     let device_id = vault.device_id()?;
     let _sync = GUARDIAN_SYNC.lock().await;
     let _permit = vault.write_fence().acquire_managed_write()?;
@@ -185,8 +199,7 @@ async fn store_device_apps(service: &DistractionsService, vault_id: &str) -> Res
     if vault.vault_id()? != vault_id {
         return Err("vault changed before the phone app list was stored".into());
     }
-    device_apps::publish(&pool, &device_id, &apps).await?;
-    Ok(())
+    device_apps::publish(&pool, &device_id, &apps).await
 }
 
 /// The schedule holds no invariant a panicking holder could break.
@@ -334,7 +347,14 @@ async fn read_usage_window(
         .begin()
         .await
         .map_err(|error| format!("begin Guardian native accounting: {error}"))?;
-    let scope = limits::UsageBudgetScope::from_rules(&config);
+    let scope = limits::store::budget_scope(
+        &mut tx,
+        &config,
+        device_id,
+        &capture.week_start_local_date,
+        &capture.local_date,
+    )
+    .await?;
     let read = limits::store::read_source_days(
         &mut tx,
         device_id,

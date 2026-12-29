@@ -68,6 +68,7 @@ impl Guardian for GuardianPlugin {
             .map(|app| DeviceApp {
                 name: app.name,
                 package_name: app.package_name,
+                kind: app.kind,
             })
             .collect())
     }

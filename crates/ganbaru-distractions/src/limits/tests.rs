@@ -818,3 +818,74 @@ fn usage_flood_stops_a_merge_at_the_cap_keeping_earlier_rows() {
     assert_eq!(window.sources.len(), MAX_SOURCE_GROUPS);
     assert!(window.sources.contains(&local));
 }
+
+fn category_root() -> Value {
+    serde_json::json!({
+        "phoneApps": [{"name": "Tiny quest", "packageName": "com.example.quest", "kind": "game"}],
+        "distractions": {
+            "exceptionApps": [{"platform": "mobile", "identity": "com.chess", "name": "Chess", "matchNames": []}],
+            "limits": {"enabled": true, "items": [{
+                "id": "fun", "name": "Fun", "minutesPerDay": 60,
+                "entries": [{"id": "one", "mobileAppPackage": "com.instagram.android"}],
+                "categories": ["social-media", "gaming"]
+            }]}
+        }
+    })
+}
+
+#[test]
+fn a_category_limit_counts_sites_phone_apps_and_desktop_apps_once() {
+    let date = "2026-10-02";
+    let budgets = totals(
+        &parse_config(&category_root()).unwrap(),
+        &[
+            source("mobile-app", "com.instagram.android", date, 10),
+            source("website", "www.instagram.com", date, 20),
+            source("mobile-app", "com.example.quest", date, 30),
+            source("desktop-app", "steam", date, 40),
+            source("mobile-app", "com.chess", date, 500),
+            source("mobile-app", "com.example.files", date, 500),
+        ],
+        date,
+    )
+    .unwrap()
+    .budgets;
+    assert_eq!(budgets.len(), 1);
+    assert_eq!(budgets[0].used_seconds, 100);
+    assert_eq!(budgets[0].entries[0].used_seconds, 10);
+    let categories: Vec<_> = budgets[0]
+        .categories
+        .iter()
+        .map(|total| (total.category_id.as_str(), total.used_seconds))
+        .collect();
+    assert_eq!(categories, [("social-media", 20), ("gaming", 70)]);
+}
+
+#[tokio::test]
+async fn a_category_limit_reads_the_recorded_sources_of_every_device() {
+    let pool = usage_pool().await;
+    sqlx::raw_sql(
+        "INSERT INTO distractions_usage_samples VALUES
+             ('website', 'www.instagram.com', '2026-10-02', 20),
+             ('website', 'example.com', '2026-10-02', 500);
+         INSERT INTO distractions_usage_totals VALUES
+             ('device-phone', 'mobile-app', 'com.example.quest', '2026-10-02', 30),
+             ('device-phone', 'mobile-app', 'com.example.files', '2026-10-02', 500),
+             ('device-own', 'website', 'www.instagram.com', '2026-10-02', 900);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let config = parse_config(&category_root()).unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    let (own, week, date) = ("device-own", "2026-09-28", "2026-10-02");
+    let scope = crate::limits::store::budget_scope(&mut tx, &config, own, week, date)
+        .await
+        .unwrap();
+    let window = crate::limits::store::read_source_days(&mut tx, own, week, date, &scope)
+        .await
+        .unwrap();
+    assert!(!window.truncated);
+    let budgets = totals(&config, &window.sources, date).unwrap().budgets;
+    assert_eq!(budgets[0].used_seconds, 50);
+}

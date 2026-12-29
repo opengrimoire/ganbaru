@@ -12,10 +12,11 @@ use crate::codec;
 use crate::hooks::{ChangeSink, HookFuture, Hooks, MaterializeHook};
 use crate::manifest::TableSpec;
 use crate::manifest::vault::distractions::{
-    ADAPTER, APP_RULES_TABLE, BLOCK_EVENTS_TABLE, BLOCK_RULE_SNAPSHOTS, CUSTOM_CATEGORIES_TABLE,
-    DEVICE_APPS_TABLE, DOMAIN, HOST_RULES_TABLE, LIMIT_ENTRIES, SETTINGS_TABLE, USAGE_LIMITS_TABLE,
-    USAGE_TOTALS_TABLE, app_group, block_event_group, custom_category_group, device_apps_group,
-    host_group, limit_group, settings_group, usage_total_group,
+    ADAPTER, APP_LIST_RULES_TABLE, APP_RULES_TABLE, BLOCK_EVENTS_TABLE, BLOCK_RULE_SNAPSHOTS,
+    CUSTOM_CATEGORIES_TABLE, DEVICE_APPS_TABLE, DOMAIN, HOST_RULES_TABLE, LIMIT_CATEGORIES_TABLE,
+    LIMIT_ENTRIES, SETTINGS_TABLE, USAGE_LIMITS_TABLE, USAGE_TOTALS_TABLE, app_group,
+    app_list_group, block_event_group, custom_category_group, device_apps_group, host_group,
+    limit_category_group, limit_group, settings_group, usage_total_group,
 };
 
 /// Most characters of an enumerated value: a mode, list kind, or platform.
@@ -144,6 +145,13 @@ pub const HOST_LIST_KINDS: &[&str] = &["blocked", "exception", "allowed", "categ
 /// List kind of a custom category host, whose scope is the category id.
 pub const CATEGORY_LIST_KIND: &str = "category";
 
+/// Lists an app list rule belongs to: the apps of a custom category, or the apps no category
+/// covers.
+pub const APP_LIST_KINDS: &[&str] = &[EXCEPTION_LIST_KIND, CATEGORY_LIST_KIND];
+
+/// The list of what a category leaves out.
+pub const EXCEPTION_LIST_KIND: &str = "exception";
+
 /// Platforms of an app rule.
 pub const APP_PLATFORMS: &[&str] = &["desktop", MOBILE_PLATFORM];
 
@@ -194,6 +202,9 @@ pub fn parse_match_names(json: &str) -> Option<Vec<String>> {
     valid.then_some(names)
 }
 
+/// The kind of an app that Android lists as a game.
+pub const GAME_APP_KIND: &str = "game";
+
 /// One app of a phone's shared list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -202,6 +213,9 @@ pub struct DeviceApp {
     pub name: String,
     /// Android package name.
     pub package_name: String,
+    /// The kind Android gives the app, such as [`GAME_APP_KIND`], when it names one the rules use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 /// The apps of a phone's shared list, or `None` when the text is not an array of at most
@@ -214,6 +228,10 @@ pub fn parse_device_apps(json: &str) -> Option<Vec<DeviceApp>> {
             !app.name.trim().is_empty()
                 && app.name.chars().count() <= MAX_APP_NAME_CHARS
                 && is_android_package_name(&app.package_name)
+                && app
+                    .kind
+                    .as_ref()
+                    .is_none_or(|kind| !kind.is_empty() && kind.len() <= MAX_ENUM_CHARS)
         });
     valid.then_some(apps)
 }
@@ -314,6 +332,33 @@ fn validate_host_rule(value: &Value) -> Result<(), AdapterError> {
     }
     if !is_rule_host(host) {
         return Err(AdapterError("distraction host"));
+    }
+    Ok(())
+}
+
+/// An app list rule: a known list and platform, a scope exactly for a category app, and a package
+/// name for a mobile app.
+fn validate_app_list_rule(value: &Value) -> Result<(), AdapterError> {
+    let [
+        Field::Text(kind),
+        Field::Text(scope),
+        Field::Text(platform),
+        Field::Text(identity),
+    ] = value.fields()
+    else {
+        return Err(AdapterError("distraction app list rule"));
+    };
+    if !APP_LIST_KINDS.contains(&kind.as_str()) {
+        return Err(AdapterError("distraction app list"));
+    }
+    if (kind == CATEGORY_LIST_KIND) == scope.is_empty() {
+        return Err(AdapterError("distraction app list scope"));
+    }
+    if !APP_PLATFORMS.contains(&platform.as_str()) {
+        return Err(AdapterError("distraction app platform"));
+    }
+    if platform == MOBILE_PLATFORM && !is_android_package_name(identity) {
+        return Err(AdapterError("distraction mobile app identity"));
     }
     Ok(())
 }
@@ -430,18 +475,14 @@ fn nullable_text(field: &Field) -> Result<Option<&str>, AdapterError> {
     }
 }
 
-/// The entries of a usage limit: at least one, each with a distinct rule id and usable sources,
-/// so load reads every admitted entry and no limit is admitted that load would skip for lack of
-/// entries.
+/// The entries of a usage limit, each with a distinct rule id and usable sources, so load reads
+/// every admitted entry. A limit that only counts categories has none.
 fn validate_limit_entries(value: &Value) -> Result<(), AdapterError> {
     let [Field::Blob(bytes)] = value.fields() else {
         return Err(AdapterError("distraction limit entries"));
     };
     let rows = codec::decode(&LIMIT_ENTRIES, bytes)
         .map_err(|_| AdapterError("distraction limit entries"))?;
-    if rows.is_empty() {
-        return Err(AdapterError("distraction limit entries"));
-    }
     let mut ids = HashSet::with_capacity(rows.len());
     rows.iter().try_for_each(|row| {
         let [
@@ -523,7 +564,11 @@ impl DomainAdapter for DistractionsAdapter {
             validate_host_rule(value)
         } else if table == APP_RULES_TABLE && group == app_group::RULE {
             validate_app_rule(value)
-        } else if table == APP_RULES_TABLE && group == app_group::LABEL {
+        } else if table == APP_LIST_RULES_TABLE && group == app_list_group::RULE {
+            validate_app_list_rule(value)
+        } else if (table == APP_RULES_TABLE && group == app_group::LABEL)
+            || (table == APP_LIST_RULES_TABLE && group == app_list_group::LABEL)
+        {
             match fields.get(1) {
                 Some(Field::Text(json)) if parse_match_names(json).is_some() => Ok(()),
                 _ => Err(AdapterError("distraction app match names")),
@@ -539,6 +584,11 @@ impl DomainAdapter for DistractionsAdapter {
             match fields {
                 [Field::Text(name)] if is_usable_limit_name(name) => Ok(()),
                 _ => Err(AdapterError("distraction limit name")),
+            }
+        } else if table == LIMIT_CATEGORIES_TABLE && group == limit_category_group::RULE {
+            match fields.get(1) {
+                Some(Field::Text(category)) if is_rule_id(category) => Ok(()),
+                _ => Err(AdapterError("distraction limit category")),
             }
         } else if table == USAGE_TOTALS_TABLE && group == usage_total_group::BUCKET {
             validate_usage_bucket(value)
@@ -769,9 +819,10 @@ mod tests {
         assert_eq!(limit_entries_with_ids(&["video"]), Ok(()));
         assert_eq!(limit_entries_with_ids(&["video", "clips_2-b"]), Ok(()));
 
-        assert!(
-            limit_entries_with_ids(&[]).is_err(),
-            "a limit with no entry"
+        assert_eq!(
+            limit_entries_with_ids(&[]),
+            Ok(()),
+            "a limit that only counts categories"
         );
         assert!(limit_entries_with_ids(&["bad id"]).is_err());
         assert!(limit_entries_with_ids(&["video", "-video"]).is_err());
@@ -1027,6 +1078,7 @@ mod tests {
                 .map(|(name, package_name)| DeviceApp {
                     name: (*name).into(),
                     package_name: (*package_name).into(),
+                    kind: None,
                 })
                 .collect();
             serde_json::to_string(&apps).unwrap()

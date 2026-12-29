@@ -931,7 +931,7 @@ fn paired_span(focus_run: bool, foreground: bool, span_ms: i64) -> Ledger {
 const STANDALONE_IDLE: Ledger = [
     cost(240, 0, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 0, 0),
-    cost(720, 7, 0, 0, 0, 0),
+    cost(720, 10, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 0, 0),
     cost(60, 60, 0, 0, 0, 0),
     cost(60, 240, 0, 0, 0, 0),
@@ -942,9 +942,9 @@ const STANDALONE_IDLE: Ledger = [
 /// The heartbeats of an open run stay. The sync passes they wake have no device to reach, and the
 /// other owners have the targets of [`STANDALONE_IDLE`].
 const STANDALONE_FOCUS: Ledger = [
-    cost(240, 9_916, 482, 0, 0, 2),
+    cost(240, 9_434, 482, 0, 0, 2),
     cost(240, 0, 0, 240, 0, 0),
-    cost(720, 7, 0, 0, 0, 0),
+    cost(720, 10, 0, 0, 0, 0),
     cost(720, 720, 0, 0, 0, 0),
     cost(478, 478, 0, 0, 0, 0),
     cost(60, 240, 0, 0, 0, 0),
@@ -957,7 +957,7 @@ const STANDALONE_FOCUS: Ledger = [
 const PAIRED_IDLE: Ledger = [
     cost(240, 0, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 0, 0),
-    cost(720, 7, 0, 0, 0, 0),
+    cost(720, 10, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 300, 0),
     cost(60, 120, 0, 0, 0, 0),
@@ -967,9 +967,9 @@ const PAIRED_IDLE: Ledger = [
 
 /// Target: 60 sync passes or fewer.
 const PAIRED_FOCUS: Ledger = [
-    cost(240, 9_916, 482, 0, 0, 2),
+    cost(240, 9_434, 482, 0, 0, 2),
     cost(240, 0, 0, 240, 0, 0),
-    cost(720, 7, 0, 0, 0, 0),
+    cost(720, 10, 0, 0, 0, 0),
     cost(720, 720, 0, 0, 0, 0),
     cost(49, 8_889, 6, 0, 536, 49),
     cost(60, 120, 0, 0, 0, 0),
@@ -981,7 +981,7 @@ const PAIRED_FOCUS: Ledger = [
 const PAIRED_IDLE_GATE: Ledger = [
     cost(20, 0, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 0, 0),
-    cost(60, 7, 0, 0, 0, 0),
+    cost(60, 10, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 25, 0),
     cost(5, 10, 0, 0, 0, 0),
@@ -991,9 +991,9 @@ const PAIRED_IDLE_GATE: Ledger = [
 
 /// The start of [`PAIRED_FOCUS`], with its targets.
 const PAIRED_FOCUS_GATE: Ledger = [
-    cost(20, 820, 40, 0, 0, 0),
+    cost(20, 780, 40, 0, 0, 0),
     cost(20, 0, 0, 20, 0, 0),
-    cost(60, 7, 0, 0, 0, 0),
+    cost(60, 10, 0, 0, 0, 0),
     cost(60, 60, 0, 0, 0, 0),
     cost(3, 539, 0, 0, 40, 3),
     cost(5, 10, 0, 0, 0, 0),

@@ -12,7 +12,7 @@
 //! goes with it when the run is deleted; an event outside a run publishes at once.
 //!
 //! Each phone publishes the list of its launchable apps, so rules for them can be written on any
-//! device. Ids 281 to 287 are reserved.
+//! device. Ids 284 to 287 are reserved.
 
 use ganbaru_sync_contracts::bounds::MAX_DEVICE_ID_BYTES;
 use ganbaru_sync_contracts::{GroupId, TableId};
@@ -55,6 +55,12 @@ pub const USAGE_TOTALS_TABLE: TableId = TableId(278);
 pub const BLOCK_EVENTS_TABLE: TableId = TableId(279);
 /// `distractions_device_apps`.
 pub const DEVICE_APPS_TABLE: TableId = TableId(280);
+/// `distractions_app_category_rules`.
+pub const APP_CATEGORY_RULES_TABLE: TableId = TableId(281);
+/// `distractions_app_list_rules`.
+pub const APP_LIST_RULES_TABLE: TableId = TableId(282);
+/// `distractions_usage_limit_categories`.
+pub const LIMIT_CATEGORIES_TABLE: TableId = TableId(283);
 
 /// The owned rule snapshot of a block event.
 pub const BLOCK_RULE_SNAPSHOTS_OWNED: &str = "distractions_block_event_rule_snapshots";
@@ -73,6 +79,12 @@ pub const HOST_RULE_KEY_PREFIX: &str = "host";
 
 /// Key prefix of an app rule, derived from its platform and identity.
 pub const APP_RULE_KEY_PREFIX: &str = "app";
+
+/// Key prefix of an app list rule, derived from its list kind, scope, platform, and identity.
+pub const APP_LIST_RULE_KEY_PREFIX: &str = "app-list";
+
+/// Key prefix of a category a usage limit counts, derived from the limit and the category.
+pub const LIMIT_CATEGORY_KEY_PREFIX: &str = "limit-category";
 
 /// Key prefix of a usage total, derived from its device, source type, source key, and local
 /// date.
@@ -201,6 +213,46 @@ pub mod device_apps_group {
 
     /// `apps_json`.
     pub const APPS: GroupId = group_id(0);
+}
+
+/// App category rule field groups.
+pub mod app_category_group {
+    use super::{GroupId, group_id};
+
+    /// `enabled`.
+    pub const ENABLED: GroupId = group_id(0);
+    /// Existence register.
+    pub const EXISTS: GroupId = group_id(1);
+}
+
+/// App list rule field groups.
+pub mod app_list_group {
+    use super::{GroupId, group_id};
+
+    /// `list_kind`, `scope`, `platform`, and `identity`, the key inputs.
+    pub const RULE: GroupId = group_id(0);
+    /// `category_id`, the custom category of a category app.
+    pub const CATEGORY: GroupId = group_id(1);
+    /// `display_name` and `match_names_json`.
+    pub const LABEL: GroupId = group_id(2);
+    /// `created_at_ms`.
+    pub const CREATED: GroupId = group_id(3);
+    /// Existence register.
+    pub const EXISTS: GroupId = group_id(4);
+}
+
+/// Usage limit category field groups.
+pub mod limit_category_group {
+    use super::{GroupId, group_id};
+
+    /// `limit_id` and `category_id`, the key inputs.
+    pub const RULE: GroupId = group_id(0);
+    /// `custom_category_id`, set when the category is a custom one.
+    pub const CUSTOM: GroupId = group_id(1);
+    /// `created_at_ms`.
+    pub const CREATED: GroupId = group_id(2);
+    /// Existence register.
+    pub const EXISTS: GroupId = group_id(3);
 }
 
 /// A hidden, non-recoverable group without references.
@@ -731,6 +783,131 @@ pub const DEVICE_APPS: TableSpec = TableSpec {
     ..BASE
 };
 
+/// `distractions_app_category_rules`, whether the apps of a category are blocked, keyed by the
+/// built-in or custom category id. A missing row means the built-in category's default, and on for
+/// a custom category. The website side of a category has its own toggle.
+pub const APP_CATEGORY_RULES: TableSpec = TableSpec {
+    id: APP_CATEGORY_RULES_TABLE,
+    name: "distractions_app_category_rules",
+    groups: &[
+        register(app_category_group::ENABLED, "enabled", &[flag("enabled")]),
+        exists(app_category_group::EXISTS),
+    ],
+    derived_key: Some(DerivedKey {
+        exists_group: app_category_group::EXISTS,
+        prefix: None,
+        key_inputs: &[],
+    }),
+    ..BASE
+};
+
+/// `distractions_app_list_rules`, the apps of custom categories and the apps no category covers.
+/// `scope` is empty for an exception and the custom category id for a category app, which
+/// `category_id` also references so the app goes with its category.
+pub const APP_LIST_RULES: TableSpec = TableSpec {
+    id: APP_LIST_RULES_TABLE,
+    name: "distractions_app_list_rules",
+    groups: &[
+        group(
+            app_list_group::RULE,
+            "rule",
+            MergeKind::Immutable,
+            &[
+                text("list_kind", MAX_ENUM_CHARS),
+                text("scope", MAX_ID_CHARS),
+                text("platform", MAX_ENUM_CHARS),
+                trimmed("identity", MAX_APP_IDENTITY_CHARS),
+            ],
+        ),
+        group(
+            app_list_group::CATEGORY,
+            "category",
+            MergeKind::Reference {
+                table: CUSTOM_CATEGORIES_TABLE,
+                on_delete: OnDelete::Cascade,
+            },
+            &[ColumnSpec {
+                name: "category_id",
+                ty: ColumnType::OptionalRowKey,
+            }],
+        ),
+        coupled(
+            app_list_group::LABEL,
+            "label",
+            &[
+                trimmed("display_name", MAX_APP_NAME_CHARS),
+                text("match_names_json", MAX_MATCH_NAMES_JSON_CHARS),
+            ],
+        ),
+        group(
+            app_list_group::CREATED,
+            "created",
+            MergeKind::Register,
+            &[positive_ms("created_at_ms")],
+        ),
+        exists(app_list_group::EXISTS),
+    ],
+    derived_key: Some(DerivedKey {
+        exists_group: app_list_group::EXISTS,
+        prefix: Some(APP_LIST_RULE_KEY_PREFIX),
+        key_inputs: &["list_kind", "scope", "platform", "identity"],
+    }),
+    ..BASE
+};
+
+/// `distractions_usage_limit_categories`, the categories a usage limit counts beside its own
+/// entries. `custom_category_id` references a custom category so the row goes with it.
+pub const LIMIT_CATEGORIES: TableSpec = TableSpec {
+    id: LIMIT_CATEGORIES_TABLE,
+    name: "distractions_usage_limit_categories",
+    groups: &[
+        GroupSpec {
+            references: &[ReferenceColumn {
+                column: "limit_id",
+                table: USAGE_LIMITS_TABLE,
+                on_delete: OnDelete::Cascade,
+            }],
+            ..group(
+                limit_category_group::RULE,
+                "rule",
+                MergeKind::Immutable,
+                &[
+                    ColumnSpec {
+                        name: "limit_id",
+                        ty: ColumnType::RowKey,
+                    },
+                    trimmed("category_id", MAX_ID_CHARS),
+                ],
+            )
+        },
+        group(
+            limit_category_group::CUSTOM,
+            "custom",
+            MergeKind::Reference {
+                table: CUSTOM_CATEGORIES_TABLE,
+                on_delete: OnDelete::Cascade,
+            },
+            &[ColumnSpec {
+                name: "custom_category_id",
+                ty: ColumnType::OptionalRowKey,
+            }],
+        ),
+        group(
+            limit_category_group::CREATED,
+            "created",
+            MergeKind::Register,
+            &[positive_ms("created_at_ms")],
+        ),
+        exists(limit_category_group::EXISTS),
+    ],
+    derived_key: Some(DerivedKey {
+        exists_group: limit_category_group::EXISTS,
+        prefix: Some(LIMIT_CATEGORY_KEY_PREFIX),
+        key_inputs: &["limit_id", "category_id"],
+    }),
+    ..BASE
+};
+
 /// A device table without domain triggers.
 const fn device(name: &'static str) -> DeviceTable {
     DeviceTable {
@@ -758,6 +935,9 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         USAGE_TOTALS,
         BLOCK_EVENTS,
         DEVICE_APPS,
+        APP_CATEGORY_RULES,
+        APP_LIST_RULES,
+        LIMIT_CATEGORIES,
     ],
     derived: &[],
     local: &[device(USAGE_SAMPLES_LOCAL)],

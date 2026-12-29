@@ -1,6 +1,7 @@
 //! Canonical budget reads and native publication for desktop and browser enforcement.
 
 use super::{limits::*, *};
+use crate::limits::store::budget_scope;
 pub use crate::limits::store::read_source_days;
 use serde::Serialize;
 use std::sync::LazyLock;
@@ -89,7 +90,10 @@ pub(super) async fn derive_usage_projection(
         .runtime()
         .spawn_blocking(move || {
             let root = rules.root;
-            let config = parse_config(&root)?;
+            let mut config = parse_config(&root)?;
+            if config.counts_categories() {
+                config.add_installed_apps(crate::catalog::desktop_catalog_index().apps());
+            }
             let zone = ganbaru_civil_time::system_zone()?;
             let checked_at = now_utc();
             let local_date =
@@ -122,7 +126,7 @@ pub(super) async fn derive_usage_projection(
             .begin()
             .await
             .map_err(|error| format!("begin native usage snapshot: {error}"))?;
-        let scope = UsageBudgetScope::from_rules(&config);
+        let scope = budget_scope(&mut tx, &config, &device_id, &week, &local_date).await?;
         let window = read_source_days(&mut tx, &device_id, &week, &local_date, &scope).await?;
         tx.commit()
             .await

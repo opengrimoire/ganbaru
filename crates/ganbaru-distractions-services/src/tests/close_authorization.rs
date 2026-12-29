@@ -733,6 +733,7 @@ fn desktop_rule_closes_only_names_its_own_name_or_the_app_catalog_vouches_for() 
     };
     let catalog =
         super::DesktopCatalogIndex::from_candidates(vec![super::DistractionsDesktopAppCandidate {
+            category: None,
             name: "Firefox".to_string(),
             source: "Installed app".to_string(),
             detail: None,
@@ -841,4 +842,57 @@ fn observation_skips_processes_of_other_users() {
     if init_uid.is_some() && init_uid != own_uid {
         assert!(super::observe_linux_process(std::path::Path::new("/proc/1"), 1).is_none());
     }
+}
+
+fn installed(
+    name: &str,
+    category: Option<&str>,
+    process: &str,
+) -> super::DistractionsDesktopAppCandidate {
+    super::DistractionsDesktopAppCandidate {
+        name: name.to_string(),
+        source: "Installed app".to_string(),
+        detail: None,
+        category: category.map(ToOwned::to_owned),
+        process_names: vec![process.to_string()],
+    }
+}
+
+#[test]
+fn a_blocked_category_closes_its_apps_until_it_is_off_or_excepts_them() {
+    let catalog = super::DesktopCatalogIndex::from_candidates(vec![
+        installed("Tiny Quest", Some("gaming"), "tinyquest"),
+        installed("Notes tool", None, "notestool"),
+    ]);
+    let close = |config: &serde_json::Value, app: &str| {
+        super::configured_close_authorization(
+            config,
+            Some(&focus_state()),
+            None,
+            &super::DistractionsDesktopRuleIdentity::DesktopApp {
+                rule_id: format!("category:{app}"),
+            },
+            &catalog,
+        )
+    };
+    let mut config = focus_rule_config("Firefox", serde_json::json!([]));
+    config["distractions"]["blockedAppCategories"] =
+        serde_json::json!([{"id": "gaming", "enabled": true}]);
+    let authorization = close(&config, "tiny quest").unwrap();
+    assert!(
+        super::validate_names_authorized(vec!["tinyquest".to_string()], &authorization).is_ok()
+    );
+    assert!(
+        super::validate_names_authorized(vec!["notestool".to_string()], &authorization).is_err()
+    );
+    assert!(close(&config, "notes tool").is_err());
+
+    let mut excepted = config.clone();
+    excepted["distractions"]["exceptionApps"] = serde_json::json!([
+        {"platform": "desktop", "identity": "Tiny Quest", "name": "Tiny Quest", "matchNames": ["tinyquest"]}
+    ]);
+    assert!(close(&excepted, "tiny quest").is_err());
+
+    config["distractions"]["blockedAppCategories"][0]["enabled"] = false.into();
+    assert!(close(&config, "tiny quest").is_err());
 }

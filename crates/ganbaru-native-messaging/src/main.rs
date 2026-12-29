@@ -13,8 +13,9 @@ mod rules;
 mod snapshot;
 mod spool;
 
-use config::{is_protected_app_name, normalize_app_name, normalize_host_rule};
+use config::{is_protected_app_name, normalize_app_name};
 use events::log_block_event;
+use ganbaru_distractions_authority::website_categories::normalize_host_rule;
 use popup_state::{PopupState, popup_state_at};
 use rules::{decide_url_with_limits, feed_fingerprint, host_from_url, rules_fingerprint};
 use snapshot::{

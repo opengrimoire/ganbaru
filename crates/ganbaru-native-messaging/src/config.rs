@@ -1,73 +1,14 @@
-//! Validated Distractions configuration and embedded category definitions.
+//! Validated Distractions configuration.
 
 use ganbaru_distractions_authority::PhaseBlockingSettings;
-use serde::Deserialize;
+use ganbaru_distractions_authority::website_categories::{
+    CategoryWebsites, limit_configuration_digest, normalize_host_rule, website_categories,
+    website_category,
+};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::Path;
-use std::sync::OnceLock;
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct BuiltInCategory {
-    pub(super) id: String,
-    pub(super) label: String,
-    #[serde(default)]
-    pub(super) hosts: Vec<String>,
-    /// Hosts, with their subdomains, that the category never blocks.
-    #[serde(default)]
-    pub(super) allowed_hosts: Vec<String>,
-    #[serde(default)]
-    pub(super) domain_keywords: Vec<String>,
-    /// Harmless words that contain a domain keyword; they are ignored in the keyword search.
-    #[serde(default)]
-    pub(super) allowed_domain_words: Vec<String>,
-    /// Complete subreddit names, for words too common to search inside other names.
-    #[serde(default)]
-    pub(super) reddit_subreddits: Vec<String>,
-    #[serde(default)]
-    pub(super) reddit_subreddit_keywords: Vec<String>,
-    /// Whether the category blocks before the vault records a choice.
-    #[serde(default = "enabled_by_default")]
-    pub(super) default_enabled: bool,
-}
-
-fn enabled_by_default() -> bool {
-    true
-}
-
-pub(super) const BUILT_IN_CATEGORIES_JSON: &str =
-    include_str!("../../../apps/client/src/lib/distractions/categories.json");
-
-fn built_in_categories() -> &'static [BuiltInCategory] {
-    static CATEGORIES: OnceLock<Vec<BuiltInCategory>> = OnceLock::new();
-    CATEGORIES
-        .get_or_init(|| parse_built_in_categories(BUILT_IN_CATEGORIES_JSON))
-        .as_slice()
-}
-
-fn parse_built_in_categories(json: &str) -> Vec<BuiltInCategory> {
-    let categories: Vec<BuiltInCategory> =
-        serde_json::from_str(json).expect("embedded distraction categories must be valid JSON");
-    let mut seen_ids = HashSet::new();
-    for category in &categories {
-        assert!(
-            !category.id.trim().is_empty(),
-            "embedded distraction category id must not be empty"
-        );
-        assert!(
-            !category.label.trim().is_empty(),
-            "embedded distraction category label must not be empty"
-        );
-        assert!(
-            seen_ids.insert(category.id.as_str()),
-            "embedded distraction category ids must be unique"
-        );
-    }
-    categories
-}
 
 #[derive(Debug, Clone)]
 pub(super) enum DistractionsMode {
@@ -99,6 +40,8 @@ pub(super) struct UsageLimit {
     pub(super) minutes_per_day: Option<i64>,
     pub(super) minutes_per_week: Option<i64>,
     pub(super) entries: Vec<UsageLimitEntry>,
+    /// Built-in and custom categories whose sites count as well.
+    pub(super) categories: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -118,6 +61,8 @@ pub(super) struct DistractionsConfig {
     pub(super) exception_hosts: Vec<String>,
     pub(super) allowed_hosts: Vec<String>,
     pub(super) limits: UsageLimitsConfig,
+    /// Sites that the categories of the limits cover.
+    pub(super) category_websites: CategoryWebsites,
     pub(super) limit_configuration_digest: Option<String>,
 }
 
@@ -160,20 +105,14 @@ pub(super) fn parse_rules(value: &Value) -> Option<DistractionsConfig> {
         exception_hosts: read_host_array(distractions.get("exceptionHosts")),
         allowed_hosts: read_host_array(distractions.get("allowedHosts")),
         limits: read_usage_limits_config(distractions.get("limits")),
-        limit_configuration_digest: Some(limit_configuration_digest(value)?),
+        category_websites: CategoryWebsites::from_rules(distractions),
+        limit_configuration_digest: Some(limit_configuration_digest(value).ok()?),
     })
 }
 
 /// Bounds the rules file the host reads. The vault's row and text bounds keep published rules
 /// far below it.
 const MAX_RULES_BYTES: u64 = 4 * 1024 * 1024;
-
-/// Digests the persisted limits so derived budget exhaustion stays bound to that exact configuration.
-pub(super) fn limit_configuration_digest(root: &Value) -> Option<String> {
-    let bytes =
-        serde_json::to_vec(root.pointer("/distractions/limits").unwrap_or(&Value::Null)).ok()?;
-    Some(format!("{:x}", Sha256::digest(bytes)))
-}
 
 pub(super) fn read_mode(distractions: &Value) -> Option<DistractionsMode> {
     match distractions.get("mode").and_then(Value::as_str) {
@@ -183,14 +122,8 @@ pub(super) fn read_mode(distractions: &Value) -> Option<DistractionsMode> {
     }
 }
 
-pub(super) fn built_in_category(id: &str) -> Option<&'static BuiltInCategory> {
-    built_in_categories()
-        .iter()
-        .find(|category| category.id == id)
-}
-
 fn default_built_in_category_ids() -> Vec<String> {
-    built_in_categories()
+    website_categories()
         .iter()
         .filter(|category| category.default_enabled)
         .map(|category| category.id.to_string())
@@ -220,7 +153,7 @@ fn read_category_rule(item: &Value) -> Option<String> {
                 return None;
             }
             let id = record.get("id").and_then(Value::as_str)?;
-            built_in_category(id).map(|category| category.id.to_string())
+            website_category(id).map(|category| category.id.to_string())
         }
         _ => None,
     }
@@ -311,6 +244,10 @@ fn read_usage_limit(item: &Value) -> Option<UsageLimit> {
         return None;
     }
     let entries = read_usage_limit_entries(record.get("entries")?)?;
+    let categories = read_limit_categories(record.get("categories"));
+    if entries.is_empty() && categories.is_empty() {
+        return None;
+    }
     Some(UsageLimit {
         id,
         name,
@@ -318,7 +255,17 @@ fn read_usage_limit(item: &Value) -> Option<UsageLimit> {
         minutes_per_day,
         minutes_per_week,
         entries,
+        categories,
     })
+}
+
+fn read_limit_categories(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|id| id.as_str().and_then(normalize_limit_id))
+        .collect()
 }
 
 fn read_optional_limit_minutes(value: Option<&Value>, max_minutes: i64) -> Option<Option<i64>> {
@@ -378,7 +325,7 @@ fn read_usage_limit_entries(value: &Value) -> Option<Vec<UsageLimitEntry>> {
         }
         entries.push(entry);
     }
-    (!entries.is_empty()).then_some(entries)
+    Some(entries)
 }
 
 fn read_usage_limit_entry(item: &Value) -> Option<UsageLimitEntry> {
@@ -525,6 +472,7 @@ pub(super) fn default_config() -> DistractionsConfig {
             enabled: true,
             items: Vec::new(),
         },
+        category_websites: CategoryWebsites::default(),
         limit_configuration_digest: None,
     }
 }
@@ -536,13 +484,4 @@ impl DistractionsMode {
             DistractionsMode::Whitelist => "whitelist",
         }
     }
-}
-
-pub(super) fn normalize_host_rule(input: &str) -> Option<String> {
-    let trimmed = input.trim().trim_end_matches('.').to_ascii_lowercase();
-    let host = trimmed.strip_prefix("*.").unwrap_or(&trimmed);
-    if host.is_empty() || host.contains('*') || host.contains(' ') || host.contains('@') {
-        return None;
-    }
-    Some(host.to_string())
 }

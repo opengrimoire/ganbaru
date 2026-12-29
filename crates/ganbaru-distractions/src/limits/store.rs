@@ -1,7 +1,7 @@
 //! Bounded consistent native usage reads shared by desktop and Android.
 
 use super::{
-    MAX_SOURCE_GROUPS, MAX_SOURCE_KEY_BYTES, MAX_SUFFIX_PROBES, MAX_WINDOW_SAMPLES,
+    LimitsConfig, MAX_SOURCE_GROUPS, MAX_SOURCE_KEY_BYTES, MAX_SUFFIX_PROBES, MAX_WINDOW_SAMPLES,
     UsageBudgetScope, UsageSourceDay, UsageWindow,
 };
 use sqlx::{AssertSqlSafe, Row, SqliteConnection};
@@ -19,7 +19,7 @@ const WINDOW_BOUNDS: WindowBounds = WindowBounds {
     groups: MAX_SOURCE_GROUPS,
 };
 
-/// Keeps rows of the budget sources in `?4`, `?5`, and `?6`. Rule lists bind as one JSON array each
+/// Keeps rows of the budget sources in `?4`, `?5`, `?6`, and `?11`. Rule lists bind as one JSON array each
 /// because a configuration can exceed SQLite's expression depth. A key past `?7` could not be
 /// totaled, so it stays out of the window. The suffix compares `substr` instead of `LIKE` because
 /// `%` and `_` in a host are not wildcards, and it probes once per distinct suffix length, so a
@@ -27,6 +27,7 @@ const WINDOW_BOUNDS: WindowBounds = WindowBounds {
 const SCOPE_FILTER: &str = "length(CAST(source_key AS BLOB)) <= ?7 AND (
         (source_type = 'website' AND (
             lower(source_key) IN (SELECT rule FROM websites)
+            OR source_key IN (SELECT host FROM category_hosts)
             OR EXISTS (
                 SELECT 1 FROM suffix_lengths
                 WHERE substr(lower(source_key), -size) IN (SELECT suffix FROM suffixes)
@@ -46,6 +47,70 @@ const SCOPE_FILTER: &str = "length(CAST(source_key AS BLOB)) <= ?7 AND (
 /// window. SQLite rolls an impossible day into the next month, so such a date differs from its own
 /// normalized form, and the row takes no share of the read bounds.
 pub(super) const CALENDAR_DATE_FILTER: &str = "date(local_date) = local_date";
+
+/// The sources the budgets of `config` can count in the window from `week` through `local_date`.
+///
+/// A category covers thousands of sites and apps, by rules SQLite cannot apply, so the recorded
+/// sources of the window are listed first and checked natively. Both scans stop at half of
+/// [`MAX_WINDOW_SAMPLES`] rows, and the list at [`MAX_SOURCE_GROUPS`] sources with this device's
+/// own first. Sources that budgets name themselves never depend on those bounds.
+pub async fn budget_scope(
+    connection: &mut SqliteConnection,
+    config: &LimitsConfig,
+    own_device_id: &str,
+    week: &str,
+    local_date: &str,
+) -> Result<UsageBudgetScope, String> {
+    let mut scope = UsageBudgetScope::from_rules(config);
+    if !config.counts_categories() {
+        return Ok(scope);
+    }
+    let rows = sqlx::query(AssertSqlSafe(format!(
+        "SELECT source_type, source_key, MIN(origin) AS source_origin
+         FROM (
+             SELECT 0 AS origin, source_type, source_key
+             FROM (
+                 SELECT source_type, source_key
+                 FROM distractions_usage_samples
+                 WHERE local_date >= ?1 AND local_date <= ?2 AND {CALENDAR_DATE_FILTER}
+                 ORDER BY local_date DESC, source_type DESC, source_key DESC
+                 LIMIT ?4
+             )
+             UNION ALL
+             SELECT 1, source_type, source_key
+             FROM (
+                 SELECT source_type, source_key
+                 FROM distractions_usage_totals
+                 WHERE local_date >= ?1 AND local_date <= ?2 AND device_id <> ?3
+                       AND {CALENDAR_DATE_FILTER}
+                 ORDER BY local_date DESC, device_id DESC
+                 LIMIT ?4
+             )
+         )
+         WHERE length(CAST(source_key AS BLOB)) <= ?5
+         GROUP BY source_type, source_key
+         ORDER BY source_origin
+         LIMIT ?6"
+    )))
+    .bind(week)
+    .bind(local_date)
+    .bind(own_device_id)
+    .bind(MAX_WINDOW_SAMPLES / 2)
+    .bind(MAX_SOURCE_KEY_BYTES as i64)
+    .bind((MAX_SOURCE_GROUPS + 1) as i64)
+    .fetch_all(connection)
+    .await
+    .map_err(|error| format!("list recorded usage sources: {error}"))?;
+    scope.truncated = rows.len() > MAX_SOURCE_GROUPS;
+    let recorded = rows
+        .iter()
+        .take(MAX_SOURCE_GROUPS)
+        .map(|row| Ok((row.try_get("source_type")?, row.try_get("source_key")?)))
+        .collect::<Result<Vec<(String, String)>, sqlx::Error>>()
+        .map_err(|error| format!("read recorded usage sources: {error}"))?;
+    scope.add_category_sources(config, recorded);
+    Ok(scope)
+}
 
 /// Usage of the window from `week` through `local_date` for the sources in `scope`: this device's
 /// own samples plus the totals every other device flushed. The totals `own_device_id` flushed are
@@ -121,7 +186,8 @@ pub(super) async fn read_bounded(
               suffixes(suffix) AS MATERIALIZED (SELECT '.' || rule FROM websites),
               suffix_lengths(size) AS MATERIALIZED (SELECT DISTINCT length(suffix) FROM suffixes),
               desktop_apps(name) AS MATERIALIZED (SELECT value FROM json_each(?5)),
-              mobile_apps(name) AS MATERIALIZED (SELECT value FROM json_each(?6))
+              mobile_apps(name) AS MATERIALIZED (SELECT value FROM json_each(?6)),
+              category_hosts(host) AS MATERIALIZED (SELECT value FROM json_each(?11))
          SELECT source_type, source_key, local_date, SUM(elapsed_seconds) AS elapsed_seconds,
                 MIN(origin) AS group_origin
          FROM (
@@ -160,10 +226,12 @@ pub(super) async fn read_bounded(
         .bind(scan_rows)
         .bind((scan_rows - own_rows).max(0))
         .bind((bounds.groups + 1) as i64)
+        .bind(rule_array(&scope.category_hosts)?)
         .fetch_all(connection)
         .await
         .map_err(|error| format!("aggregate native usage window: {error}"))?;
-    let truncated = own_rows + other_rows > scan_rows || rows.len() > bounds.groups;
+    let truncated =
+        scope.truncated || own_rows + other_rows > scan_rows || rows.len() > bounds.groups;
     let sources = rows
         .into_iter()
         .take(bounds.groups)

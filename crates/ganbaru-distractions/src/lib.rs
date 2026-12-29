@@ -5,6 +5,7 @@
 //! Callers own observation, enforcement, close authorization, state files, and the device spool.
 
 pub mod accounting;
+pub mod app_categories;
 pub mod config;
 pub mod contracts;
 pub mod device_apps;

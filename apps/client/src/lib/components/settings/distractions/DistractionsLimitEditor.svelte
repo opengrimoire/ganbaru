@@ -546,6 +546,7 @@
       minutesPerDay,
       minutesPerWeek,
       entries,
+      categories: targetLimit?.categories ?? [],
     };
     saving = true;
     const problem = await distractions.saveUsageLimit(target.mode === "edit" ? target.limitId : null, draft);

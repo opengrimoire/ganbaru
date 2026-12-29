@@ -174,6 +174,7 @@ fn schema_normalizes_domain_storage_with_explicit_receipt_and_runtime_envelopes(
             // Desktop process names replicate with the app name they belong to as one value,
             // a bounded list of plain strings with no identity of its own.
             ("distractions_app_rules", "match_names_json"),
+            ("distractions_app_list_rules", "match_names_json"),
             // The app list one phone shares replicates as one value the phone alone writes.
             ("distractions_device_apps", "apps_json"),
             // The phases of the open run of one device replicate as one value that device alone

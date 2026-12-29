@@ -9,8 +9,10 @@ fn candidate(
     process_names: Vec<String>,
 ) -> DistractionsDesktopAppCandidate {
     let name = name.into();
+    let process_names = normalize_process_match_names(&name, process_names);
     DistractionsDesktopAppCandidate {
-        process_names: normalize_process_match_names(&name, process_names),
+        category: desktop_app_category(&name, &process_names).map(ToOwned::to_owned),
+        process_names,
         name,
         source: source.to_string(),
         detail,
@@ -34,6 +36,7 @@ pub(super) fn sort_and_deduplicate_candidates(
                     name,
                     source: app.source,
                     detail: app.detail,
+                    category: app.category,
                 });
         }
     }
@@ -75,24 +78,31 @@ const DESKTOP_CATALOG_INDEX_MAX_AGE: Duration = Duration::from_secs(5 * 60);
 #[derive(Debug, Default)]
 pub(super) struct DesktopCatalogIndex {
     process_names_by_app: HashMap<String, Vec<String>>,
+    apps: Vec<DistractionsDesktopAppCandidate>,
 }
 
 impl DesktopCatalogIndex {
     /// Merges candidates that share an application name, such as a packaged and a Flatpak copy.
     pub(super) fn from_candidates(candidates: Vec<DistractionsDesktopAppCandidate>) -> Self {
         let mut process_names_by_app = HashMap::<String, Vec<String>>::new();
-        for app in candidates {
+        for app in &candidates {
             let Some(name) = normalize_app_candidate_name(&app.name) else {
                 continue;
             };
             process_names_by_app
                 .entry(app_name_key(&name))
                 .or_default()
-                .extend(app.process_names);
+                .extend(app.process_names.iter().cloned());
         }
         Self {
             process_names_by_app,
+            apps: candidates,
         }
+    }
+
+    /// Every installed application, including ones the picker hides.
+    pub(super) fn apps(&self) -> &[DistractionsDesktopAppCandidate] {
+        &self.apps
     }
 
     pub(super) fn process_names(&self, app_name: &str) -> &[String] {

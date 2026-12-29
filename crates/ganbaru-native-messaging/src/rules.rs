@@ -1,10 +1,13 @@
 //! Pure browser decisions and stable rule fingerprints.
 
 use crate::config::{
-    BUILT_IN_CATEGORIES_JSON, BuiltInCategory, DistractionsConfig, DistractionsMode, UsageLimit,
-    UsageLimitEntry, built_in_category, normalize_host_rule, usage_limit_entry_source_keys,
+    DistractionsConfig, DistractionsMode, UsageLimit, UsageLimitEntry,
+    usage_limit_entry_source_keys,
 };
 use crate::snapshot::{LimitState, LimitStateItem};
+use ganbaru_distractions_authority::website_categories::{
+    WEBSITE_CATEGORIES_JSON, host_matches_rule, normalize_host_rule, website_category,
+};
 
 /// A rule result whose display label never determines its persistence semantics.
 #[derive(Debug, PartialEq, Eq)]
@@ -141,10 +144,10 @@ pub(super) fn decide_url(
                 }
             }
             for category_id in &config.blocked_category_ids {
-                let Some(category) = built_in_category(category_id) else {
+                let Some(category) = website_category(category_id) else {
                     continue;
                 };
-                if category_matches_url(host, url, category) {
+                if category.matches(host, url) {
                     return HostDecision::BuiltInCategory(category.label.clone());
                 }
             }
@@ -193,13 +196,7 @@ pub(super) fn host_limits<'a>(
                 .limits
                 .items
                 .iter()
-                .filter(move |limit| {
-                    limit.enabled
-                        && limit
-                            .entries
-                            .iter()
-                            .any(|entry| limit_entry_matches_host(entry, host))
-                })
+                .filter(move |limit| limit.enabled && limit_counts_host(limit, host, config))
                 .flat_map(move |limit| {
                     state
                         .limits
@@ -221,51 +218,23 @@ fn total_matches_limit(total: &LimitStateItem, limit: &UsageLimit) -> bool {
         && minutes.is_some_and(|minutes| minutes.checked_mul(60) == Some(total.limit_seconds))
 }
 
+/// Whether an entry or a category of `limit` covers `host`.
+fn limit_counts_host(limit: &UsageLimit, host: &str, config: &DistractionsConfig) -> bool {
+    limit
+        .entries
+        .iter()
+        .any(|entry| limit_entry_matches_host(entry, host))
+        || limit
+            .categories
+            .iter()
+            .any(|category| config.category_websites.contains(category, host))
+}
+
 fn limit_entry_matches_host(entry: &UsageLimitEntry, host: &str) -> bool {
     entry
         .website_host
         .as_deref()
         .is_some_and(|source_host| host_matches_rule(host, source_host))
-}
-
-fn category_matches_url(host: &str, url: Option<&str>, category: &BuiltInCategory) -> bool {
-    if category
-        .allowed_hosts
-        .iter()
-        .any(|allowed_host| host_matches_rule(host, allowed_host))
-    {
-        return false;
-    }
-    if category
-        .hosts
-        .iter()
-        .any(|category_host| host_matches_rule(host, category_host))
-    {
-        return true;
-    }
-    // The space keeps the text around a removed word from joining into a new keyword.
-    let searched_host = category
-        .allowed_domain_words
-        .iter()
-        .fold(host.to_string(), |text, word| text.replace(word, " "));
-    if category
-        .domain_keywords
-        .iter()
-        .any(|keyword| searched_host.contains(keyword))
-    {
-        return true;
-    }
-    if !host_matches_rule(host, "reddit.com") {
-        return false;
-    }
-    let Some(subreddit) = url.and_then(reddit_subreddit_from_url) else {
-        return false;
-    };
-    category.reddit_subreddits.contains(&subreddit)
-        || category
-            .reddit_subreddit_keywords
-            .iter()
-            .any(|keyword| subreddit.contains(keyword))
 }
 
 pub(super) fn feed_fingerprint(hash: &mut u64, value: &str) {
@@ -294,7 +263,7 @@ pub(super) fn rules_fingerprint(
 ) -> String {
     let mut hash = 14_695_981_039_346_656_037_u64;
     feed_fingerprint(&mut hash, "built_in_categories");
-    feed_fingerprint(&mut hash, BUILT_IN_CATEGORIES_JSON);
+    feed_fingerprint(&mut hash, WEBSITE_CATEGORIES_JSON);
     feed_fingerprint(&mut hash, config.mode.as_str());
     feed_fingerprint_bool(&mut hash, config.enabled);
     feed_fingerprint_bool(&mut hash, config.blocking.block_during_focus);
@@ -340,6 +309,7 @@ pub(super) fn rules_fingerprint(
                 feed_fingerprint(&mut hash, &key);
             }
         }
+        feed_fingerprint_list(&mut hash, "limit_category", &limit.categories);
     }
     if let Some(limit_state) = limit_state {
         feed_fingerprint(&mut hash, &limit_state.local_date);
@@ -368,28 +338,6 @@ pub(super) fn host_from_url(url: &str) -> Option<String> {
         .and_then(|value| value.split_once(']').map(|(host, _)| host))
         .unwrap_or_else(|| after_user.split(':').next().unwrap_or_default());
     normalize_host_rule(host)
-}
-
-pub(super) fn host_matches_rule(host: &str, rule_host: &str) -> bool {
-    host == rule_host
-        || host
-            .strip_suffix(rule_host)
-            .is_some_and(|prefix| prefix.ends_with('.'))
-}
-
-fn reddit_subreddit_from_url(url: &str) -> Option<String> {
-    let (_, rest) = url.split_once("://")?;
-    let path_start = rest.find('/')?;
-    let path = rest[path_start..]
-        .split(['?', '#'])
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let subreddit = path.strip_prefix("/r/")?.split('/').next()?;
-    if subreddit.is_empty() {
-        return None;
-    }
-    Some(subreddit.to_string())
 }
 
 fn is_safety_allowed_host(host: &str) -> bool {

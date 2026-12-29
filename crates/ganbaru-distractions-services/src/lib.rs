@@ -76,14 +76,15 @@ pub fn limits_or_phase_only(root: &serde_json::Value) -> limits::LimitsConfig {
                 eprintln!("Usage limits are off until they parse: {error}");
                 *logged = Some(error);
             }
-            limits::LimitsConfig {
-                enabled: false,
-                items: Vec::new(),
-            }
+            limits::LimitsConfig::default()
         }
     }
 }
 
+#[cfg(all(desktop, target_os = "linux"))]
+use ganbaru_distractions::app_categories::GAMING_CATEGORY;
+#[cfg(desktop)]
+use ganbaru_distractions::app_categories::{blocked_desktop_apps, desktop_app_category};
 #[cfg(desktop)]
 use ganbaru_distractions::{contracts, rules, usage};
 

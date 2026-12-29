@@ -198,7 +198,7 @@ fn restore_notes_row(conn: &mut SqliteConnection, row: RecoveredRow) -> RestoreF
     })
 }
 
-/// Restores a deleted custom distraction category as a new category with its deleted hosts.
+/// Restores a deleted custom distraction category as a new category with its deleted hosts and apps.
 fn restore_distraction_category(
     conn: &mut SqliteConnection,
     row: RecoveredRow,
@@ -215,12 +215,17 @@ fn restore_distraction_category(
     })
 }
 
-/// Restores a deleted usage limit as a new limit with its retained budget and entries.
+/// Restores a deleted usage limit as a new limit with its retained budget, entries, and categories.
 fn restore_usage_limit(conn: &mut SqliteConnection, row: RecoveredRow) -> RestoreFuture<'_> {
     Box::pin(async move {
         let now_ms = ganbaru_vault::now_utc().timestamp_millis();
-        ganbaru_distractions::config::recovery::restore_recovered_limit(conn, &row.values, now_ms)
-            .await
+        ganbaru_distractions::config::recovery::restore_recovered_limit(
+            conn,
+            &row.values,
+            &row.descendants,
+            now_ms,
+        )
+        .await
     })
 }
 

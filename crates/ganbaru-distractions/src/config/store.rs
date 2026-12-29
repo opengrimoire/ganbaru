@@ -3,8 +3,8 @@
 //!
 //! Host and app rules are keyed by their content as the sync manifest derives it, so removing a
 //! rule and adding it again on another device writes the same row. Assembly is lenient: a row
-//! that arrived from another device without its companions (a custom category without hosts, a
-//! usage limit without entries or budget) is left out instead of failing the whole
+//! that arrived from another device without its companions (a custom category without sites and apps, a
+//! usage limit without sources or budget) is left out instead of failing the whole
 //! configuration.
 
 use std::collections::{HashMap, HashSet};
@@ -22,19 +22,23 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqliteConnection, SqlitePool};
 
 use super::{
-    CategoryRule, CustomCategory, DesktopAppRule, DistractionsConfig, DistractionsMode, HostRule,
-    LimitEntryRule, LimitRule, MAX_CATEGORY_NAME_CHARS, MAX_COLOR, MAX_GUARDIAN_USAGE_LIMITS,
-    MAX_LIMIT_ENTRIES, MAX_MATCH_NAMES, MAX_MINUTES_PER_DAY, MAX_MINUTES_PER_WEEK,
-    MAX_MOBILE_APP_RULES, MAX_NAME_CHARS, MAX_USAGE_LIMITS, MobileAppRule, built_in_categories,
-    is_built_in_category, is_rule_host, is_rule_id, normalize_app_name, normalize_host,
-    normalize_hosts, normalize_match_names, normalize_name, normalize_package, parse_host,
-    parse_hosts,
+    AppPlatform, CategoryRule, CustomCategory, DesktopAppRule, DistractionsConfig,
+    DistractionsMode, HostRule, LimitEntryRule, LimitRule, ListedApp, MAX_CATEGORY_NAME_CHARS,
+    MAX_COLOR, MAX_GUARDIAN_USAGE_LIMITS, MAX_LIMIT_ENTRIES, MAX_MATCH_NAMES, MAX_MINUTES_PER_DAY,
+    MAX_MINUTES_PER_WEEK, MAX_MOBILE_APP_RULES, MAX_NAME_CHARS, MAX_USAGE_LIMITS, MobileAppRule,
+    built_in_categories, is_built_in_category, is_rule_host, is_rule_id, normalize_app_name,
+    normalize_host, normalize_hosts, normalize_match_names, normalize_name, normalize_package,
+    parse_host, parse_hosts,
 };
 use crate::rules::{app_name_key, is_protected_desktop_app_name};
 
 /// List kind and platform values stored in the rule tables.
 const CATEGORY_LIST_KIND: &str = "category";
 const DESKTOP_PLATFORM: &str = "desktop";
+
+mod app_lists;
+
+pub(super) use app_lists::known_limit_categories;
 
 /// Why an edit was refused. The serialized code is what Settings maps to a message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -215,13 +219,35 @@ impl HostList {
     rename_all_fields = "camelCase"
 )]
 pub enum RuleTarget {
-    Setting { setting: SettingFlag },
-    Category { id: String },
-    CustomCategory { id: String },
-    Host { list: HostList, host: String },
-    DesktopApp { identity: String },
-    MobileApp { package_name: String },
-    UsageLimit { id: String },
+    Setting {
+        setting: SettingFlag,
+    },
+    Category {
+        id: String,
+    },
+    AppCategory {
+        id: String,
+    },
+    CustomCategory {
+        id: String,
+    },
+    Host {
+        list: HostList,
+        host: String,
+    },
+    DesktopApp {
+        identity: String,
+    },
+    MobileApp {
+        package_name: String,
+    },
+    ExceptionApp {
+        platform: AppPlatform,
+        identity: String,
+    },
+    UsageLimit {
+        id: String,
+    },
 }
 
 /// A limit entry as the usage limit editor submits it; blank fields mean no source.
@@ -253,7 +279,11 @@ pub struct LimitDraft {
     pub name: String,
     pub minutes_per_day: Option<i64>,
     pub minutes_per_week: Option<i64>,
+    #[serde(default)]
     pub entries: Vec<LimitEntryDraft>,
+    /// Built-in and custom categories whose sites and apps all count.
+    #[serde(default)]
+    pub categories: Vec<String>,
 }
 
 /// One change to the rules.
@@ -273,17 +303,20 @@ pub enum RuleEdit {
     },
     /// Blocks an Android app; an app already blocked keeps its state.
     AddMobileApp { name: String, package_name: String },
+    /// Leaves apps out of every category; apps already left out keep their row.
+    AddExceptionApps { apps: Vec<ListedApp> },
     /// Removes a custom category, host, app, or usage limit.
     Remove(RuleTarget),
     /// Creates a custom category when `id` is `None`, otherwise renames it and replaces its
-    /// hosts; hosts it keeps keep their state.
+    /// hosts and apps; those it keeps keep their state.
     SaveCustomCategory {
         id: Option<String>,
         name: String,
         hosts: Vec<String>,
+        apps: Vec<ListedApp>,
     },
-    /// Creates a usage limit when `id` is `None`, otherwise replaces its name, budget, and
-    /// entries.
+    /// Creates a usage limit when `id` is `None`, otherwise replaces its name, budget,
+    /// entries, and categories.
     SaveUsageLimit {
         id: Option<String>,
         draft: LimitDraft,
@@ -342,9 +375,18 @@ async fn apply_edit(
         RuleEdit::AddMobileApp { name, package_name } => {
             add_mobile_app(conn, name, package_name, now_ms).await
         }
+        RuleEdit::AddExceptionApps { apps } => {
+            app_lists::add_exception_apps(conn, apps, now_ms).await
+        }
         RuleEdit::Remove(target) => remove(conn, target).await,
-        RuleEdit::SaveCustomCategory { id, name, hosts } => {
-            save_custom_category(conn, id.as_deref(), name, &parse_hosts(hosts), now_ms)
+        RuleEdit::SaveCustomCategory {
+            id,
+            name,
+            hosts,
+            apps,
+        } => {
+            let hosts = parse_hosts(hosts);
+            save_custom_category(conn, id.as_deref(), name, &hosts, apps, now_ms)
                 .await
                 .map(drop)
         }
@@ -418,6 +460,12 @@ pub(super) async fn set_enabled(
             .execute(conn)
             .await
             .map_err(storage("toggle distraction category"))?;
+        }
+        RuleTarget::ExceptionApp { .. } => {
+            return Err(RuleRefusal::InvalidTarget.into());
+        }
+        RuleTarget::AppCategory { id } => {
+            app_lists::set_app_category_enabled(conn, id, enabled).await?;
         }
         RuleTarget::CustomCategory { id } => {
             sqlx::query("UPDATE distractions_custom_categories SET enabled = ? WHERE id = ?")
@@ -514,17 +562,13 @@ async fn desktop_rule_names_protected_app(
 
 async fn remove(conn: &mut SqliteConnection, target: &RuleTarget) -> Result<(), RulesError> {
     match target {
-        RuleTarget::Setting { .. } | RuleTarget::Category { .. } => {
+        RuleTarget::Setting { .. }
+        | RuleTarget::Category { .. }
+        | RuleTarget::AppCategory { .. } => {
             return Err(RuleRefusal::InvalidTarget.into());
         }
         RuleTarget::CustomCategory { id } => {
-            execute(
-                conn,
-                "DELETE FROM distractions_custom_categories WHERE id = ?",
-                &[id],
-                "remove custom distraction category",
-            )
-            .await?;
+            app_lists::remove_custom_category(conn, id).await?;
         }
         RuleTarget::Host { list, host } => {
             let Some(host) = normalize_host(host) else {
@@ -557,6 +601,9 @@ async fn remove(conn: &mut SqliteConnection, target: &RuleTarget) -> Result<(), 
                 "remove mobile distraction app",
             )
             .await?;
+        }
+        RuleTarget::ExceptionApp { platform, identity } => {
+            app_lists::remove_exception_app(conn, *platform, identity).await?;
         }
         RuleTarget::UsageLimit { id } => {
             execute(
@@ -734,12 +781,15 @@ pub(super) async fn save_custom_category(
     id: Option<&str>,
     name: &str,
     hosts: &[String],
+    apps: &[ListedApp],
     now_ms: i64,
 ) -> Result<String, RulesError> {
     let name = normalize_name(name, MAX_CATEGORY_NAME_CHARS).ok_or(RuleRefusal::InvalidName)?;
-    let hosts = normalize_hosts(hosts)
-        .filter(|hosts| !hosts.is_empty())
-        .ok_or(RuleRefusal::InvalidHosts)?;
+    let hosts = normalize_hosts(hosts).ok_or(RuleRefusal::InvalidHosts)?;
+    let apps = app_lists::normalize_apps(apps)?;
+    if hosts.is_empty() && apps.is_empty() {
+        return Err(RuleRefusal::InvalidHosts.into());
+    }
     let other_names: Vec<String> =
         sqlx::query_scalar("SELECT name FROM distractions_custom_categories WHERE id IS NOT ?")
             .bind(id)
@@ -808,6 +858,7 @@ pub(super) async fn save_custom_category(
         .await?;
     }
     insert_hosts(conn, CATEGORY_LIST_KIND, &id, Some(&id), &hosts, now_ms).await?;
+    app_lists::replace_category_apps(conn, &id, &apps, now_ms).await?;
     Ok(id)
 }
 
@@ -944,7 +995,7 @@ fn normalize_limit(draft: &LimitDraft) -> Result<NormalizedLimit, RuleRefusal> {
     if minutes_per_day.is_none() && minutes_per_week.is_none() {
         return Err(RuleRefusal::InvalidBudget);
     }
-    if draft.entries.is_empty() {
+    if draft.entries.is_empty() && draft.categories.is_empty() {
         return Err(RuleRefusal::InvalidSources);
     }
     if draft.entries.len() > MAX_LIMIT_ENTRIES {
@@ -973,15 +1024,20 @@ fn normalize_limit(draft: &LimitDraft) -> Result<NormalizedLimit, RuleRefusal> {
         return Err(RuleRefusal::TooLarge);
     }
     let explicit = normalize_name(&draft.name, MAX_NAME_CHARS);
-    if entries.len() > 1 && explicit.is_none() {
-        return Err(RuleRefusal::InvalidName);
-    }
-    let first = &entries[0].rule;
+    // Only a limit on one site or app can take its name from what it counts.
+    let only = match entries.as_slice() {
+        [only] if draft.categories.is_empty() => Some(&only.rule),
+        _ => None,
+    };
     let name = explicit
-        .or_else(|| first.name.clone())
-        .or_else(|| first.mobile_app_name.clone())
-        .or_else(|| first.desktop_app_name.clone())
-        .or_else(|| first.website_host.as_deref().map(website_display_name))
+        .or_else(|| {
+            let only = only?;
+            only.name
+                .clone()
+                .or_else(|| only.mobile_app_name.clone())
+                .or_else(|| only.desktop_app_name.clone())
+                .or_else(|| only.website_host.as_deref().map(website_display_name))
+        })
         .ok_or(RuleRefusal::InvalidName)?;
     Ok(NormalizedLimit {
         name,
@@ -1001,8 +1057,8 @@ fn guardian_packages<'a>(entries: impl IntoIterator<Item = &'a LimitEntryRule>) 
         .collect()
 }
 
-/// Creates or replaces a usage limit and returns its id. A limit with Android packages is
-/// refused when Guardian would not publish all of them: a new package past
+/// Creates or replaces a usage limit and returns its id. A limit with Android packages or
+/// categories is refused when Guardian would not publish all of them: a new package past
 /// [`MAX_MOBILE_APP_RULES`] in the limit, or a limit that gains packages while
 /// [`MAX_GUARDIAN_USAGE_LIMITS`] other limits already have some. A limit already over a cap
 /// stays editable as long as it gains no package.
@@ -1013,6 +1069,7 @@ pub(super) async fn save_usage_limit(
     now_ms: i64,
 ) -> Result<String, RulesError> {
     let limit = normalize_limit(draft)?;
+    let categories = app_lists::normalize_limit_categories(conn, &draft.categories).await?;
     // The caps count the limits load assembles, so rows load skips cannot use them up.
     let others: Vec<LimitRule> = read_usable_limits(conn)
         .await?
@@ -1026,22 +1083,29 @@ pub(super) async fn save_usage_limit(
     {
         return Err(RuleRefusal::TooLarge.into());
     }
-    let current = match id {
+    let (current, counted_categories) = match id {
         Some(id) => {
             let stored = read_entries(conn, Some(id)).await?;
-            guardian_packages(stored.get(id).into_iter().flatten())
+            let categories = app_lists::read_limit_categories(conn).await?;
+            (
+                guardian_packages(stored.get(id).into_iter().flatten()),
+                categories.contains_key(id),
+            )
         }
-        None => HashSet::new(),
+        None => (HashSet::new(), false),
     };
     let packages = guardian_packages(limit.entries.iter().map(|entry| &entry.rule));
     let other_package_limits = others
         .iter()
-        .filter(|other| !guardian_packages(&other.entries).is_empty())
+        .filter(|other| {
+            !other.categories.is_empty() || !guardian_packages(&other.entries).is_empty()
+        })
         .count();
     let adds_package = packages.iter().any(|package| !current.contains(package));
     if (packages.len() > MAX_MOBILE_APP_RULES && adds_package)
-        || (!packages.is_empty()
+        || ((!packages.is_empty() || !categories.is_empty())
             && current.is_empty()
+            && !counted_categories
             && other_package_limits >= MAX_GUARDIAN_USAGE_LIMITS)
     {
         return Err(RuleRefusal::TooLarge.into());
@@ -1082,6 +1146,7 @@ pub(super) async fn save_usage_limit(
             id
         }
     };
+    app_lists::replace_limit_categories(conn, &id, &categories, now_ms).await?;
     let stored = read_entries(conn, Some(&id)).await?;
     let current = stored.get(&id).map(Vec::as_slice).unwrap_or_default();
     let unchanged = current.len() == limit.entries.len()
@@ -1131,6 +1196,8 @@ async fn reset(conn: &mut SqliteConnection) -> Result<(), RulesError> {
     }
     for sql in [
         "DELETE FROM distractions_category_rules",
+        "DELETE FROM distractions_app_category_rules",
+        "DELETE FROM distractions_app_list_rules",
         "DELETE FROM distractions_host_rules",
         "DELETE FROM distractions_custom_categories",
         "DELETE FROM distractions_app_rules",
@@ -1176,7 +1243,9 @@ pub async fn load(conn: &mut SqliteConnection) -> Result<DistractionsConfig, Rul
     let mut config = DistractionsConfig::default();
     load_settings(conn, &mut config).await?;
     load_categories(conn, &mut config).await?;
-    load_hosts(conn, &mut config).await?;
+    app_lists::load_app_categories(conn, &mut config).await?;
+    let category_apps = app_lists::load_app_lists(conn, &mut config).await?;
+    load_hosts(conn, &mut config, category_apps).await?;
     load_apps(conn, &mut config).await?;
     load_limits(conn, &mut config).await?;
     Ok(config)
@@ -1244,6 +1313,7 @@ async fn load_categories(
 async fn load_hosts(
     conn: &mut SqliteConnection,
     config: &mut DistractionsConfig,
+    mut category_apps: HashMap<String, Vec<ListedApp>>,
 ) -> Result<(), RulesError> {
     let rows = sqlx::query(
         "SELECT list_kind, scope, host, enabled FROM distractions_host_rules
@@ -1280,14 +1350,17 @@ async fn load_hosts(
     .map_err(storage("read custom distraction categories"))?;
     for row in &rows {
         let id = text(row, "id")?;
-        let Some(hosts) = category_hosts.remove(&id) else {
+        let hosts = category_hosts.remove(&id).unwrap_or_default();
+        let apps = category_apps.remove(&id).unwrap_or_default();
+        if hosts.is_empty() && apps.is_empty() {
             continue;
-        };
+        }
         config.custom_category_stacks.push(CustomCategory {
             id,
             name: text(row, "name")?,
             enabled: flag(row, "enabled")?,
             hosts,
+            apps,
         });
     }
     Ok(())
@@ -1401,6 +1474,7 @@ async fn load_limits(
 /// and limits past the caps, are skipped.
 async fn read_usable_limits(conn: &mut SqliteConnection) -> Result<Vec<LimitRule>, RulesError> {
     let mut entries = read_entries(conn, None).await?;
+    let mut categories = app_lists::read_limit_categories(conn).await?;
     let rows = sqlx::query(
         "SELECT id, name, enabled, minutes_per_day, minutes_per_week
          FROM distractions_usage_limits ORDER BY created_at_ms, id",
@@ -1422,9 +1496,10 @@ async fn read_usable_limits(conn: &mut SqliteConnection) -> Result<Vec<LimitRule
             .into_iter()
             .filter(|entry| is_usable_entry(entry, &mut ids))
             .collect();
+        let limit_categories = categories.remove(&id).unwrap_or_default();
         let complete = is_rule_id(&id)
             && is_usable_limit_name(&name)
-            && !limit_entries.is_empty()
+            && !(limit_entries.is_empty() && limit_categories.is_empty())
             && (minutes_per_day.is_some() || minutes_per_week.is_some());
         if !complete
             || limits.len() >= MAX_USAGE_LIMITS
@@ -1440,6 +1515,7 @@ async fn read_usable_limits(conn: &mut SqliteConnection) -> Result<Vec<LimitRule
             minutes_per_day,
             minutes_per_week,
             entries: limit_entries,
+            categories: limit_categories,
         });
     }
     Ok(limits)

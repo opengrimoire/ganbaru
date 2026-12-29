@@ -64,6 +64,9 @@ pub const MAX_GUARDIAN_USAGE_LIMITS: usize = 128;
 /// Most limit entries of every usage limit together.
 pub const MAX_LIMIT_ENTRIES: usize = 2_000;
 
+/// Most categories one usage limit counts.
+pub const MAX_LIMIT_CATEGORIES: usize = 64;
+
 fn enabled_default() -> bool {
     true
 }
@@ -110,13 +113,36 @@ pub struct CategoryRule {
     pub enabled: bool,
 }
 
-/// A named group of hosts the user blocks together.
+/// Where a listed app runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AppPlatform {
+    Desktop,
+    Mobile,
+}
+
+/// An app of a custom category, or one that no category covers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedApp {
+    pub platform: AppPlatform,
+    /// The Android package, or the lowercase name of a desktop app.
+    #[serde(default)]
+    pub identity: String,
+    pub name: String,
+    /// Process names of a desktop app.
+    #[serde(default)]
+    pub match_names: Vec<String>,
+}
+
+/// A named group of hosts and apps the user blocks together.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomCategory {
     pub id: String,
     pub name: String,
     pub enabled: bool,
     pub hosts: Vec<HostRule>,
+    pub apps: Vec<ListedApp>,
 }
 
 /// A blocked desktop app and the process names it matches.
@@ -177,7 +203,7 @@ pub struct LimitEntryRule {
     pub desktop_app_match_names: Vec<String>,
 }
 
-/// A daily or weekly budget shared by its entries.
+/// A daily or weekly budget shared by its entries and categories.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LimitRule {
@@ -187,6 +213,8 @@ pub struct LimitRule {
     pub minutes_per_day: Option<i64>,
     pub minutes_per_week: Option<i64>,
     pub entries: Vec<LimitEntryRule>,
+    /// Built-in and custom categories whose sites and apps all count.
+    pub categories: Vec<String>,
 }
 
 /// The usage limits switch and limits.
@@ -207,6 +235,10 @@ pub struct DistractionsConfig {
     pub block_during_long_breaks: bool,
     pub pause_during_focus_pause: bool,
     pub blocked_categories: Vec<CategoryRule>,
+    /// Toggles of the built-in categories for phone and desktop apps.
+    pub blocked_app_categories: Vec<CategoryRule>,
+    /// Apps no category covers.
+    pub exception_apps: Vec<ListedApp>,
     pub custom_category_stacks: Vec<CustomCategory>,
     pub blocked_hosts: Vec<HostRule>,
     pub exception_hosts: Vec<HostRule>,
@@ -214,6 +246,17 @@ pub struct DistractionsConfig {
     pub mobile: MobileConfig,
     pub desktop: DesktopConfig,
     pub limits: UsageLimitsConfig,
+}
+
+/// The built-in categories at their defaults.
+fn default_category_rules() -> Vec<CategoryRule> {
+    built_in_categories()
+        .iter()
+        .map(|category| CategoryRule {
+            id: category.id.clone(),
+            enabled: category.default_enabled,
+        })
+        .collect()
 }
 
 impl Default for DistractionsConfig {
@@ -225,13 +268,9 @@ impl Default for DistractionsConfig {
             block_during_short_breaks: true,
             block_during_long_breaks: true,
             pause_during_focus_pause: true,
-            blocked_categories: built_in_categories()
-                .iter()
-                .map(|category| CategoryRule {
-                    id: category.id.clone(),
-                    enabled: category.default_enabled,
-                })
-                .collect(),
+            blocked_categories: default_category_rules(),
+            blocked_app_categories: default_category_rules(),
+            exception_apps: Vec::new(),
             custom_category_stacks: Vec::new(),
             blocked_hosts: Vec::new(),
             exception_hosts: Vec::new(),

@@ -66,6 +66,38 @@ fn desktop_runtime_authorizes_close(desktop: &Value, runtime: &DistractionsRunti
         .enforces_blocking(PhaseBlockingSettings::from_rules(desktop))
 }
 
+/// The desktop blocker settings, when blocking is on and enforced in the phase of `runtime`.
+pub(super) fn desktop_blocker_for_phase<'a>(
+    distractions: &'a Value,
+    runtime: Option<&DistractionsRuntimeState>,
+) -> Result<&'a Value, String> {
+    let desktop = distractions
+        .get("desktop")
+        .ok_or_else(|| "persisted desktop blocker configuration is unavailable".to_string())?;
+    if !json_enabled(desktop) {
+        return Err("desktop blocker is disabled".to_string());
+    }
+    let runtime = runtime
+        .ok_or_else(|| "desktop blocker runtime authorization is unavailable".to_string())?;
+    if !desktop_runtime_authorizes_close(desktop, runtime) {
+        return Err("desktop blocker is not active for the current phase".to_string());
+    }
+    Ok(desktop)
+}
+
+/// The process names a limit entry may close. An entry that stands for an app of a category holds
+/// names the category resolver already checked against this computer and the bundled catalog.
+pub(super) fn limit_entry_process_names(
+    entry: &limits::LimitEntry,
+    catalog: &DesktopCatalogIndex,
+) -> Option<Vec<String>> {
+    if entry.from_category {
+        return Some(entry.desktop_app_match_names.clone());
+    }
+    let name = normalize_app_candidate_name(entry.desktop_app_name.as_deref()?)?;
+    trusted_rule_names(&name, entry.desktop_app_match_names.clone(), catalog)
+}
+
 pub(super) fn configured_close_authorization(
     config: &Value,
     runtime: Option<&DistractionsRuntimeState>,
@@ -78,18 +110,7 @@ pub(super) fn configured_close_authorization(
         .ok_or_else(|| "persisted distraction configuration is unavailable".to_string())?;
     let names = match rule_identity {
         DistractionsDesktopRuleIdentity::DesktopApp { rule_id } => {
-            let desktop = distractions.get("desktop").ok_or_else(|| {
-                "persisted desktop blocker configuration is unavailable".to_string()
-            })?;
-            if !json_enabled(desktop) {
-                return Err("desktop blocker is disabled".to_string());
-            }
-            let runtime = runtime.ok_or_else(|| {
-                "desktop blocker runtime authorization is unavailable".to_string()
-            })?;
-            if !desktop_runtime_authorizes_close(desktop, runtime) {
-                return Err("desktop blocker is not active for the current phase".to_string());
-            }
+            let desktop = desktop_blocker_for_phase(distractions, runtime)?;
             let rule = desktop
                 .get("blockedApps")
                 .and_then(Value::as_array)
@@ -97,15 +118,25 @@ pub(super) fn configured_close_authorization(
                     rules.iter().find(|rule| {
                         rule.get("identity").and_then(Value::as_str) == Some(rule_id.as_str())
                     })
-                })
-                .ok_or_else(|| "desktop blocker rule is no longer configured".to_string())?;
-            if !json_enabled(rule) {
-                return Err("desktop blocker rule is disabled".to_string());
+                });
+            match rule {
+                Some(rule) if !json_enabled(rule) => {
+                    return Err("desktop blocker rule is disabled".to_string());
+                }
+                Some(rule) => configured_desktop_process_names(rule, catalog)?,
+                None => {
+                    blocked_desktop_apps(config, catalog.apps())?
+                        .into_iter()
+                        .find(|app| app.identity() == *rule_id)
+                        .ok_or_else(|| "desktop blocker rule is no longer configured".to_string())?
+                        .match_names
+                }
             }
-            configured_desktop_process_names(rule, catalog)?
         }
         DistractionsDesktopRuleIdentity::UsageLimit { rule_id, entry_id } => {
-            let native_config = limits::parse_config(config)?;
+            let mut native_config = limits::parse_config(config)?;
+            native_config.add_installed_apps(catalog.apps());
+            let native_config = native_config.with_category_desktop_apps();
             let current_limit = native_config
                 .items
                 .iter()
@@ -134,26 +165,13 @@ pub(super) fn configured_close_authorization(
             if !json_enabled(limit) {
                 return Err("usage limit rule is disabled".to_string());
             }
-            let entry = limit
-                .get("entries")
-                .and_then(Value::as_array)
-                .and_then(|entries| {
-                    entries.iter().find(|entry| {
-                        entry.get("id").and_then(Value::as_str) == Some(entry_id.as_str())
-                    })
-                })
+            let entry = current_limit
+                .entries
+                .iter()
+                .find(|entry| entry.id == *entry_id)
                 .ok_or_else(|| "usage limit desktop entry is no longer configured".to_string())?;
-            let app_name = entry
-                .get("desktopAppName")
-                .and_then(Value::as_str)
-                .and_then(normalize_app_candidate_name)
-                .ok_or_else(|| "usage limit desktop entry is invalid".to_string())?;
-            let names = trusted_rule_names(
-                &app_name,
-                json_string_list(entry.get("desktopAppMatchNames")),
-                catalog,
-            )
-            .ok_or_else(|| "usage limit desktop entry is not closeable".to_string())?;
+            let names = limit_entry_process_names(entry, catalog)
+                .ok_or_else(|| "usage limit desktop entry is not closeable".to_string())?;
             if !limit_state.is_some_and(|state| {
                 state.limits.iter().any(|limit| {
                     let minutes = match limit.period.as_str() {

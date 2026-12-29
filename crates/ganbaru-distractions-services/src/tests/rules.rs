@@ -37,24 +37,28 @@ fn limit_state_requires_a_local_date() {
 fn sorts_and_deduplicates_desktop_app_candidates() {
     let apps = sort_and_deduplicate_candidates(vec![
         DistractionsDesktopAppCandidate {
+            category: None,
             name: "Terminal".to_string(),
             source: "Installed app".to_string(),
             detail: Some("terminal.desktop".to_string()),
             process_names: vec!["gnome-terminal".to_string()],
         },
         DistractionsDesktopAppCandidate {
+            category: None,
             name: "Steam".to_string(),
             source: "Installed app".to_string(),
             detail: Some("steam.desktop".to_string()),
             process_names: vec!["Steam".to_string(), "steam".to_string()],
         },
         DistractionsDesktopAppCandidate {
+            category: None,
             name: "steam".to_string(),
             source: "Installed app".to_string(),
             detail: Some("duplicate.desktop".to_string()),
             process_names: vec!["steam".to_string()],
         },
         DistractionsDesktopAppCandidate {
+            category: None,
             name: "Discord".to_string(),
             source: "Installed app".to_string(),
             detail: None,

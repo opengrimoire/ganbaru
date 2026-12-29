@@ -2,7 +2,9 @@
 
 mod policy;
 
-use super::authorization::configured_close_authorization;
+use super::authorization::{
+    configured_close_authorization, desktop_blocker_for_phase, limit_entry_process_names,
+};
 use super::catalog::{DesktopCatalogIndex, desktop_catalog_index};
 use super::*;
 use ganbaru_distractions::accounting;
@@ -584,9 +586,11 @@ impl Owner {
                 }
                 let device_id = access.device_id()?;
                 let config = rules.root;
-                let limits = limits_or_phase_only(&config);
+                let mut limits = limits_or_phase_only(&config);
                 let phase = read_fresh_runtime_state(&state_path(access.config_dir())?, now_utc());
                 let catalog = desktop_catalog_index();
+                limits.add_installed_apps(catalog.apps());
+                let limits = limits.with_category_desktop_apps();
                 let phase_rules = policy::phase_rules(&config, phase.as_ref(), &catalog)?;
                 let usage_rules = policy::usage_rules(&limits, &catalog);
                 let monotonic = Instant::now();
@@ -1038,6 +1042,7 @@ mod tests {
             remaining_seconds: 0,
             exhausted: true,
             entries: Vec::new(),
+            categories: Vec::new(),
         }
     }
 

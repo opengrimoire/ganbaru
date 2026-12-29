@@ -262,12 +262,25 @@ pub fn parse_desktop_entry_in(
     {
         process_names.push(stem.to_string());
     }
-    Some(candidate(
-        name,
-        "Installed app",
-        Some(detail),
-        process_names,
-    ))
+    let mut app = candidate(name, "Installed app", Some(detail), process_names);
+    if app.category.is_none() && is_declared_game(&categories) {
+        app.category = Some(GAMING_CATEGORY.to_owned());
+    }
+    Some(app)
+}
+
+/// Whether a desktop entry declares a game. Tools for games list `Game` beside their real purpose.
+#[cfg(target_os = "linux")]
+fn is_declared_game(categories: &[String]) -> bool {
+    let has = |name: &str| {
+        categories
+            .iter()
+            .any(|category| category.eq_ignore_ascii_case(name))
+    };
+    has("Game")
+        && !["Development", "Settings", "System", "Utility"]
+            .into_iter()
+            .any(has)
 }
 
 #[cfg(target_os = "linux")]

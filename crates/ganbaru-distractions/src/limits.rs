@@ -18,7 +18,7 @@ pub mod store;
 pub const MAX_LIMITS: usize = 256;
 const MAX_ENTRIES: usize = 2_000;
 const MAX_MATCH_NAMES: usize = 64;
-const MAX_MATCH_COMPARISONS: usize = 2_000_000;
+pub(crate) const MAX_MATCH_COMPARISONS: usize = 2_000_000;
 pub const MAX_SOURCE_GROUPS: usize = 10_000;
 pub const MAX_WINDOW_SAMPLES: i64 = 500_000;
 /// Suffix comparisons one window read may spend, so a read of many rows against website rules of

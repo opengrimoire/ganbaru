@@ -322,6 +322,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::distractions::rule_commands::distractions_rules_save_usage_limit,
             crate::distractions::rule_commands::distractions_rules_add_category_limits,
             crate::distractions::rule_commands::distractions_rules_reset,
+            crate::distractions::statistics_commands::distractions_load_statistics,
             projects::workspace::projects_load_workspace,
             projects::workspace::projects_refresh_workspace,
             projects::workspace::projects_load_task_view,

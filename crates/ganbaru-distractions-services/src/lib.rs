@@ -50,6 +50,7 @@ mod session_anchors;
 pub mod spool;
 #[cfg(desktop)]
 pub mod state_files;
+pub mod statistics;
 pub mod usage_totals;
 
 pub use ganbaru_distractions::limits;

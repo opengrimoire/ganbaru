@@ -344,6 +344,7 @@ commands.allow = [
   "distractions_hosts_parse",
   "distractions_install_browser_extension",
   "distractions_list_desktop_apps",
+  "distractions_load_statistics",
   "distractions_load_usage_projection",
   "distractions_mobile_load_usage_projection",
   "distractions_mobile_update_copy",

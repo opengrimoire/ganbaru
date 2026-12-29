@@ -46,7 +46,7 @@ const SCOPE_FILTER: &str = "length(CAST(source_key AS BLOB)) <= ?7 AND (
 /// Keeps rows whose date is on the calendar, matching `is_valid_local_date` inside any usable
 /// window. SQLite rolls an impossible day into the next month, so such a date differs from its own
 /// normalized form, and the row takes no share of the read bounds.
-pub(super) const CALENDAR_DATE_FILTER: &str = "date(local_date) = local_date";
+pub(crate) const CALENDAR_DATE_FILTER: &str = "date(local_date) = local_date";
 
 /// The sources the budgets of `config` can count in the window from `week` through `local_date`.
 ///

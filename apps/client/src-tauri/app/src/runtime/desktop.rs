@@ -1209,6 +1209,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             distractions::rule_commands::distractions_rules_remove,
             distractions::rule_commands::distractions_rules_save_custom_category,
             distractions::rule_commands::distractions_rules_save_usage_limit,
+            distractions::rule_commands::distractions_rules_add_category_limits,
             distractions::rule_commands::distractions_rules_reset,
             themes::themes_insert,
             themes::themes_replace_content,

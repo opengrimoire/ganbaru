@@ -405,8 +405,7 @@ pub(super) async fn remove_custom_category(
     .map(drop)
 }
 
-/// The categories of `ids` that still exist, for a recovered limit whose custom category may be
-/// gone.
+/// The categories of `ids` that still exist, for a limit whose custom category may be gone.
 pub(in crate::config) async fn known_limit_categories(
     conn: &mut SqliteConnection,
     ids: Vec<String>,

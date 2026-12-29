@@ -14,7 +14,7 @@ use ganbaru_sync::domains::distractions::{
     LimitSources, MOBILE_PLATFORM, is_usable_limit_name, is_usable_limit_source,
 };
 use ganbaru_sync::manifest::vault::distractions::{
-    APP_RULE_KEY_PREFIX, HOST_RULE_KEY_PREFIX, SETTINGS_KEY,
+    APP_RULE_KEY_PREFIX, HOST_RULE_KEY_PREFIX, SETTINGS_KEY, USAGE_LIMITS_TABLE,
 };
 use ganbaru_sync_contracts::bounds::MAX_BLOB_FIELD_BYTES;
 use ganbaru_sync_contracts::derived_key;
@@ -35,6 +35,8 @@ use crate::rules::{app_name_key, is_protected_desktop_app_name};
 /// List kind and platform values stored in the rule tables.
 const CATEGORY_LIST_KIND: &str = "category";
 const DESKTOP_PLATFORM: &str = "desktop";
+/// Prefix of the digest that names the limit a category gets by default.
+const CATEGORY_LIMIT_ID_PREFIX: &str = "category-limit";
 
 mod app_lists;
 
@@ -286,6 +288,15 @@ pub struct LimitDraft {
     pub categories: Vec<String>,
 }
 
+/// A category and the name of the limit it gets by default.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryLimitDraft {
+    pub category: String,
+    #[serde(default)]
+    pub name: String,
+}
+
 /// One change to the rules.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RuleEdit {
@@ -320,6 +331,13 @@ pub enum RuleEdit {
     SaveUsageLimit {
         id: Option<String>,
         draft: LimitDraft,
+    },
+    /// Gives each named category a daily limit of its own, once. A category keeps the limit it
+    /// has, and one whose limit was removed after sync published it stays without. Categories
+    /// that no longer exist are skipped, and so are those past the limit caps.
+    AddCategoryLimits {
+        limits: Vec<CategoryLimitDraft>,
+        minutes_per_day: i64,
     },
     /// Restores every default: settings switches on, categories at their defaults, and no
     /// custom categories, hosts, apps, or usage limits.
@@ -395,6 +413,10 @@ async fn apply_edit(
                 .await
                 .map(drop)
         }
+        RuleEdit::AddCategoryLimits {
+            limits,
+            minutes_per_day,
+        } => add_category_limits(conn, limits, *minutes_per_day, now_ms).await,
         RuleEdit::Reset => reset(conn).await,
     }
 }
@@ -1068,6 +1090,115 @@ pub(super) async fn save_usage_limit(
     draft: &LimitDraft,
     now_ms: i64,
 ) -> Result<String, RulesError> {
+    let row = match id {
+        Some(id) => LimitRow::Stored(id),
+        None => LimitRow::New(new_rule_id(conn).await?),
+    };
+    write_usage_limit(conn, row, draft, now_ms).await
+}
+
+/// The row a usage limit save writes.
+enum LimitRow<'a> {
+    /// The limit stored under this id, which the save replaces.
+    Stored(&'a str),
+    /// A limit the save creates under this id.
+    New(String),
+}
+
+/// The id of the limit a category gets by default. It follows from the category alone, so two
+/// devices that give the same category its limit write one row.
+fn category_limit_id(category: &str) -> Result<String, RulesError> {
+    let key = derived_key(CATEGORY_LIMIT_ID_PREFIX, &[category])
+        .map_err(|error| RulesError::Storage(format!("derive category limit id: {error:?}")))?
+        .to_string();
+    let digits = key.rsplit(':').next().unwrap_or_default();
+    if is_rule_id(digits) {
+        Ok(digits.to_string())
+    } else {
+        Err(RulesError::Storage(
+            "the derived category limit id is not a rule id".to_string(),
+        ))
+    }
+}
+
+/// Whether the limit `id` is stored, or was stored and sync published it, so that its key cannot
+/// be created again.
+async fn limit_id_is_taken(conn: &mut SqliteConnection, id: &str) -> Result<bool, RulesError> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM distractions_usage_limits WHERE id = ?1)
+             OR EXISTS(SELECT 1 FROM sync_rows WHERE table_id = ?2 AND row_key = ?1)",
+    )
+    .bind(id)
+    .bind(i64::from(USAGE_LIMITS_TABLE.0))
+    .fetch_one(conn)
+    .await
+    .map_err(storage("find category usage limit"))
+}
+
+/// Whether `limit` is the limit of `category` alone: a daily time over that category and nothing
+/// else.
+fn is_category_limit(limit: &LimitRule, category: &str) -> bool {
+    limit.minutes_per_day.is_some()
+        && limit.entries.is_empty()
+        && matches!(limit.categories.as_slice(), [only] if only == category)
+}
+
+async fn add_category_limits(
+    conn: &mut SqliteConnection,
+    limits: &[CategoryLimitDraft],
+    minutes_per_day: i64,
+    now_ms: i64,
+) -> Result<(), RulesError> {
+    checked_minutes(Some(minutes_per_day), MAX_MINUTES_PER_DAY)?;
+    let named: Vec<String> = limits.iter().map(|limit| limit.category.clone()).collect();
+    let known: HashSet<String> = app_lists::known_limit_categories(conn, named)
+        .await?
+        .into_iter()
+        .collect();
+    let stored = read_usable_limits(conn).await?;
+    let mut seen = HashSet::new();
+    // Each limit is a millisecond later than the one before, so the list keeps the given order.
+    for (created_at_ms, limit) in (now_ms..).zip(limits) {
+        let category = limit.category.as_str();
+        if !known.contains(category)
+            || !seen.insert(category)
+            || stored
+                .iter()
+                .any(|stored| is_category_limit(stored, category))
+        {
+            continue;
+        }
+        let id = category_limit_id(category)?;
+        if limit_id_is_taken(conn, &id).await? {
+            continue;
+        }
+        let draft = LimitDraft {
+            name: limit.name.clone(),
+            minutes_per_day: Some(minutes_per_day),
+            minutes_per_week: None,
+            entries: Vec::new(),
+            categories: vec![limit.category.clone()],
+        };
+        match write_usage_limit(conn, LimitRow::New(id), &draft, created_at_ms).await {
+            Ok(_) => {}
+            // The caps are full, so the categories that remain stay without a limit.
+            Err(RulesError::Refused(RuleRefusal::TooLarge)) => break,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+async fn write_usage_limit(
+    conn: &mut SqliteConnection,
+    row: LimitRow<'_>,
+    draft: &LimitDraft,
+    now_ms: i64,
+) -> Result<String, RulesError> {
+    let id = match &row {
+        LimitRow::Stored(id) => Some(*id),
+        LimitRow::New(_) => None,
+    };
     let limit = normalize_limit(draft)?;
     let categories = app_lists::normalize_limit_categories(conn, &draft.categories).await?;
     // The caps count the limits load assembles, so rows load skips cannot use them up.
@@ -1110,8 +1241,8 @@ pub(super) async fn save_usage_limit(
     {
         return Err(RuleRefusal::TooLarge.into());
     }
-    let id = match id {
-        Some(id) => {
+    let id = match row {
+        LimitRow::Stored(id) => {
             let updated = sqlx::query(
                 "UPDATE distractions_usage_limits
                  SET name = ?, minutes_per_day = ?, minutes_per_week = ? WHERE id = ?",
@@ -1128,8 +1259,7 @@ pub(super) async fn save_usage_limit(
             }
             id.to_string()
         }
-        None => {
-            let id = new_rule_id(conn).await?;
+        LimitRow::New(id) => {
             sqlx::query(
                 "INSERT INTO distractions_usage_limits
                      (id, created_at_ms, name, enabled, minutes_per_day, minutes_per_week)

@@ -149,6 +149,23 @@ export function saveDistractionsUsageLimit(
   return editRules("distractions_rules_save_usage_limit", { id, draft });
 }
 
+/** A category and the name of the limit it gets by default. */
+export interface DistractionsCategoryLimitDraft {
+  category: string;
+  name: string;
+}
+
+/**
+ * Give each named category a daily limit of its own, once per vault. A category keeps the limit it has, and one whose
+ * limit was removed stays without it once sync published the removal.
+ */
+export function addDistractionsCategoryLimits(
+  limits: readonly DistractionsCategoryLimitDraft[],
+  minutesPerDay: number,
+): Promise<DistractionsRulesEditOutcome> {
+  return editRules("distractions_rules_add_category_limits", { limits, minutesPerDay });
+}
+
 /** Restore every default rule. */
 export function resetDistractionsRules(): Promise<DistractionsRulesEditOutcome> {
   return editRules("distractions_rules_reset");

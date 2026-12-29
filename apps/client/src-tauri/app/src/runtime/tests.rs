@@ -73,6 +73,7 @@ fn mobile_runtime_registers_portable_core_commands() {
         "crate::distractions::mobile_commands::distractions_mobile_update_copy",
         "crate::distractions::mobile_commands::distractions_mobile_load_usage_projection",
         "crate::distractions::rule_commands::distractions_rules_save_usage_limit",
+        "crate::distractions::rule_commands::distractions_rules_add_category_limits",
         "music::commands::music_session_subscribe",
         "music::commands::music_session_read_frame",
         "music::commands::music_session_acknowledge",

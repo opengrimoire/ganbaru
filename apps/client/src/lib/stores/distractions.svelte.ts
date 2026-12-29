@@ -22,6 +22,7 @@ import {
   type DistractionsUsageLimit,
 } from "$lib/distractions";
 import {
+  addDistractionsCategoryLimits,
   addDistractionsDesktopApp,
   addDistractionsExceptionApps,
   addDistractionsHosts,
@@ -33,6 +34,7 @@ import {
   saveDistractionsUsageLimit,
   setDistractionsRuleEnabled,
   setDistractionsRulesMode,
+  type DistractionsCategoryLimitDraft,
   type DistractionsUsageLimitDraft,
 } from "$lib/api/distractions";
 import { listenSyncApplied } from "$lib/api/sync";
@@ -545,6 +547,17 @@ export function getDistractions() {
     /** Creates a usage limit, or replaces the one stored under `id`. */
     saveUsageLimit(id: string | null, draft: DistractionsUsageLimitDraft): Promise<DistractionsEditProblem | null> {
       return submit(() => saveDistractionsUsageLimit(id, wholeMinuteDraft(draft)));
+    },
+    /**
+     * Gives each category its own daily limit of `minutesPerDay`, unless it has or had one.
+     *
+     * @param limitsOf - Names the limit of each category, given the custom categories as stored when the edit runs.
+     */
+    addCategoryLimits(
+      limitsOf: (customCategories: readonly DistractionsCustomCategory[]) => readonly DistractionsCategoryLimitDraft[],
+      minutesPerDay: number,
+    ): Promise<DistractionsEditProblem | null> {
+      return submit(() => addDistractionsCategoryLimits(limitsOf(config.customCategoryStacks), minutesPerDay));
     },
     removeUsageLimit(id: string): void {
       updateLimits(

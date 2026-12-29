@@ -1,7 +1,8 @@
 use ganbaru_sync::RecoveryDescendant;
 use ganbaru_sync::codec::{self, OwnedRow};
 use ganbaru_sync::manifest::vault::distractions::{
-    HOST_RULES_TABLE, LIMIT_ENTRIES, custom_category_group, host_group, limit_group,
+    HOST_RULES_TABLE, LIMIT_ENTRIES, USAGE_LIMITS_TABLE, custom_category_group, host_group,
+    limit_group,
 };
 use ganbaru_sync_contracts::{Field, Value};
 use serde_json::json;
@@ -10,8 +11,8 @@ use sqlx::sqlite::SqlitePoolOptions;
 
 use super::recovery::{restore_recovered_category, restore_recovered_limit};
 use super::store::{
-    HostList, LimitDraft, LimitEntryDraft, RuleEdit, RuleRefusal, RuleTarget, RulesError, apply,
-    read,
+    CategoryLimitDraft, HostList, LimitDraft, LimitEntryDraft, RuleEdit, RuleRefusal, RuleTarget,
+    RulesError, apply, read,
 };
 use super::{
     DistractionsConfig, MAX_CATEGORY_NAME_CHARS, MAX_GUARDIAN_USAGE_LIMITS, MAX_HOST_CHARS,
@@ -1197,6 +1198,125 @@ fn assembly_skips_replicated_mobile_rules_that_blockers_cannot_enforce() {
         assert_eq!(
             config.mobile.blocked_apps[0].package_name,
             "COM.google.android.youtube"
+        );
+    });
+}
+
+fn category_limits(categories: &[&str], minutes_per_day: i64) -> RuleEdit {
+    RuleEdit::AddCategoryLimits {
+        limits: categories
+            .iter()
+            .map(|category| CategoryLimitDraft {
+                category: (*category).to_string(),
+                name: format!("Limit of {category}"),
+            })
+            .collect(),
+        minutes_per_day,
+    }
+}
+
+#[test]
+fn category_limits_are_added_once_and_keep_what_the_person_changed() {
+    block_on(async {
+        let pool = migrated_pool().await;
+        let edit = category_limits(&["gaming", "news", "gaming", "no-such-category"], 60);
+        let config = apply(&pool, &edit, NOW_MS).await.expect("add the limits");
+        let limits = &config.limits.items;
+        assert_eq!(limits.len(), 2);
+        for (limit, category) in limits.iter().zip(["gaming", "news"]) {
+            assert!(limit.enabled);
+            assert_eq!(limit.name, format!("Limit of {category}"));
+            assert_eq!(limit.minutes_per_day, Some(60));
+            assert_eq!(limit.minutes_per_week, None);
+            assert!(limit.entries.is_empty());
+            assert_eq!(limit.categories, [category]);
+        }
+
+        let gaming = limits[0].id.clone();
+        apply(
+            &pool,
+            &RuleEdit::SetEnabled {
+                target: RuleTarget::UsageLimit { id: gaming.clone() },
+                enabled: false,
+            },
+            NOW_MS,
+        )
+        .await
+        .expect("switch a limit off");
+        let news = RuleEdit::SaveUsageLimit {
+            id: Some(limits[1].id.clone()),
+            draft: LimitDraft {
+                name: "News".to_string(),
+                minutes_per_day: Some(15),
+                minutes_per_week: None,
+                entries: Vec::new(),
+                categories: vec!["news".to_string()],
+            },
+        };
+        apply(&pool, &news, NOW_MS).await.expect("edit a limit");
+
+        let again = apply(&pool, &edit, NOW_MS)
+            .await
+            .expect("add the limits again");
+        assert_eq!(again.limits.items.len(), 2);
+        assert!(!again.limits.items[0].enabled);
+        assert_eq!(again.limits.items[1].minutes_per_day, Some(15));
+
+        // A limit the person removed comes back only until sync publishes it.
+        apply(
+            &pool,
+            &RuleEdit::Remove(RuleTarget::UsageLimit { id: gaming.clone() }),
+            NOW_MS,
+        )
+        .await
+        .expect("remove a limit");
+        sqlx::raw_sql(
+            "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms) VALUES (zeroblob(16), 'vault', 0)",
+        )
+        .execute(&pool)
+        .await
+        .expect("insert a space");
+        sqlx::query(
+            "INSERT INTO sync_rows (table_id, row_key, space_id, state)
+             VALUES (?1, ?2, zeroblob(16), 'tombstoned')",
+        )
+        .bind(i64::from(USAGE_LIMITS_TABLE.0))
+        .bind(&gaming)
+        .execute(&pool)
+        .await
+        .expect("publish the removal");
+        let removed = apply(&pool, &edit, NOW_MS)
+            .await
+            .expect("add the limits a third time");
+        assert_eq!(removed.limits.items.len(), 1);
+        assert_eq!(removed.limits.items[0].categories, ["news"]);
+    });
+}
+
+#[test]
+fn category_limits_skip_a_category_that_another_limit_counts_alone() {
+    block_on(async {
+        let pool = migrated_pool().await;
+        let own = RuleEdit::SaveUsageLimit {
+            id: None,
+            draft: LimitDraft {
+                name: "Games".to_string(),
+                minutes_per_day: Some(20),
+                minutes_per_week: None,
+                entries: Vec::new(),
+                categories: vec!["gaming".to_string()],
+            },
+        };
+        apply(&pool, &own, NOW_MS).await.expect("save an own limit");
+        let config = apply(&pool, &category_limits(&["gaming"], 60), NOW_MS)
+            .await
+            .expect("add the limits");
+        assert_eq!(config.limits.items.len(), 1);
+        assert_eq!(config.limits.items[0].minutes_per_day, Some(20));
+
+        assert_eq!(
+            refusal(apply(&pool, &category_limits(&["news"], 0), NOW_MS).await),
+            RuleRefusal::InvalidMinutes
         );
     });
 }

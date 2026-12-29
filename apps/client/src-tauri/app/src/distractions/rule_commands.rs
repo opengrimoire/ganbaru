@@ -1,7 +1,9 @@
 //! Settings commands that read and edit the vault's distraction rules, one rule change each.
 
 use super::handles;
-use ganbaru_distractions::config::store::{self, HostList, LimitDraft, RuleEdit, RuleTarget};
+use ganbaru_distractions::config::store::{
+    self, CategoryLimitDraft, HostList, LimitDraft, RuleEdit, RuleTarget,
+};
 use ganbaru_distractions::config::{DistractionsConfig, DistractionsMode, ListedApp};
 use ganbaru_distractions::device_apps::PhoneApp;
 use ganbaru_distractions_services::rule_store::{self, RulesEditOutcome};
@@ -141,6 +143,23 @@ pub async fn distractions_rules_save_usage_limit<R: Runtime>(
     draft: LimitDraft,
 ) -> Result<RulesEditOutcome, String> {
     edit(&app, RuleEdit::SaveUsageLimit { id, draft }).await
+}
+
+/// Gives each named category a daily limit of its own, once per vault.
+#[tauri::command]
+pub async fn distractions_rules_add_category_limits<R: Runtime>(
+    app: AppHandle<R>,
+    limits: Vec<CategoryLimitDraft>,
+    minutes_per_day: i64,
+) -> Result<RulesEditOutcome, String> {
+    edit(
+        &app,
+        RuleEdit::AddCategoryLimits {
+            limits,
+            minutes_per_day,
+        },
+    )
+    .await
 }
 
 /// Restores the default rules.

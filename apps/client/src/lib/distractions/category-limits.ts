@@ -4,7 +4,7 @@ import type { DistractionsUsageLimit } from "./rules";
 const MINUTES_PER_HOUR = 60;
 const MAX_LIMIT_MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR;
 
-/** The daily time that a category gets when its limit is first switched on. */
+/** The daily time of the limit that a category starts with. */
 export const DEFAULT_CATEGORY_LIMIT_MINUTES = MINUTES_PER_HOUR;
 
 /** Daily times that a phone offers with one tap. */

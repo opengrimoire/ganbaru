@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import {
@@ -27,9 +28,9 @@
   import WelcomeStepHeader from "./WelcomeStepHeader.svelte";
 
   /**
-   * The welcome screen that sets how long each category may take in a day. One switch makes the limit of a category,
-   * with an hour until the person picks another time, and a new limit can group any categories, apps, and websites.
-   * Every change saves as it is made.
+   * The welcome screen that sets how long each category may take in a day. Every category starts with a limit of an
+   * hour that is on, which the vault gets once, and a new limit can group any categories, apps, and websites. Every
+   * change saves as it is made.
    */
   const localization = getLocalization();
   const { t } = localization;
@@ -54,6 +55,14 @@
       return usage.refresh();
     }).catch((error: unknown) => console.warn("The usage limits could not be refreshed", error));
   }
+
+  onMount(() => {
+    change(() => distractions.addCategoryLimits(
+      (customCategories) => distractionsLimitCategoryOptions(customCategories, (key) => t(key))
+        .map((category) => ({ category: category.id, name: category.name })),
+      DEFAULT_CATEGORY_LIMIT_MINUTES,
+    ));
+  });
 
   function setLimitEnabled(id: string, enabled: boolean): void {
     distractions.setUsageLimitEnabled(id, enabled);
@@ -141,7 +150,7 @@
 <section bind:this={root} class="relative flex h-full flex-col">
   <div use:scrollEdgeFadeAction={{ edges: "bottom" }} class="onboarding-scroller min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
     <div class={cn(WELCOME_COLUMN_CLASS, WELCOME_TOP_PADDING_CLASS, "flex flex-col gap-5 pb-4 @min-[860px]:pb-6")}>
-      <WelcomeStepHeader headline={t("vaultSetup.ownLimits.headline")} body={t("vaultSetup.ownLimits.body")} />
+      <WelcomeStepHeader headline={t("vaultSetup.ownLimits.headline")} />
 
       <div class="flex min-w-0 flex-col gap-5">
         {#if distractions.editProblem}

@@ -1,0 +1,88 @@
+import type { DistractionsDesktopAppCandidate, DistractionsPhoneApp } from "$lib/api/distractions";
+import {
+  distractionsListedAppKey,
+  isProtectedDistractionsDesktopAppName,
+  type DistractionsCategoryId,
+  type DistractionsListedApp,
+} from "./rules";
+
+/** An installed or chosen app that a picker offers. */
+export interface DistractionsAppChoice extends DistractionsListedApp {
+  /** Built-in category that already covers the app. */
+  category: DistractionsCategoryId | null;
+}
+
+/** The choices for the apps of the phones in sync. */
+export function phoneAppChoices(apps: readonly DistractionsPhoneApp[]): DistractionsAppChoice[] {
+  return apps.map((app) => ({
+    platform: "mobile",
+    identity: app.packageName,
+    name: app.name,
+    matchNames: [],
+    category: app.category,
+  }));
+}
+
+/** The choices for the apps of this computer, without the ones Ganbaru never closes. */
+export function desktopAppChoices(apps: readonly DistractionsDesktopAppCandidate[]): DistractionsAppChoice[] {
+  return apps
+    .filter((app) => !isProtectedDistractionsDesktopAppName(app.name)
+      && !app.processNames.some(isProtectedDistractionsDesktopAppName))
+    .map((app) => ({
+      platform: "desktop",
+      identity: app.name.trim().toLowerCase(),
+      name: app.name.trim(),
+      matchNames: [...app.processNames],
+      category: app.category,
+    }));
+}
+
+/**
+ * The rows of a picker: the apps in `chosen` first, also when they are not installed anymore, and then the rest by name.
+ *
+ * @param installed - The apps the picker found.
+ * @param chosen - The apps that were chosen when the picker opened, so rows keep their place while the person taps.
+ * @param query - Text to look for in the names.
+ * @returns Each app once.
+ */
+export function distractionsAppPickerRows(
+  installed: readonly DistractionsAppChoice[],
+  chosen: readonly DistractionsListedApp[],
+  query: string,
+): DistractionsAppChoice[] {
+  const installedByKey = new Map(installed.map((app) => [distractionsListedAppKey(app), app]));
+  const chosenRows = new Map(chosen.map((app) => {
+    const key = distractionsListedAppKey(app);
+    return [key, installedByKey.get(key) ?? { ...app, category: null }];
+  }));
+  const text = query.trim().toLowerCase();
+  const byName = (left: DistractionsAppChoice, right: DistractionsAppChoice): number =>
+    left.name.localeCompare(right.name);
+  const rest = [...installedByKey].filter(([key]) => !chosenRows.has(key)).map(([, app]) => app);
+  return [...[...chosenRows.values()].sort(byName), ...rest.sort(byName)]
+    .filter((app) => app.name.toLowerCase().includes(text));
+}
+
+/** `choice` as the list of a category or of the exceptions stores it. */
+export function distractionsListedAppFrom(choice: DistractionsAppChoice): DistractionsListedApp {
+  const { platform, identity, name, matchNames } = choice;
+  return { platform, identity, name, matchNames };
+}
+
+/**
+ * `apps` with `app` added at the end or removed.
+ *
+ * @param apps - The current list.
+ * @param app - The app that changes.
+ * @param listed - Whether the result holds the app.
+ * @returns A new list.
+ */
+export function withDistractionsListedApp(
+  apps: readonly DistractionsListedApp[],
+  app: DistractionsListedApp,
+  listed: boolean,
+): DistractionsListedApp[] {
+  const key = distractionsListedAppKey(app);
+  const others = apps.filter((candidate) => distractionsListedAppKey(candidate) !== key);
+  return listed ? [...others, app] : others;
+}

@@ -8,6 +8,8 @@
   import { cn } from "$lib/utils";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import DistractionsAppSelector from "$lib/components/settings/distractions/DistractionsAppSelector.svelte";
+  import DistractionsAppExceptions from "./DistractionsAppExceptions.svelte";
+  import DistractionsBlockedCategories from "./DistractionsBlockedCategories.svelte";
   import DistractionsConfigurationSection from "./DistractionsConfigurationSection.svelte";
   import DistractionsRuleList from "./DistractionsRuleList.svelte";
 
@@ -271,6 +273,7 @@
 
     <section class="flex flex-col gap-4">
       <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.distractions.desktop.blocklist")}</h2>
+      <DistractionsBlockedCategories kind="apps" />
       <DistractionsRuleList
         id={appSections.blocked.id}
         heading={appSections.blocked.heading}
@@ -283,6 +286,7 @@
         onEnabledChange={(identity, enabled) => requestAppEnabledChange(appSections.blocked, identity, enabled)}
         onDelete={(identity) => requestAppDelete(appSections.blocked, identity)}
       />
+      <DistractionsAppExceptions platform="desktop" />
     </section>
   </fieldset>
 </div>

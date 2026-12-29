@@ -10,7 +10,8 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
-    distractionsLimitEntryKey,
+    distractionsLimitCategories,
+    distractionsLimitCategoryOptions,
     type DistractionsLimitEntry,
     type DistractionsLimitPeriod,
     type DistractionsLimitTotal,
@@ -58,10 +59,11 @@
 
   let pendingAction = $state<PendingLimitAction | null>(null);
 
-  /** Native observation only runs for enabled limits that link a desktop app, so other states have nothing to report. */
+  /** Native observation only runs for enabled limits that link a desktop app or a category, so other states have nothing to report. */
   const tracksDesktopApps = $derived(
     distractions.limitsEnabled
-      && distractions.usageLimits.some((limit) => limit.enabled && limit.entries.some((entry) => entry.desktopAppName)),
+      && distractions.usageLimits.some((limit) => limit.enabled
+        && (limit.categories.length > 0 || limit.entries.some((entry) => entry.desktopAppName))),
   );
   /** Wayland sessions without foreground tracking fall back to open-app matching, so they are not reported. */
   const desktopTrackingUnavailable = $derived(
@@ -80,11 +82,16 @@
     return remainder > 0 ? `${hours}h ${remainder}m` : `${hours}h`;
   }
 
-  interface LimitProgressSegment {
-    entry: DistractionsLimitEntry;
+  /** A category or a linked source of a limit, as the list shows it. */
+  interface LimitSource {
+    key: string;
+    label: string;
+    color: string;
+  }
+
+  interface LimitProgressSegment extends LimitSource {
     usedSeconds: number;
     widthPercent: number;
-    color: string;
   }
 
   interface LimitBudgetView {
@@ -93,8 +100,21 @@
     segments: LimitProgressSegment[];
   }
 
-  function entryColor(entry: DistractionsLimitEntry): string {
-    return getEventColor(entry.color ?? undefined, theme.current).bg;
+  const categoryOptions = $derived(distractionsLimitCategoryOptions(distractions.customCategories, (key) => t(key)));
+
+  function limitSources(limit: DistractionsUsageLimit): LimitSource[] {
+    return [
+      ...distractionsLimitCategories(categoryOptions, limit.categories).map((category) => ({
+        key: `category:${category.id}`,
+        label: category.name,
+        color: getEventColor(category.color, theme.current).bg,
+      })),
+      ...limit.entries.map((entry) => ({
+        key: `entry:${entry.id}`,
+        label: entryLabel(entry),
+        color: getEventColor(entry.color ?? undefined, theme.current).bg,
+      })),
+    ];
   }
 
   function totalPeriod(total: DistractionsLimitTotal): DistractionsLimitPeriod {
@@ -115,23 +135,20 @@
     limit: DistractionsUsageLimit,
     total: DistractionsLimitTotal,
   ): LimitProgressSegment[] {
-    const entryTotals = usage.entryTotalsFor(limit.id, totalPeriod(total));
-    const usedSecondsByEntryId = new Map(
-      entryTotals.map((entryTotal) => [entryTotal.entryId, entryTotal.usedSeconds] as const),
-    );
-    const totalUsedSeconds = entryTotals.reduce(
-      (total, entryTotal) => total + entryTotal.usedSeconds,
-      0,
-    );
+    const period = totalPeriod(total);
+    const usedSecondsByKey = new Map<string, number>([
+      ...usage.categoryTotalsFor(limit.id, period).map((used) => [`category:${used.categoryId}`, used.usedSeconds] as const),
+      ...usage.entryTotalsFor(limit.id, period).map((used) => [`entry:${used.entryId}`, used.usedSeconds] as const),
+    ]);
+    const totalUsedSeconds = [...usedSecondsByKey.values()].reduce((sum, seconds) => sum + seconds, 0);
     const widthBaseSeconds = Math.max(total.limitSeconds, totalUsedSeconds, 1);
-    return limit.entries
-      .map((entry) => {
-        const usedSeconds = usedSecondsByEntryId.get(entry.id) ?? 0;
+    return limitSources(limit)
+      .map((source) => {
+        const usedSeconds = usedSecondsByKey.get(source.key) ?? 0;
         return {
-          entry,
+          ...source,
           usedSeconds,
           widthPercent: Math.min(100, Math.max(0, (usedSeconds / widthBaseSeconds) * 100)),
-          color: entryColor(entry),
         };
       })
       .filter((segment) => segment.usedSeconds > 0 && segment.widthPercent > 0);
@@ -279,25 +296,25 @@
 
                     <div class="flex h-1.5 overflow-hidden rounded-full bg-muted">
                       {#if view.segments.length > 0}
-                        {#each view.segments as segment (segment.entry.id)}
+                        {#each view.segments as segment (segment.key)}
                           <div
                             class="h-full first:rounded-l-full last:rounded-r-full"
                             style={`width: ${segment.widthPercent}%; background-color: ${segment.color};`}
-                            title={`${entryLabel(segment.entry)}: ${formatMinutes(segment.usedSeconds)}`}
+                            title={`${segment.label}: ${formatMinutes(segment.usedSeconds)}`}
                           ></div>
                         {/each}
                       {/if}
                     </div>
 
                     <div class="flex min-w-0 flex-wrap gap-1.5">
-                      {#each limit.entries as entry (distractionsLimitEntryKey(entry))}
+                      {#each limitSources(limit) as source (source.key)}
                         <span class="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-transparent px-2 py-1 text-[0.733333rem] text-foreground">
                           <span
                             class="h-2 w-2 shrink-0 rounded-full"
-                            style={`background-color: ${entryColor(entry)};`}
+                            style={`background-color: ${source.color};`}
                             aria-hidden="true"
                           ></span>
-                          <span class="truncate">{entryLabel(entry)}</span>
+                          <span class="truncate">{source.label}</span>
                         </span>
                       {/each}
                     </div>

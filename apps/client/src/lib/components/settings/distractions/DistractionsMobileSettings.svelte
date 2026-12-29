@@ -6,6 +6,8 @@
   import { getDistractions } from "$lib/stores/distractions.svelte";
   import { createPhoneApps } from "$lib/stores/phone-apps.svelte";
   import DistractionsMobileAccess from "$lib/components/settings/distractions/DistractionsMobileAccess.svelte";
+  import DistractionsAppExceptions from "./DistractionsAppExceptions.svelte";
+  import DistractionsBlockedCategories from "./DistractionsBlockedCategories.svelte";
   import DistractionsConfigurationSection from "./DistractionsConfigurationSection.svelte";
   import DistractionsMobileAppSelector, {
     type DistractionsMobileAppSelection,
@@ -119,6 +121,7 @@
     <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
     <section class="flex flex-col gap-4">
       <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.distractions.mobile.blocklist")}</h2>
+      <DistractionsBlockedCategories kind="apps" />
       <DistractionsRuleList
         id="distractions-mobile-blocked-apps"
         heading={t("settings.distractions.mobile.blockedApps")}
@@ -131,6 +134,10 @@
         selectorLabel={t("settings.distractions.mobile.addApp")}
         onEnabledChange={requestAppChange}
         onDelete={requestAppDelete}
+      />
+      <DistractionsAppExceptions
+        platform="mobile"
+        selectorUnavailable={phoneApps.unavailable ? t("settings.distractions.mobile.noPhoneApps") : null}
       />
     </section>
   </fieldset>

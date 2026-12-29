@@ -11,6 +11,8 @@
     id: string;
     label: string;
     enabled: boolean;
+    /** Short detail beside the name, such as where an app runs. */
+    detail?: string;
     locked?: boolean;
     stateLabel?: string;
   }
@@ -43,7 +45,8 @@
     /** Why the selector cannot open yet, or `null` when it can. */
     selectorUnavailable?: string | null;
     selectorLabel?: string;
-    onEnabledChange: (id: string, enabled: boolean) => void;
+    /** Turns a rule on or off; a list without it can only add and remove. */
+    onEnabledChange?: (id: string, enabled: boolean) => void;
     onDelete: (id: string) => void;
   } = $props();
 
@@ -139,28 +142,33 @@
           >
             {item.label}
           </span>
+          {#if item.detail}
+            <span class="shrink-0 text-[0.8rem] text-muted-foreground">{item.detail}</span>
+          {/if}
           {#if item.locked}
             <span class="flex h-(--control-height) w-32 shrink-0 items-center justify-center rounded-md border border-border bg-card px-2 text-[0.8rem] text-muted-foreground dark:bg-transparent">
               {item.stateLabel ?? t("settings.distractions.shared.locked")}
             </span>
           {:else}
-            <button
-              type="button"
-              onclick={() => onEnabledChange(item.id, !item.enabled)}
-              aria-label={item.enabled
-                ? t("settings.distractions.shared.disable", item.label)
-                : t("settings.distractions.shared.enable", item.label)}
-              data-app-tooltip-disabled="true"
-              class="flex h-(--control-height) w-24 shrink-0 items-center justify-center gap-1.5 rounded-md border border-border bg-card px-2 text-[0.8rem] text-foreground hover:bg-accent dark:bg-transparent"
-            >
-              {#if item.enabled}
-                <Check size={13} strokeWidth={2.25} class="shrink-0" />
-                <span>{t("settings.distractions.shared.enabled")}</span>
-              {:else}
-                <Power size={13} strokeWidth={2} class="shrink-0" />
-                <span>{t("settings.distractions.shared.disabled")}</span>
-              {/if}
-            </button>
+            {#if onEnabledChange}
+              <button
+                type="button"
+                onclick={() => onEnabledChange(item.id, !item.enabled)}
+                aria-label={item.enabled
+                  ? t("settings.distractions.shared.disable", item.label)
+                  : t("settings.distractions.shared.enable", item.label)}
+                data-app-tooltip-disabled="true"
+                class="flex h-(--control-height) w-24 shrink-0 items-center justify-center gap-1.5 rounded-md border border-border bg-card px-2 text-[0.8rem] text-foreground hover:bg-accent dark:bg-transparent"
+              >
+                {#if item.enabled}
+                  <Check size={13} strokeWidth={2.25} class="shrink-0" />
+                  <span>{t("settings.distractions.shared.enabled")}</span>
+                {:else}
+                  <Power size={13} strokeWidth={2} class="shrink-0" />
+                  <span>{t("settings.distractions.shared.disabled")}</span>
+                {/if}
+              </button>
+            {/if}
             <button
               type="button"
               onclick={() => onDelete(item.id)}

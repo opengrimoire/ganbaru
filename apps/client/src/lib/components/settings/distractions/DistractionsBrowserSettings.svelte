@@ -157,7 +157,7 @@
     <section class="flex flex-col gap-4">
       {#if distractions.mode === "blacklist"}
         <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.distractions.browser.blacklistMode")}</h2>
-        <DistractionsBlockedCategories />
+        <DistractionsBlockedCategories kind="websites" />
         <DistractionsWebsiteList list="blocked" />
         <DistractionsWebsiteList list="exception" />
       {:else}

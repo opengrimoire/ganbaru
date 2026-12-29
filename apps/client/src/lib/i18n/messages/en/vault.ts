@@ -231,7 +231,7 @@ export const vaultSetup = {
   },
   about: {
     headline: "Free and open source",
-    body: "Your data stays on your devices and syncs directly between them, with no account, ads, or telemetry.\nApp and code are yours forever.",
+    body: "Your data stays on your devices and syncs directly between them, with no login, ads, or telemetry.\nApp and code are yours forever.",
     sceneDescription:
       "A short animation of Ganbaru's public source code repository in a browser, with its files and its AGPL 3.0 license in view. A click on Star stars the repository.",
   },

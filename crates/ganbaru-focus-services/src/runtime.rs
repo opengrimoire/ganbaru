@@ -174,6 +174,17 @@ impl FocusNativeContext {
             && self.segment_id == snapshot.segment.as_ref().map(|segment| segment.id.clone())
             && self.idle_detected_at_ms == snapshot.mode.idle_detected_at_ms()
     }
+
+    /// Whether `next` is the same phase of the same run in another mode, such as a break that
+    /// ended and waits for the user. A window that shows this context can stay open for `next`.
+    pub fn continues_into(&self, next: &Self) -> bool {
+        self.vault_generation == next.vault_generation
+            && self.run_id.is_some()
+            && self.run_id == next.run_id
+            && self.segment_id.is_some()
+            && self.segment_id == next.segment_id
+            && self.idle_detected_at_ms == next.idle_detected_at_ms
+    }
 }
 
 #[cfg(all(test, desktop))]

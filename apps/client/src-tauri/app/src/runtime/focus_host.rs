@@ -226,14 +226,16 @@ impl FocusSurroundings for AppSurroundings {
                 ended_at_ms,
                 limits,
             } => {
-                overlay::show_break_overlay(
-                    app.clone(),
-                    ended_at_ms,
-                    limits.esc_presses,
-                    limits.extensions,
-                    scope,
-                    block_system_shortcuts,
-                )?;
+                if !overlay::continue_pomodoro_overlay(app, scope)? {
+                    overlay::show_break_overlay(
+                        app.clone(),
+                        ended_at_ms,
+                        limits.esc_presses,
+                        limits.extensions,
+                        scope,
+                        block_system_shortcuts,
+                    )?;
+                }
                 enter("break_finished")
             }
             FocusSurface::Idle { seconds } => {
@@ -241,7 +243,9 @@ impl FocusSurroundings for AppSurroundings {
                     .map(|_| ())
             }
             FocusSurface::IdleFailed => {
-                overlay::show_idle_overlay(app.clone(), 0, scope, block_system_shortcuts)?;
+                if !overlay::continue_pomodoro_overlay(app, scope)? {
+                    overlay::show_idle_overlay(app.clone(), 0, scope, block_system_shortcuts)?;
+                }
                 enter("idle_failed")
             }
             FocusSurface::Completion { kind } => overlay::show_pomodoro_completion_overlay(

@@ -939,6 +939,37 @@ fn show_overlay(
     Ok(())
 }
 
+/// Keeps the open break or idle overlay for the next mode of its phase instead of opening it
+/// again, so the desktop does not show between the two screens. Returns whether an overlay of that
+/// episode was open; the caller then only changes its visual state.
+pub(crate) fn continue_pomodoro_overlay(
+    app: &tauri::AppHandle,
+    scope: (u64, i64),
+) -> Result<bool, String> {
+    let context = crate::pomodoro::capture_native_context(app)
+        .map_err(|error| format!("Read native Focus overlay context: {error}"))?;
+    if context.vault_generation != scope.0 || context.revision != scope.1 {
+        return Err("Native Focus overlay context was superseded".to_owned());
+    }
+    let overlays = app.state::<PomodoroOverlayState>();
+    let _lifecycle = overlays
+        .lifecycle
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut state = overlays.lock_state();
+    let Some(session) = state.session_mut() else {
+        return Ok(false);
+    };
+    if matches!(session.kind, OverlayKind::Completion { .. })
+        || session.labels.is_empty()
+        || !session.context.continues_into(&context)
+    {
+        return Ok(false);
+    }
+    session.context = context;
+    Ok(true)
+}
+
 pub(crate) fn close_pomodoro_overlay(
     app: tauri::AppHandle,
     overlays: State<'_, PomodoroOverlayState>,

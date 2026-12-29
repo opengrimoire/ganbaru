@@ -122,3 +122,43 @@ fn activity_probes_run_only_while_automatic_admission_is_open() {
     stopped.dismissed_occurrence_id = Some("event::2026-10-02".into());
     assert!(execution::admission_open(Some(&commitment), &stopped));
 }
+
+#[test]
+fn a_window_stays_open_only_for_another_mode_of_its_own_phase() {
+    let running_break = FocusNativeContext {
+        phase: Some(FocusPhase::ShortBreak),
+        ..context()
+    };
+    let waiting = FocusNativeContext {
+        revision: 11,
+        mode: FocusMode::ReturnWait,
+        ..running_break.clone()
+    };
+    assert!(running_break.continues_into(&waiting));
+
+    let other_segment = FocusNativeContext {
+        segment_id: Some("next".into()),
+        ..waiting.clone()
+    };
+    let other_run = FocusNativeContext {
+        run_id: Some("other".into()),
+        ..waiting.clone()
+    };
+    let other_vault = FocusNativeContext {
+        vault_generation: 4,
+        ..waiting.clone()
+    };
+    let other_idle = FocusNativeContext {
+        idle_detected_at_ms: Some(5),
+        ..waiting.clone()
+    };
+    for next in [other_segment, other_run, other_vault, other_idle] {
+        assert!(!running_break.continues_into(&next));
+    }
+    let closed = FocusNativeContext {
+        run_id: None,
+        segment_id: None,
+        ..context()
+    };
+    assert!(!closed.continues_into(&closed));
+}

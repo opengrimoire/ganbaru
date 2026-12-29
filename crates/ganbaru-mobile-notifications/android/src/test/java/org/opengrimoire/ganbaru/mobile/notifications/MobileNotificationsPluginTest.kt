@@ -147,6 +147,20 @@ class MobileNotificationsPluginTest {
   }
 
   @Test
+  fun aRunThatWaitsForTheUserHoldsItsLastStartedPhaseUntilTheEventEnds() {
+    val current = projection()
+    val announced = current.copy(
+      phases = current.phases + PomodoroNotificationPhase("phase-a:next", "short_break", 1, 5_000, 8_000),
+    )
+    assertEquals("focus", heldPhase(current, 6_000)?.second)
+    assertEquals("focus", heldPhase(announced, 4_999)?.second)
+    assertEquals("short_break", heldPhase(announced, 8_500)?.second)
+    assertEquals(announced, heldPhase(announced, 8_500)?.first)
+    assertEquals(null, heldPhase(announced, 10_000))
+    assertEquals(null, heldPhase(current, 500))
+  }
+
+  @Test
   fun focusNotificationActionsAcceptOnlyKnownCommandsForBoundedPhaseIdentity() {
     assertTrue(FocusNotificationAction("resume", "run-a", "phase-a").isValid())
     assertTrue(FocusNotificationAction("return", "run-a", "phase-a:next").isValid())

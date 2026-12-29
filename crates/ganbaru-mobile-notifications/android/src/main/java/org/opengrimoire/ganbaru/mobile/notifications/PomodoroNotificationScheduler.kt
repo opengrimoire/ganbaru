@@ -97,6 +97,19 @@ internal fun acceptedPomodoroPhase(
   return projection.phases.getOrNull(1)?.takeIf { now < it.endsAtEpochMs }
 }
 
+/**
+ * The phase whose rules the blocker keeps after the shown phases of `projection` ended: the last
+ * one that started, until the event ends. A run that waits for the user thus stays blocked.
+ */
+internal fun heldPhase(
+  projection: PomodoroNotificationProjection,
+  now: Long,
+): Pair<PomodoroNotificationProjection, String>? {
+  if (now >= projection.eventEndsAtEpochMs) return null
+  val phase = projection.phases.lastOrNull { it.startsAtEpochMs <= now } ?: return null
+  return projection to phase.phase
+}
+
 internal object PomodoroNotificationScheduler {
   fun configureCopy(context: Context, copy: PomodoroNotificationCopy) {
     validateCopy(copy)
@@ -158,7 +171,15 @@ internal object PomodoroNotificationScheduler {
     return decode(encoded)
   }
 
-  fun cancel(context: Context, keepBoundaryAlert: Boolean = false) {
+  /**
+   * Removes the shown phase. [held] names a phase that ended while its run waits for the user: the
+   * blocker keeps its rules instead of opening the blocked apps.
+   */
+  fun cancel(
+    context: Context,
+    keepBoundaryAlert: Boolean = false,
+    held: Pair<PomodoroNotificationProjection, String>? = null,
+  ) {
     // Without configured copy, persist the stored projection's language before removing it.
     if (!store(context).contains(POMODORO_COPY_KEY)) {
       current(context)?.copy?.let { copy -> configureCopy(context, copy) }
@@ -173,7 +194,11 @@ internal object PomodoroNotificationScheduler {
       notificationManager(context).cancel(POMODORO_ALERT_NOTIFICATION_ID)
       notificationManager(context).cancel(POMODORO_RETURN_NOTIFICATION_ID)
     }
-    DistractionsPhaseBridge.clear(context)
+    if (held == null) {
+      DistractionsPhaseBridge.clear(context)
+    } else {
+      DistractionsPhaseBridge.hold(context, held.first, held.second)
+    }
   }
 
   /**
@@ -181,9 +206,12 @@ internal object PomodoroNotificationScheduler {
    * still counts down here has ended on the device that executes the run, so its alert is due now.
    */
   fun awaitReturn(context: Context) {
-    val projection = current(context)?.takeIf { it.isRunning }
-    val phase = projection?.let { acceptedPomodoroPhase(it, System.currentTimeMillis()) }
-    cancel(context, keepBoundaryAlert = true)
+    // Nothing is shown, so the phase that a completion already holds for the blocker stays.
+    val stored = current(context) ?: return
+    val now = System.currentTimeMillis()
+    val projection = stored.takeIf { it.isRunning }
+    val phase = projection?.let { acceptedPomodoroPhase(it, now) }
+    cancel(context, keepBoundaryAlert = true, held = heldPhase(stored, now))
     if (projection != null && phase != null) postBoundaryAlert(context, projection, phase, null)
   }
 
@@ -199,9 +227,11 @@ internal object PomodoroNotificationScheduler {
     }
     val receipt = completionReceipt(projection.runId, phase.id)
     val previous = current(context)
+    // The run may wait for the user now. A phase that follows replaces what the blocker holds.
+    val held = heldPhase(projection, System.currentTimeMillis())
     if (store(context).getString(POMODORO_COMPLETION_KEY, null) == receipt) {
       if (previous != null && previous.runId == projection.runId && previous.phases.first().id == phase.id) {
-        cancel(context, keepBoundaryAlert = true)
+        cancel(context, keepBoundaryAlert = true, held = held)
       }
       return
     }
@@ -213,7 +243,7 @@ internal object PomodoroNotificationScheduler {
         )
       )
     require(supersedes) { "Focus completion belongs to a superseded notification phase" }
-    cancel(context, keepBoundaryAlert = true)
+    cancel(context, keepBoundaryAlert = true, held = held)
     postBoundaryAlert(context, projection, phase, null)
   }
 
@@ -279,7 +309,13 @@ internal object PomodoroNotificationScheduler {
     if (activePhase == null) {
       alarmManager(context).cancel(boundaryIntent(context, null, null))
       clearCurrent(context)
-      DistractionsPhaseBridge.clear(context)
+      // The shown phases ended before the event did, so the run waits for the user.
+      val held = heldPhase(projection, now)
+      if (held == null) {
+        DistractionsPhaseBridge.clear(context)
+      } else {
+        DistractionsPhaseBridge.hold(context, held.first, held.second)
+      }
       service.finishSession()
       return
     }

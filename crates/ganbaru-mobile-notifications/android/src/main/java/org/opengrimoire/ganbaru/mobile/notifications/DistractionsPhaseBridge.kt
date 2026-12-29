@@ -31,6 +31,21 @@ internal object DistractionsPhaseBridge {
     }, context.packageName + INTERNAL_GUARDIAN_PERMISSION_SUFFIX)
   }
 
+  /**
+   * Keeps the rules of a phase that ended while its run waits for the user, so a finished break
+   * does not open blocked apps by itself. The end of the event bounds it.
+   */
+  fun hold(context: Context, projection: PomodoroNotificationProjection, phase: String) {
+    context.sendBroadcast(Intent(ACTION_DISTRACTIONS_PHASE).apply {
+      setPackage(context.packageName)
+      putExtra("runId", projection.runId)
+      putExtra("phase", phase)
+      putExtra("running", false)
+      putExtra("pauseLiftsBlocking", false)
+      putExtra("validUntilEpochMs", projection.eventEndsAtEpochMs)
+    }, context.packageName + INTERNAL_GUARDIAN_PERMISSION_SUFFIX)
+  }
+
   fun clear(context: Context) {
     context.sendBroadcast(Intent(ACTION_DISTRACTIONS_PHASE_CLEAR).apply {
       setPackage(context.packageName)

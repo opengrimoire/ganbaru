@@ -150,8 +150,9 @@ async function mountMobileSetupOnboarding(
 }
 
 /**
- * Requests the shell and the Calendar view it opens on, so their chunks load while the vault's config, language, and
- * themes are read. Only their modules load here; nothing mounts until those are applied.
+ * Requests the shell and the Calendar view it opens on, so their chunks load while the vault's language and themes are
+ * read. Their modules read the config cache while they are evaluated, so the config must be loaded first. Only the
+ * modules load here; nothing mounts until language and themes are applied.
  */
 function requestShellModules(): Promise<typeof import("./MobileApp.svelte")> {
   const shell = import("./MobileApp.svelte");
@@ -163,6 +164,8 @@ function requestShellModules(): Promise<typeof import("./MobileApp.svelte")> {
 const appPromise = (async () => {
   const activeVaultRead = getActiveVaultInfo();
   void activeVaultRead.catch(() => undefined);
+  // The config is read in the same round trip as the active vault. Without a vault the read fails and keeps nothing.
+  void ensureConfigLoaded().catch(() => undefined);
   await viewportTracking;
   const preVaultPreference = readPreVaultLanguagePreference(safeStorage());
   await getLocalization().setLanguagePreference(
@@ -174,7 +177,8 @@ const appPromise = (async () => {
   try {
     const activeVault = await activeVaultRead;
     if (!activeVault) return mountMobileVaultSetup(null);
-    // The shell's modules are evaluated once the active vault identity is set.
+    await ensureConfigLoaded();
+    // The shell's modules are evaluated once the active vault identity is set and its config is loaded.
     shellModule = requestShellModules();
     const onboardingModules = Promise.all([
       import("$lib/scheduling/mobile-background-execution"),
@@ -182,7 +186,6 @@ const appPromise = (async () => {
       import("$lib/vault/welcome-tour"),
     ]);
     void onboardingModules.catch(() => undefined);
-    await ensureConfigLoaded();
     startConfigWindowSync(listenSyncApplied);
     startProfileImageFileSync();
     startProjectPictureFileSync();

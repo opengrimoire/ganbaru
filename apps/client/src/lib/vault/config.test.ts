@@ -203,6 +203,24 @@ describe("setConfigKey", () => {
       }],
     });
   });
+
+  it("keeps a default chosen before the load out of the vault and shows the saved value after it", async () => {
+    vi.useFakeTimers();
+    setReadResponse(JSON.stringify({ profile: { color: 7 } }));
+    const { ensureConfigLoaded, setConfigKey, flushConfig, getConfigKey } =
+      await loadModule();
+
+    setConfigKey("profile.color", 21);
+    expect(getConfigKey("profile.color", -1)).toBe(21);
+    await vi.runAllTimersAsync();
+    await flushConfig();
+    await ensureConfigLoaded();
+    await vi.runAllTimersAsync();
+    await flushConfig();
+
+    expect(getConfigKey("profile.color", -1)).toBe(7);
+    expect(invokeMock.mock.calls.filter(([cmd]) => cmd === "vault_patch_config")).toEqual([]);
+  });
 });
 
 describe("flushConfig", () => {

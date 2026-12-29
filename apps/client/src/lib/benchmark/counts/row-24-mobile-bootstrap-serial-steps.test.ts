@@ -137,19 +137,20 @@ describe("row 24: Android bootstrap order", () => {
       awaitedImports: awaitedImports.length,
       order: timeline.events.join(" > "),
     });
-    // The Calendar view is requested with the shell, before the vault's config is read.
+    // The Calendar view is requested with the shell, before the vault's language and themes are read.
     expect(timeline.events.indexOf("import:CalendarView")).toBeLessThan(
-      timeline.events.indexOf("ipc:vault_read_config"),
+      timeline.events.indexOf("ipc:sync_subscribe+read_benchmark_state"),
     );
-    // Config, language, and themes are still applied in the same order before the shell mounts.
+    // The config shares the round trip of the active vault, and language and themes are still applied in the same
+    // order before the shell mounts.
     expect(blockingRounds).toEqual([
-      ["vault_active_info"],
-      ["vault_read_config"],
+      ["vault_active_info", "vault_read_config"],
       ["sync_subscribe", "read_benchmark_state"],
       ["select_database_target"],
       ["themes_load_all", "themes_load_dismissals"],
     ]);
-    expect(roundsBefore).toEqual(["ipc:vault_active_info"]);
+    // Modules of the shell read the config cache while they are evaluated, so the shell waits for the config.
+    expect(roundsBefore).toEqual(["ipc:vault_active_info+vault_read_config"]);
     expect(awaitedImports).toEqual(["import:viewport"]);
   });
 });

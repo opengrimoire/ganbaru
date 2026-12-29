@@ -195,6 +195,27 @@ export function focusSnapshotAgeMs(snapshot: FocusSnapshot | null | undefined, w
   return snapshot ? Math.max(0, wallNowMs - snapshot.observedAtMs) : 0;
 }
 
+/** Time one extension adds to a focus phase, on this device or another. */
+export const FOCUS_EXTENSION_SECONDS = 180;
+
+/**
+ * Time a phase has run at `nowMs`, without its pauses and never past its chosen duration.
+ * @param segment The start, the pauses, and the chosen duration of the phase.
+ * @param nowMs The wall clock in milliseconds.
+ */
+export function focusPhaseElapsedMs(
+  segment: Pick<FocusSegment, "actualStartMs" | "actualEndMs" | "chosenDurationMs"> & {
+    pauses: readonly { startedAtMs: number; endedAtMs: number | null }[];
+  },
+  nowMs: number,
+): number {
+  const endMs = segment.actualEndMs ?? nowMs;
+  const pausedMs = segment.pauses.reduce(
+    (total, pause) => total + Math.max(0, (pause.endedAtMs ?? endMs) - pause.startedAtMs), 0,
+  );
+  return Math.min(segment.chosenDurationMs, Math.max(0, endMs - segment.actualStartMs - pausedMs));
+}
+
 /** How often Focus displays redraw between snapshots, which also steps the paused ring's pulse. */
 export const FOCUS_VISUAL_INTERVAL_MS = 180;
 

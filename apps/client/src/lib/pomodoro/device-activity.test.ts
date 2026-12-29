@@ -5,7 +5,7 @@ import {
   parseFocusDeviceActivity,
   type FocusOtherDeviceActivity,
 } from "./device-activity";
-import { focusActivityLine, newestFocusActivities } from "./device-activity-text";
+import { focusActivityDeviceName } from "./session-text";
 
 function wire(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -95,30 +95,11 @@ describe("parseFocusDeviceActivity", () => {
   });
 });
 
-describe("focusActivityLine", () => {
-  it("names the device and its event for each state", () => {
-    expect(focusActivityLine(translate, activity())).toBe("Laptop is focusing on Write");
-    expect(focusActivityLine(translate, activity({ state: "long_break" }))).toBe("Laptop is on a break from Write");
-    expect(focusActivityLine(translate, activity({ state: "paused" }))).toBe("Laptop paused Write");
-  });
-
-  it("falls back for unlabeled devices and blank or missing event titles", () => {
+describe("focusActivityDeviceName", () => {
+  it("names the device, or says that it is another one when it has no label", () => {
     const unlabeled = activity({ device: { deviceId: "phone", deviceLabel: null, ownDevice: false } });
-    expect(focusActivityLine(translate, unlabeled)).toBe("Another device is focusing on Write");
-    expect(focusActivityLine(translate, activity({ eventTitle: "  " }))).toBe("Laptop is focusing");
-    expect(focusActivityLine(translate, activity({ state: "short_break", eventTitle: null }))).toBe("Laptop is on a break");
-  });
-});
-
-describe("newestFocusActivities", () => {
-  it("keeps each device's newest row, newest device first", () => {
-    const rows = newestFocusActivities([
-      activity({ eventTitle: "Old", updatedAtMs: 1_000 }),
-      activity({ device: { deviceId: "phone", deviceLabel: "Phone", ownDevice: false }, updatedAtMs: 1_200 }),
-      activity({ eventTitle: "New", updatedAtMs: 2_000 }),
-    ]);
-    expect(rows.map((row) => focusActivityLine(translate, row))).toEqual(["Laptop is focusing on New", "Phone is focusing on Write"]);
-    expect(newestFocusActivities([])).toEqual([]);
+    expect(focusActivityDeviceName(translate, activity())).toBe("Laptop");
+    expect(focusActivityDeviceName(translate, unlabeled)).toBe("Another device");
   });
 });
 

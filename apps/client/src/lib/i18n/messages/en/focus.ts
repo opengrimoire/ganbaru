@@ -44,12 +44,6 @@ export const pomodoroNotification = {
   resumeFocusLabel: "Resume focus",
   dismissPromptsLabel: "Stop asking",
   activityOtherDevice: "Another device",
-  activityFocusing: (device: string, event: string | null) =>
-    event ? `${device} is focusing on ${event}` : `${device} is focusing`,
-  activityOnBreak: (device: string, event: string | null) =>
-    event ? `${device} is on a break from ${event}` : `${device} is on a break`,
-  activityPaused: (device: string, event: string | null) =>
-    event ? `${device} paused ${event}` : `${device} paused focus`,
   activityWaiting: (device: string) => `Waiting for ${device}`,
   activityNotSent: (device: string) => `The request to ${device} could not be sent`,
   activityNoAnswer: (device: string) => `${device} did not answer`,

@@ -7,15 +7,17 @@
   import Settings from "@lucide/svelte/icons/settings";
   import StickyNote from "@lucide/svelte/icons/sticky-note";
   import Sun from "@lucide/svelte/icons/sun";
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import PomodoroMenuContent from "$lib/components/pomodoro/PomodoroMenuContent.svelte";
   import PomodoroProgressRing from "$lib/components/pomodoro/PomodoroProgressRing.svelte";
   import SyncDevicesControl from "$lib/components/sync/devices/SyncDevicesControl.svelte";
   import UpdatesControl from "$lib/components/updates/UpdatesControl.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { formatShortcut, NEW_QUICK_NOTE_SHORTCUT } from "$lib/keyboard-shortcuts";
+  import { focusSessionButtonLabel } from "$lib/pomodoro/session-text";
+  import { focusSessionPaused } from "$lib/pomodoro/session-view";
+  import { getFocusSession } from "$lib/stores/focus-session.svelte";
   import { getMusicPlayer } from "$lib/stores/music-player.svelte";
-  import { getPomodoro } from "$lib/stores/pomodoro.svelte";
   import { isTitleBarControlId, type TitleBarControlId, type TitleBarIconId } from "$lib/stores/preference-options";
   import { cn } from "$lib/utils";
   import { mergeReorderedSubset, movedToIndex } from "$lib/utils/sidebar-order";
@@ -81,7 +83,8 @@
   } = $props();
 
   const musicPlayer = getMusicPlayer();
-  const pomodoro = getPomodoro();
+  const session = getFocusSession();
+  onMount(() => session.follow());
   const { t } = getLocalization();
 
   const ICON_COLOR_CLASS = "text-foreground/68 dark:text-white/76";
@@ -93,14 +96,9 @@
   const POMODORO_RING_SIZE = ICON_SIZE + 0.5;
   const VOLUME_STEP = 0.05;
 
-  const isActive = $derived(pomodoro.isActive);
-  const pomodoroPausedPulseActive = $derived(
-    isActive && pomodoro.phase === "focus" && !pomodoro.isRunning
-      && !pomodoro.suspendedAway && !pomodoro.idlePaused,
-  );
   const musicVolumeTooltipLine = $derived(t("titleBar.music.volumeTooltip", musicPlayer.volumePercentLabel));
   const pomodoroButtonTooltip = $derived(
-    `${isActive ? t("titleBar.pomodoro.remaining", pomodoro.formattedTime) : t("titleBar.control.pomodoro")}\n${musicVolumeTooltipLine}`,
+    `${focusSessionButtonLabel(t, session.view)}\n${musicVolumeTooltipLine}`,
   );
   const musicButtonTooltip = $derived(
     `${t("titleBar.tab.withShortcut", t("titleBar.control.music"), formatShortcut(TITLE_BAR_SHORTCUTS.music))}\n${musicVolumeTooltipLine}`,
@@ -189,11 +187,11 @@
       aria-expanded={showPomodoroMenu}
     >
       <PomodoroProgressRing
-        active={isActive}
-        remainingSeconds={pomodoro.remainingSeconds}
-        totalSeconds={pomodoro.totalSecondsForPhase}
-        paused={pomodoroPausedPulseActive}
-        pausedPulseAmount={pomodoro.pausedPulseAmount}
+        active={session.view.kind === "session"}
+        remainingSeconds={session.view.kind === "session" ? session.view.remainingSeconds : 0}
+        totalSeconds={session.view.kind === "session" ? session.view.totalSeconds : 0}
+        paused={focusSessionPaused(session.view)}
+        pausedPulseAmount={session.pausedPulseAmount}
         size={POMODORO_RING_SIZE}
         trackClass={RING_TRACK_CLASS}
         progressClass={RING_PROGRESS_CLASS}

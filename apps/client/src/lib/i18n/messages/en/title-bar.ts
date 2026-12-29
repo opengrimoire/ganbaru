@@ -80,6 +80,7 @@ export const titleBar = {
     noActiveSession: "No active session",
     left: (time: string) => `${time} left`,
     remaining: (time: string) => `${time} remaining`,
+    onDevice: (text: string, device: string) => `${text} · ${device}`,
     extendFocusMinutes: (count: number) => `Extend focus ${count} minutes`,
   },
   music: {

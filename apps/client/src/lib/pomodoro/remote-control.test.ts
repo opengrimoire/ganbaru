@@ -5,8 +5,6 @@ import {
   remoteFocusBusy,
   remoteFocusDeadline,
   remoteFocusError,
-  remoteFocusIntents,
-  remoteFocusLabel,
   remoteFocusProgress,
   remoteFocusRequest,
   type RemoteFocusSend,
@@ -38,30 +36,21 @@ function press(overrides: Partial<FocusOtherDeviceActivity> = {}) {
   return request;
 }
 
-describe("remoteFocusIntents", () => {
-  it("offers only what the state of the run accepts", () => {
-    expect(remoteFocusIntents(activity())).toEqual(["pause", "stop"]);
-    expect(remoteFocusIntents(activity({ state: "short_break" }))).toEqual(["skip_break", "stop"]);
-    expect(remoteFocusIntents(activity({ state: "long_break", mode: "return_wait" }))).toEqual(["skip_break", "stop"]);
-    expect(remoteFocusIntents(activity({ state: "paused", mode: "manual_pause" }))).toEqual(["resume", "stop"]);
-    for (const mode of ["idle_pause", "idle_failed", "suspended"] as const) {
-      expect(remoteFocusIntents(activity({ state: "paused", mode }))).toEqual(["stop"]);
-    }
+describe("remoteFocusRequest", () => {
+  it("carries the state that the user saw", () => {
+    expect(press()).toEqual({ targetDeviceId: "laptop", runId: "run", intent: "pause", seenUpdatedAtMs: 1_500 });
   });
 
-  it("offers nothing without a run or on a device that does not answer", () => {
-    expect(remoteFocusIntents(activity({ mode: null }))).toEqual([]);
-    expect(remoteFocusIntents(activity({ mode: undefined }))).toEqual([]);
-    expect(remoteFocusIntents(activity({ runId: null }))).toEqual([]);
+  it("says how much time an extension adds", () => {
+    expect(remoteFocusRequest(activity(), "extend_focus")).toMatchObject({ intent: "extend_focus", seconds: 180 });
+  });
+
+  it("asks nothing of a row without a run", () => {
     expect(remoteFocusRequest(activity({ runId: null }), "stop")).toBeNull();
   });
 });
 
 describe("remoteFocusProgress", () => {
-  it("carries the state that the user saw", () => {
-    expect(press()).toEqual({ targetDeviceId: "laptop", runId: "run", intent: "pause", seenUpdatedAtMs: 1_500 });
-  });
-
   it("shows the hand-over only on the run that was pressed", () => {
     const send: RemoteFocusSend = { phase: "sending", request: press() };
     expect(remoteFocusProgress(activity(), send)).toEqual({ phase: "pending", intent: "pause" });
@@ -100,12 +89,5 @@ describe("remoteFocusBusy", () => {
     expect(remoteFocusBusy([timedOut], { phase: "failed", request: press() })).toBe(false);
     expect(remoteFocusDeadline([activity(), pending])).toBe(61_000);
     expect(remoteFocusDeadline([timedOut])).toBeNull();
-  });
-});
-
-describe("remoteFocusLabel", () => {
-  it("uses the words of the local controls", () => {
-    expect((["pause", "resume", "skip_break", "stop"] as const).map((intent) => remoteFocusLabel(translate, intent)))
-      .toEqual(["Pause focus", "Resume focus", "Start focus now", "Stop session"]);
   });
 });

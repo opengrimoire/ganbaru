@@ -1,6 +1,6 @@
 import type { PersistedSegment } from "$lib/calendar/types";
 import { mapSyncDeviceRef, type SyncDeviceRef } from "$lib/api/sync";
-import type { FocusMode } from "./native-focus";
+import { focusPhaseElapsedMs, type FocusMode } from "./native-focus";
 import type { ActivePomodoroState, TimelineEvent } from "./segments";
 import {
   readArray,
@@ -171,15 +171,6 @@ export function focusActivityChanged(tables: readonly string[]): boolean {
   return tables.includes(FOCUS_SYNC_TOPIC);
 }
 
-/** Time a phase has run at `nowMs`, without its pauses and never past its chosen duration. */
-function phaseElapsedMs(segment: FocusActivitySegment, nowMs: number): number {
-  const endMs = segment.actualEndMs ?? nowMs;
-  const pausedMs = segment.pauses.reduce(
-    (total, pause) => total + Math.max(0, (pause.endedAtMs ?? endMs) - pause.startedAtMs), 0,
-  );
-  return Math.min(segment.chosenDurationMs, Math.max(0, endMs - segment.actualStartMs - pausedMs));
-}
-
 /**
  * The run open on another device as the live state of this device's Calendar rail.
  *
@@ -205,7 +196,7 @@ export function otherDevicePomodoroState(
   if (!newest?.segment || newest.runId === null || !event) return null;
   const { segment } = newest;
   const instant = (ms: number): string => new Date(ms).toISOString();
-  const elapsedMs = phaseElapsedMs(segment, nowMs);
+  const elapsedMs = focusPhaseElapsedMs(segment, nowMs);
   return {
     activeOccurrenceId: event.id,
     segments: [{

@@ -51,12 +51,6 @@ export const pomodoroNotification = {
   resumeFocusLabel: "Reanudar el enfoque",
   dismissPromptsLabel: "Dejar de preguntar",
   activityOtherDevice: "Otro dispositivo",
-  activityFocusing: (device: string, event: string | null) =>
-    event ? `${device} está en una sesión de enfoque: ${event}` : `${device} está en una sesión de enfoque`,
-  activityOnBreak: (device: string, event: string | null) =>
-    event ? `${device} está en un descanso de ${event}` : `${device} está en un descanso`,
-  activityPaused: (device: string, event: string | null) =>
-    event ? `${device} pausó ${event}` : `${device} pausó el enfoque`,
   activityWaiting: (device: string) => `Esperando a ${device}`,
   activityNotSent: (device: string) => `No se pudo enviar la solicitud a ${device}`,
   activityNoAnswer: (device: string) => `${device} no respondió`,

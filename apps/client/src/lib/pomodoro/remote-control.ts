@@ -1,15 +1,18 @@
 import type { Translate } from "$lib/i18n/translator.svelte";
-import { focusActivityDeviceName } from "./device-activity-text";
+import { focusActivityDeviceName } from "./session-text";
 import type { FocusControlIntent, FocusOtherDeviceActivity } from "./device-activity";
+import { FOCUS_EXTENSION_SECONDS } from "./native-focus";
 
 /** The changes the menu asks another device to make to its run. */
-export type RemoteFocusIntent = Extract<FocusControlIntent, "pause" | "resume" | "stop" | "skip_break">;
+export type RemoteFocusIntent = Exclude<FocusControlIntent, "extend_break">;
 
 /** One press of a remote control, with the run and the state the user saw. */
 export interface RemoteFocusRequest {
   targetDeviceId: string;
   runId: string;
   intent: RemoteFocusIntent;
+  /** Time to add, only for an extension. */
+  seconds?: number;
   seenUpdatedAtMs: number;
 }
 
@@ -26,27 +29,6 @@ export type RemoteFocusProgress =
   | { phase: "failed"; intent: FocusControlIntent; reason: "not_sent" | "no_answer" | "state_changed" | "not_allowed" };
 
 /**
- * The controls that the state of another device's run accepts, in menu order.
- * @param activity A fresh activity row.
- * @returns No intents when the device does not answer requests.
- */
-export function remoteFocusIntents(activity: FocusOtherDeviceActivity): RemoteFocusIntent[] {
-  if (activity.runId === null) return [];
-  switch (activity.mode) {
-    case "running": return [activity.state === "focus" ? "pause" : "skip_break", "stop"];
-    case "manual_pause": return ["resume", "stop"];
-    case "return_wait": return ["skip_break", "stop"];
-    case "idle_pause":
-    case "idle_failed":
-    case "suspended": return ["stop"];
-    case "stopped":
-    case "expired":
-    case null:
-    case undefined: return [];
-  }
-}
-
-/**
  * The request for a pressed control.
  * @param activity The activity row the control belongs to.
  * @param intent The pressed control.
@@ -61,6 +43,7 @@ export function remoteFocusRequest(
     targetDeviceId: activity.device.deviceId,
     runId: activity.runId,
     intent,
+    ...(intent === "extend_focus" ? { seconds: FOCUS_EXTENSION_SECONDS } : {}),
     seenUpdatedAtMs: activity.updatedAtMs,
   };
 }
@@ -109,20 +92,6 @@ export function remoteFocusDeadline(activities: readonly FocusOtherDeviceActivit
     if (control?.state === "pending") return control.expiresAtMs;
   }
   return null;
-}
-
-/**
- * The label of a remote control, equal to the control of a local run.
- * @param t Typed translator.
- * @param intent The control.
- */
-export function remoteFocusLabel(t: Translate, intent: RemoteFocusIntent): string {
-  switch (intent) {
-    case "pause": return t("titleBar.pomodoro.pauseFocus");
-    case "resume": return t("titleBar.pomodoro.resumeFocus");
-    case "skip_break": return t("titleBar.pomodoro.startFocusNow");
-    case "stop": return t("focusDialog.stopSession");
-  }
 }
 
 /**

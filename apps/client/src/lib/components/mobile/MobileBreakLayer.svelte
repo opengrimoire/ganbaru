@@ -5,13 +5,13 @@
 -->
 <script lang="ts">
   import { onMount } from "svelte";
-  import { followFocusActivities, requestRemoteFocusControl } from "$lib/api/focus-device-activity";
+  import { requestRemoteFocusControl } from "$lib/api/focus-device-activity";
   import MobileBreakScreen from "$lib/components/mobile/MobileBreakScreen.svelte";
   import { breakScreenShown, breakScreenView } from "$lib/pomodoro/break-screen";
-  import type { FocusOtherDeviceActivity } from "$lib/pomodoro/device-activity";
   import { followedBreak } from "$lib/pomodoro/followed-break";
   import type { FocusIntent } from "$lib/pomodoro/native-focus";
   import { remoteFocusRequest } from "$lib/pomodoro/remote-control";
+  import { getFocusSession } from "$lib/stores/focus-session.svelte";
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
 
@@ -25,27 +25,11 @@
   const pomodoro = getPomodoro();
   const preferences = getPreferences();
 
-  /** Focus of other devices, whose confirmed breaks this phone shows too while it runs none itself. */
-  let otherActivities = $state.raw<FocusOtherDeviceActivity[]>([]);
-  let followedClockMs = $state(Date.now());
-  let focusFollower: ReturnType<typeof followFocusActivities> | null = null;
-  const runOpenHere = $derived(pomodoro.nativeSnapshot?.run != null && pomodoro.nativeSnapshot.run.endedAtMs === null);
-  const breakElsewhere = $derived(runOpenHere ? null : followedBreak(otherActivities, followedClockMs));
-  const followsBreak = $derived(breakElsewhere !== null);
-  $effect(() => {
-    if (!followsBreak) return;
-    const timer = setInterval(() => { followedClockMs = Date.now(); }, 1_000);
-    return () => clearInterval(timer);
-  });
+  const session = getFocusSession();
+  /** The break of another device, which this phone shows too while it runs none itself. */
+  const breakElsewhere = $derived(followedBreak(session.view, session.nowMs));
 
-  onMount(() => {
-    const follower = followFocusActivities((activities) => {
-      followedClockMs = Date.now();
-      otherActivities = activities;
-    });
-    focusFollower = follower;
-    return () => follower.stop();
-  });
+  onMount(() => session.follow());
 
   /** Whether the break screen covers the shell; it changes only with the accepted phase, never with the running time. */
   const ownBreakShown = $derived.by(() => {
@@ -57,14 +41,16 @@
   const breakOvertimeSeconds = $derived(ownBreakShown ? pomodoro.breakOvertimeSeconds : 0);
   const breakView = $derived.by(() => {
     if (breakElsewhere) {
-      const { phase, endsAtMs } = breakElsewhere;
+      const { phase } = breakElsewhere;
+      const running = breakElsewhere.kind === "running" ? breakElsewhere : null;
+      const endMs = breakElsewhere.kind === "running" ? breakElsewhere.endsAtMs : breakElsewhere.endedAtMs;
       return breakScreenView({
         phase,
-        mode: "running",
-        phaseDeadlineMs: endsAtMs,
-        runDeadlineMs: endsAtMs,
-        remainingSeconds: Math.ceil((endsAtMs - followedClockMs) / 1_000),
-        overtimeSeconds: 0,
+        mode: running ? "running" : "return_wait",
+        phaseDeadlineMs: running ? endMs : null,
+        runDeadlineMs: endMs,
+        remainingSeconds: running ? Math.ceil((endMs - session.nowMs) / 1_000) : 0,
+        overtimeSeconds: running ? 0 : Math.floor((session.nowMs - endMs) / 1_000),
         breakExtensionMs: 0,
         // The other device applies its own limit, which this phone does not know.
         extensionLimitMinutes: null,
@@ -89,10 +75,12 @@
   /** Sends an intent bound to the break on screen, so a late tap cannot act on the phase after it. */
   async function sendBreakIntent(intent: FocusIntent): Promise<void> {
     if (breakElsewhere) {
-      const request = intent.kind === "skip_break" ? remoteFocusRequest(breakElsewhere.activity, intent.kind) : null;
+      // The countdown ends the break and the finished screen returns from it, which is one request to the other device.
+      const ends = intent.kind === "skip_break" || intent.kind === "advance";
+      const request = ends ? remoteFocusRequest(breakElsewhere.activity, "skip_break") : null;
       if (!request) throw new Error("Another device runs this Focus break");
       await requestRemoteFocusControl(request);
-      await focusFollower?.refresh();
+      await session.refresh();
       return;
     }
     const snapshot = pomodoro.nativeSnapshot;

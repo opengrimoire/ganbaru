@@ -78,7 +78,8 @@ When permission, channel settings, or exact-alarm access block delivery, the eve
 [Pomodoro](../../features/pomodoro/README.md) and [Focus authority](../../algorithms/pomodoro/focus-authority.md) own the execution model. Android-specific rules:
 
 - A running session owns a special-use foreground service with a silent ongoing progress notification.
-- Native state describes only the currently accepted phase. Its alarm delivers a boundary reminder and ends the projection. It never advances to later phases while the WebView is absent.
+- Native state describes the currently accepted phase. During running focus it also holds the one break that Rust announced after it.
+- The alarm at a focus end delivers a boundary reminder and shows the announced break. The alarm at a break end delivers the alert that offers the return, and ends the projection. Native state never starts a focus phase.
 - Only the Rust Focus owner publishes and revokes phase projections. The WebView supplies only localized copy, which is never recovery evidence.
 - Opening the app runs recovery against committed SQLite state. Notification projections cannot create a run or phases. A device-local delivery receipt keeps an alert from repeating and is never execution evidence.
 - Calendar commitment reminders are separate. A due event while the Activity is absent creates no run, focus minutes, or phase-dependent blocking. The run starts when the app comes to the foreground.

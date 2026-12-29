@@ -1,6 +1,6 @@
 # Focus authority and evidence
 
-**Status: Partial.** This document defines what may start or advance Focus execution, and what counts as evidence. A native owner on desktop and Android drives admission, transactional execution, adaptive decisions, recovery, and accepted-phase publication. Each device runs its own sessions, and closed runs and device activity replicate. A device can ask another device to change its run. The [Pomodoro feature](../../features/pomodoro/README.md) tracks physical platform acceptance.
+**Status: Partial.** This document defines what may start or advance Focus execution, and what counts as evidence. A native owner on desktop and Android drives admission, transactional execution, adaptive decisions, recovery, and accepted-phase publication. One device at a time executes the run of an occurrence, and every other device shows and controls it. Closed runs and device activity replicate. The [Pomodoro feature](../../features/pomodoro/README.md) tracks physical platform acceptance.
 
 ## Independent facts
 
@@ -18,8 +18,9 @@ A timer measures an accepted interval. It does not prove productive work. Calend
 - **Desktop:** an automatic start requires an eligible Calendar event and a new native activity observation. The observation must show input at or after the event boundary, no older than 15 seconds. Missing, malformed, future, or stale observations cannot authorize execution. While a due commitment waits for activity, the owner checks again every 15 seconds. Manual start stays available when the source is unavailable.
 - **Android:** the app starts an eligible Calendar event automatically while it is in the foreground, which is its presence evidence. A due event starts when the app opens if the app was in the background. Calendar alarms carry reminder data only, never a run ID, phase plan, or running flag. Permission denial never starts a session.
 - A run publishes running state only after its initial write commits. A failed write leaves no executing timer. A late start uses its actual acceptance time.
-- Automatic admission skips an occurrence when a fresh activity row of another device is focusing on it. The Focus menu names that device and its event. Replicated history and activity never start, stop, or change a run on this device. Only an accepted [control request](#control-between-devices) changes one.
-- A finished break that waits for return is not an accepted phase. No wait time can start focus. The user must accept the return ("Ready to return").
+- When another device runs the occurrence, automatic admission follows the rules of [one run per occurrence](#one-run-per-occurrence). Replicated history and activity are never activity evidence for this device.
+- A finished break that waits for return is not an accepted phase. No wait time can start focus. The user must accept the return ("Ready to return") on any device that shows the session.
+- On Android, a focus phase that ends without the user starts its break at the planned end. A break is not focus time, so it needs no evidence. With the next break skipped, the finished focus phase waits for the user instead.
 
 Reason: without these rules, a phone alarm or a desktop that was off at event start could fabricate focus history. That history would then drive the distraction blocker or Music as if the user were working.
 
@@ -38,7 +39,7 @@ Reason: without these rules, a phone alarm or a desktop that was off at event st
 Recovery reads canonical SQLite state only, never a notification projection. Repeated recovery creates no new history.
 
 - **Desktop:** an open run found at startup closes as interrupted at its last heartbeat, bounded by the event end. An open run writes a heartbeat every 15 seconds.
-- **Android:** a committed phase and its pauses resume when still valid. A phase whose deadline passed completes at that deadline and enters return wait. An elapsed event expires the run. Recorded time never exceeds the accepted phase deadline.
+- **Android:** a committed phase and its pauses resume when still valid. A focus phase whose deadline passed completes at that deadline, and its break starts at that deadline. A break whose deadline passed completes at that deadline and enters return wait. An elapsed event expires the run. Recorded time never exceeds the accepted phase deadline.
 
 Reason: a desktop crash leaves no trustworthy evidence after the last heartbeat. Android often suspends JavaScript while the committed native phase stays valid.
 
@@ -49,7 +50,8 @@ Notifications, overlays, tray, sounds, Music, the distraction blocker, and Andro
 - Effects carry the Focus publication generation and the active vault generation. Just before delivery, the owner checks them again against current native authority and drops superseded, stopped, or different-run effects.
 - Effect validity is a monotonic lease of 15 seconds, clipped to the accepted phase and event deadlines. Return wait, failed, stopped, and expired phases cannot authorize phase-dependent rules.
 - A separate worker delivers effects and coalesces to the latest request. A slow or failing platform operation never delays execution. It retries with its own backoff and reports a pending-delivery diagnostic.
-- Android notifications describe only the current accepted phase. At its deadline they remind the user to return. They cannot advance to another phase. Alarm delivery and committed-completion delivery share one receipt, so a boundary alert fires once.
+- Android notifications describe the current accepted phase. During running focus they also describe the break that follows it, which the native service shows while the Rust process is absent. They never show a later focus phase.
+- The alert at a break end offers the return to focus. The Focus owner executes that action as a command, so a notification never advances a run by itself. Alarm delivery and committed-completion delivery share one receipt, so a boundary alert fires once.
 - On Android, the Guardian service accepts a phase only after it checks current native authority. It uses an app-private, read-only provider bound to the Rust process identity, so an old process cannot overwrite newer state.
 
 ## Vault lifecycle
@@ -77,9 +79,23 @@ Each device runs its own native owner and writes only its own runs, so Focus wor
 - The activity row carries the phases of the open run. The Calendar of other devices draws the run from them and counts its remaining time itself. It stops counting when the row expires.
 - A device never writes the run of another device. It can only send a [control request](#control-between-devices), which the executing device accepts or rejects.
 
+### One run per occurrence
+
+Each device reads the open runs of the other devices from their activity rows. All devices apply the same rules, so they agree without a coordinator.
+
+- A device starts no second run of an occurrence that another device runs.
+- A device with a present user takes a run over when the other device saw no input for too long.
+- A desktop with a present user also takes over the run of a phone that runs or waits for return.
+- The new run starts in the same phase and keeps the time already spent in it.
+- When two devices run one occurrence, one of them closes its run. A run whose user left yields first. Otherwise the desktop keeps its run, and the smaller device ID does between equal platforms.
+- The device that closed its run follows the run of the other device.
+- A stop by the user ends the session of that occurrence on every device. No device starts it again by itself.
+
+Reason: a desktop can enforce a break and detect idle time, and a phone cannot. The user sees one session, whichever device runs it.
+
 ## Control between devices
 
-A device can ask another device to change the run that the other device executes. The device that started a run executes it until the end, and only that device changes it. Requests and answers travel through vault sync, so they need no other connection.
+A device can ask another device to change the run that the other device executes. Only the device that executes a run changes it. Requests and answers travel through vault sync, so they need no other connection.
 
 ### Requests
 
@@ -125,6 +141,7 @@ A device without an open run follows the newest run of another device. It stores
 - A stop request from the device ends the following at once, also without an answer. A rejected request starts it again.
 - A local run always has priority over a followed run.
 - The [break screen](../../features/pomodoro/break-screen.md#android) covers only a confirmed break, never an announced one.
+- While a followed run waits for return, the Android alert that offers the return stays. Its action sends a control request.
 - The process must be alive to follow. A phone in the background learns about a change at its next sync.
 
 ### Limits

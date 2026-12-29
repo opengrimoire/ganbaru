@@ -26,7 +26,7 @@ A native Rust guard keeps the overlay on top, follows display changes, holds pow
 
 On Android, the break screen is a layer inside the app that covers every other surface. It uses the same visibility rules, settings, and committed native state as the desktop screen. Its touch buttons extend the break, end it early after the configured number of taps, or return to focus. The Back gesture does nothing while the layer shows. The layer does not block anything outside the app, so the user can still go to the home screen or to other apps. The layer plays no sound, because the Focus notification alerts the user at each phase end.
 
-The layer also shows a break that another device runs, while this phone has no run of its own. Its only control ends the break early, and the layer closes at once when the user does so. The return after that break stays on the device that runs it.
+The layer also shows a break that another device runs, while this phone has no run of its own. The user can end that break early or return to focus from the phone, and the layer closes at once when the user does so. An extension of that break stays on the device that runs it.
 
 ## Deadline
 

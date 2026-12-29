@@ -181,7 +181,7 @@ export const vaultSetup = {
     exceptionsDescription: "Always available",
   },
   ownLimits: {
-    headline: "Time limits shared across your websites, apps, and devices",
+    headline: "Time limits shared across websites, apps, and devices",
     time: (hours: number, minutes: number) =>
       [hours > 0 ? `${hours} h` : "", minutes > 0 ? `${minutes} min` : ""].filter(Boolean).join(" "),
     timePerDay: (time: string) => `${time} a day`,

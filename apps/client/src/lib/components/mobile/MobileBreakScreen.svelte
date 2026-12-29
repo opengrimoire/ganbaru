@@ -9,7 +9,11 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { isTextEntryElement } from "$lib/mobile/keyboard";
   import { activateModalFocus, activateModalKeyboardLayer, trapModalTabKey } from "$lib/modal-focus";
-  import { formatBlockedScreenDuration, pomodoroBlockedScreenCopy } from "$lib/pomodoro/blocked-screen";
+  import {
+    formatBlockedScreenDuration,
+    pomodoroBlockedScreenCopy,
+    pomodoroBlockedScreenPalette,
+  } from "$lib/pomodoro/blocked-screen";
   import { BREAK_EXTENSION_STEP_SECONDS, countBreakEndTap, type BreakScreenView } from "$lib/pomodoro/break-screen";
   import type { FocusIntent } from "$lib/pomodoro/native-focus";
   import { holdSiblingsInert } from "$lib/utils/inert-siblings";
@@ -24,6 +28,9 @@
     onIntent: (intent: FocusIntent) => Promise<void>;
   } = $props();
 
+  /** The look of both countdown controls, drawn from the colors of the screen instead of the theme. */
+  const COUNTDOWN_BUTTON = "flex min-h-12 touch-manipulation flex-wrap items-center justify-center gap-x-2 rounded-md border border-(--break-subtle) bg-(--break-main)/10 px-4 py-2 text-base font-medium text-(--break-main)";
+
   const { t } = getLocalization();
   let element: HTMLDivElement;
   let request = $state<"idle" | "pending" | "failed">("idle");
@@ -35,7 +42,11 @@
     if (view.kind === "finished") return pomodoroBlockedScreenCopy("break_finished", t).title ?? "";
     return t(view.phase === "long_break" ? "pomodoroNotification.longBreakTitle" : "pomodoroNotification.shortBreakTitle");
   });
-  const time = $derived(formatBlockedScreenDuration(view.kind === "finished" ? view.overtimeSeconds : view.remainingSeconds));
+  // The fixed colors of the desktop break screen, so a break looks the same on every device and in every theme.
+  const colors = $derived(pomodoroBlockedScreenPalette(view.kind === "finished" ? "break_finished" : "break_countdown"));
+  const screenStyle = $derived(
+    `--break-bg: ${colors.background}; --break-main: ${colors.mainText}; --break-muted: ${colors.mutedText}; --break-subtle: ${colors.subtleText};`,
+  );
   const endProgress = $derived(
     view.kind === "countdown" && view.endTaps !== null && view.endTaps > 1 && endTapCount > 0
       ? t("pomodoroOverlay.endBreakTaps", endTapCount, view.endTaps)
@@ -106,7 +117,8 @@
   bind:this={element}
   use:portal
   data-app-floating-surface
-  class="fixed inset-0 z-150 overflow-y-auto overscroll-contain bg-background text-foreground outline-none"
+  class="fixed inset-0 z-150 overflow-y-auto overscroll-contain bg-(--break-bg) text-(--break-main) outline-none"
+  style={screenStyle}
   role="dialog"
   aria-modal="true"
   aria-label={title}
@@ -118,17 +130,19 @@
     style="padding: calc(var(--safe-area-top) + 1rem) calc(var(--safe-area-right) + 1rem) calc(var(--safe-area-bottom) + 1rem) calc(var(--safe-area-left) + 1rem);"
   >
     <div class="my-auto flex flex-col items-center gap-2">
-      <h1 class="text-xl font-semibold">{title}</h1>
-      <p
-        class={["leading-none font-semibold tabular-nums", time.length > 5 ? "text-[3.25rem]" : "text-[5rem]"]}
-        role="timer"
-        aria-label={kind === "finished" ? t("pomodoroOverlay.breakOvertime", time) : undefined}
-      >{kind === "finished" ? `+${time}` : time}</p>
-      {#if kind === "finished"}
+      {#if view.kind === "countdown"}
+        {@const time = formatBlockedScreenDuration(view.remainingSeconds)}
+        <h1 class="text-xl font-semibold text-(--break-muted)">{title}</h1>
+        <p
+          class={["leading-none font-semibold tabular-nums", time.length > 5 ? "text-[3.25rem]" : "text-[5rem]"]}
+          role="timer"
+        >{time}</p>
+      {:else}
+        <h1 class="text-3xl font-semibold">{title}</h1>
         <!-- In the middle, away from where the last taps on the countdown's buttons land. -->
         <button
           type="button"
-          class="mt-6 min-h-12 rounded-md bg-primary px-6 py-2 text-base font-medium text-primary-foreground"
+          class="mt-6 min-h-12 rounded-md bg-(--break-main) px-6 py-2 text-base font-medium text-(--break-bg)"
           onclick={() => { void send({ kind: "advance" }); }}
         >{t("pomodoroOverlay.returnToFocus")}</button>
       {/if}
@@ -144,19 +158,15 @@
         {#if view.canExtend}
           <button
             type="button"
-            class="min-h-12 rounded-md border border-border bg-card px-4 py-2 text-base font-medium text-card-foreground"
+            class={COUNTDOWN_BUTTON}
             onclick={() => { void send({ kind: "extend_break", seconds: BREAK_EXTENSION_STEP_SECONDS }); }}
           >{t("pomodoroOverlay.extendBreakMinute")}</button>
         {/if}
         {#if endTaps !== null}
-          <button
-            type="button"
-            class="flex min-h-12 touch-manipulation flex-wrap items-center justify-center gap-x-2 rounded-md px-4 py-2 text-base text-muted-foreground"
-            onclick={() => tapEndBreak(endTaps)}
-          >
+          <button type="button" class={COUNTDOWN_BUTTON} onclick={() => tapEndBreak(endTaps)}>
             <span>{t("pomodoroOverlay.endBreak")}</span>
             {#if endTaps > 1}
-              <span class="tabular-nums" aria-hidden={endTapCount > 0 ? "true" : undefined}>{t("pomodoroOverlay.endBreakTaps", endTapCount, endTaps)}</span>
+              <span class="font-normal text-(--break-muted) tabular-nums" aria-hidden={endTapCount > 0 ? "true" : undefined}>{t("pomodoroOverlay.endBreakTaps", endTapCount, endTaps)}</span>
             {/if}
           </button>
         {/if}

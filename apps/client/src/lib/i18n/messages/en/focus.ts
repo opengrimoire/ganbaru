@@ -24,7 +24,6 @@ export const pomodoroOverlay = {
   endBreak: "End break",
   endBreakTaps: (count: number, required: number) => `${count} of ${required}`,
   returnToFocus: "Return to focus",
-  breakOvertime: (time: string) => `The break ended ${time} ago`,
   breakActionFailed: "The break could not be updated, try again.",
   resumeFocus: "resume focus",
   restartFocus: "restart focus",

@@ -31,7 +31,6 @@ export const pomodoroOverlay = {
   endBreak: "Terminar el descanso",
   endBreakTaps: (count: number, required: number) => `${count} de ${required}`,
   returnToFocus: "Volver al enfoque",
-  breakOvertime: (time: string) => `El descanso terminó hace ${time}`,
   breakActionFailed: "No se pudo actualizar el descanso, inténtalo de nuevo.",
   resumeFocus: "reanudar enfoque",
   restartFocus: "reiniciar enfoque",

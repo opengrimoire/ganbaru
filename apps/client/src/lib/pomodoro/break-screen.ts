@@ -19,8 +19,6 @@ export interface BreakScreenProjection extends BreakPhaseProjection {
   /** End of the event that holds the run, which no extension passes. */
   runDeadlineMs: number;
   remainingSeconds: number;
-  /** Time waited since the break ended. */
-  overtimeSeconds: number;
   /** Extension already accepted for this break. */
   breakExtensionMs: number;
   /** Extension the user's setting allows, in minutes; null allows none. */
@@ -40,7 +38,7 @@ export type BreakScreenView =
     /** Taps that end the break early; null offers no early end. */
     endTaps: number | null;
   }
-  | { kind: "finished"; overtimeSeconds: number };
+  | { kind: "finished" };
 
 /**
  * Whether a run is on an active break or waits for the return after one. A return wait also follows a focus phase on
@@ -71,7 +69,7 @@ export function breakScreenView(projection: BreakScreenProjection): BreakScreenV
   const { phase } = projection;
   if (phase === "focus" || !breakScreenShown(projection)) return null;
   if (projection.mode === "return_wait") {
-    return { kind: "finished", overtimeSeconds: Math.max(0, projection.overtimeSeconds) };
+    return { kind: "finished" };
   }
   return {
     kind: "countdown",

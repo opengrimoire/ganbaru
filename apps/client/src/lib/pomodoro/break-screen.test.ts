@@ -16,7 +16,6 @@ function breakProjection(overrides: Partial<BreakScreenProjection> = {}): BreakS
     phaseDeadlineMs: NOW_MS + 90_000,
     runDeadlineMs: NOW_MS + 3_600_000,
     remainingSeconds: 90,
-    overtimeSeconds: 0,
     breakExtensionMs: 0,
     extensionLimitMinutes: 3,
     endPresses: 10,
@@ -41,7 +40,7 @@ describe("break screen visibility", () => {
   it("stays away from focus phases, including the return wait after one", () => {
     expect(breakScreenShown({ phase: "focus", mode: "running" })).toBe(false);
     expect(breakScreenShown({ phase: "focus", mode: "return_wait" })).toBe(false);
-    expect(breakScreenView(breakProjection({ phase: "focus", mode: "return_wait", overtimeSeconds: 12 }))).toBeNull();
+    expect(breakScreenView(breakProjection({ phase: "focus", mode: "return_wait" }))).toBeNull();
   });
 
   it("stays away while a break is paused, suspended, or over", () => {
@@ -90,15 +89,16 @@ describe("break screen countdown", () => {
 });
 
 describe("break screen after the break", () => {
-  it("counts overtime and leaves the break controls out", () => {
+  it("leaves the time and the break controls out", () => {
     expect(breakScreenView(breakProjection({
-      mode: "return_wait", phaseDeadlineMs: null, remainingSeconds: 0, overtimeSeconds: 12,
-    }))).toEqual({ kind: "finished", overtimeSeconds: 12 });
+      mode: "return_wait", phaseDeadlineMs: null, remainingSeconds: 0,
+    }))).toEqual({ kind: "finished" });
   });
+});
 
+describe("break screen time", () => {
   it("never shows negative time", () => {
     expect(breakScreenView(breakProjection({ remainingSeconds: -3 }))).toMatchObject({ remainingSeconds: 0 });
-    expect(breakScreenView(breakProjection({ mode: "return_wait", overtimeSeconds: -3 }))).toMatchObject({ overtimeSeconds: 0 });
   });
 });
 

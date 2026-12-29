@@ -38,7 +38,6 @@
   });
   $effect(() => { shown = breakView !== null; });
   const breakRemainingSeconds = $derived(ownBreakShown ? pomodoro.remainingSeconds : 0);
-  const breakOvertimeSeconds = $derived(ownBreakShown ? pomodoro.breakOvertimeSeconds : 0);
   const breakView = $derived.by(() => {
     if (breakElsewhere) {
       const { phase } = breakElsewhere;
@@ -50,7 +49,6 @@
         phaseDeadlineMs: running ? endMs : null,
         runDeadlineMs: endMs,
         remainingSeconds: running ? Math.ceil((endMs - session.nowMs) / 1_000) : 0,
-        overtimeSeconds: running ? 0 : Math.floor((session.nowMs - endMs) / 1_000),
         breakExtensionMs: 0,
         // The other device applies its own limit, which this phone does not know.
         extensionLimitMinutes: null,
@@ -65,7 +63,6 @@
       phaseDeadlineMs: snapshot.phaseDeadlineMs,
       runDeadlineMs: snapshot.run.plannedEndMs,
       remainingSeconds: breakRemainingSeconds,
-      overtimeSeconds: breakOvertimeSeconds,
       breakExtensionMs: snapshot.breakExtensionMs,
       extensionLimitMinutes: preferences.focusBreakExtensionLimit,
       endPresses: preferences.focusBreakEndEscPresses,

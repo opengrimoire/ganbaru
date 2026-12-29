@@ -2,6 +2,7 @@
 
 import { flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { pomodoroBlockedScreenPalette } from "$lib/pomodoro/blocked-screen";
 import type { BreakScreenView } from "$lib/pomodoro/break-screen";
 import type { FocusIntent } from "$lib/pomodoro/native-focus";
 import MobileBreakScreen from "./MobileBreakScreen.svelte";
@@ -91,13 +92,27 @@ describe("phone break screen", () => {
   it("offers only the return to focus once the break ends", async () => {
     open(COUNTDOWN);
     button("End break").focus();
-    view = { kind: "finished", overtimeSeconds: 12 };
+    view = { kind: "finished" };
     flushSync();
     expect(dialog().querySelectorAll("button")).toHaveLength(1);
+    expect(dialog().querySelector("[role='timer']")).toBeNull();
     expect(document.activeElement).toBe(dialog());
     button("Return to focus").click();
     await settle();
     expect(onIntent.mock.calls).toEqual([[{ kind: "advance" }]]);
+  });
+
+  it("wears the colors of the desktop break screen in both states", () => {
+    const color = (name: string): string => dialog().style.getPropertyValue(name);
+    open(COUNTDOWN);
+    const countdown = pomodoroBlockedScreenPalette("break_countdown");
+    expect(dialog().querySelector("[role='timer']")?.textContent).toBe("01:30");
+    expect([color("--break-bg"), color("--break-main")]).toEqual([countdown.background, countdown.mainText]);
+    expect(button("End break").className).toBe(button("Extend break").className);
+    view = { kind: "finished" };
+    flushSync();
+    const finished = pomodoroBlockedScreenPalette("break_finished");
+    expect([color("--break-bg"), color("--break-main")]).toEqual([finished.background, finished.mainText]);
   });
 
   it("keeps focus on the screen when the last extension takes its button away", () => {

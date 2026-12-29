@@ -5,12 +5,14 @@
 -->
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
+  import type { EventPlace } from "$lib/calendar/event-place";
   import { FALLBACK_COLOR_INDEX } from "$lib/calendar/types";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { completeMusicAssignmentDrafts, persistedMusicAssignmentDrafts } from "$lib/music/assignment-draft";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { projectEditAccess } from "$lib/projects/edit-access";
   import { eventDefaultMusicOwner } from "$lib/projects/event-defaults";
+  import { createEventDefaultColor } from "$lib/projects/settings/event-default-color.svelte";
   import { createEventDefaultMusic } from "$lib/projects/settings/event-default-music.svelte";
   import { createProjectSettingsSession } from "$lib/projects/settings/session.svelte";
   import type { Project } from "$lib/projects/types";
@@ -43,10 +45,13 @@
     owner: () => eventDefaultMusicOwner({ kind: "project", id: projectId }),
   });
 
+  const place = $derived<EventPlace>({ kind: "project", id: projectId });
+  const color = createEventDefaultColor(() => place);
+
   const project = $derived(projects.projectById(projectId));
   const editable = $derived(projectEditAccess(projectPeople.read(projectId)).structure);
   const draftReady = $derived(project !== undefined && draft.projectDraftId === project.id);
-  const dirty = $derived(project !== undefined && (session.dirty(project, NO_COLLECTIONS) || music.dirty));
+  const dirty = $derived(project !== undefined && (session.dirty(project, NO_COLLECTIONS) || music.dirty || color.dirty));
 
   $effect(() => {
     projectPeople.ensure(projectId);
@@ -73,6 +78,7 @@
 
   function loadDraft(source: Project): void {
     session.load(source, NO_COLLECTIONS, NO_CREATE_COLORS);
+    color.load();
     void music.load();
   }
 
@@ -80,6 +86,7 @@
     if (!project || draft.projectSettingsSaving) return;
     session.discard(project, NO_COLLECTIONS, NO_CREATE_COLORS);
     music.discard();
+    color.discard();
   }
 
   async function save(): Promise<void> {
@@ -98,6 +105,7 @@
       },
     );
     const current = projects.projectById(projectId);
+    if (saved) color.save();
     if (saved && current) session.load(current, NO_COLLECTIONS, NO_CREATE_COLORS);
   }
 </script>
@@ -112,6 +120,8 @@
     title={t("projects.settings.defaultsTitle", project.name)}
     savedPreset={project.defaultPomodoroPresetKey}
     {music}
+    {color}
+    {place}
     {editable}
     onDiscard={discard}
     {onClose}

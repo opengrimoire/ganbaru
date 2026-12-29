@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { WINDOW_TEXT_CHARS } from "$lib/calendar/db-rows";
+import { NO_EVENT_PLACE } from "$lib/calendar/event-place";
 import type { CalendarEvent } from "$lib/calendar/types";
+import { savePersonalEventColor } from "$lib/projects/event-default-color";
 import { EMPTY_EVENT_DEFAULTS } from "$lib/projects/event-defaults";
 import { NO_PROJECT_EVENT_DEFAULTS_ID, type EventDefaults, type Project, type ProjectGroup } from "$lib/projects/types";
 import {
@@ -279,6 +281,38 @@ describe("EventPanelSessionController", () => {
     session.handlePlaceSelect({ kind: "project", id: existing.id });
 
     expect(session.color).toBe(2);
+  });
+
+  it("takes the color the person chose for a place over the color of its avatar", () => {
+    const existing = project({ color: 2 });
+    const { session } = controller(existing, { groups: [group({ color: 4 })] });
+    session.initializeCreate({}, "2026-07-12 09:00", "2026-07-12 10:00", false);
+    savePersonalEventColor({ kind: "project", id: existing.id }, 9);
+    savePersonalEventColor(NO_EVENT_PLACE, 7);
+    try {
+      session.handlePlaceSelect({ kind: "project", id: existing.id });
+      expect(session.color).toBe(9);
+      session.handlePlaceSelect({ kind: "group", id: "group-1" });
+      expect(session.color).toBe(4);
+      session.handlePlaceSelect(NO_EVENT_PLACE);
+      expect(session.color).toBe(7);
+    } finally {
+      savePersonalEventColor({ kind: "project", id: existing.id }, undefined);
+      savePersonalEventColor(NO_EVENT_PLACE, undefined);
+    }
+  });
+
+  it("keeps the color of an existing event that leaves its project", () => {
+    const existing = project({ color: 2 });
+    const { session } = controller(existing, { mode: "edit" });
+    session.initializeEdit(event("colored", { projectId: existing.id, color: 3 }));
+    savePersonalEventColor(NO_EVENT_PLACE, 7);
+    try {
+      session.handlePlaceSelect(NO_EVENT_PLACE);
+      expect(session.color).toBe(3);
+    } finally {
+      savePersonalEventColor(NO_EVENT_PLACE, undefined);
+    }
   });
 
   it("moves a new event to a group with the color and defaults of the group", () => {

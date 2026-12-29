@@ -8,10 +8,14 @@ use super::ProjectTaskEventLinkCreate;
 use super::history::insert_task_change_event;
 use super::relationship_commands::link_task_event_with_project_assignment;
 use super::space::task_project_is_shared;
+use super::validation::PALETTE_SIZE;
 
 pub const MAX_SCHEDULE_TASKS: usize = 1_000;
 const MAX_SNAPSHOT_BYTES: i64 = 64 * 1024;
 const MAX_TASK_BYTES: i64 = 8 * 1024;
+/// Prefix of the portable preference rows that hold the event color a person chose for a project, keyed by
+/// project id. A chosen color wins over the color of the project, which every person of the project shares.
+const PERSONAL_EVENT_COLOR_KEY_PREFIX: &str = "calendar.eventColorByPlace.";
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -88,14 +92,17 @@ pub async fn read(
     validate_selection(project_id, selected)?;
     let defaults: Option<Option<String>> = sqlx::query_scalar(
         "SELECT CASE WHEN length(CAST(payload AS BLOB)) <= ?2 THEN payload END FROM
-         (SELECT json_object('time_mode', default_event_time_mode, 'color', color,
+         (SELECT json_object('time_mode', default_event_time_mode,
+          'color', COALESCE((SELECT CAST(value AS INTEGER) FROM vault_preferences
+            WHERE key = ?3 || ?1 AND json_type(value) = 'integer' AND CAST(value AS INTEGER) BETWEEN 0 AND ?4), color),
           'environment', work_environment_id, 'playlist', focus_playlist_id,
           'pomodoro_mode', default_pomodoro_mode, 'preset', default_pomodoro_preset_key,
           'focus', default_pomodoro_focus_minutes, 'short_break', default_pomodoro_short_break_minutes,
           'long_break', default_pomodoro_long_break_minutes, 'cycle', default_pomodoro_long_break_after_focus_count,
           'idle_source', default_idle_settings_source, 'idle_enabled', json(CASE default_idle_pause_enabled WHEN 1 THEN 'true' ELSE 'false' END),
           'idle_threshold', default_idle_threshold_minutes) AS payload FROM projects WHERE id = ?1)",
-    ).bind(project_id).bind(MAX_SNAPSHOT_BYTES).fetch_optional(&mut **tx).await
+    ).bind(project_id).bind(MAX_SNAPSHOT_BYTES).bind(PERSONAL_EVENT_COLOR_KEY_PREFIX).bind(PALETTE_SIZE - 1)
+        .fetch_optional(&mut **tx).await
         .map_err(|error| format!("read scheduling project: {error}"))?;
     let defaults = serde_json::from_str(
         &defaults

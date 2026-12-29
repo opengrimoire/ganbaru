@@ -1,5 +1,9 @@
 <script lang="ts">
+  import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import { commitIntegerDraft, panelInputKeydown } from "$lib/calendar/event-panel-utils";
+  import type { EventColor } from "$lib/calendar/types";
+  import EventColorPicker from "$lib/components/calendar/EventColorPicker.svelte";
+  import { getTheme } from "$lib/stores/theme.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
     COUNT_PRESET_RHYTHMS,
@@ -48,6 +52,10 @@
     pomodoroOptions,
     pomodoroPresetLabel,
     projectDefaultEventNameDraft = $bindable<string>(),
+    eventColor,
+    avatarEventColor,
+    eventColorResetLabel,
+    onEventColorChange,
     projectEventTimeModeDraft = $bindable<ProjectDefaultEventTimeMode>(),
     projectDurationDraft = $bindable<string>(),
     projectPomodoroModeDraft = $bindable<ProjectDefaultPomodoroMode>(),
@@ -73,6 +81,12 @@
     pomodoroOptions: readonly PomodoroPresetKey[];
     pomodoroPresetLabel: (preset: PomodoroPresetKey) => string;
     projectDefaultEventNameDraft: string;
+    /** The event color the viewer chose for this place, or undefined while its events follow the avatar color. */
+    eventColor: EventColor | undefined;
+    /** The color of the avatar of the place, which events without a project do not have. */
+    avatarEventColor: EventColor | undefined;
+    eventColorResetLabel: string;
+    onEventColorChange: (color: EventColor | undefined) => void;
     projectEventTimeModeDraft: ProjectDefaultEventTimeMode;
     projectDurationDraft: string;
     projectPomodoroModeDraft: ProjectDefaultPomodoroMode;
@@ -99,6 +113,7 @@
 
   const { t } = getLocalization();
   const preferences = getPreferences();
+  const theme = getTheme();
 
   const usesGlobalIdleSettings = $derived(projectIdleSettingsSourceDraft === "global");
   /** The idle values the project follows: the global Focus settings, or its own. */
@@ -483,7 +498,35 @@
         onpointerdown={moveTextInputCaretToPointer}
       />
     </div>
+    </fieldset>
 
+    <div class="flex items-center justify-between gap-4 px-1 py-1 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2">
+      <span class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.defaultEventColor")}</span>
+      <div class="flex w-44 min-w-0 items-center gap-1.5 max-[480px]:w-full">
+        {#if eventColor !== undefined}
+          <button
+            type="button"
+            class="flex size-(--control-height) shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+            aria-label={eventColorResetLabel}
+            data-app-tooltip={eventColorResetLabel}
+            onclick={() => onEventColorChange(undefined)}
+          >
+            <RotateCcw size={14} strokeWidth={1.75} />
+          </button>
+        {/if}
+        <EventColorPicker
+          closeOnPick
+          displayLabel
+          color={eventColor ?? avatarEventColor}
+          theme={theme.current}
+          ariaLabel={t("projects.settings.defaultEventColor")}
+          class="min-w-0 flex-1"
+          onSelect={onEventColorChange}
+        />
+      </div>
+    </div>
+
+    <fieldset class="contents" disabled={!projectEditable}>
     <Select
       label={t("projects.settings.defaultDuration")}
       value={durationPreset}

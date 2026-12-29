@@ -17,14 +17,15 @@ Creating a project or group asks only for its name. New projects use the balance
 
 The [Calendar options](../calendar/views-and-navigation.md#calendar-options) open the event defaults of a project, a group, or events without a project, because they only affect Calendar events. They define:
 
-- Optional event name, and timed duration or all-day behavior. Events take the color of their project or group.
+- Optional event name, and timed duration or all-day behavior.
+- Event color. It follows the color of the project or group until the person chooses another color. The chosen color is personal and other people of a shared project do not get it.
 - Default Pomodoro mode and custom rhythm.
 - Global or own idle behavior.
 - Focus, short break, and long break playlists and soundscapes.
 
 The defaults of a group apply to events assigned to the group itself. Its projects keep their own defaults and never inherit those of the group.
 
-The defaults for events without a project apply when a new event opens. A time range that the user draws on the grid stays as drawn, so only the name, Focus, and music defaults apply to it.
+The defaults for events without a project apply when a new event opens. A time range that the user draws on the grid stays as drawn, so only the name, color, Focus, and music defaults apply to it.
 
 ### Pictures and colors
 
@@ -82,7 +83,7 @@ Planned: user-defined templates that carry sections, settings, tags, custom fiel
 
 ## Scheduling tasks
 
-Scheduling creates a Calendar event from the task title and the project's color, duration, Pomodoro, idle, and soundtrack defaults. An explicit link connects the task and the event.
+Scheduling creates a Calendar event from the task title and the event color, duration, Pomodoro, idle, and soundtrack defaults of the project. An explicit link connects the task and the event.
 
 - An all-day project default creates an all-day event without Focus configuration.
 - Bulk scheduling creates one independent, linked event per selected task. Timed events in a batch run one after another.

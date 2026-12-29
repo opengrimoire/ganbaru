@@ -14,6 +14,7 @@
   import { useProjects } from "$lib/stores/projects.svelte";
   import { calendarIdentityEmail } from "$lib/calendar/display";
   import { NO_EVENT_PLACE } from "$lib/calendar/event-place";
+  import { personalEventColor } from "$lib/projects/event-default-color";
   import { eventDefaultsForPlace } from "$lib/projects/event-defaults";
   import { eventCreateDefaults } from "$lib/projects/scheduling/schedule";
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
@@ -1072,11 +1073,13 @@
     );
   }
 
-  /** What a new event without a project starts with, or nothing where no such defaults are saved. */
+  /** What a new event without a project starts with: the saved defaults, and the color the person chose for it. */
   function noProjectCreateDefaults(start: string, end: string, allDay: boolean | undefined, origin: EventCreateOrigin): CalendarCreateDefaults {
     const defaults = eventDefaultsForPlace(projects, NO_EVENT_PLACE);
-    if (!defaults) return {};
-    return eventCreateDefaults({
+    const personalColor = personalEventColor(NO_EVENT_PLACE);
+    const color = personalColor === undefined ? {} : { color: personalColor };
+    if (!defaults) return color;
+    return { ...color, ...eventCreateDefaults({
       defaults,
       start,
       end,
@@ -1086,7 +1089,7 @@
         idlePauseEnabled: preferences.focusIdlePauseOnEventCreate,
         idleThresholdMinutes: preferences.focusIdleThresholdMinutes,
       },
-    });
+    }) };
   }
 
   async function handleEventCreate(

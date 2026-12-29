@@ -458,6 +458,62 @@ const ISO_MILLIS_TIMESTAMP_GLOB: &str =
     "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z";
 
 #[test]
+fn task_scheduling_prefers_the_event_color_the_person_chose_for_the_project() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        sqlx::query("UPDATE projects SET color = 4 WHERE id = 'project-a'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let revision: i64 =
+            sqlx::query_scalar("SELECT revision FROM project_tasks WHERE id = 'task-a'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+
+        // A stored value that is not a palette slot reads as no choice, like the preference registry reads it.
+        for (stored, expected) in [
+            (None, 4),
+            (Some("9"), 9),
+            (Some("0"), 0),
+            (Some("32"), 4),
+            (Some("-1"), 4),
+            (Some("\"9\""), 4),
+            (Some("9.5"), 4),
+        ] {
+            sqlx::query("DELETE FROM vault_preferences")
+                .execute(&pool)
+                .await
+                .unwrap();
+            if let Some(value) = stored {
+                sqlx::query(
+                    "INSERT INTO vault_preferences (key, value, updated_at) VALUES
+                     ('calendar.eventColorByPlace.project-a', ?1, '2026-06-12T15:00:00.000Z'),
+                     ('calendar.eventColorByPlace.project-b', '7', '2026-06-12T15:00:00.000Z')",
+                )
+                .bind(value)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            let mut tx = pool.begin().await.unwrap();
+            let snapshot = crate::scheduling::read(
+                &mut tx,
+                "project-a",
+                &[crate::scheduling::ScheduleTaskSelection {
+                    id: "task-a".to_string(),
+                    revision,
+                }],
+            )
+            .await
+            .unwrap();
+            assert_eq!(snapshot.defaults.color, Some(expected), "{stored:?}");
+        }
+    });
+}
+
+#[test]
 fn task_scheduling_stamps_task_and_assigned_event_in_the_shared_timestamp_format() {
     block_on(async {
         let pool = migrated_memory_pool().await;

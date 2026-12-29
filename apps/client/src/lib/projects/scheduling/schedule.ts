@@ -1,5 +1,5 @@
 import { Temporal } from "@js-temporal/polyfill";
-import type { CalendarEvent } from "$lib/calendar/types";
+import type { CalendarEvent, EventColor } from "$lib/calendar/types";
 import {
   projectDefaultIdleTimeoutMinutes,
   projectDefaultPomodoroConfig,
@@ -33,6 +33,8 @@ export type EventCreateDefaults =
 
 export interface ProjectCalendarCreateDefaultsInput extends Omit<EventCreateDefaultsInput, "defaults" | "keepRange"> {
   project: Project | null | undefined;
+  /** The event color the person chose for the project, which wins over the color of its avatar. */
+  personalColor?: EventColor;
 }
 
 /**
@@ -131,12 +133,12 @@ export function eventCreateDefaults(input: EventCreateDefaultsInput): EventCreat
 export function projectCalendarCreateDefaults(
   input: ProjectCalendarCreateDefaultsInput,
 ): Partial<CalendarEvent> {
-  const { project, ...slot } = input;
+  const { project, personalColor, ...slot } = input;
   if (!project) return {};
   return {
     ...eventCreateDefaults({ ...slot, defaults: project }),
     projectId: project.id,
-    color: project.color,
+    color: personalColor ?? project.color,
     environmentId: project.workEnvironmentId,
     playlistId: project.focusPlaylistId,
   };

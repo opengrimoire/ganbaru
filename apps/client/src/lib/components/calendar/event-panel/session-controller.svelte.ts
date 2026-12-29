@@ -12,6 +12,7 @@ import type {
   RecurringScope,
 } from "$lib/calendar/types";
 import { eventPlace, eventPlaceIds, NO_EVENT_PLACE, sameEventPlace, type EventPlace } from "$lib/calendar/event-place";
+import { personalEventColor } from "$lib/projects/event-default-color";
 import { eventDefaultsForPlace } from "$lib/projects/event-defaults";
 import type { EventDefaults, EventDefaultValues, Project, ProjectGroup } from "$lib/projects/types";
 import type { CalendarTimeFormat } from "$lib/stores/preference-options";
@@ -423,8 +424,11 @@ export class EventPanelSessionController {
     this.environmentId = project?.workEnvironmentId;
     this.playlistId = project?.focusPlaylistId;
     const owner = place.kind === "group" ? this.options.projects.groupById(place.id) : project;
-    if (owner) this.color = owner.color;
     const appliesDefaults = place.kind !== "none" || this.options.mode() === "create";
+    // The color the person chose for the place wins over the color of its avatar.
+    const personalColor = appliesDefaults ? personalEventColor(place) : undefined;
+    if (personalColor !== undefined) this.color = personalColor;
+    else if (owner) this.color = owner.color;
     const defaults = appliesDefaults ? eventDefaultsForPlace(this.options.projects, place) : undefined;
     // A name the previous place filled in was not typed, so the name of the new place takes over.
     if (defaults?.defaultEventName && this.title === previousDefaultName) this.title = "";

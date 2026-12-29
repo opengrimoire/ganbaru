@@ -16,6 +16,7 @@
     ProjectView,
     ProjectViewId,
   } from "$lib/projects/types";
+  import { personalEventColor } from "$lib/projects/event-default-color";
   import { projectCalendarCreateDefaults as buildProjectCalendarCreateDefaults } from "$lib/projects/scheduling/schedule";
   import {
     pickProjectTaskModalLayout,
@@ -139,6 +140,7 @@
   }): Partial<CalendarEvent> {
     return buildProjectCalendarCreateDefaults({
       project: selectedProject,
+      personalColor: selectedProject ? personalEventColor({ kind: "project", id: selectedProject.id }) : undefined,
       ...input,
       globalIdleDefaults: {
         idlePauseEnabled: preferences.focusIdlePauseOnEventCreate,

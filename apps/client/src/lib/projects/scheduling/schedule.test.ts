@@ -138,6 +138,19 @@ describe("project scheduling helpers", () => {
     });
   });
 
+  it("gives a project event the color the person chose over the color of the project", () => {
+    const slot = {
+      project: project(),
+      start: "2026-06-21 09:00",
+      end: "2026-06-21 09:30",
+      globalIdleDefaults: { idlePauseEnabled: true, idleThresholdMinutes: 5 },
+    };
+
+    expect(projectCalendarCreateDefaults({ ...slot, personalColor: 9 }).color).toBe(9);
+    expect(projectCalendarCreateDefaults({ ...slot, personalColor: 0 }).color).toBe(0);
+    expect(projectCalendarCreateDefaults({ ...slot, personalColor: undefined }).color).toBe(2);
+  });
+
   describe("event defaults without a project", () => {
     const slot = {
       start: "2026-06-21 09:00",

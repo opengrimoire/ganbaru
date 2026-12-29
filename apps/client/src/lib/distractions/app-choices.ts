@@ -2,8 +2,10 @@ import type { DistractionsDesktopAppCandidate, DistractionsPhoneApp } from "$lib
 import {
   distractionsListedAppKey,
   isProtectedDistractionsDesktopAppName,
+  type DistractionsAppRule,
   type DistractionsCategoryId,
   type DistractionsListedApp,
+  type DistractionsMobileAppRule,
 } from "./rules";
 
 /** An installed or chosen app that a picker offers. */
@@ -23,6 +25,11 @@ export function phoneAppChoices(apps: readonly DistractionsPhoneApp[]): Distract
   }));
 }
 
+/** The identity that a desktop app has in every list, so a rule and an installed app with one name match. */
+export function desktopAppIdentity(name: string): string {
+  return name.trim().toLowerCase();
+}
+
 /** The choices for the apps of this computer, without the ones Ganbaru never closes. */
 export function desktopAppChoices(apps: readonly DistractionsDesktopAppCandidate[]): DistractionsAppChoice[] {
   return apps
@@ -30,7 +37,7 @@ export function desktopAppChoices(apps: readonly DistractionsDesktopAppCandidate
       && !app.processNames.some(isProtectedDistractionsDesktopAppName))
     .map((app) => ({
       platform: "desktop",
-      identity: app.name.trim().toLowerCase(),
+      identity: desktopAppIdentity(app.name),
       name: app.name.trim(),
       matchNames: [...app.processNames],
       category: app.category,
@@ -61,6 +68,47 @@ export function distractionsAppPickerRows(
   const rest = [...installedByKey].filter(([key]) => !chosenRows.has(key)).map(([, app]) => app);
   return [...[...chosenRows.values()].sort(byName), ...rest.sort(byName)]
     .filter((app) => app.name.toLowerCase().includes(text));
+}
+
+/**
+ * The names of the apps that each built-in category covers, by name.
+ *
+ * @param choices - The installed apps.
+ * @returns The names by category, without the categories that cover none of the apps.
+ */
+export function distractionsAppNamesByCategory(
+  choices: readonly DistractionsAppChoice[],
+): ReadonlyMap<DistractionsCategoryId, readonly string[]> {
+  const names = new Map<DistractionsCategoryId, string[]>();
+  for (const { category, name } of choices) {
+    if (category === null) continue;
+    const covered = names.get(category);
+    if (covered) covered.push(name);
+    else names.set(category, [name]);
+  }
+  for (const covered of names.values()) covered.sort((left, right) => left.localeCompare(right));
+  return names;
+}
+
+/** The apps that the blocked lists of the phone and the computer block now, as one list with the phone apps first. */
+export function distractionsBlockedAppList(
+  phoneRules: readonly DistractionsMobileAppRule[],
+  desktopRules: readonly DistractionsAppRule[],
+): DistractionsListedApp[] {
+  return [
+    ...phoneRules.filter((rule) => rule.enabled).map((rule): DistractionsListedApp => ({
+      platform: "mobile",
+      identity: rule.packageName,
+      name: rule.name,
+      matchNames: [],
+    })),
+    ...desktopRules.filter((rule) => rule.enabled).map((rule): DistractionsListedApp => ({
+      platform: "desktop",
+      identity: desktopAppIdentity(rule.name),
+      name: rule.name,
+      matchNames: rule.matchNames,
+    })),
+  ];
 }
 
 /** `choice` as the list of a category or of the exceptions stores it. */

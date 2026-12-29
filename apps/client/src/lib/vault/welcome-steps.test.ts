@@ -26,8 +26,8 @@ describe("welcome steps", () => {
 
   it("leaves the coding agents screen out where the device does not run agents", () => {
     expect(welcomeTourSteps(android)).not.toContain("agents");
-    expect(welcomeTourSteps(android).slice(-4)).toEqual(["chat", "profile", "ownProjects", "about"]);
-    expect(welcomeStepAt("tour", 11, android)).toBe("about");
+    expect(welcomeTourSteps(android).slice(-4)).toEqual(["profile", "ownProjects", "apps", "about"]);
+    expect(welcomeStepAt("tour", 12, android)).toBe("about");
   });
 
   it("leaves the websites, browser extension, and YouTube music screens out where browsers take no extension", () => {
@@ -35,6 +35,22 @@ describe("welcome steps", () => {
     expect(welcomeTourSteps(android)).not.toContain("extension");
     expect(welcomeTourSteps(android)).not.toContain("musicTabs");
     expect(welcomeTourSteps(desktop).slice(-4)).toEqual(["websites", "extension", "musicTabs", "about"]);
+  });
+
+  it("asks a phone for its apps, and a computer only once a phone in sync shared its own", () => {
+    expect(welcomeTourSteps(android)).toContain("apps");
+    expect(welcomeTourSteps(android, true)).toEqual(welcomeTourSteps(android));
+    expect(welcomeTourSteps(desktop)).not.toContain("apps");
+    expect(welcomeTourSteps(desktop, true).slice(-5)).toEqual(["websites", "apps", "extension", "musicTabs", "about"]);
+  });
+
+  it("keeps every screen up to the websites in place when the apps screen joins the tour", () => {
+    const websites = welcomeTourSteps(desktop).indexOf("websites");
+    expect(welcomeTourSteps(desktop, true).slice(0, websites + 1)).toEqual(welcomeTourSteps(desktop).slice(0, websites + 1));
+    expect(welcomeProgress("tour", websites, desktop, true)).toEqual({
+      index: welcomeProgress("tour", websites, desktop).index,
+      count: welcomeProgress("tour", websites, desktop).count + 1,
+    });
   });
 
   it("clamps out of range and fractional positions to a real screen of the stage", () => {
@@ -54,6 +70,6 @@ describe("welcome steps", () => {
       expect(welcomeProgress("tour", 0, profile)).toEqual({ index: WELCOME_SETUP_STEPS.length + 1, count });
       expect(welcomeProgress("tour", 99, profile)).toEqual({ index: count - 1, count });
     }
-    expect(welcomeProgress("tour", 0, desktop).count).toBe(welcomeProgress("tour", 0, android).count + 4);
+    expect(welcomeProgress("tour", 0, desktop).count).toBe(welcomeProgress("tour", 0, android).count + 3);
   });
 });

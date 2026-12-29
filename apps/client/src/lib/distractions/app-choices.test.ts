@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   desktopAppChoices,
+  distractionsAppNamesByCategory,
   distractionsAppPickerRows,
+  distractionsBlockedAppList,
   phoneAppChoices,
   withDistractionsListedApp,
 } from "./app-choices";
@@ -34,6 +36,30 @@ describe("distractions app choices", () => {
 
   it("filters by name without regard to case", () => {
     expect(distractionsAppPickerRows(INSTALLED, [], " ATL ").map((row) => row.name)).toEqual(["Atlas"]);
+  });
+
+  it("names the installed apps of each category in order and leaves out the uncategorized ones", () => {
+    const names = distractionsAppNamesByCategory(phoneAppChoices([
+      { name: "Zebra run", packageName: "com.example.zebra", category: "gaming" },
+      { name: "Atlas", packageName: "com.example.atlas", category: null },
+      { name: "Chess", packageName: "com.example.chess", category: "gaming" },
+    ]));
+    expect([...names]).toEqual([["gaming", ["Chess", "Zebra run"]]]);
+  });
+
+  it("shows a blocked desktop rule as chosen in the picker even when its stored identity is another", () => {
+    const blocked = distractionsBlockedAppList(
+      [
+        { name: "Atlas", packageName: "com.example.atlas", enabled: true },
+        { name: "Off", packageName: "com.example.off", enabled: false },
+      ],
+      [{ identity: "row-from-another-device", name: "Steam", enabled: true, matchNames: ["steam"] }],
+    );
+    const steam = desktopAppChoices([
+      { name: "Steam", source: "desktop", detail: null, processNames: ["steam"], category: "gaming" },
+    ]);
+    expect(blocked.map((app) => app.platform)).toEqual(["mobile", "desktop"]);
+    expect(distractionsAppPickerRows(steam, blocked.slice(1), "")).toEqual(steam);
   });
 
   it("does not list one app twice and tells the same name on two platforms apart", () => {

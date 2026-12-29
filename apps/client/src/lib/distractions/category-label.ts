@@ -1,5 +1,11 @@
 import type { TranslationKey } from "$lib/i18n/translator.svelte";
-import type { DistractionsCategoryId } from "./rules";
+import type { DistractionsAppPlatform, DistractionsCategoryId } from "./rules";
+
+/** The catalog keys that tell where a listed app runs. */
+export const DISTRACTIONS_APP_PLATFORM_LABEL_KEYS = {
+  mobile: "settings.distractions.apps.phone",
+  desktop: "settings.distractions.apps.computer",
+} as const satisfies Record<DistractionsAppPlatform, TranslationKey>;
 
 type DistractionsCategoryLabelKey = Extract<TranslationKey, `settings.distractions.browser.categoryLabel.${string}`>;
 

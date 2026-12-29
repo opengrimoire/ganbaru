@@ -1,8 +1,11 @@
 <script lang="ts">
-  import { onDestroy, type Snippet } from "svelte";
+  import { onDestroy, onMount, type Snippet } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { OwnProjectsEditor } from "$lib/vault/own-projects-editor.svelte";
+  import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
+  import type { createPhoneApps } from "$lib/stores/phone-apps.svelte";
   import { loadWelcomeAgentsStep } from "$lib/vault/welcome-agents-loader";
+  import { loadWelcomeAppsStep } from "$lib/vault/welcome-apps-loader";
   import { loadWelcomeExtensionStep } from "$lib/vault/welcome-extension-loader";
   import { loadWelcomeOwnProjectsStep } from "$lib/vault/welcome-own-projects-loader";
   import { loadWelcomeWebsitesStep } from "$lib/vault/welcome-websites-loader";
@@ -60,8 +63,12 @@
   } = $props();
 
   const { t } = getLocalization();
-  const steps = $derived(welcomeStageSteps(stage));
-  const index = $derived(clampWelcomeStep(stage, step));
+  /** The apps that phones in sync shared with this computer, or `null` where the tour does not wait for them. */
+  let phoneApps = $state.raw<ReturnType<typeof createPhoneApps> | null>(null);
+  /** Whether the apps screen joined the tour of this computer, which it does not leave again. */
+  let offersPhoneApps = $state(false);
+  const steps = $derived(welcomeStageSteps(stage, BUILD_PLATFORM_PROFILE, offersPhoneApps));
+  const index = $derived(clampWelcomeStep(stage, step, BUILD_PLATFORM_PROFILE, offersPhoneApps));
   const current = $derived(steps[index]);
   const onLast = $derived(index === steps.length - 1);
   let profileReady = $state(false);
@@ -75,12 +82,37 @@
   /** A repeated project name turns Continue off, while Enter still saves and so goes to the name to correct. */
   const projectNameTaken = $derived(current === "ownProjects" && (ownProjects?.nameTaken ?? false));
   const progress = $derived(
-    !showStepDots ? undefined : replay ? { index, count: steps.length } : welcomeProgress(stage, index),
+    !showStepDots ? undefined : replay
+      ? { index, count: steps.length }
+      : welcomeProgress(stage, index, BUILD_PLATFORM_PROFILE, offersPhoneApps),
   );
+
+  onMount(() => {
+    if (stage !== "tour" || BUILD_PLATFORM_PROFILE.shell === "mobile") return;
+    let stopped = false;
+    let stopFollowing = (): void => {};
+    void import("$lib/stores/phone-apps.svelte").then(({ createPhoneApps: create }) => {
+      if (stopped) return;
+      phoneApps = create();
+      stopFollowing = phoneApps.follow();
+    }).catch((error: unknown) => console.warn("The tour could not read the phone apps:", error));
+    return () => {
+      stopped = true;
+      stopFollowing();
+    };
+  });
+
+  // The screen joins only ahead of the person, so the screen they are on keeps its position.
+  $effect(() => {
+    if (!offersPhoneApps && phoneApps?.apps.length && index <= (steps as readonly WelcomeStep[]).indexOf("websites")) {
+      offersPhoneApps = true;
+    }
+  });
 
   // Some screens load their own module, so the screen before each starts the load and Continue shows it at once.
   $effect(() => {
     if (nearing("websites")) preload(loadWelcomeWebsitesStep());
+    if (nearing("apps")) preload(loadWelcomeAppsStep());
     if (nearing("extension")) preload(loadWelcomeExtensionStep());
     if (nearing("musicTabs")) preload(loadWelcomeMusicTabStep());
     if (nearing("agents")) preload(loadWelcomeAgentsStep());
@@ -126,6 +158,10 @@
       {:else if current === "websites"}
         {#await loadWelcomeWebsitesStep() then WelcomeWebsitesStep}
           <WelcomeWebsitesStep />
+        {/await}
+      {:else if current === "apps"}
+        {#await loadWelcomeAppsStep() then WelcomeAppsStep}
+          <WelcomeAppsStep />
         {/await}
       {:else if current === "extension"}
         {#await loadWelcomeExtensionStep() then WelcomeExtensionStep}

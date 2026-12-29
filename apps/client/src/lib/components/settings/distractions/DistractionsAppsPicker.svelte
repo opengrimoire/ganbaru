@@ -9,6 +9,7 @@
   import SearchField from "$lib/components/ui/SearchField.svelte";
   import { TOUCH_PICKERS } from "$lib/components/ui/picker-presentation";
   import {
+    DISTRACTIONS_APP_PLATFORM_LABEL_KEYS,
     desktopAppChoices,
     distractionsAppPickerRows,
     distractionsCategoryLabelKey,
@@ -49,10 +50,6 @@
   const { t } = getLocalization();
   const phoneApps = createPhoneApps();
   const desktopApps = createDesktopApps();
-  const PLATFORM_LABEL_KEYS = {
-    mobile: "settings.distractions.apps.phone",
-    desktop: "settings.distractions.apps.computer",
-  } as const satisfies Record<DistractionsAppPlatform, string>;
 
   const initiallyChosen = untrack(() => [...chosen]);
   let query = $state("");
@@ -104,7 +101,7 @@
                 : "border-border text-muted-foreground hover:text-foreground",
             )}
           >
-            {t(PLATFORM_LABEL_KEYS[choice])}
+            {t(DISTRACTIONS_APP_PLATFORM_LABEL_KEYS[choice])}
           </button>
         {/each}
       </div>

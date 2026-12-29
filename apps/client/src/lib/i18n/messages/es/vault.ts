@@ -182,6 +182,12 @@ export const vaultSetup = {
   websites: {
     headline: "¿Qué sitios web te distraen?",
   },
+  apps: {
+    headline: "¿Qué apps te distraen?",
+    blockedApps: "Apps bloqueadas",
+    blockedAppsDescription: "Se bloquean además de las categorías",
+    exceptionsDescription: "Siempre disponibles",
+  },
   extension: {
     headline: "Instala la extensión para bloquear sitios web",
     installed: "La extensión está instalada y conectada.",

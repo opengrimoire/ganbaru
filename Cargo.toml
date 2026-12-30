@@ -52,6 +52,7 @@ members = [
   "crates/ganbaru-themes",
   "crates/ganbaru-vault",
   "crates/ganbaru-vault-backup",
+  "crates/ganbaru-system-typing",
   "crates/ganbaru-voice-capture",
   "crates/ganbaru-working-folders",
   "crates/ganbaru-youtube-tab",
@@ -130,6 +131,7 @@ ganbaru-soundscape-synthesis = { path = "crates/ganbaru-soundscape-synthesis" }
 ganbaru-themes = { path = "crates/ganbaru-themes" }
 ganbaru-vault = { path = "crates/ganbaru-vault" }
 ganbaru-vault-backup = { path = "crates/ganbaru-vault-backup" }
+ganbaru-system-typing = { path = "crates/ganbaru-system-typing" }
 ganbaru-voice-capture = { path = "crates/ganbaru-voice-capture" }
 ganbaru-navigation = { path = "crates/ganbaru-navigation" }
 ganbaru-working-folders = { path = "crates/ganbaru-working-folders" }
@@ -138,6 +140,8 @@ ganbaru-youtube-tab = { path = "crates/ganbaru-youtube-tab" }
 gstreamer = "0.25.4"
 # Pure Rust RNNoise; the Linux voice capture suppresses steady background noise with it.
 nnnoiseless = { version = "0.5.2", default-features = false }
+# GLib bindings gtk already uses; dictation talks to the input method service with its D-Bus client.
+gio = "0.18"
 gtk = "0.18"
 hpke = { version = "=0.14.1", default-features = false, features = ["alloc", "getrandom", "x25519", "chacha"] }
 hyper = { version = "1.10.1", default-features = false, features = ["http1", "server"] }

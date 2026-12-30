@@ -299,6 +299,25 @@ describe("QuickNoteEditorModal", () => {
     expect(buttonWithLabel("Text formatting").disabled).toBe(true);
   });
 
+  it("marks the end of a written title with the Enter symbol, which leads to the body", () => {
+    mountEditor();
+    const hint = (): Element | null => target.querySelector("[data-title-enter-hint]");
+    typeTitle("Packing list ");
+    expect(hint()?.textContent).toContain("Packing list ");
+    typeTitle("");
+    expect(hint()).toBeNull();
+
+    titleInput().focus();
+    titleInput().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(body());
+  });
+
+  it("shows no Enter symbol in a trashed note, whose title is read only", () => {
+    mountEditor({ note: { ...note, trashedAt: "2026-01-02T00:00:00Z" } });
+    expect(titleInput().readOnly).toBe(true);
+    expect(target.querySelector("[data-title-enter-hint]")).toBeNull();
+  });
+
   it("opens the desktop formatting panel, turns the caret's line into a heading, and closes the panel before the note on Escape", async () => {
     const onClose = vi.fn();
     vi.mocked(updateQuickNote).mockImplementation((write) => Promise.resolve({ ...note, ...write, revision: 2 }));

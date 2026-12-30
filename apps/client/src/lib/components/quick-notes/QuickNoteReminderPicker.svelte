@@ -2,7 +2,6 @@
   import { tick } from "svelte";
   import BellPlus from "@lucide/svelte/icons/bell-plus";
   import Check from "@lucide/svelte/icons/check";
-  import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import { earliestPickableDate } from "$lib/components/sharing/end-date";
   import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
@@ -305,27 +304,25 @@
 
 {#snippet content()}
   {#if custom && !mobileLayout}
-    <div class="surface-floating-body shrink-0 pb-0">
-      <button type="button" class="menu-item" onclick={() => void showList()}>
-        <ChevronLeft class="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-        <span class="min-w-0 flex-1 truncate">{t("quickNotes.reminder.back")}</span>
-      </button>
-    </div>
     <div use:scrollEdgeFadeAction class="surface-floating-body min-h-0 overflow-y-auto overscroll-contain">
-      <!-- The month arrows sit under the arrow of the return row. -->
+      <!-- The month arrows sit over the first and last day columns. -->
       <div class="grid grid-cols-[minmax(0,1fr)_6rem] items-start gap-2 [&_[data-picker-header]]:px-0.75">
         <MiniDatePicker selectedDate={startDate} minDate={earliestPickableDate(nowMs, timeZone)} small highlightToday={false}
           activeHighlight="primary" onActiveDateChange={(date) => pickDraft({ ...draft, date })} onSelect={pickDate} />
         <!-- The calendar alone sets the height, so the times fill it whatever number of weeks the month has. -->
         <div bind:this={timeList} role="group" aria-label={t("quickNotes.reminder.time")}
           class="relative self-stretch [--scroll-fade-bottom-size:0.75rem] [--scroll-fade-size:0.75rem] [&_.time-picker-scroll]:absolute [&_.time-picker-scroll]:inset-0 [&_.time-picker-scroll]:max-h-none [&_button]:rounded-floating-item [&_button:focus]:bg-primary! [&_button:focus]:text-primary-foreground!">
-          <TimePicker currentTime={draft.time} scrollTime={centeredTime} onSelect={pickTime} />
+          <TimePicker currentTime={draft.time} scrollTime={centeredTime} selectOnPress onSelect={pickTime} />
         </div>
       </div>
       {#if problem}<Notice class="px-2 pt-2 text-panel-detail" message={problem} />{/if}
     </div>
-    <div class="surface-floating-body flex shrink-0 justify-end pt-0">
-      <button type="button" class="row-text-action row-text-action-primary" disabled={draft.date === "" || draft.time === ""} onclick={addCustom}>
+    <div class="surface-floating-body flex shrink-0 justify-end gap-1.5 pt-0">
+      <button type="button" onclick={() => void showList()}
+        class="h-(--control-height) rounded-floating-item border border-border px-2.5 text-panel-detail font-medium text-foreground hover:bg-accent">
+        {t("quickNotes.reminder.back")}
+      </button>
+      <button type="button" class="h-(--control-height) rounded-floating-item bg-primary px-2.5 text-panel-detail font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40" disabled={draft.date === "" || draft.time === ""} onclick={addCustom}>
         {t("quickNotes.reminder.save")}
       </button>
     </div>

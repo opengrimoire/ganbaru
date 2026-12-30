@@ -21,6 +21,7 @@
     scrollTime = undefined,
     emphasizedTime = undefined,
     inputNavigation = null,
+    selectOnPress = false,
     onSelect,
     onCancel,
     onTypeDigit,
@@ -33,6 +34,11 @@
     scrollTime?: string | undefined;
     emphasizedTime?: string | null | undefined;
     inputNavigation?: TimePickerInputNavigation | null;
+    /**
+     * Whether a mouse press selects a time instead of its release, for a list that stays open. The press focuses the
+     * time, so the old and the new time would both look selected until the release.
+     */
+    selectOnPress?: boolean;
     onSelect: (time: string, source?: "keyboard" | "pointer") => void;
     onCancel?: (source?: "keyboard" | "pointer") => void;
     onTypeDigit?: (digit: string) => void;
@@ -173,6 +179,10 @@
     focusSlot(nextIndex);
   }
 
+  function handleSlotPress(e: PointerEvent, slot: string) {
+    if (selectOnPress && e.pointerType === "mouse" && e.button === 0) onSelect(slot, "pointer");
+  }
+
   function getDurationLabel(slot: string): string {
     if (!isEnd) return "";
     const [h, m] = slot.split(":").map(Number);
@@ -196,6 +206,7 @@
     {@const active = activeIndex === index}
     {@const durationLabel = getDurationLabel(slot)}
     <button onclick={() => onSelect(slot, "pointer")}
+      onpointerdown={(e) => handleSlotPress(e, slot)}
       data-time={slot}
       data-slot-index={index}
       tabindex={activeIndex === index ? 0 : -1}

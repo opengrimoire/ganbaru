@@ -84,6 +84,33 @@ describe("QuickNoteReminderPicker", () => {
     await vi.waitFor(() => expect(buttonWithText("Tomorrow")).toBeDefined());
   });
 
+  it("moves the selected time as soon as the mouse presses another one, before the release", async () => {
+    vi.useFakeTimers({ now: new Date(2026, 10, 20, 9, 10), toFake: ["Date"] });
+    const onAdd = vi.fn();
+    await openCustom(false, onAdd);
+    const selectedTimes = (): (string | null)[] =>
+      [...document.querySelectorAll("[data-time].bg-accent")].map((slot) => slot.getAttribute("data-time"));
+    expect(selectedTimes()).not.toContain("15:30");
+
+    const press = new MouseEvent("pointerdown", { bubbles: true, button: 0 });
+    Object.defineProperty(press, "pointerType", { value: "mouse" });
+    document.querySelector("[data-time='15:30']")?.dispatchEvent(press);
+    flushSync();
+
+    expect(selectedTimes()).toEqual(["15:30"]);
+    expect(onAdd).not.toHaveBeenCalled();
+  });
+
+  it("goes back to the choices without adding a reminder", async () => {
+    const onAdd = vi.fn();
+    await openCustom(false, onAdd);
+    buttonWithText("Return")?.click();
+    await vi.waitFor(() => expect(buttonWithText("Tomorrow")).toBeDefined());
+
+    expect(document.querySelector("[data-picker-grid]")).toBeNull();
+    expect(onAdd).not.toHaveBeenCalled();
+  });
+
   it("sets a custom time with the keyboard alone, from the day to the time to the reminder", async () => {
     vi.useFakeTimers({ now: new Date(2026, 10, 20, 9, 10), toFake: ["Date"] });
     const onAdd = vi.fn();

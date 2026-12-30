@@ -1807,7 +1807,7 @@
         {:else if persisted}
           {@render trashedActions(toolbarButton, persisted)}
         {/if}
-        <button class={["rounded-md px-3 py-1.5 text-sm font-medium hover:bg-current/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-40", readOnly ? "ml-auto" : "ml-1"]} type="button" disabled={transitionPending} onclick={() => void requestClose()}>{t("quickNotes.editor.close")}</button>
+        <button class={["rounded-md px-3 py-1.5 text-sm font-medium hover:bg-current/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-40", readOnly ? "ml-auto" : "ml-1"]} type="button" title={t("common.withShortcut", t("quickNotes.editor.close"), t("common.escapeKey"))} disabled={transitionPending} onclick={() => void requestClose()}>{t("quickNotes.editor.close")}</button>
       </footer>
     {/if}
   </div>

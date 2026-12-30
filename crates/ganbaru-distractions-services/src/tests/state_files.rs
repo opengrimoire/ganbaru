@@ -431,3 +431,23 @@ fn an_extension_contact_needs_a_valid_time_and_a_message_type() {
         assert!(super::super::state_files::extension_contact(contents).is_none());
     }
 }
+
+#[test]
+fn the_rules_file_names_the_limits_of_categories_beside_unchanged_rules() {
+    let root = serde_json::json!({ "distractions": {
+        "mode": "blacklist",
+        "limits": { "enabled": true, "items": [{
+            "id": "by-hand",
+            "name": "News",
+            "categories": ["news"],
+        }]},
+    }});
+    let file: Value = serde_json::from_str(
+        &crate::state_files::rules_file_contents(Path::new("/vault"), &root).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(file["vaultPath"], "/vault");
+    // The digest of the limits covers the rules, so the owners stay outside them.
+    assert_eq!(file["distractions"], root["distractions"]);
+    assert_eq!(file["limitOwnerCategories"], serde_json::json!({}));
+}

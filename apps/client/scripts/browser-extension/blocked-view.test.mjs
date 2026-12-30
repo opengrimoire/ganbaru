@@ -6,6 +6,9 @@ import {
   releaseStep,
 } from "../../../../extensions/chromium/blocked-view.js";
 import { messagesFor } from "../../../../extensions/chromium/messages.js";
+import categories from "../../src/lib/distractions/categories.json";
+import { distractions as appEnglish } from "../../src/lib/i18n/messages/en/settings/distractions.ts";
+import { distractions as appSpanish } from "../../src/lib/i18n/messages/es/settings/distractions.ts";
 
 const en = messagesFor("en-US");
 const es = messagesFor("es-MX");
@@ -18,6 +21,7 @@ describe("blocked page text", () => {
   it("names the site and the time left, with a started minute counted whole", () => {
     expect(blockedView(blockedBy("X"), en)).toEqual({
       title: "x.com is blocked",
+      source: null,
       copy: "Stay strong and keep moving forward.",
       detail: "29 min left in focus",
     });
@@ -48,14 +52,86 @@ describe("blocked page text", () => {
   it("says when a limit resets instead of the session time", () => {
     expect(blockedView(blockedBy("daily limit: Social"), en)).toEqual({
       title: "x.com reached today's limit",
+      source: null,
       copy: "Come back tomorrow.",
-      detail: "",
+      detail: null,
     });
     expect(blockedView(blockedBy("weekly limit: Social"), en).copy).toBe("Come back next week.");
   });
 
+  it("names the limit that ran out, the time it allows, and the day a week returns", () => {
+    const limit = (source) => blockedBy("daily limit: Videos", {
+      blockSource: { kind: "limit", name: "Videos", category: null, period: "day", ...source },
+    });
+    expect(blockedView(limit({ limitSeconds: 5_400, windowEndLocalDate: "2026-05-28" }), en))
+      .toEqual({
+        title: "x.com reached today's limit",
+        source: { label: "Limit", name: "Videos", budget: "1 h 30 min a day" },
+        copy: "Come back tomorrow.",
+        detail: null,
+      });
+    // 2026-05-31 is a Sunday.
+    const week = limit({ period: "week", limitSeconds: 25_200, windowEndLocalDate: "2026-05-31" });
+    expect(blockedView(week, en)).toMatchObject({
+      title: "x.com reached this week's limit",
+      source: { label: "Limit", name: "Videos", budget: "7 h a week" },
+      copy: "Come back on Monday.",
+    });
+    expect(blockedView(week, es)).toMatchObject({
+      source: { label: "Límite", name: "Videos", budget: "7 h a la semana" },
+      copy: "Vuelve el lunes.",
+    });
+    const undated = limit({ period: "week", limitSeconds: 0, windowEndLocalDate: "soon" });
+    expect(blockedView(undated, en)).toMatchObject({
+      source: { label: "Limit", name: "Videos", budget: "" },
+      copy: "Come back next week.",
+    });
+    expect(blockedView(limit({ name: " " }), en).source).toBeNull();
+  });
+
+  it("names the limit of a built-in category in the language of the browser", () => {
+    const owned = (category) => blockedBy("daily limit: Social media", {
+      blockSource: { kind: "limit", name: "Social media", category, period: "day" },
+    });
+    expect(blockedView(owned("social-media"), es).source?.name).toBe("Redes sociales");
+    expect(blockedView(owned("social-media"), en).source?.name).toBe("Social media");
+    // A custom category has no name here, so the limit keeps the stored one.
+    expect(blockedView(owned("forums"), es).source?.name).toBe("Social media");
+    expect(blockedView(owned("toString"), es).source?.name).toBe("Social media");
+  });
+
+  it("names the rule that blocks a site during a session", () => {
+    const by = (rule, blockSource) => blockedView(blockedBy(rule, { blockSource }), es).source;
+    expect(by("category: Gaming", { kind: "category", id: "gaming" }))
+      .toEqual({ label: "Categoría", name: "Videojuegos", budget: "" });
+    expect(by("category: Podcasts", { kind: "category", id: "podcasts" }))
+      .toEqual({ label: "Categoría", name: "Podcasts", budget: "" });
+    expect(by("custom stack: Foros", { kind: "custom_category", name: "Foros" }))
+      .toEqual({ label: "Categoría", name: "Foros", budget: "" });
+    expect(by("blocked host: x.com", { kind: "website" }))
+      .toEqual({ label: "", name: "Sitios bloqueados", budget: "" });
+    expect(by("not in whitelist", { kind: "not_allowed" }))
+      .toEqual({ label: "", name: "Modo de lista permitida", budget: "" });
+    expect(by("blocked host: x.com", { kind: "later" })).toBeNull();
+    expect(by("category: Gaming", "category")).toBeNull();
+    // A session rule keeps the line of the session.
+    expect(blockedView(blockedBy("X", { blockSource: { kind: "website" } }), en).detail)
+      .toBe("29 min left in focus");
+  });
+
+  it("names every built-in category as the app does", () => {
+    const appKey = (id) => id.replace(/-(.)/g, (_, letter) => letter.toUpperCase());
+    for (const [messages, app] of [[en, appEnglish], [es, appSpanish]]) {
+      expect(Object.keys(messages.categories).sort())
+        .toEqual(categories.map((category) => category.id).sort());
+      for (const { id } of categories) {
+        expect(messages.categories[id]).toBe(app.browser.categoryLabel[appKey(id)]);
+      }
+    }
+  });
+
   it("stays readable without a stored state", () => {
-    expect(blockedView(null, en)).toMatchObject({ title: "This site is blocked", detail: "" });
+    expect(blockedView(null, en)).toMatchObject({ title: "This site is blocked", source: null, detail: "" });
   });
 });
 

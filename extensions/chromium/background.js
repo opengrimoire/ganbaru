@@ -171,6 +171,15 @@ function blockedPageStore() {
   return chrome.storage.session;
 }
 
+/**
+ * @param {Record<string, unknown> | null | undefined} decision Answer of the native host.
+ * @returns {Record<string, unknown> | null} What blocks the site, for the block page to name it.
+ */
+function blockSourceOf(decision) {
+  const source = decision?.blockSource;
+  return typeof source === "object" && source !== null ? source : null;
+}
+
 async function storeBlockedPageState(originalUrl, decision) {
   const host = decision.host ?? hostFromUrl(originalUrl);
   const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -182,6 +191,7 @@ async function storeBlockedPageState(originalUrl, decision) {
         ? decision.remainingSeconds
         : null,
       matchedRuleName: typeof decision.matchedRuleName === "string" ? decision.matchedRuleName : null,
+      blockSource: blockSourceOf(decision),
       phase: typeof decision.phase === "string" ? decision.phase : "inactive",
       paused: decision.paused === true,
       ended: decision.ended === true,
@@ -241,6 +251,7 @@ async function refreshBlockedPage(blockedPageId) {
     host,
     remainingSeconds,
     matchedRuleName: typeof decision?.matchedRuleName === "string" ? decision.matchedRuleName : null,
+    blockSource: blockSourceOf(decision),
     blocked,
     active: decision?.active === true,
     paused: decision?.paused === true,
@@ -262,6 +273,7 @@ async function refreshBlockedPage(blockedPageId) {
     phase: typeof decision?.phase === "string" ? decision.phase : "inactive",
     remainingSeconds,
     matchedRuleName: typeof decision?.matchedRuleName === "string" ? decision.matchedRuleName : null,
+    blockSource: blockSourceOf(decision),
     unblockedStableMs,
     host,
     originalUrl,

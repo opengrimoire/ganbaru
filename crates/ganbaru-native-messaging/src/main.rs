@@ -17,7 +17,9 @@ use config::{is_protected_app_name, normalize_app_name};
 use events::log_block_event;
 use ganbaru_distractions_authority::website_categories::normalize_host_rule;
 use popup_state::{PopupState, popup_state_at};
-use rules::{decide_url_with_limits, feed_fingerprint, host_from_url, rules_fingerprint};
+use rules::{
+    BlockSource, decide_url_with_limits, feed_fingerprint, host_from_url, rules_fingerprint,
+};
 use snapshot::{
     RuntimeStatus, StateSnapshot, config_dir_candidates, is_valid_local_date, load_snapshot,
     runtime_status, should_enforce,
@@ -76,6 +78,9 @@ struct NativeResponse {
     blocked: bool,
     host: Option<String>,
     matched_rule_name: Option<String>,
+    /// What blocks the site, present only for a blocked `decide_url`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    block_source: Option<BlockSource>,
     reason: Option<String>,
     environment_name: &'static str,
     /// Answer to `get_popup_state`, absent from every other response.
@@ -104,6 +109,7 @@ fn main() {
             blocked: false,
             host: None,
             matched_rule_name: None,
+            block_source: None,
             reason: Some(reason),
             environment_name: "Ganbaru",
             popup_state: None,
@@ -161,6 +167,7 @@ fn run() -> Result<Option<NativeResponse>, String> {
             );
             response.blocked = decision.is_blocked();
             response.matched_rule_name = decision.matched_rule_name();
+            response.block_source = decision.block_source();
             if response.blocked && request.log_event.unwrap_or(true) {
                 log_block_event(&snapshot, &host, &decision);
             }
@@ -323,6 +330,7 @@ fn response_from_snapshot(snapshot: &StateSnapshot, status: &RuntimeStatus) -> N
         blocked: false,
         host: None,
         matched_rule_name: None,
+        block_source: None,
         reason: status.reason.map(|reason| reason.as_str().to_string()),
         environment_name: "Ganbaru",
         popup_state: None,

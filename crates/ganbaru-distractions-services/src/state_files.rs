@@ -52,15 +52,20 @@ pub(super) fn rules_path(config_dir: &Path) -> Result<PathBuf, String> {
     device_state_path(config_dir, RULES_FILE)
 }
 
-/// The rules file the browser host reads: the vault they belong to and the assembled rules of
-/// `root`. The host ignores rules of a vault that is no longer active.
+/// The rules file the browser host reads: the vault they belong to, the assembled rules of
+/// `root`, and the category that each of its usage limits belongs to. The host ignores rules of a
+/// vault that is no longer active.
 pub(super) fn rules_file_contents(vault_path: &Path, root: &Value) -> Result<String, String> {
     let vault_path = vault_path
         .to_str()
         .ok_or("vault path is not UTF-8 for the browser rules file")?;
+    let distractions = root.get("distractions").unwrap_or(&Value::Null);
+    let owners = ganbaru_distractions::config::store::limit_owner_categories(distractions)
+        .map_err(|error| format!("name the limits of categories: {error}"))?;
     serde_json::to_string(&serde_json::json!({
         "vaultPath": vault_path,
-        "distractions": root.get("distractions").unwrap_or(&Value::Null),
+        "distractions": distractions,
+        "limitOwnerCategories": owners,
     }))
     .map_err(|error| format!("encode browser rules file: {error}"))
 }

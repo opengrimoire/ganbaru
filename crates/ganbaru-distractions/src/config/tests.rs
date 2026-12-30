@@ -8,11 +8,12 @@ use ganbaru_sync_contracts::{Field, Value};
 use serde_json::json;
 use sqlx::SqlitePool;
 use sqlx::sqlite::SqlitePoolOptions;
+use std::collections::BTreeMap;
 
 use super::recovery::{restore_recovered_category, restore_recovered_limit};
 use super::store::{
     CategoryLimitDraft, HostList, LimitDraft, LimitEntryDraft, RuleEdit, RuleRefusal, RuleTarget,
-    RulesError, SettingsRules, apply, read,
+    RulesError, SettingsRules, apply, limit_owner_categories, read,
 };
 use super::{
     DistractionsConfig, MAX_CATEGORY_NAME_CHARS, MAX_GUARDIAN_USAGE_LIMITS, MAX_HOST_CHARS,
@@ -1383,6 +1384,11 @@ fn settings_see_which_category_a_limit_belongs_to() {
             limit.as_object_mut().unwrap().remove("ownerCategory");
         }
         assert_eq!(rules, config.to_root_value().unwrap()["distractions"]);
+
+        // The browser host gets the same answer beside the rules, by limit id.
+        let owners = limit_owner_categories(&rules).expect("name the owners");
+        let gaming = config.limits.items[0].id.clone();
+        assert_eq!(owners, BTreeMap::from([(gaming, "gaming".to_string())]));
     });
 }
 

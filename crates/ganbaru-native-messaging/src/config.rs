@@ -42,6 +42,8 @@ pub(super) struct UsageLimit {
     pub(super) entries: Vec<UsageLimitEntry>,
     /// Built-in and custom categories whose sites count as well.
     pub(super) categories: Vec<String>,
+    /// The category that the limit belongs to and is named after, among `categories`.
+    pub(super) owner_category: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -104,7 +106,10 @@ pub(super) fn parse_rules(value: &Value) -> Option<DistractionsConfig> {
         blocked_hosts: read_host_array(distractions.get("blockedHosts")),
         exception_hosts: read_host_array(distractions.get("exceptionHosts")),
         allowed_hosts: read_host_array(distractions.get("allowedHosts")),
-        limits: read_usage_limits_config(distractions.get("limits")),
+        limits: read_usage_limits_config(
+            distractions.get("limits"),
+            value.get("limitOwnerCategories"),
+        ),
         category_websites: CategoryWebsites::from_rules(distractions),
         limit_configuration_digest: Some(limit_configuration_digest(value).ok()?),
     })
@@ -207,7 +212,8 @@ pub(super) fn read_custom_category_stack(item: &Value) -> Option<CustomCategoryS
     })
 }
 
-fn read_usage_limits_config(value: Option<&Value>) -> UsageLimitsConfig {
+/// Reads the usage limits. `owners` holds, by limit id, the category that a limit belongs to.
+fn read_usage_limits_config(value: Option<&Value>, owners: Option<&Value>) -> UsageLimitsConfig {
     let Some(Value::Object(record)) = value else {
         return UsageLimitsConfig {
             enabled: true,
@@ -218,9 +224,14 @@ fn read_usage_limits_config(value: Option<&Value>) -> UsageLimitsConfig {
     let mut seen_ids = HashSet::new();
     if let Some(Value::Array(items)) = record.get("items") {
         for item in items {
-            let Some(limit) = read_usage_limit(item) else {
+            let Some(mut limit) = read_usage_limit(item) else {
                 continue;
             };
+            limit.owner_category = owners
+                .and_then(|owners| owners.get(&limit.id))
+                .and_then(Value::as_str)
+                .filter(|owner| limit.categories.iter().any(|category| category == owner))
+                .map(str::to_string);
             if seen_ids.insert(limit.id.clone()) {
                 limits.push(limit);
             }
@@ -256,6 +267,7 @@ fn read_usage_limit(item: &Value) -> Option<UsageLimit> {
         minutes_per_week,
         entries,
         categories,
+        owner_category: None,
     })
 }
 

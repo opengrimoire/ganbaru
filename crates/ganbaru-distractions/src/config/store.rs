@@ -40,8 +40,8 @@ mod app_lists;
 mod category_limits;
 
 pub(super) use app_lists::known_limit_categories;
-pub use category_limits::SettingsRules;
 use category_limits::category_limit_id;
+pub use category_limits::{SettingsRules, limit_owner_categories};
 
 /// Why an edit was refused. The serialized code is what Settings maps to a message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

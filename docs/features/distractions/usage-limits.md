@@ -82,7 +82,7 @@ On Wayland sessions without foreground visibility, a selected app may count whil
 
 ## Enforcement
 
-- **Browser:** matching top-level pages redirect to the block page, which says whether the daily or weekly limit was reached and offers no bypass.
+- **Browser:** matching top-level pages redirect to the block page, which names the limit, says whether its daily or weekly time was reached and when the site returns, and offers no bypass.
 - **Android:** an exhausted package returns the user Home and posts a rate-limited notification that links to the limit settings.
 - **Desktop:** apps close only where a safe close adapter exists, after the backend revalidates the exact enabled limit, linked entry, current total, app identity, protected-app policy, and observation freshness. Anything stale, removed, disabled, mismatched, or no longer exhausted performs no close.
 

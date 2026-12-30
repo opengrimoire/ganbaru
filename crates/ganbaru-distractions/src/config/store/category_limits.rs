@@ -4,6 +4,8 @@
 //! Such a limit shows the name of its category, so an edit can neither rename it, remove it, nor
 //! take its own category out of it. A limit whose category is gone is an ordinary one.
 
+use std::collections::BTreeMap;
+
 use ganbaru_sync_contracts::derived_key;
 use serde::Serialize;
 use serde_json::Value;
@@ -95,4 +97,36 @@ impl SettingsRules {
         }
         Ok(Self(rules))
     }
+}
+
+/// The category that each usage limit of the assembled rules `distractions` belongs to, by limit
+/// id. A limit that belongs to no category is absent.
+///
+/// The browser host reads this beside the rules, so its block page names such a limit after its
+/// category.
+pub fn limit_owner_categories(
+    distractions: &Value,
+) -> Result<BTreeMap<String, String>, RulesError> {
+    let mut owners = BTreeMap::new();
+    let limits = distractions
+        .pointer("/limits/items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    for limit in limits {
+        let Some(id) = limit.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let categories: Vec<String> = limit
+            .get("categories")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|category| category.as_str().map(str::to_string))
+            .collect();
+        if let Some(category) = owner_category(id, &categories)? {
+            owners.insert(id.to_string(), category.to_string());
+        }
+    }
+    Ok(owners)
 }

@@ -18,6 +18,11 @@
  * @property {Record<"day" | "week", (host: string | null) => string>} siteLimitReached
  * @property {string} encouragement
  * @property {Record<"day" | "week", string>} limitReturn
+ * @property {(weekday: string) => string} limitReturnOn Return on the weekday after the week ends.
+ * @property {Record<"limit" | "category" | "website" | "notAllowed", string>} blockSource Kinds of
+ *   rule that block a site.
+ * @property {Record<"day" | "week", (time: string) => string>} limitBudget
+ * @property {Record<string, string>} categories Names of the built-in categories, by id.
  * @property {Record<"focus" | "short_break" | "long_break", (time: string) => string>} timeLeft
  * @property {string} sessionPaused
  * @property {string} sessionWaiting
@@ -45,6 +50,26 @@ const en = {
   },
   encouragement: "Stay strong and keep moving forward.",
   limitReturn: { day: "Come back tomorrow.", week: "Come back next week." },
+  limitReturnOn: (weekday) => `Come back on ${weekday}.`,
+  blockSource: {
+    limit: "Limit",
+    category: "Category",
+    website: "Blocked websites",
+    notAllowed: "Whitelist mode",
+  },
+  limitBudget: { day: (time) => `${time} a day`, week: (time) => `${time} a week` },
+  categories: {
+    "social-media": "Social media",
+    streaming: "Streaming",
+    news: "News",
+    sports: "Sports",
+    nsfw: "NSFW",
+    gambling: "Gambling",
+    gaming: "Gaming",
+    shopping: "Shopping",
+    dating: "Dating",
+    trading: "Trading",
+  },
   timeLeft: {
     focus: (time) => `${time} left in focus`,
     short_break: (time) => `${time} left in this break`,
@@ -80,6 +105,26 @@ const es = {
   },
   encouragement: "Mantente fuerte y sigue adelante.",
   limitReturn: { day: "Vuelve mañana.", week: "Vuelve la próxima semana." },
+  limitReturnOn: (weekday) => `Vuelve el ${weekday}.`,
+  blockSource: {
+    limit: "Límite",
+    category: "Categoría",
+    website: "Sitios bloqueados",
+    notAllowed: "Modo de lista permitida",
+  },
+  limitBudget: { day: (time) => `${time} al día`, week: (time) => `${time} a la semana` },
+  categories: {
+    "social-media": "Redes sociales",
+    streaming: "Streaming",
+    news: "Noticias",
+    sports: "Deportes",
+    nsfw: "NSFW",
+    gambling: "Apuestas",
+    gaming: "Videojuegos",
+    shopping: "Compras",
+    dating: "Citas",
+    trading: "Trading",
+  },
   timeLeft: {
     focus: (time) => `${time} restantes de enfoque`,
     short_break: (time) => `${time} restantes de descanso`,

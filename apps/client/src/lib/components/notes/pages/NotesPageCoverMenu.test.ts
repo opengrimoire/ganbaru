@@ -105,7 +105,7 @@ describe("Notes cover selection", () => {
     await tick();
     expect(scroll.classList.contains("scroll-top")).toBe(true);
     expect(scroll.classList.contains("scroll-bottom")).toBe(false);
-    const filter = document.querySelector<HTMLInputElement>('input[aria-label="Filter..."]')!;
+    const filter = document.querySelector<HTMLInputElement>('input[aria-label="Search..."]')!;
     filter.value = "Study";
     filter.dispatchEvent(new Event("input", { bubbles: true }));
     await tick();

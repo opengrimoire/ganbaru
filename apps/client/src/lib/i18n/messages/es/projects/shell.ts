@@ -108,7 +108,7 @@ export const shell = {
     custom: "Personalizados",
     all: "Todo",
     symbolsAndFlags: "Símbolos y banderas",
-    filter: "Filtrar...",
+    filter: "Buscar...",
     random: "Icono aleatorio",
     addCustomEmoji: "Agregar emoji personalizado",
     customEmojiDescription: "Los emojis personalizados se pueden reutilizar en cualquier proyecto o grupo de esta carpeta.",

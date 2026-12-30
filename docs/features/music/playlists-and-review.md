@@ -23,7 +23,7 @@ A membership connects one canonical media item to one playlist and can define:
 - Enabled state and stored order.
 - Mix frequency (ignored by In order and Shuffle).
 - Start and end positions.
-- Skip ranges.
+- Skipped parts, such as a long ending or a section in the middle. The track menu of the playlist edits them, and playback jumps over them on every source, YouTube and Spotify included. A track in several playlists can skip the same parts in all of them.
 - Volume and playback rate overrides.
 - Snooze, scoped to one playlist or everywhere.
 

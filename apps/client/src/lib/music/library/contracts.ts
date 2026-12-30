@@ -269,6 +269,8 @@ export interface MusicItemListEntry {
   membershipWeight: MusicWeight | null;
   membershipEnabled: boolean | null;
   membershipVersion: number | null;
+  /** How many parts of the track the playlist of the window skips. */
+  membershipSkipCount: number;
 }
 export interface MusicGroupCount { key: string; count: number }
 export interface MusicItemWindow {
@@ -724,6 +726,7 @@ function parseItemEntry(value: unknown, label: string): MusicItemListEntry {
     membershipOrderKey: nullable(row.membershipOrderKey, string, `${label}.membershipOrderKey`),
     membershipWeight: row.membershipWeight === null ? null : enumeration(row.membershipWeight, weights, `${label}.membershipWeight`),
     membershipEnabled: nullable(row.membershipEnabled, boolean, `${label}.membershipEnabled`), membershipVersion: nullable(row.membershipVersion, number, `${label}.membershipVersion`),
+    membershipSkipCount: number(row.membershipSkipCount, `${label}.membershipSkipCount`),
   };
 }
 export function parseItemWindow(value: unknown, label = "music item window"): MusicItemWindow {

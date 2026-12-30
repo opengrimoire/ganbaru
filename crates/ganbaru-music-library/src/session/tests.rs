@@ -314,6 +314,55 @@ fn native_music_executes_skip_and_membership_end_without_frontend_polling() {
     );
 }
 
+fn skip(start_ms: u64, end_ms: u64) -> SessionSkipRange {
+    SessionSkipRange { start_ms, end_ms }
+}
+
+#[test]
+fn native_music_starts_past_a_skipped_intro_and_joins_touching_parts() {
+    let mut state = session(2);
+    Arc::make_mut(&mut state.queue)[0].skip_ranges = vec![skip(0, 5_000), skip(5_000, 8_000)];
+    let started = state.initial(Some("item-0"), None, true, 100);
+    assert_eq!(state.position_ms, 8_000);
+    assert!(started.effects.iter().any(|effect| matches!(
+        effect,
+        SessionEffect::Load {
+            position_ms: 8_000,
+            ..
+        }
+    )));
+    let playing = state.apply(observe(&state, 1, SessionStatus::Playing, 8_000), 200);
+    assert!(playing.effects.is_empty());
+}
+
+#[test]
+fn native_music_completes_a_track_when_a_skipped_part_reaches_its_end() {
+    // The first end is one shown second short of the 100 second track, the second has no known length.
+    for (range, duration_ms) in [
+        (skip(90_000, 99_400), Some(100_000)),
+        (skip(90_000, SKIP_TO_END_MS), Some(100_000)),
+        (skip(90_000, SKIP_TO_END_MS), None),
+    ] {
+        let mut state = session(2);
+        Arc::make_mut(&mut state.queue)[0].skip_ranges = vec![range];
+        state.initial(Some("item-0"), None, true, 100);
+        let SessionIntent::Observe { mut observation } =
+            observe(&state, 1, SessionStatus::Playing, 90_100)
+        else {
+            unreachable!("observe builds an observation");
+        };
+        observation.duration_ms = duration_ms;
+        let completed = state.apply(SessionIntent::Observe { observation }, 200);
+        assert_eq!(state.current, Some(1));
+        assert!(
+            completed
+                .listening
+                .iter()
+                .any(|update| update.outcome == MusicListeningOutcome::Completed)
+        );
+    }
+}
+
 #[test]
 fn native_music_snooze_expiry_and_explicit_selection_keep_disabled_protection() {
     let mut state = session(2);

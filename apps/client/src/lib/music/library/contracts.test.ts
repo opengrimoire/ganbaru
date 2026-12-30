@@ -45,6 +45,7 @@ const item = {
   membershipWeight: null,
   membershipEnabled: null,
   membershipVersion: null,
+  membershipSkipCount: 0,
 };
 
 describe("music library contracts", () => {

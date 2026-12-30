@@ -282,6 +282,7 @@ pub(crate) struct MusicItemListRow {
     pub membership_weight: Option<String>,
     pub membership_enabled: Option<i64>,
     pub membership_version: Option<i64>,
+    pub membership_skip_count: i64,
 }
 
 #[derive(Clone, Debug, sqlx::FromRow)]
@@ -346,6 +347,7 @@ impl TryFrom<MusicItemListRow> for MusicItemListEntry {
                 .map(|value| parse_bool(value, "membershipEnabled"))
                 .transpose()?,
             membership_version: row.membership_version,
+            membership_skip_count: row.membership_skip_count,
         })
     }
 }

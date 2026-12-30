@@ -83,6 +83,7 @@
   import MusicPlaylistManager from "$lib/components/music/builder/MusicPlaylistManager.svelte";
   import MusicSoundscapeBuilder from "$lib/components/music/soundscape/MusicSoundscapeBuilder.svelte";
   import MusicPlaylistDialog from "$lib/components/music/builder/MusicPlaylistDialog.svelte";
+  import MusicSkipPartsDialog from "$lib/components/music/builder/MusicSkipPartsDialog.svelte";
   import MusicPlaylistCreateForm from "$lib/components/music/builder/MusicPlaylistCreateForm.svelte";
   import MusicInterchangeDialog from "$lib/components/music/builder/MusicInterchangeDialog.svelte";
   import type { MusicBuilderInitialAction } from "$lib/music/builder/loader";
@@ -153,6 +154,7 @@
   let playlistCreate = $state({ open: false, name: "", icon: DEFAULT_NEW_PLAYLIST_ICON });
   let playlistSurfaceReturnsToCurrentView = $state(false);
   let playlistSurfaceTargetId = $state<string | null>(null);
+  let skipPartsTarget = $state.raw<{ item: MusicItemListEntry; playlistId: string } | null>(null);
   let reviewAutoplay = $state(parseMusicReviewAutoplay(getConfigKey<unknown>("music.review.autoplay", undefined)));
   let choosingFirstUseFolder = $state(false);
   let firstUseFolderError = $state<string | null>(null);
@@ -988,7 +990,7 @@
     const target = event.target instanceof Element ? event.target : null;
     const shortcutDestination = event.defaultPrevented ? null : musicBuilderDestinationForShortcut(event, destination, supportsSoundscapes);
     const shortcutBlocked = isInNestedDialog(target)
-      || Boolean(sourceSurface || pendingRefreshPlan || playlistSurface || interchange.open);
+      || Boolean(sourceSurface || pendingRefreshPlan || playlistSurface || skipPartsTarget || interchange.open);
     if (shortcutDestination && !shortcutBlocked) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -1250,6 +1252,7 @@
             onSnooze={snoozePlaylistItem}
             onRemoveSnooze={(item) => removeItemSnoozes(item, destination.kind === "playlist" ? destination.playlistId : null)}
             onWeight={setPlaylistItemWeight}
+            onSkipParts={(item) => { if (destination.kind === "playlist") skipPartsTarget = { item, playlistId: destination.playlistId }; }}
             onRemove={removePlaylistItem}
             hasMore={library.currentWindow.items.length < library.currentWindow.totalCount}
             loadingMore={library.loadingMore}
@@ -1332,6 +1335,15 @@
           if (neighboringPlaylistId) void navigateNow({ kind: "playlist", playlistId: neighboringPlaylistId });
           else void navigateNow({ kind: "playlists" });
         }}
+      />
+    {/if}
+    {#if skipPartsTarget}
+      <MusicSkipPartsDialog
+        item={skipPartsTarget.item}
+        playlistId={skipPartsTarget.playlistId}
+        positionMs={playingItemId === skipPartsTarget.item.id && audition.musicPlayer.currentSource ? audition.musicPlayer.snapshot.positionMs : null}
+        onSaved={async () => { await library.refreshAfterMutation(); await playlist.refreshActivePlayback(sources.bindings); }}
+        onClose={() => skipPartsTarget = null}
       />
     {/if}
     {#if interchange.open}<MusicInterchangeDialog controller={interchange} playlists={library.playlistSummaries} onClose={() => interchange.close()} onImported={() => { void library.refreshAfterMutation(); void sources.load(); }} />{/if}

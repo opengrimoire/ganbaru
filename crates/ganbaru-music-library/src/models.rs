@@ -1034,6 +1034,8 @@ pub struct MusicItemListEntry {
     pub membership_weight: Option<MusicWeight>,
     pub membership_enabled: Option<bool>,
     pub membership_version: Option<i64>,
+    /// How many parts of the track the playlist of the window skips.
+    pub membership_skip_count: i64,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

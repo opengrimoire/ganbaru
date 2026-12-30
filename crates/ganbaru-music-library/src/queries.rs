@@ -389,7 +389,9 @@ pub async fn item_window(
             stats.last_played_at_ms, COALESCE(stats.play_count, 0) AS play_count,
             membership.id AS membership_id, membership.order_key AS membership_order_key,
             membership.weight AS membership_weight, membership.enabled AS membership_enabled,
-            membership.version AS membership_version",
+            membership.version AS membership_version,
+            (SELECT COUNT(*) FROM music_membership_skip_ranges AS skip
+             WHERE skip.membership_id = membership.id) AS membership_skip_count",
     );
     push_item_from(&mut item_query, &request);
     push_item_filters(&mut item_query, &request);

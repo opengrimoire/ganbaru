@@ -31,6 +31,7 @@
     onSnooze,
     onRemoveSnooze,
     onWeight,
+    onSkipParts,
     onRemove,
   }: {
     item: MusicItemListEntry;
@@ -47,6 +48,7 @@
     onSnooze: (item: MusicItemListEntry, duration: MusicSnoozePreset, everywhere: boolean) => Promise<void>;
     onRemoveSnooze: (item: MusicItemListEntry) => Promise<void>;
     onWeight?: (item: MusicItemListEntry, weight: MusicWeight) => Promise<void>;
+    onSkipParts?: (item: MusicItemListEntry) => void;
     onRemove?: (item: MusicItemListEntry) => Promise<void>;
   } = $props();
 
@@ -116,7 +118,7 @@
       ><CircleAlert size={12} strokeWidth={1.8} /><span class="sr-only">{availabilityLabel()}</span></span>
     {/if}
     {#if duration}<span class="min-w-10 text-right text-xs tabular-nums text-muted-foreground">{duration}</span>{/if}
-    <MusicPlaylistItemMenu {item} {playlistName} {context} {showLocationAction} {onShowLocation} {onSnooze} {onWeight} {onRemove} />
+    <MusicPlaylistItemMenu {item} {playlistName} {context} {showLocationAction} {onShowLocation} {onSnooze} {onWeight} {onSkipParts} {onRemove} />
   </div>
 </div>
 

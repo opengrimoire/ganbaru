@@ -9,6 +9,26 @@ use ganbaru_sync::domains::music::is_spotify_id;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+/// End of a skip range that runs to the end of its track, whatever the length of the track is.
+pub const SKIP_TO_END_MS: u64 = 86_400_000;
+/// How close to the end of a track a skip counts as its end, since shown durations are rounded to a second.
+const SKIP_END_TOLERANCE_MS: u64 = 1_000;
+
+impl SessionQueueEntry {
+    /// Returns where playback continues when `position_ms` is inside a skipped part.
+    fn skip_target(&self, position_ms: u64) -> Option<u64> {
+        let mut target = position_ms;
+        while let Some(range) = self
+            .skip_ranges
+            .iter()
+            .find(|range| target >= range.start_ms && target < range.end_ms)
+        {
+            target = range.end_ms;
+        }
+        (target != position_ms).then_some(target)
+    }
+}
+
 /// Activation failures remain visible without pausing unrelated accepted playback.
 #[cfg(not(target_os = "ios"))]
 #[derive(Clone, Debug)]
@@ -403,8 +423,13 @@ impl SessionPolicy {
         self.selection_rate = self.queue[index].rate;
         self.generation += 1;
         self.last_sequence = 0;
-        self.position_ms = self.queue[index].source.start_ms.unwrap_or(0);
+        let start = self.queue[index].source.start_ms.unwrap_or(0);
         self.duration_ms = None;
+        // A part skipped at the start is never heard, unless the skip leaves nothing to play.
+        self.position_ms = self.queue[index]
+            .skip_target(start)
+            .filter(|target| !self.skip_reaches_end(*target))
+            .unwrap_or(start);
         self.last_skip_target = None;
         self.selection_open = false;
         self.selection_finished = false;
@@ -757,11 +782,7 @@ impl SessionPolicy {
             return;
         };
         let end = entry.source.end_ms;
-        let skip = entry
-            .skip_ranges
-            .iter()
-            .find(|range| self.position_ms >= range.start_ms && self.position_ms < range.end_ms)
-            .map(|range| range.end_ms);
+        let skip = entry.skip_target(self.position_ms);
         if self.status == SessionStatus::Ended
             || (self.status == SessionStatus::Playing
                 && end.is_some_and(|end| self.position_ms >= end))
@@ -772,7 +793,7 @@ impl SessionPolicy {
         } else if self.status == SessionStatus::Playing
             && let Some(target) = skip.filter(|target| Some(*target) != self.last_skip_target)
         {
-            if end.is_some_and(|end| target >= end) {
+            if self.skip_reaches_end(target) {
                 self.selection_finished = true;
                 self.outcome(MusicListeningOutcome::Completed, now_ms, transition);
                 self.advance(true, now_ms, transition);
@@ -786,6 +807,19 @@ impl SessionPolicy {
         } else if skip.is_none() {
             self.last_skip_target = None;
         }
+    }
+
+    /// Whether nothing of the selected source is left to play once a skip lands on `target`.
+    fn skip_reaches_end(&self, target: u64) -> bool {
+        let end = self
+            .current_entry()
+            .and_then(|entry| entry.source.end_ms)
+            .or_else(|| {
+                self.duration_ms
+                    .map(|duration| duration.saturating_sub(SKIP_END_TOLERANCE_MS))
+            })
+            .unwrap_or(SKIP_TO_END_MS);
+        target >= end.min(SKIP_TO_END_MS)
     }
 
     pub fn apply(&mut self, intent: SessionIntent, now_ms: i64) -> Transition {

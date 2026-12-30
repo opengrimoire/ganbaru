@@ -19,7 +19,7 @@ const item: MusicItemListEntry = {
   availability: "available", reviewState: "reviewed", discoveredAtMs: 1, updatedAtMs: 1, version: 1,
   playlistCount: 1, activeSnoozeCount: 1, lastPlayedAtMs: null, playCount: 0,
   membershipId: "membership", membershipOrderKey: "a0", membershipWeight: "normal",
-  membershipEnabled: true, membershipVersion: 1,
+  membershipEnabled: true, membershipVersion: 1, membershipSkipCount: 2,
 };
 
 describe("MusicPlaylistItemMenu Snooze", () => {
@@ -60,5 +60,25 @@ describe("MusicPlaylistItemMenu Snooze", () => {
       .toEqual(["1 day", "1 week", "1 month"]);
     document.querySelector<HTMLButtonElement>(".option-row[aria-pressed='true']")?.click();
     await vi.waitFor(() => expect(onSnooze).toHaveBeenCalledWith(item, "week", false));
+  });
+
+  it("opens the skipped parts of a playlist track and closes itself", async () => {
+    const onSkipParts = vi.fn();
+    target = document.createElement("div");
+    document.body.append(target);
+    const { default: MusicPlaylistItemMenu } = await import("./MusicPlaylistItemMenu.svelte");
+    component = mount(MusicPlaylistItemMenu, { target, props: {
+      item, onShowLocation: vi.fn().mockResolvedValue(undefined), onSnooze: vi.fn().mockResolvedValue(undefined), onSkipParts,
+    } });
+    await tick();
+    target.querySelector<HTMLButtonElement>(".menu-trigger")?.click();
+    await tick();
+    const row = [...document.querySelectorAll<HTMLButtonElement>(".panel-row")]
+      .find((button) => button.textContent?.includes("Skip parts"));
+    expect(row?.textContent).toContain("2");
+    row?.click();
+    await tick();
+    expect(onSkipParts).toHaveBeenCalledWith(item);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 });

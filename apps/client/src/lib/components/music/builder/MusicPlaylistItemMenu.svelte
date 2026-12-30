@@ -4,6 +4,7 @@
   import Check from "@lucide/svelte/icons/check";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Clock3 from "@lucide/svelte/icons/clock-3";
+  import FastForward from "@lucide/svelte/icons/fast-forward";
   import FolderSearch from "@lucide/svelte/icons/folder-search";
   import Info from "@lucide/svelte/icons/info";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
@@ -33,6 +34,7 @@
     onShowLocation,
     onSnooze,
     onWeight,
+    onSkipParts,
     onRemove,
   }: {
     item: MusicItemListEntry;
@@ -42,6 +44,7 @@
     onShowLocation: (item: MusicItemListEntry) => Promise<void>;
     onSnooze: (item: MusicItemListEntry, duration: MusicSnoozePreset, everywhere: boolean) => Promise<void>;
     onWeight?: (item: MusicItemListEntry, weight: MusicWeight) => Promise<void>;
+    onSkipParts?: (item: MusicItemListEntry) => void;
     onRemove?: (item: MusicItemListEntry) => Promise<void>;
   } = $props();
 
@@ -90,7 +93,7 @@
       viewportWidth: window.innerWidth,
       viewportHeight: window.innerHeight,
       panelWidth: FLOATING_WIDTH.sm,
-      panelHeight: 250,
+      panelHeight: 280,
     });
     panelLeft = layout.panelLeft;
     panelTop = layout.panelTop;
@@ -113,6 +116,13 @@
     error = null;
     if (next === "snooze") void loadSnoozes();
     queueMicrotask(() => panel?.focus());
+  }
+
+  function openSkipParts(): void {
+    close(false);
+    // The editor returns focus to the element that had it when the editor opened.
+    trigger?.focus();
+    onSkipParts?.(item);
   }
 
   async function loadSnoozes(): Promise<void> {
@@ -217,9 +227,12 @@
             <button type="button" class="option-row menu-item justify-between" onclick={() => { if (onWeight) void run(() => onWeight(item, typedWeight)); }}><span>{weightLabel(typedWeight)}</span>{#if item.membershipWeight === typedWeight}<Check size={12} />{/if}</button>
           {/each}
         {:else}
-          {@render panelRow(t("music.builder.details"), item.album || t("music.builder.noAlbum"), Info, "details")}
-          {@render panelRow(t("music.builder.snoozeTrack"), item.activeSnoozeCount > 0 ? t("music.builder.snoozed") : "", Clock3, "snooze")}
-          {#if context === "playlist"}{@render panelRow(t("music.builder.frequency"), weightLabel(item.membershipWeight), SlidersHorizontal, "weight")}{/if}
+          {@render panelRow(t("music.builder.details"), item.album || t("music.builder.noAlbum"), Info, () => showSubpanel("details"))}
+          {@render panelRow(t("music.builder.snoozeTrack"), item.activeSnoozeCount > 0 ? t("music.builder.snoozed") : "", Clock3, () => showSubpanel("snooze"))}
+          {#if context === "playlist"}
+            {@render panelRow(t("music.builder.frequency"), weightLabel(item.membershipWeight), SlidersHorizontal, () => showSubpanel("weight"))}
+            {#if onSkipParts}{@render panelRow(t("music.skipParts.title"), item.membershipSkipCount > 0 ? String(item.membershipSkipCount) : "", FastForward, openSkipParts)}{/if}
+          {/if}
           {#if item.sourceKind === "local-file" && showLocationAction}
             <button type="button" class="menu-item" disabled={busy} onclick={() => { void run(() => onShowLocation(item)); }}><FolderSearch size={14} />{t("music.itemMenu.showLocation")}</button>
           {/if}
@@ -236,8 +249,8 @@
   {/if}
 </div>
 
-{#snippet panelRow(label: string, value: string, Icon: Component, target: Subpanel)}
-  <button type="button" class="panel-row menu-item" onclick={() => showSubpanel(target)}>
+{#snippet panelRow(label: string, value: string, Icon: Component, onOpen: () => void)}
+  <button type="button" class="panel-row menu-item" onclick={onOpen}>
     <Icon size={14} class="text-muted-foreground" />
     <span class="min-w-0 flex-1 truncate">{label}</span>
     <span class="max-w-20 truncate text-panel-detail text-muted-foreground">{value}</span>

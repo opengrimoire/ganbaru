@@ -35,7 +35,7 @@ Playback order has three exclusive modes:
 - **Shuffle** plays a randomized pass through eligible tracks without repeats, then repeats. It ignores Mix frequency and never changes stored order.
 - **Mix** is ongoing weighted selection with replacement. Frequency weights are 0.5, 0.75, 1 (Normal), 1.5, and 2. The last five distinct selections get a soft penalty, so an immediate repeat is possible but uncommon. Mix never learns from skips or silently changes preferences. Playlist repeat does not apply in Mix.
 
-The queue skips snoozed, disabled, missing, or unavailable items with an explainable reason. Selecting an inactive queue item starts it from its membership start.
+The queue skips snoozed, disabled, missing, or unavailable items with an explainable reason. Selecting an inactive queue item starts it from its membership start. A skipped part that reaches the end of the track finishes it, so the next track starts.
 
 ### Track preferences
 

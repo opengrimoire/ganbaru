@@ -7,6 +7,7 @@ import {
   quickNoteTagVisibleCount,
   quickNoteViewIndexForKey,
   quickNoteViewShortcut,
+  withQuickNoteTagLook,
 } from "$lib/quick-notes/tags";
 
 describe("Quick notes tag shortcuts", () => {
@@ -93,6 +94,19 @@ describe("Quick notes tag colors", () => {
 
   it("follows a changed default color", () => {
     expect(pickQuickNoteTagColor([], 0, () => 0)).toBe(1);
+  });
+});
+
+describe("Quick notes tag looks", () => {
+  const note = { color: 3, background: "mountains" } as const;
+
+  it("gives a note the color and background of its tag", () => {
+    expect(withQuickNoteTagLook(note, { color: 5, background: "music" })).toEqual({ color: 5, background: "music" });
+  });
+
+  it("keeps the background of the note when the tag has none, and its whole look without a tag", () => {
+    expect(withQuickNoteTagLook(note, { color: 5, background: null })).toEqual({ color: 5, background: "mountains" });
+    expect(withQuickNoteTagLook(note, null)).toEqual(note);
   });
 });
 

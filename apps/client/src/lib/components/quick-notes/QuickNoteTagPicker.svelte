@@ -15,7 +15,7 @@
   import { menuFocusIndex } from "$lib/utils/menu-keyboard";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import { pickQuickNoteTagColor } from "$lib/quick-notes/tags";
-  import type { QuickNoteBackground, QuickNoteTag } from "$lib/quick-notes/types";
+  import type { QuickNoteBackground, QuickNoteTag, QuickNoteTagLook } from "$lib/quick-notes/types";
   import type { Theme } from "$lib/themes";
   import { portal } from "$lib/utils/portal";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
@@ -34,6 +34,7 @@
     defaultColor,
     onSelect,
     onCreate,
+    onPreview,
     shortcut,
     buttonClass = "",
     mobileLayout = false,
@@ -47,6 +48,8 @@
     onSelect: (tagId: string | null) => void;
     /** Creates a tag and resolves to it, or rejects with an error whose message is shown. */
     onCreate: (name: string, color: EventColor, background: QuickNoteBackground | null) => Promise<QuickNoteTag>;
+    /** Receives the look of the tag being created, for the host to show on the note, and null once there is none. */
+    onPreview?: (look: QuickNoteTagLook | null) => void;
     /** The shortcut that opens the picker, which the tooltip shows. */
     shortcut?: string;
     buttonClass?: string;
@@ -253,6 +256,12 @@
     : "left: 0; top: 0;");
   const newColors = $derived(getQuickNoteColor(newColor, theme));
   const swatchWidthRem = swatchGridWidthRem(swatchGridMaxColumns(EVENT_COLOR_OPTIONS.length), SWATCH_GRID_POINTER);
+
+  $effect(() => {
+    if (!creating) return;
+    onPreview?.({ color: newColor, background: newBackground });
+    return () => onPreview?.(null);
+  });
 
   // On phones the bottom sheet owns Back, Escape, and focus.
   $effect(() => {

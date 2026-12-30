@@ -1,7 +1,7 @@
 import { PALETTE_SIZE, type EventColor } from "$lib/calendar/types";
 import { compareOrderKeyThenId } from "$lib/utils/order-key";
 import { movedToIndex } from "$lib/utils/sidebar-order";
-import type { QuickNoteTagReorderRequest } from "./types";
+import type { QuickNoteTagLook, QuickNoteTagReorderRequest } from "./types";
 
 const QUICK_NOTE_VIEW_SHORTCUT_COUNT = 10;
 
@@ -24,6 +24,14 @@ export function compareQuickNoteTags(
   right: { orderKey: string; id: string },
 ): number {
   return compareOrderKeyThenId(left.orderKey, left.id, right.orderKey, right.id);
+}
+
+/**
+ * The look a note has with a tag: the tag's color, and its background when it has one. Without a tag, or with a tag
+ * that has no background, the note keeps its own.
+ */
+export function withQuickNoteTagLook(note: QuickNoteTagLook, tag: QuickNoteTagLook | null | undefined): QuickNoteTagLook {
+  return { color: tag?.color ?? note.color, background: tag?.background ?? note.background };
 }
 
 /**

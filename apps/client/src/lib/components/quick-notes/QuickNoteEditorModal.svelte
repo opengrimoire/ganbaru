@@ -73,6 +73,7 @@
   import { formatShortcut } from "$lib/keyboard-shortcuts";
   import { quickNotesBodyText } from "$lib/quick-notes/body-text";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
+  import { withQuickNoteTagLook } from "$lib/quick-notes/tags";
   import type { Drawing, DrawingEditorResult } from "$lib/quick-notes/drawing";
   import { createQuickNoteDrawingProbe } from "$lib/quick-notes/drawing-probe";
   import { quickNoteImageCache } from "$lib/quick-notes/image-cache";
@@ -113,6 +114,7 @@
     type QuickNoteChecklistItem,
     type QuickNoteConflictResolved,
     type QuickNoteTag,
+    type QuickNoteTagLook,
     type QuickNoteFormatting,
     type QuickNoteFormattingName,
     type QuickNoteHeading,
@@ -294,7 +296,10 @@
   const readOnly = $derived(persisted?.trashedAt !== null && persisted !== null);
   /** The image viewer, the drawing editor, the recorder, or another dialog sits above the editor. */
   const covered = $derived(obscured || viewerIndex !== null || drawingTarget !== null || recorderOpen);
-  const colors = $derived(getQuickNoteColor(color, theme));
+  /** Look of a tag being created from this note, shown until the tag is set or its creation is canceled. It is never saved. */
+  let newTagLook = $state.raw<QuickNoteTagLook | null>(null);
+  const look = $derived(withQuickNoteTagLook({ color, background }, newTagLook));
+  const colors = $derived(getQuickNoteColor(look.color, theme));
   // Sheets opened from the note, such as the add, color, tag, and more sheets, paint with the note color.
   setSheetSurface(() => ({ background: colors.bg, foreground: colors.text }));
   // The scrollbar thumb takes the note text color, translucent so it reads on the note color and on background art alike.
@@ -867,10 +872,7 @@
   function updateTag(next: string | null): void {
     tagId = next;
     const tag = tags.find((current) => current.id === next);
-    if (tag) {
-      color = tag.color;
-      background = tag.background ?? background;
-    }
+    ({ color, background } = withQuickNoteTagLook({ color, background }, tag));
     markDirty();
   }
 
@@ -1569,7 +1571,7 @@
     ondragleave={handleDragLeave}
     ondrop={handleDrop}
   >
-    {#if background}<QuickNoteBackgroundArt design={background} {colors} />{/if}
+    {#if look.background}<QuickNoteBackgroundArt design={look.background} {colors} />{/if}
     {#if mobileLayout}
       <!-- Phones close the note with the back arrow at the top, beside the note's own actions, as Android Back does. -->
       <header class="mx-auto flex w-full max-w-3xl shrink-0 items-center gap-2 px-3 pt-2 pb-1">
@@ -1796,7 +1798,7 @@
         {#if !readOnly}
           <QuickNoteFormattingPanel buttonClass={toolbarButton} surfaceStyle={formattingSurfaceStyle} host={scrollArea} inside={[editor]} bind:open={formattingOpen}>{@render formattingButtons(toolbarButton, "bg-current/15", "mx-1 h-5 w-px shrink-0 bg-current/15")}</QuickNoteFormattingPanel>
           <QuickNoteColorPicker bind:this={colorPicker} shortcut={QUICK_NOTE_SHORTCUTS.color} {color} {background} {theme} onSelect={updateColor} onSelectBackground={updateBackground} buttonClass={toolbarButton} side="above" />
-          <QuickNoteTagPicker bind:this={tagPicker} shortcut={QUICK_NOTE_SHORTCUTS.tag} {tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={updateTag} onCreate={onCreateTag} buttonClass={toolbarButton} side="above" />
+          <QuickNoteTagPicker bind:this={tagPicker} shortcut={QUICK_NOTE_SHORTCUTS.tag} {tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={updateTag} onCreate={onCreateTag} onPreview={(next) => { newTagLook = next; }} buttonClass={toolbarButton} side="above" />
           <QuickNoteReminderPicker bind:this={reminderPicker} shortcut={QUICK_NOTE_SHORTCUTS.reminder} {reminders} onAdd={addReminder} onRemove={removeReminder} buttonClass={toolbarButton} side="above" />
           <button class={toolbarButton} type="button" aria-label={t("quickNotes.images.add")} title={t("quickNotes.images.add")} onclick={addImages}><ImagePlus class="size-4" strokeWidth={1.5} /></button>
           <button class={toolbarButton} type="button" aria-label={t("quickNotes.drawing.addLabel")} title={t("quickNotes.drawing.addLabel")} onclick={addDrawing}><Brush class="size-4" strokeWidth={1.5} /></button>

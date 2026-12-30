@@ -64,7 +64,7 @@
     onColor: (note: QuickNote, color: QuickNote["color"]) => void;
     onBackground: (note: QuickNote, background: QuickNote["background"]) => void;
     onTag: (note: QuickNote, tagId: string | null) => void;
-    onCreateTag: (name: string, color: EventColor) => Promise<QuickNoteTag>;
+    onCreateTag: (name: string, color: EventColor, background: QuickNote["background"]) => Promise<QuickNoteTag>;
     onAddReminder: (note: QuickNote, remindAtMs: number) => void;
     onRemoveReminder: (note: QuickNote, remindAtMs: number) => void;
     onArchive: (note: QuickNote) => void;

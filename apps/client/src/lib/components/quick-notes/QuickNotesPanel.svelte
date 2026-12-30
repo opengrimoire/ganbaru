@@ -40,7 +40,7 @@
   import { LocalizedError, userErrorMessage } from "$lib/i18n/user-errors";
   import { quickNoteBodyLoaded, quickNoteHasBodyText, quickNotesBodyText } from "$lib/quick-notes/body-text";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
-  import { compareQuickNoteTags, quickNoteRelativeViewTagId, quickNoteTagMoveRequest, quickNoteViewIndexForKey } from "$lib/quick-notes/tags";
+  import { compareQuickNoteTags, quickNoteRelativeViewTagId, quickNoteTagMoveRequest, quickNoteViewIndexForKey, withQuickNoteTagLook } from "$lib/quick-notes/tags";
   import { applyQuickNoteGroupOrder } from "$lib/quick-notes/masonry";
   import {
     cacheQuickNotesAllWindow,
@@ -660,10 +660,16 @@
     rewriteNotes(targets, (full) => ({ color: full.color, background, tagId: full.tagId }));
   }
 
-  /** Tags notes, which also take the tag's color; clearing the tag keeps each note's color. */
+  /**
+   * Tags notes, which also take the tag's look; clearing the tag keeps each note's own. The loaded notes show it at once,
+   * while the queued change saves it, so a note that previewed a new tag never flashes back to its former look.
+   */
   function tagNotes(targets: readonly QuickNote[], tagId: string | null): void {
     const tag = tags.find((current) => current.id === tagId);
-    rewriteNotes(targets, (full) => ({ color: tag?.color ?? full.color, background: tag?.background ?? full.background, tagId }), true);
+    const tagged = new Set(targets.map((note) => note.id));
+    const withTag = (note: QuickNote): QuickNote => ({ ...note, ...withQuickNoteTagLook(note, tag), tagId });
+    notes = notes.map((note) => tagged.has(note.id) ? withTag(note) : note);
+    rewriteNotes(targets, (full) => ({ ...withQuickNoteTagLook(full, tag), tagId }), true);
   }
 
   /**

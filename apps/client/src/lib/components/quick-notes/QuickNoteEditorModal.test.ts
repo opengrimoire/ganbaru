@@ -383,6 +383,26 @@ describe("QuickNoteEditorModal", () => {
     expect(onRestore).toHaveBeenCalledOnce();
   });
 
+  it("shows the look of a tag while it is created, and the note's own again once that is canceled", async () => {
+    mountEditor();
+    const surface = (): string => target.querySelector<HTMLElement>("[style*='--quick-editor-bg']")?.style.getPropertyValue("--quick-editor-bg") ?? "";
+    const own = surface();
+    expect(own).not.toBe("");
+
+    buttonWithLabel("Note tag").click();
+    await vi.advanceTimersByTimeAsync(0);
+    buttonWithText("New tag").click();
+    await vi.advanceTimersByTimeAsync(0);
+    flushSync();
+    expect(surface()).not.toBe(own);
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    flushSync();
+    expect(surface()).toBe(own);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(updateQuickNote).not.toHaveBeenCalled();
+  });
+
   describe("drawings", () => {
     const drawing: Drawing = {
       height: 800,

@@ -137,6 +137,24 @@ describe("QuickNotesMasonry reordering", () => {
     observer.disconnect();
   });
 
+  it("shows the look of a tag on its card while the tag is created, and the note's own once that is canceled", async () => {
+    const surface = (id: string): string =>
+      card(id).querySelector<HTMLElement>(".quick-note-card")?.style.getPropertyValue("--quick-card-bg") ?? "";
+    const own = surface("a");
+    expect(own).not.toBe("");
+
+    card("a").querySelector<HTMLButtonElement>("button[aria-label='Note tag']")?.click();
+    await tick();
+    [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent.includes("New tag"))?.click();
+    await tick();
+    expect(surface("a")).not.toBe(own);
+    expect(surface("b")).toBe(own);
+
+    document.querySelector<HTMLDivElement>("div.fixed.inset-0")?.click();
+    await tick();
+    expect(surface("a")).toBe(own);
+  });
+
   it("puts the elements in the visual order once the cards rest, and keeps the focus", async () => {
     const button = card("a").querySelector<HTMLButtonElement>("button")!;
     button.focus();

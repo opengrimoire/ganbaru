@@ -178,6 +178,9 @@ export interface QuickNoteCreate {
   pinned: boolean;
 }
 
+/** What a tag gives the notes it is set on. */
+export type QuickNoteTagLook = Pick<QuickNoteTag, "color" | "background">;
+
 export interface QuickNoteTag {
   id: string;
   name: string;

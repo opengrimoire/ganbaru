@@ -231,6 +231,10 @@
   });
   const normalizedSearch = $derived(normalizeProjectSearch(projectSearch));
   const searchActive = $derived(normalizedSearch.length > 0);
+  /** Whether the header row holds a control. Without one the desktop panel starts at its first row. */
+  const headerHasControls = $derived(
+    showSearch || (showClearProject && Boolean(selectedProjectId || groupChoice?.selectedGroupId)),
+  );
   const groups = $derived.by(() => projects.visibleGroups());
   const visibleGroups = $derived.by(() => groups.filter(groupVisible));
   /** Projects outside every group, listed as rows of their own after the groups. */
@@ -1069,7 +1073,7 @@
   )}
   style={panelStyle}
 >
-  <div bind:this={panelHeaderElement} class={mobileLayout ? "border-b border-border/70 p-2" : "px-1.5 pb-0.5 pt-1.5 has-[>:only-child:empty]:pb-0 has-[>:only-child:empty]:pt-0.5"}>
+  <div bind:this={panelHeaderElement} class={mobileLayout ? "border-b border-border/70 p-2" : headerHasControls ? "px-1.5 pb-0.5 pt-1.5" : ""}>
     {#if mobileLayout}
       <div class="flex min-h-14 items-center gap-1">
         {#if mode === "groups" && activeGroup && !searchActive}
@@ -1103,9 +1107,10 @@
         {/if}
       </div>
     {/if}
+    {#if headerHasControls}
     <div class={cn(
       "flex items-center gap-1.5",
-      showSearch ? "field" : "justify-end empty:hidden",
+      showSearch ? "field" : "justify-end",
       showSearch && (mobileLayout ? "min-h-12 rounded-xl pl-3" : "py-0 pl-2 pr-1"),
     )}>
       {#if showSearch}
@@ -1144,6 +1149,7 @@
         </button>
       {/if}
     </div>
+    {/if}
   </div>
 
   <div class="relative min-h-0 flex-1">
@@ -1152,7 +1158,9 @@
       use:scrollEdgeFadeAction
       class={cn(
         "hide-scrollbar h-full min-h-0 overflow-y-auto",
-        mobileLayout ? "overscroll-contain px-1 py-2" : "pb-1 pt-0.5",
+        mobileLayout
+          ? "overscroll-contain px-1 py-2"
+          : headerHasControls ? "pb-1 pt-0.5" : "pb-1 pt-(--floating-padding)",
         groupScrollable && "pr-2",
       )}
     >

@@ -10,7 +10,8 @@
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import PickerDialog from "$lib/components/ui/PickerDialog.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { activateModalFocus } from "$lib/modal-focus";
+  import { formatShortcut } from "$lib/keyboard-shortcuts";
+  import { activateModalFocus, captureFocusOrigin } from "$lib/modal-focus";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import {
     normalizeQuickNoteReminders,
@@ -26,6 +27,7 @@
   } from "$lib/quick-notes/reminders";
   import { QUICK_NOTE_MAX_REMINDERS } from "$lib/quick-notes/types";
   import { getPreferences } from "$lib/stores/preferences.svelte";
+  import { menuFocusIndex } from "$lib/utils/menu-keyboard";
   import { portal } from "$lib/utils/portal";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { pickFixedPopoverTop, type PopoverSide } from "$lib/utils/select-popover-position";
@@ -39,6 +41,7 @@
     reminders,
     onAdd,
     onRemove,
+    shortcut,
     buttonClass = "",
     mobileLayout = false,
     side = "below",
@@ -47,6 +50,8 @@
     reminders: readonly number[];
     onAdd: (remindAtMs: number) => void;
     onRemove: (remindAtMs: number) => void;
+    /** The shortcut that opens the picker, which the tooltip shows. */
+    shortcut?: string;
     buttonClass?: string;
     mobileLayout?: boolean;
     /** The side of the button the floating panel opens on while it fits there. */
@@ -88,6 +93,7 @@
   let customOption = $state<HTMLButtonElement | null>(null);
   let backButton = $state<HTMLButtonElement | null>(null);
   let picker = $state<HTMLDivElement | null>(null);
+  let returnToOrigin: (() => void) | null = null;
   let anchor: DOMRect | null = null;
   let left = $state(8);
   let top = $state(8);
@@ -144,7 +150,16 @@
     open = false;
     custom = false;
     problem = null;
-    void tick().then(() => button?.focus());
+    const returnFocus = returnToOrigin ?? (() => button?.focus());
+    returnToOrigin = null;
+    void tick().then(returnFocus);
+  }
+
+  /** Opens the picker for its shortcut; closing it gives the keyboard back to what had it. */
+  export function openFromShortcut(): void {
+    if (open) return;
+    returnToOrigin = captureFocusOrigin();
+    void openPicker();
   }
 
   /** Sets a quick choice, or removes it when it is already set. A choice the clock has passed is dropped. */
@@ -197,8 +212,22 @@
     void showList();
   }
 
+  /** Steps through the reminder times with the arrow keys. The date and time editor has its own keys. */
+  function moveBetweenRows(event: KeyboardEvent): void {
+    if (custom || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const rows = [...(picker?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+    const next = menuFocusIndex(event.key, rows.findIndex((row) => row === document.activeElement), rows.length);
+    if (next === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    rows[next]?.focus();
+  }
+
   function handlePickerKeydown(event: KeyboardEvent): void {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape") {
+      moveBetweenRows(event);
+      return;
+    }
     // The time list inside the custom view closes itself first.
     const dialog = event.target instanceof Element ? event.target.closest("[role='dialog']") : null;
     if (dialog && dialog !== picker && picker?.contains(dialog)) return;
@@ -231,7 +260,7 @@
   type="button"
   class={buttonClass}
   aria-label={t("quickNotes.reminder.add")}
-  title={t("quickNotes.reminder.add")}
+  title={shortcut ? t("common.withShortcut", t("quickNotes.reminder.add"), formatShortcut(shortcut)) : t("quickNotes.reminder.add")}
   aria-haspopup="dialog"
   aria-expanded={open}
   onclick={() => { if (open) closePicker(); else void openPicker(); }}

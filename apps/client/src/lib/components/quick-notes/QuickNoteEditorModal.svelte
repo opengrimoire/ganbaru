@@ -69,6 +69,8 @@
     quickNoteReminderChanges,
     sameQuickNoteReminders,
   } from "$lib/quick-notes/reminders";
+  import { QUICK_NOTE_SHORTCUTS, quickNoteKeyAction, type QuickNoteKeyAction } from "$lib/quick-notes/shortcuts";
+  import { formatShortcut } from "$lib/keyboard-shortcuts";
   import { quickNotesBodyText } from "$lib/quick-notes/body-text";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import type { Drawing, DrawingEditorResult } from "$lib/quick-notes/drawing";
@@ -238,6 +240,12 @@
   let saveChain: Promise<void> = Promise.resolve();
   let transitionPending = $state(false);
   let dialog = $state<HTMLDivElement | null>(null);
+  let colorPicker = $state<ReturnType<typeof QuickNoteColorPicker> | null>(null);
+  let tagPicker = $state<ReturnType<typeof QuickNoteTagPicker> | null>(null);
+  let reminderPicker = $state<ReturnType<typeof QuickNoteReminderPicker> | null>(null);
+  /** The tooltip of a control that has a shortcut. Phones have no keys to name. */
+  const hint = (label: string, shortcut: keyof typeof QUICK_NOTE_SHORTCUTS): string =>
+    mobileLayout ? label : t("common.withShortcut", label, formatShortcut(QUICK_NOTE_SHORTCUTS[shortcut]));
   let editor = $state<HTMLDivElement | null>(null);
   let scroller = $state<HTMLDivElement | null>(null);
   /** The empty space that ends the scrolled note. */
@@ -1360,12 +1368,52 @@
     return true;
   }
 
+  /**
+   * Runs a shortcut on the open note. Returns whether the note takes the key, which leaves opening, selecting, copying,
+   * and a plain Delete to the text. A held key acts once.
+   */
+  function runEditorShortcut(action: QuickNoteKeyAction, repeated: boolean): boolean {
+    const run = editorShortcut(action);
+    if (!run) return false;
+    if (!repeated) run();
+    return true;
+  }
+
+  function editorShortcut(action: QuickNoteKeyAction): (() => void) | null {
+    if (readOnly) {
+      const shown = persisted;
+      if (!shown) return null;
+      if (action === "archive") return () => onRestore(shown);
+      return action === "trashOpenNote" ? () => onDelete(shown) : null;
+    }
+    const openPicker = (picker: { openFromShortcut: () => void } | null) => (): void => {
+      syncSelection();
+      picker?.openFromShortcut();
+    };
+    switch (action) {
+      case "pin": return () => updatePinned(!pinned);
+      case "color": return openPicker(colorPicker);
+      case "tag": return openPicker(tagPicker);
+      case "reminder": return openPicker(reminderPicker);
+      case "checklist": return toggleChecklist;
+      case "archive": return () => void requestLifecycle(persisted?.archived ? onUnarchive : onArchive);
+      case "trashOpenNote": return () => void requestLifecycle(onTrash);
+      default: return null;
+    }
+  }
+
   function handleDialogKeydown(event: KeyboardEvent): void {
     if (event.key === "Escape") {
       handleEscape(event);
       return;
     }
     if (keyBelongsAbove(event)) return;
+    const action = mobileLayout ? null : quickNoteKeyAction(event);
+    if (action && runEditorShortcut(action, event.repeat)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (event.key === "Tab" && dialog) {
       const focusable = [...dialog.querySelectorAll<HTMLElement>(
         "button:not([disabled]), input:not([disabled]), [contenteditable='true'], [tabindex]:not([tabindex='-1'])",
@@ -1460,11 +1508,11 @@
 
 {#snippet checklistButton(buttonClass: string)}
   {@const label = checklist.length > 0 ? t("quickNotes.checklist.hide") : t("quickNotes.checklist.show")}
-  <button class={buttonClass} type="button" aria-label={label} title={label} aria-pressed={checklist.length > 0} onclick={toggleChecklist}><ListChecks class="size-4" strokeWidth={1.5} aria-hidden="true" /></button>
+  <button class={buttonClass} type="button" aria-label={label} title={hint(label, "checklist")} aria-pressed={checklist.length > 0} onclick={toggleChecklist}><ListChecks class="size-4" strokeWidth={1.5} aria-hidden="true" /></button>
 {/snippet}
 
 {#snippet pinButton(buttonClass: string)}
-  <button class={buttonClass} type="button" aria-label={pinned ? t("quickNotes.action.unpin") : t("quickNotes.action.pin")} title={pinned ? t("quickNotes.action.unpin") : t("quickNotes.action.pin")} onclick={() => updatePinned(!pinned)}>
+  <button class={buttonClass} type="button" aria-label={pinned ? t("quickNotes.action.unpin") : t("quickNotes.action.pin")} title={hint(pinned ? t("quickNotes.action.unpin") : t("quickNotes.action.pin"), "pin")} onclick={() => updatePinned(!pinned)}>
     <!-- A pinned note shows the pin filled; the button label still says it unpins. -->
     <Pin class="size-4" strokeWidth={1.5} fill={pinned ? "currentColor" : "none"} />
   </button>
@@ -1472,15 +1520,15 @@
 
 {#snippet archiveButton(buttonClass: string)}
   {#if persisted?.archived}
-    <button class={buttonClass} type="button" disabled={transitionPending} aria-label={t("quickNotes.action.unarchive")} title={t("quickNotes.action.unarchive")} onclick={() => void requestLifecycle(onUnarchive)}><ArchiveRestore class="size-4" strokeWidth={1.5} /></button>
+    <button class={buttonClass} type="button" disabled={transitionPending} aria-label={t("quickNotes.action.unarchive")} title={hint(t("quickNotes.action.unarchive"), "archive")} onclick={() => void requestLifecycle(onUnarchive)}><ArchiveRestore class="size-4" strokeWidth={1.5} /></button>
   {:else}
-    <button class={buttonClass} type="button" disabled={transitionPending} aria-label={t("quickNotes.action.archive")} title={t("quickNotes.action.archive")} onclick={() => void requestLifecycle(onArchive)}><Archive class="size-4" strokeWidth={1.5} /></button>
+    <button class={buttonClass} type="button" disabled={transitionPending} aria-label={t("quickNotes.action.archive")} title={hint(t("quickNotes.action.archive"), "archive")} onclick={() => void requestLifecycle(onArchive)}><Archive class="size-4" strokeWidth={1.5} /></button>
   {/if}
 {/snippet}
 
 {#snippet trashedActions(buttonClass: string, shown: QuickNote)}
-  <button class={buttonClass} type="button" aria-label={t("quickNotes.action.restore")} title={t("quickNotes.action.restore")} onclick={() => onRestore(shown)}><RotateCcw class="size-4" strokeWidth={1.5} /></button>
-  <button class={buttonClass} type="button" aria-label={t("quickNotes.action.deletePermanently")} title={t("quickNotes.action.deletePermanently")} onclick={() => onDelete(shown)}><Trash2 class="size-4" strokeWidth={1.5} /></button>
+  <button class={buttonClass} type="button" aria-label={t("quickNotes.action.restore")} title={hint(t("quickNotes.action.restore"), "archive")} onclick={() => onRestore(shown)}><RotateCcw class="size-4" strokeWidth={1.5} /></button>
+  <button class={buttonClass} type="button" aria-label={t("quickNotes.action.deletePermanently")} title={hint(t("quickNotes.action.deletePermanently"), "trashOpenNote")} onclick={() => onDelete(shown)}><Trash2 class="size-4" strokeWidth={1.5} /></button>
 {/snippet}
 
 {#snippet moreActions(buttonClass: string)}
@@ -1746,9 +1794,9 @@
       <footer class="flex min-h-12 shrink-0 flex-wrap items-center gap-0.5 border-t border-current/10 px-2.5 py-2 sm:px-4">
         {#if !readOnly}
           <QuickNoteFormattingPanel buttonClass={toolbarButton} surfaceStyle={formattingSurfaceStyle} host={scrollArea} inside={[editor]} bind:open={formattingOpen}>{@render formattingButtons(toolbarButton, "bg-current/15", "mx-1 h-5 w-px shrink-0 bg-current/15")}</QuickNoteFormattingPanel>
-          <QuickNoteColorPicker {color} {background} {theme} onSelect={updateColor} onSelectBackground={updateBackground} buttonClass={toolbarButton} side="above" />
-          <QuickNoteTagPicker {tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={updateTag} onCreate={onCreateTag} buttonClass={toolbarButton} side="above" />
-          <QuickNoteReminderPicker {reminders} onAdd={addReminder} onRemove={removeReminder} buttonClass={toolbarButton} side="above" />
+          <QuickNoteColorPicker bind:this={colorPicker} shortcut={QUICK_NOTE_SHORTCUTS.color} {color} {background} {theme} onSelect={updateColor} onSelectBackground={updateBackground} buttonClass={toolbarButton} side="above" />
+          <QuickNoteTagPicker bind:this={tagPicker} shortcut={QUICK_NOTE_SHORTCUTS.tag} {tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={updateTag} onCreate={onCreateTag} buttonClass={toolbarButton} side="above" />
+          <QuickNoteReminderPicker bind:this={reminderPicker} shortcut={QUICK_NOTE_SHORTCUTS.reminder} {reminders} onAdd={addReminder} onRemove={removeReminder} buttonClass={toolbarButton} side="above" />
           <button class={toolbarButton} type="button" aria-label={t("quickNotes.images.add")} title={t("quickNotes.images.add")} onclick={addImages}><ImagePlus class="size-4" strokeWidth={1.5} /></button>
           <button class={toolbarButton} type="button" aria-label={t("quickNotes.drawing.addLabel")} title={t("quickNotes.drawing.addLabel")} onclick={addDrawing}><Brush class="size-4" strokeWidth={1.5} /></button>
           <button class={toolbarButton} type="button" aria-label={t("quickNotes.recordings.addLabel")} title={t("quickNotes.recordings.addLabel")} onclick={addRecording}><Mic class="size-4" strokeWidth={1.5} /></button>

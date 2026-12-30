@@ -145,6 +145,31 @@ export function captureFocusReturn(): (surface?: HTMLElement | null) => void {
   };
 }
 
+/**
+ * Remember what has the keyboard, with the caret of rich text, before a shortcut opens a surface over it.
+ *
+ * Text fields keep their own caret. Rich text loses it once another field takes the selection, so it is put back.
+ *
+ * @returns A function that gives the keyboard back when the surface closes.
+ */
+export function captureFocusOrigin(): () => void {
+  const active = document.activeElement;
+  const origin = active instanceof HTMLElement && active !== document.body ? active : null;
+  const selection = document.getSelection();
+  const caret = origin?.isContentEditable && selection && selection.rangeCount > 0
+    ? selection.getRangeAt(0).cloneRange()
+    : null;
+
+  return () => {
+    if (!origin?.isConnected) return;
+    origin.focus({ preventScroll: true });
+    const current = document.getSelection();
+    if (!caret || !current || !origin.contains(caret.commonAncestorContainer)) return;
+    current.removeAllRanges();
+    current.addRange(caret);
+  };
+}
+
 /** Focus a modal, contain Tab navigation, and return focus when it closes. */
 export function activateModalFocus(
   container: HTMLElement,

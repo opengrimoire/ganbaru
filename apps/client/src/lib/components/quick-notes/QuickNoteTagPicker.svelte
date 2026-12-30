@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import Check from "@lucide/svelte/icons/check";
   import Plus from "@lucide/svelte/icons/plus";
   import Tag from "@lucide/svelte/icons/tag";
@@ -9,7 +9,9 @@
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { userErrorMessage } from "$lib/i18n/user-errors";
-  import { activateModalFocus } from "$lib/modal-focus";
+  import { formatShortcut } from "$lib/keyboard-shortcuts";
+  import { activateModalFocus, captureFocusOrigin } from "$lib/modal-focus";
+  import { menuFocusIndex } from "$lib/utils/menu-keyboard";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import { pickQuickNoteTagColor } from "$lib/quick-notes/tags";
   import { QUICK_NOTE_TAG_NAME_MAX_CHARS, type QuickNoteBackground, type QuickNoteTag } from "$lib/quick-notes/types";
@@ -30,6 +32,7 @@
     defaultColor,
     onSelect,
     onCreate,
+    shortcut,
     buttonClass = "",
     mobileLayout = false,
     side = "below",
@@ -42,6 +45,8 @@
     onSelect: (tagId: string | null) => void;
     /** Creates a tag and resolves to it, or rejects with an error whose message is shown. */
     onCreate: (name: string, color: EventColor, background: QuickNoteBackground | null) => Promise<QuickNoteTag>;
+    /** The shortcut that opens the picker, which the tooltip shows. */
+    shortcut?: string;
     buttonClass?: string;
     mobileLayout?: boolean;
     /** The side of the button the floating panel opens on while it fits there. */
@@ -53,7 +58,7 @@
   setSheetSurface(() => ({ background: "var(--cal-bg)" }));
   let open = $state(false);
   let button = $state<HTMLButtonElement | null>(null);
-  let firstOption = $state<HTMLButtonElement | null>(null);
+  let returnToOrigin: (() => void) | null = null;
   let picker = $state<HTMLDivElement | null>(null);
   let anchor: DOMRect | null = null;
   let list = $state<HTMLDivElement | null>(null);
@@ -114,7 +119,25 @@
     open = true;
     await tick();
     place();
-    firstOption?.focus();
+    currentRow()?.focus();
+  }
+
+  /** Opens the picker for its shortcut; closing it gives the keyboard back to what had it. */
+  export function openFromShortcut(): void {
+    if (open) return;
+    returnToOrigin = captureFocusOrigin();
+    void openPicker();
+  }
+
+  /** The rows the arrow keys step through: no tag, every tag, and the row that names a new one. */
+  function rows(): HTMLButtonElement[] {
+    const choices = [...(list?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
+    return newTagButton ? [...choices, newTagButton] : choices;
+  }
+
+  /** The row of the assigned tag, or of no tag, where the keyboard starts. */
+  function currentRow(): HTMLButtonElement | null {
+    return list?.querySelector<HTMLButtonElement>("button[aria-pressed='true']") ?? rows()[0] ?? null;
   }
 
   function choose(next: string | null): void {
@@ -129,7 +152,9 @@
     appearanceOpen = false;
     name = "";
     createError = "";
-    void tick().then(() => button?.focus());
+    const returnFocus = returnToOrigin ?? (() => button?.focus());
+    returnToOrigin = null;
+    void tick().then(returnFocus);
   }
 
   async function beginCreate(): Promise<void> {
@@ -197,8 +222,22 @@
     nameInput?.focus();
   }
 
+  function moveBetweenRows(event: KeyboardEvent): void {
+    // The arrows belong to the name and the color of a new tag while there is one.
+    if (creating || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const choices = rows();
+    const next = menuFocusIndex(event.key, choices.findIndex((row) => row === document.activeElement), choices.length);
+    if (next === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    choices[next]?.focus();
+  }
+
   function handlePickerKeydown(event: KeyboardEvent): void {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape") {
+      moveBetweenRows(event);
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     if (appearanceOpen) void toggleAppearance();
@@ -216,7 +255,7 @@
   $effect(() => {
     if (!open || mobileLayout) return;
     const deactivateFocus = picker
-      ? activateModalFocus(picker, firstOption)
+      ? activateModalFocus(picker, untrack(currentRow))
       : () => undefined;
     // An error under the new tag's name changes the height, so a picker above its button stays against it.
     const observer = picker ? new ResizeObserver(place) : null;
@@ -235,7 +274,7 @@
   type="button"
   class={buttonClass}
   aria-label={t("quickNotes.tag.assign")}
-  title={t("quickNotes.tag.assign")}
+  title={shortcut ? t("common.withShortcut", t("quickNotes.tag.assign"), formatShortcut(shortcut)) : t("quickNotes.tag.assign")}
   aria-haspopup="dialog"
   aria-expanded={open}
   onclick={() => { if (open) closePicker(); else void openPicker(); }}
@@ -246,9 +285,9 @@
 {#snippet content()}
   <div bind:this={list} use:scrollEdgeFadeAction class="surface-floating-body min-h-0 overflow-y-auto overscroll-contain">
     <button
-      bind:this={firstOption}
       type="button"
       class="menu-item"
+      aria-pressed={tagId === null}
       onclick={() => choose(null)}
     >
       <span class="size-3 shrink-0 rounded-full border border-dashed border-muted-foreground" aria-hidden="true"></span>
@@ -259,6 +298,7 @@
       <button
         type="button"
         class="menu-item"
+        aria-pressed={tagId === tag.id}
         onclick={() => choose(tag.id)}
       >
         <span class="size-3 shrink-0 rounded-full border border-border" style="background-color: {getQuickNoteColor(tag.color, theme).bg};" aria-hidden="true"></span>

@@ -33,9 +33,7 @@
     theme,
     tags,
     untaggedColor,
-    reorderable = false,
     onOpen,
-    onMove,
     onPin,
     onColor,
     onBackground,
@@ -58,9 +56,7 @@
     tags: readonly QuickNoteTag[];
     /** Color of untagged notes, which a new tag avoids. */
     untaggedColor: EventColor;
-    reorderable?: boolean;
     onOpen: () => void;
-    onMove: (direction: -1 | 1) => void;
     onPin: (pinned: boolean) => void;
     onColor: (color: QuickNote["color"]) => void;
     onBackground: (background: QuickNote["background"]) => void;
@@ -116,12 +112,6 @@
   });
   const surfaceStyle = $derived(`--quick-card-bg: ${colors.bg}; --quick-card-fg: ${colors.text};`);
   const actionClass = "flex size-7 items-center justify-center rounded-md transition-colors hover:bg-black/10 aria-expanded:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current dark:hover:bg-white/10 dark:aria-expanded:bg-white/10";
-  function handleReorderKeydown(event: KeyboardEvent): void {
-    if (event.key !== "ArrowUp" && event.key !== "ArrowLeft" && event.key !== "ArrowDown" && event.key !== "ArrowRight") return;
-    event.preventDefault();
-    event.stopPropagation();
-    onMove(event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 1);
-  }
 </script>
 
 <article
@@ -134,7 +124,6 @@
     type="button"
     class={`relative block w-full text-left outline-none after:pointer-events-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-current focus-visible:after:ring-inset ${mobileLayout ? "min-h-12" : ""}`}
     onclick={onOpen}
-    onkeydown={reorderable ? handleReorderKeydown : undefined}
   >
     {#if note.images.length > 0}
       <!-- The images keep the text's inset from the card edges. -->

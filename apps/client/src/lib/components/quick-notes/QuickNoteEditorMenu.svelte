@@ -11,7 +11,9 @@
   import Trash2 from "@lucide/svelte/icons/trash";
   import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { formatShortcut } from "$lib/keyboard-shortcuts";
   import { quickNoteEditedTime } from "$lib/quick-notes/edited-time";
+  import { QUICK_NOTE_SHORTCUTS } from "$lib/quick-notes/shortcuts";
   import { anchoredPopover } from "$lib/utils/anchored-popover";
   import { focusFirstMenuItem, moveMenuFocus } from "$lib/utils/menu-keyboard";
   import { portal } from "$lib/utils/portal";
@@ -104,6 +106,7 @@
   {/if}
   <button type="button" role="menuitem" class="menu-item" onclick={() => choose(onTrash)}>
     <Trash2 strokeWidth={1.5} aria-hidden="true" /><span class="min-w-0 flex-1 truncate">{t("quickNotes.action.trash")}</span>
+    {#if !mobileLayout}<span class="ms-3 shrink-0 text-panel-detail text-muted-foreground">{formatShortcut(QUICK_NOTE_SHORTCUTS.trashOpenNote)}</span>{/if}
   </button>
 {/snippet}
 
@@ -129,7 +132,7 @@
     bind:this={menu}
     use:portal
     use:anchoredPopover={{ anchor: button ?? undefined, onOutside: () => closeMenu(), horizontalAlign: "end", preferredSide: "above" }}
-    class="surface-floating fixed z-90 flex w-floating-sm flex-col overflow-hidden"
+    class="surface-floating fixed z-90 flex w-floating-lg flex-col overflow-hidden"
     role="menu"
     aria-label={label}
     data-app-floating-surface

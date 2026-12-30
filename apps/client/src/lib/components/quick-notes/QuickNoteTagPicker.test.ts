@@ -79,6 +79,31 @@ describe("QuickNoteTagPicker", () => {
     flushSync();
   }
 
+  it("opens for its shortcut, picks with the arrows, and gives the keyboard back", async () => {
+    const onSelect = vi.fn();
+    const field = document.createElement("input");
+    document.body.append(field);
+    mountPicker({ onSelect, onCreate: vi.fn() });
+    field.focus();
+
+    const picker = component as unknown as { openFromShortcut: () => void };
+    picker.openFromShortcut();
+    await vi.waitFor(() => expect(document.activeElement).toBe(buttonWithText("No tag")));
+
+    const press = (key: string): void => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    };
+    press("ArrowDown");
+    expect(document.activeElement).toBe(buttonWithText("Work"));
+    press("ArrowDown");
+    expect(document.activeElement).toBe(buttonWithText("New tag"));
+    press("ArrowUp");
+    (document.activeElement as HTMLButtonElement).click();
+
+    expect(onSelect).toHaveBeenCalledWith("work");
+    await vi.waitFor(() => expect(document.activeElement).toBe(field));
+  });
+
   it("on phones, names a new tag in a dialog above the sheet, which Escape closes first", async () => {
     const host = mountPicker({ onSelect: vi.fn(), onCreate: vi.fn(), mobileLayout: true });
     host.querySelector<HTMLButtonElement>("button")?.click();

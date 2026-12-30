@@ -140,7 +140,7 @@ describe("QuickNotesMasonry reordering", () => {
   it("puts the elements in the visual order once the cards rest, and keeps the focus", async () => {
     const button = card("a").querySelector<HTMLButtonElement>("button")!;
     button.focus();
-    button.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    button.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true }));
     await tick();
     expect(card("b").style.transform).toBe("translate(0px, 0px)");
     expect(elementIds()).toEqual(["a", "b"]);

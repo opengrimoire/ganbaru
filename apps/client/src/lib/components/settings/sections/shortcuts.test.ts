@@ -249,7 +249,7 @@ describe("shortcut search", () => {
   it("matches either side of slash-separated modifiers", () => {
     expect(matchingActions("ctrl enter")).toContain("Save event");
     expect(matchingActions("cmd enter")).toContain("Save event");
-    expect(matchingActions("option left")).toEqual([]);
+    expect(matchingActions("option left")).toEqual(["Move a quick note in the order"]);
   });
 
   it("matches arrow shortcuts by arrow name or direction", () => {

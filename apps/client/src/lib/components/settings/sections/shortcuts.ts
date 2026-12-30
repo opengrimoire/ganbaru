@@ -1,5 +1,6 @@
 import { FIND_SHORTCUT, NEW_QUICK_NOTE_SHORTCUT, TITLE_BAR_SHORTCUTS, shortcutParts as platformShortcutParts } from "$lib/keyboard-shortcuts";
 import type { Translate } from "$lib/i18n/translator.svelte";
+import { QUICK_NOTE_SHORTCUTS } from "$lib/quick-notes/shortcuts";
 
 export interface ShortcutItem {
   keys: string[];
@@ -101,6 +102,31 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = Object.freeze([
     ],
   },
   {
+    title: "Quick notes",
+    items: [
+      { keys: ["Arrow left", "Arrow right", "Arrow up", "Arrow down"], action: "Select a quick note" },
+      {
+        keys: ["Shift + Arrow left", "Shift + Arrow right", "Shift + Arrow up", "Shift + Arrow down"],
+        action: "Select the quick notes nearby too",
+      },
+      {
+        keys: ["Alt + Arrow left", "Alt + Arrow right", "Alt + Arrow up", "Alt + Arrow down"],
+        action: "Move a quick note in the order",
+      },
+      { keys: [QUICK_NOTE_SHORTCUTS.open], action: "Open the selected quick note" },
+      { keys: [QUICK_NOTE_SHORTCUTS.selectAll], action: "Select all quick notes" },
+      { keys: [QUICK_NOTE_SHORTCUTS.copyText], action: "Copy the text of the selected quick notes" },
+      { keys: [QUICK_NOTE_SHORTCUTS.pin], action: "Pin or unpin quick notes" },
+      { keys: [QUICK_NOTE_SHORTCUTS.color], action: "Pick a quick note color" },
+      { keys: [QUICK_NOTE_SHORTCUTS.tag], action: "Pick a quick note tag" },
+      { keys: [QUICK_NOTE_SHORTCUTS.reminder], action: "Add a reminder to the open quick note" },
+      { keys: [QUICK_NOTE_SHORTCUTS.checklist], action: "Show or hide checkboxes in the open quick note" },
+      { keys: [QUICK_NOTE_SHORTCUTS.archive], action: "Archive quick notes, or bring them back" },
+      { keys: [QUICK_NOTE_SHORTCUTS.trash], action: "Move the selected quick notes to Trash" },
+      { keys: [QUICK_NOTE_SHORTCUTS.trashOpenNote], action: "Move the open quick note to Trash" },
+    ],
+  },
+  {
     title: "Music",
     items: [
       { keys: ["Spacebar"], action: "Play or pause" },
@@ -128,12 +154,41 @@ function localizedGroupTitle(title: string, t: Translate): string {
   if (title === "Calendar") return t("shortcutList.group.calendar");
   if (title === "Projects") return t("shortcutList.group.projects");
   if (title === "Chat") return t("shortcutList.group.chat");
+  if (title === "Quick notes") return t("shortcutList.group.quickNotes");
   if (title === "Music") return t("shortcutList.group.music");
   return title;
 }
 
 function localizedAction(action: string, t: Translate): string {
   switch (action) {
+    case "Select a quick note":
+      return t("shortcutList.action.selectQuickNote");
+    case "Select the quick notes nearby too":
+      return t("shortcutList.action.extendQuickNoteSelection");
+    case "Move a quick note in the order":
+      return t("shortcutList.action.reorderQuickNote");
+    case "Open the selected quick note":
+      return t("shortcutList.action.openQuickNote");
+    case "Select all quick notes":
+      return t("shortcutList.action.selectAllQuickNotes");
+    case "Copy the text of the selected quick notes":
+      return t("shortcutList.action.copyQuickNoteText");
+    case "Pin or unpin quick notes":
+      return t("shortcutList.action.pinQuickNote");
+    case "Pick a quick note color":
+      return t("shortcutList.action.colorQuickNote");
+    case "Pick a quick note tag":
+      return t("shortcutList.action.tagQuickNote");
+    case "Add a reminder to the open quick note":
+      return t("shortcutList.action.remindQuickNote");
+    case "Show or hide checkboxes in the open quick note":
+      return t("shortcutList.action.checklistQuickNote");
+    case "Archive quick notes, or bring them back":
+      return t("shortcutList.action.archiveQuickNote");
+    case "Move the selected quick notes to Trash":
+      return t("shortcutList.action.trashQuickNote");
+    case "Move the open quick note to Trash":
+      return t("shortcutList.action.trashOpenQuickNote");
     case "New tab":
       return t("shortcutList.action.newTab");
     case "Close tab":

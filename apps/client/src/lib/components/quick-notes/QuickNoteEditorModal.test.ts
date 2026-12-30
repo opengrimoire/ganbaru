@@ -328,6 +328,43 @@ describe("QuickNoteEditorModal", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("runs its shortcuts while the title or the body is being edited, and leaves the text keys to them", async () => {
+    mountEditor();
+    const press = (key: string, modifiers: KeyboardEventInit = { ctrlKey: true }): KeyboardEvent => {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...modifiers });
+      titleInput().dispatchEvent(event);
+      flushSync();
+      return event;
+    };
+    titleInput().focus();
+
+    press("p");
+    expect(buttonWithLabel("Unpin note").title).toBe("Unpin note (Ctrl + P)");
+
+    press("g");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.activeElement?.textContent).toContain("No tag");
+    document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.activeElement).toBe(titleInput());
+
+    expect(press("a").defaultPrevented).toBe(false);
+    expect(press("c").defaultPrevented).toBe(false);
+    expect(press("Delete", {}).defaultPrevented).toBe(false);
+    expect(press("d").defaultPrevented).toBe(true);
+  });
+
+  it("restores or deletes a note in Trash with the shortcuts that archive or trash another", () => {
+    const onRestore = vi.fn();
+    const onDelete = vi.fn();
+    mountEditor({ note: { ...note, trashedAt: "2026-11-21T10:00:00.000Z" }, onRestore, onDelete });
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "d", ctrlKey: true, cancelable: true }));
+    expect(onRestore).toHaveBeenCalledOnce();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", ctrlKey: true, shiftKey: true, cancelable: true }));
+    expect(onDelete).toHaveBeenCalledOnce();
+  });
+
   it("shows restore and permanent deletion for a note in Trash, without editing tools", () => {
     const onRestore = vi.fn();
     mountEditor({ note: { ...note, trashedAt: "2026-11-21T10:00:00.000Z" }, mobileLayout: true, onRestore });

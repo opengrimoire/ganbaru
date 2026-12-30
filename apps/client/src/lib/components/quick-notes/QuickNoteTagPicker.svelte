@@ -372,11 +372,11 @@
   >
     {@render content()}
     {#if creating && appearanceOpen}
-      <!-- Inside the picker so its Tab order covers both; a fixed panel is not clipped by the picker's overflow. -->
+      <!-- Inside the picker so its Tab order covers both; a fixed panel is not clipped by the picker's overflow. It takes the Quick notes panel colors like every other color panel, so swatches read against a neutral surface. -->
       <div
         bind:this={appearancePanel}
         class="surface-floating fixed max-h-[calc(100vh-1rem)] overflow-y-auto overscroll-contain p-2"
-        style="left: {appearancePosition.left}px; top: {appearancePosition.top}px;"
+        style="left: {appearancePosition.left}px; top: {appearancePosition.top}px; background-color: var(--cal-bg); color: var(--cal-time-label);"
         role="dialog"
         aria-label={t("quickNotes.tag.appearance")}
       >

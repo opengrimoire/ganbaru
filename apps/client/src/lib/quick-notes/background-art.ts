@@ -607,56 +607,105 @@ function thoughtTrail(pieces: number, from: number, to: number): QuickNoteBackgr
 
 const tubes = [testTube(160, 178, 242, 206), testTube(182, 178, 242, 218), testTube(204, 178, 242, 196)];
 
-/** The edges of the canvas in the art scene, whose painting continues the landscape around it. */
-const CANVAS = { left: 204, top: 106, right: 344, bottom: 208 } as const;
+/** The edges of the canvas in the art scene, whose painting continues what stands behind it. */
+const CANVAS = { left: 176, top: 86, right: 290, bottom: 232 } as const;
 
-/** How many points a painted hill takes per curve of its top edge. */
-const PAINTED_CURVE_STEPS = 12;
+/** How many points a curve takes when it becomes an outline that the canvas can crop. */
+const OUTLINE_CURVE_STEPS = 8;
+const OUTLINE_STALK_STEPS = 16;
 
-/** The hills of the art scene, seen both around the canvas and on it. */
-const farHill = { heights: [196, 182, 200, 188], step: 120, inside: [[20, 196], [100, 176], [180, 190], [262, 146], [330, 172], [450, 158]] } as const;
-const nearHill = { heights: [222, 212, 226, 214], step: 130, inside: [[40, 220], [130, 208], [220, 196], [300, 180], [370, 206], [460, 196]] } as const;
+/** A closed smooth outline guided by `points`. A guide point given twice makes a sharp corner. */
+function roundedOutline(points: readonly Point[]): Point[] {
+  return points.flatMap(([x, y], index) => {
+    const [beforeX, beforeY] = points[(index + points.length - 1) % points.length];
+    const [afterX, afterY] = points[(index + 1) % points.length];
+    return Array.from({ length: OUTLINE_CURVE_STEPS }, (_, step): Point => {
+      const way = step / OUTLINE_CURVE_STEPS;
+      const before = (1 - way) ** 2 / 2;
+      const after = way ** 2 / 2;
+      const middle = 1 - before - after;
+      return [beforeX * before + x * middle + afterX * after, beforeY * before + y * middle + afterY * after];
+    });
+  });
+}
 
-/** The part of a hill that the canvas covers. Its top edge meets the edge that `ground` draws outside. */
-function paintedHill({ inside }: { inside: readonly Point[] }): string {
-  const top: Point[] = [];
-  for (let index = 1; index < inside.length - 1; index++) {
-    const [beforeX, beforeY] = inside[index - 1];
-    const [x, y] = inside[index];
-    const [afterX, afterY] = inside[index + 1];
-    for (let step = 0; step < PAINTED_CURVE_STEPS; step++) {
-      const way = step / PAINTED_CURVE_STEPS;
-      const [from, bend, to] = [(1 - way) ** 2 / 2, way ** 2 / 2, 0.5 + way - way ** 2];
-      top.push([beforeX * from + afterX * bend + x * to, beforeY * from + afterY * bend + y * to]);
-    }
+/** The outline of a stalk or blade that bends from one point to another, as wide as `widthAt` each share of its way. */
+function stalkOutline(from: Point, bend: Point, to: Point, widthAt: (way: number) => number): Point[] {
+  const left: Point[] = [];
+  const right: Point[] = [];
+  for (let step = 0; step <= OUTLINE_STALK_STEPS; step++) {
+    const way = step / OUTLINE_STALK_STEPS;
+    const at = (axis: 0 | 1): number => (1 - way) ** 2 * from[axis] + 2 * way * (1 - way) * bend[axis] + way ** 2 * to[axis];
+    const slope = (axis: 0 | 1): number => (1 - way) * (bend[axis] - from[axis]) + way * (to[axis] - bend[axis]);
+    const reach = widthAt(way) / 2 / Math.hypot(slope(0), slope(1));
+    left.push([at(0) + slope(1) * reach, at(1) - slope(0) * reach]);
+    right.push([at(0) - slope(1) * reach, at(1) + slope(0) * reach]);
   }
-  const heightAt = (edge: number): number => {
-    const next = top.findIndex(([x]) => x >= edge);
-    const [fromX, fromY] = top[next - 1];
-    const [toX, toY] = top[next];
-    return fromY + (toY - fromY) * (edge - fromX) / (toX - fromX);
-  };
-  const { left, right, bottom } = CANVAS;
-  return polygon([
-    [left, bottom],
-    [left, heightAt(left)],
-    ...top.filter(([x]) => x > left && x < right),
-    [right, heightAt(right)],
-    [right, bottom],
-  ]);
+  return [...left, ...right.reverse()];
 }
 
-/** Half of a sun cut down its middle, on the left (-1) or right (1) side of `x`. */
-function halfSun(x: number, y: number, radius: number, side: -1 | 1): string {
-  return `M${x} ${y - radius}A${radius} ${radius} 0 0 ${side === 1 ? 1 : 0} ${x} ${y + radius}Z`;
+/** The part of an outline that lies on the canvas, cut along one edge of the canvas after another. */
+function onCanvas(outline: readonly Point[]): Point[] {
+  const edges = [[0, CANVAS.left, 1], [0, CANVAS.right, -1], [1, CANVAS.top, 1], [1, CANVAS.bottom, -1]] as const;
+  return edges.reduce<Point[]>((kept, [axis, edge, inward]) => kept.flatMap((point, index) => {
+    const next = kept[(index + 1) % kept.length];
+    const depth = (point[axis] - edge) * inward;
+    const nextDepth = (next[axis] - edge) * inward;
+    const corners: Point[] = depth >= 0 ? [point] : [];
+    if (depth >= 0 !== nextDepth >= 0) {
+      const way = depth / (depth - nextDepth);
+      corners.push([point[0] + (next[0] - point[0]) * way, point[1] + (next[1] - point[1]) * way]);
+    }
+    return corners;
+  }), [...outline]);
 }
 
-/** Half of a cypress cut down its middle, on the left (-1) or right (1) side of `x`. */
-function halfCypress(x: number, base: number, height: number, side: -1 | 1): string {
-  const across = (share: number): number => fixed(x + side * height * share);
-  const up = (share: number): number => fixed(base - height * share);
-  return `M${x} ${up(1)}C${across(0.07)} ${up(0.8)} ${across(0.15)} ${up(0.45)} ${across(0.12)} ${up(0.16)}Q${across(0.1)} ${base} ${x} ${base}Z`;
+/** Where the stems of the art scene leave the vase. The canvas ends at the middle of the vase, so half of the bunch is painted. */
+const VASE_MOUTH: Point = [CANVAS.right, 206];
+
+/** The tulips in the vase: the middle of each flower, how far it leans in degrees, and its size. */
+const TULIPS = [
+  { x: 209, y: 152, lean: -38, size: 1 },
+  { x: 241, y: 114, lean: -19, size: 1.12 },
+  { x: 284, y: 118, lean: -3, size: 1.14 },
+  { x: 333, y: 118, lean: 21, size: 1.08 },
+  { x: 361, y: 160, lean: 42, size: 0.98 },
+] as const;
+
+/** A tulip in side view, with three petal tips. */
+function tulipOutline({ x, y, lean, size }: (typeof TULIPS)[number]): Point[] {
+  const across = Math.cos(radians(lean)) * size;
+  const down = Math.sin(radians(lean)) * size;
+  const upright: readonly Point[] = [
+    [0, 14], [-10, 13], [-15, 2], [-13, -12], [-10, -20], [-10, -20], [-5, -13], [0, -22],
+    [0, -22], [5, -13], [10, -20], [10, -20], [13, -12], [15, 2], [10, 13],
+  ];
+  return roundedOutline(upright.map(([px, py]): Point => [x + px * across - py * down, y + px * down + py * across]));
 }
+
+/** The stem that carries a tulip up from the vase. */
+function tulipStem({ x, y, lean, size }: (typeof TULIPS)[number]): Point[] {
+  const [mouthX, mouthY] = VASE_MOUTH;
+  const base: Point = [x - Math.sin(radians(lean)) * 12 * size, y + Math.cos(radians(lean)) * 12 * size];
+  return stalkOutline([mouthX + (x - mouthX) * 0.12, mouthY], [mouthX + (x - mouthX) * 0.42, y + 48], base, () => 2.6);
+}
+
+/** A leaf of the tulips, from the vase out to its tip. */
+function tulipLeaf(bend: Point, tip: Point): Point[] {
+  return stalkOutline(VASE_MOUTH, bend, tip, (way) => 14 * Math.sin(Math.PI * way ** 0.8));
+}
+
+const vaseOutline = roundedOutline(([
+  [-16, 0], [-16, 0], [16, 0], [16, 0], [14, 12], [30, 28], [30, 54], [18, 70],
+  [14, 72], [14, 72], [-14, 72], [-14, 72], [-18, 70], [-30, 54], [-30, 28], [-14, 12],
+] as const).map(([x, y]): Point => [VASE_MOUTH[0] + x, VASE_MOUTH[1] - 8 + y]));
+
+/** The still life of the art scene from back to front, with its tones behind the canvas and painted on it. */
+const stillLife = [
+  { outlines: [...TULIPS.map(tulipStem), tulipLeaf([258, 178], [241, 168]), tulipLeaf([320, 182], [334, 176])], behind: 0.08, painted: 0.15 },
+  { outlines: [vaseOutline], behind: 0.13, painted: 0.21 },
+  { outlines: TULIPS.map(tulipOutline), behind: 0.12, painted: 0.22 },
+] as const;
 
 export const QUICK_NOTE_BACKGROUND_ART:Readonly<Record<QuickNoteBackground, QuickNoteBackgroundScene>> = Object.freeze({
   clouds: {
@@ -834,22 +883,19 @@ export const QUICK_NOTE_BACKGROUND_ART:Readonly<Record<QuickNoteBackground, Quic
     ],
   },
   art: {
-    focus: { x: 170, y: 82, size: 208 },
+    focus: { x: 152, y: 58, size: 240 },
     shapes: [
-      { d: halfSun(CANVAS.left, 138, 18, -1), tone: 0.07 },
-      { d: ground(farHill.heights, farHill.step, farHill.inside), tone: 0.06 },
-      { d: ground(nearHill.heights, nearHill.step, nearHill.inside), tone: 0.1 },
-      { d: halfCypress(CANVAS.right, 207, 72, 1), tone: 0.15 },
-      { d: ground([262, 256, 266, 258], 150, [[60, 260], [170, 262], [270, 250], [360, 248], [450, 254]]), tone: 0.15 },
-      { d: "M238 206L218 290M310 206L330 290", tone: 0.22, stroke: 4.5 },
-      { d: `${rect(271.5, 84, 5, 178)}${roundRect(265, 98, 18, 8, 2)}`, tone: 0.22 },
+      { d: surface(246), tone: 0.075 },
+      ...stillLife.map(({ outlines, behind }) => ({ d: outlines.map(polygon).join(""), tone: behind })),
+      { d: "M203 234L186 286M263 234L280 286", tone: 0.23, stroke: 4.5 },
+      { d: `${rect(230.5, 64, 5, 196)}${roundRect(224, 78, 18, 8, 2)}`, tone: 0.23 },
       { d: rect(CANVAS.left - 2, CANVAS.top - 2, CANVAS.right - CANVAS.left + 4, CANVAS.bottom - CANVAS.top + 4), tone: 0.01 },
       { d: rect(CANVAS.left, CANVAS.top, CANVAS.right - CANVAS.left, CANVAS.bottom - CANVAS.top), tone: 0.045 },
-      { d: halfSun(CANVAS.left, 138, 18, 1), tone: 0.13 },
-      { d: paintedHill(farHill), tone: 0.13 },
-      { d: paintedHill(nearHill), tone: 0.18 },
-      { d: halfCypress(CANVAS.right, 207, 72, -1), tone: 0.24 },
-      { d: roundRect(CANVAS.left + 4, CANVAS.bottom + 2, CANVAS.right - CANVAS.left - 8, 6, 2), tone: 0.22 },
+      ...stillLife.map(({ outlines, painted }) => ({
+        d: outlines.map(onCanvas).filter((outline) => outline.length > 0).map(polygon).join(""),
+        tone: painted,
+      })),
+      { d: roundRect(CANVAS.left + 4, CANVAS.bottom + 2, CANVAS.right - CANVAS.left - 8, 6, 2), tone: 0.23 },
     ],
   },
   mind: {

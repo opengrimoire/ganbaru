@@ -2,7 +2,7 @@ use super::*;
 use std::sync::mpsc;
 use std::time::Duration;
 
-const PATIENCE: Duration = Duration::from_secs(10);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(10);
 
 fn collector() -> (EventSink, mpsc::Receiver<DictationEvent>) {
     let (sender, events) = mpsc::channel();
@@ -16,7 +16,7 @@ fn collector() -> (EventSink, mpsc::Receiver<DictationEvent>) {
 
 /// A folder for one test, removed when the test ends.
 #[cfg(unix)]
-struct TestFolder(PathBuf);
+pub(crate) struct TestFolder(PathBuf);
 
 #[cfg(unix)]
 impl TestFolder {
@@ -40,25 +40,35 @@ impl Drop for TestFolder {
     }
 }
 
+/// A recognizer that is a shell script in the returned folder.
+#[cfg(unix)]
+pub(crate) fn helper_script(script: &str) -> (Recognizer, TestFolder) {
+    let folder = TestFolder::new();
+    let source = folder.0.join("source");
+    let program = folder.0.join("helper");
+    std::fs::write(&source, format!("#!/bin/sh\n{script}\n")).expect("writes the script");
+    // Another process writes the program. A file that this one has open for writing can reach a
+    // child that another test starts, and then the system refuses to run it.
+    let installed = Command::new("install")
+        .args(["-m", "755"])
+        .args([&source, &program])
+        .status()
+        .expect("runs install");
+    assert!(installed.success(), "installs the script");
+    let recognizer = Recognizer::Helper {
+        program,
+        models: folder.0.clone(),
+    };
+    (recognizer, folder)
+}
+
 /// A dictation whose recognizer is a shell script, with the queue and events of the real one.
 #[cfg(unix)]
 fn scripted(script: &str) -> (Dictation, mpsc::Receiver<DictationEvent>, TestFolder) {
-    use std::os::unix::fs::PermissionsExt as _;
-    let folder = TestFolder::new();
-    let program = folder.0.join("helper");
-    std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).expect("writes the script");
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
-        .expect("makes the script executable");
+    let (recognizer, folder) = helper_script(script);
     let (sink, events) = collector();
-    let dictation = Dictation::start(
-        Recognizer::Helper {
-            program,
-            models: folder.0.clone(),
-        },
-        Settings::live(Language::En),
-        sink,
-    )
-    .expect("starts");
+    let dictation =
+        Dictation::start(recognizer, Settings::live(Language::En), sink).expect("starts");
     (dictation, events, folder)
 }
 

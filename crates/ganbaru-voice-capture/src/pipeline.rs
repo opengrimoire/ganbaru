@@ -2,25 +2,24 @@
 //! and Ogg muxing into memory, with level events measured on the raw audio before voice cleanup.
 
 use std::ops::ControlFlow;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gstreamer as gst;
 use gstreamer::prelude::*;
 
 use crate::cleanup::VoiceCleanup;
+use crate::monitor::{BusOutcome, Monitor, watch_bus};
 use crate::{
-    CAPTURE_BITRATE, CAPTURE_SAMPLE_RATE, CaptureError, CaptureEvent, DeviceCandidate,
-    LEVEL_INTERVAL_MS, VoiceInput, device_id, resolve_input, rms_level, select_inputs,
+    CAPTURE_BITRATE, CAPTURE_SAMPLE_RATE, CaptureError, CaptureEvent, DeviceCandidate, VoiceInput,
+    device_id, resolve_input, select_inputs,
 };
 
 /// How long finishing waits for the muxer to write its last page.
 const FINISH_TIMEOUT: Duration = Duration::from_secs(3);
-/// How often the bus watcher checks whether the capture ended.
-const BUS_POLL: Duration = Duration::from_millis(100);
 /// Device class GStreamer providers use for audio inputs.
 const AUDIO_SOURCE_CLASS: &str = "Audio/Source";
 /// Type name of devices from the PulseAudio provider.
@@ -29,7 +28,7 @@ const PULSE_DEVICE_TYPE: &str = "GstPulseDevice";
 /// Receives capture events on GStreamer streaming threads.
 pub type EventSink = Arc<dyn Fn(CaptureEvent) + Send + Sync>;
 
-fn init() -> Result<(), CaptureError> {
+pub(crate) fn init() -> Result<(), CaptureError> {
     gst::init().map_err(|error| CaptureError::Unavailable(error.to_string()))
 }
 
@@ -102,81 +101,44 @@ pub fn list_inputs() -> Result<Vec<VoiceInput>, CaptureError> {
         .collect())
 }
 
-fn element(factory: &str) -> Result<gst::Element, CaptureError> {
+pub(crate) fn element(factory: &str) -> Result<gst::Element, CaptureError> {
     gst::ElementFactory::make(factory).build().map_err(|_| {
         CaptureError::Unavailable(format!("the GStreamer element {factory} is missing"))
     })
 }
 
-fn failed(error: impl std::fmt::Display) -> CaptureError {
+pub(crate) fn failed(error: impl std::fmt::Display) -> CaptureError {
     CaptureError::Failed(error.to_string())
 }
 
-/// State the streaming threads and the bus watcher share with the capture.
-struct Shared {
+/// The encoded audio of one capture.
+struct Encoded {
     bytes: Mutex<Vec<u8>>,
-    byte_count: AtomicU64,
     /// Encoded bytes beyond this are dropped; the caller finishes before reaching it.
     max_bytes: u64,
     overflowed: AtomicBool,
-    stopping: AtomicBool,
-    level: Mutex<LevelWindow>,
-    events: EventSink,
 }
 
-/// The loudest audio since the last level event.
-struct LevelWindow {
-    peak: f32,
-    last_sent: Option<Instant>,
-}
-
-impl Shared {
-    fn record_level(&self, level: f32) {
-        let mut window = self.level.lock().unwrap_or_else(PoisonError::into_inner);
-        window.peak = window.peak.max(level);
-        let due = window
-            .last_sent
-            .is_none_or(|sent| sent.elapsed() >= Duration::from_millis(LEVEL_INTERVAL_MS));
-        if !due {
-            return;
-        }
-        let peak = window.peak;
-        window.peak = 0.0;
-        window.last_sent = Some(Instant::now());
-        drop(window);
-        (self.events)(CaptureEvent::Level {
-            level: peak,
-            bytes: self.byte_count.load(Ordering::Relaxed),
-        });
-    }
-
-    fn append(&self, data: &[u8]) {
+impl Encoded {
+    /// Appends muxed bytes and returns the size so far.
+    fn append(&self, data: &[u8]) -> u64 {
         let mut bytes = self.bytes.lock().unwrap_or_else(PoisonError::into_inner);
         if (bytes.len() + data.len()) as u64 > self.max_bytes {
             self.overflowed.store(true, Ordering::Relaxed);
-            return;
+        } else {
+            bytes.extend_from_slice(data);
         }
-        bytes.extend_from_slice(data);
-        self.byte_count.store(bytes.len() as u64, Ordering::Relaxed);
+        bytes.len() as u64
     }
 }
 
-fn measure(shared: &Shared, buffer: &gst::BufferRef) {
-    let Ok(map) = buffer.map_readable() else {
-        return;
-    };
-    let samples = map
-        .as_slice()
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| i16::from_le_bytes(*pair));
-    shared.record_level(rms_level(samples));
-}
-
 /// Measures the raw audio of one buffer, then replaces it with cleaned audio.
-fn measure_and_clean(shared: &Shared, cleanup: &Mutex<VoiceCleanup>, buffer: &mut gst::BufferRef) {
-    measure(shared, buffer);
+fn measure_and_clean(
+    monitor: &Monitor,
+    cleanup: &Mutex<VoiceCleanup>,
+    buffer: &mut gst::BufferRef,
+) {
+    monitor.measure(buffer);
     let Ok(mut map) = buffer.map_writable() else {
         return;
     };
@@ -214,14 +176,14 @@ fn each_buffer_mut(info: &mut gst::PadProbeInfo, mut visit: impl FnMut(&mut gst:
     }
 }
 
-fn collect(shared: &Shared, buffer: &gst::BufferRef) {
+fn collect(monitor: &Monitor, encoded: &Encoded, buffer: &gst::BufferRef) {
     if let Ok(map) = buffer.map_readable() {
-        shared.append(map.as_slice());
+        monitor.set_bytes(encoded.append(map.as_slice()));
     }
 }
 
 /// Calls `visit` with every buffer a probe sees, single or in a list.
-fn each_buffer(info: &gst::PadProbeInfo, mut visit: impl FnMut(&gst::BufferRef)) {
+pub(crate) fn each_buffer(info: &gst::PadProbeInfo, mut visit: impl FnMut(&gst::BufferRef)) {
     match &info.data {
         Some(gst::PadProbeData::Buffer(buffer)) => visit(buffer),
         Some(gst::PadProbeData::BufferList(list)) => list.iter().for_each(visit),
@@ -229,16 +191,53 @@ fn each_buffer(info: &gst::PadProbeInfo, mut visit: impl FnMut(&gst::BufferRef))
     }
 }
 
-/// What the bus watcher saw last.
-enum BusOutcome {
-    Ended,
-    Failed(String),
+/// The source element of the requested microphone, or of the default one when it is gone or not
+/// given.
+pub(crate) fn microphone(
+    requested: Option<&str>,
+) -> Result<(gst::Element, VoiceInput), CaptureError> {
+    let inputs = listed_inputs()?;
+    let plain: Vec<VoiceInput> = inputs.iter().map(|listed| listed.input.clone()).collect();
+    let index = resolve_input(&plain, requested).ok_or(CaptureError::NoMicrophone)?;
+    let listed = &inputs[index];
+    let source = listed
+        .device
+        .create_element(None)
+        .map_err(|error| failed(format!("microphone source: {error}")))?;
+    Ok((source, listed.input.clone()))
+}
+
+/// A filter that makes the converters before it produce signed 16-bit mono audio at `rate`.
+pub(crate) fn mono_filter(rate: i32) -> Result<gst::Element, CaptureError> {
+    gst::ElementFactory::make("capsfilter")
+        .property(
+            "caps",
+            gst::Caps::builder("audio/x-raw")
+                .field("format", "S16LE")
+                .field("layout", "interleaved")
+                .field("channels", 1_i32)
+                .field("rate", rate)
+                .build(),
+        )
+        .build()
+        .map_err(|_| {
+            CaptureError::Unavailable("the GStreamer element capsfilter is missing".into())
+        })
+}
+
+/// A sink that takes buffers as fast as they arrive.
+pub(crate) fn discard() -> Result<gst::Element, CaptureError> {
+    let sink = element("fakesink")?;
+    sink.set_property("sync", false);
+    sink.set_property("async", false);
+    Ok(sink)
 }
 
 /// One running capture. Dropping it stops the pipeline and discards the audio.
 pub struct VoiceCapture {
     pipeline: gst::Pipeline,
-    shared: Arc<Shared>,
+    monitor: Arc<Monitor>,
+    encoded: Arc<Encoded>,
     outcome: Receiver<BusOutcome>,
     watcher: Option<JoinHandle<()>>,
     input: Option<VoiceInput>,
@@ -252,15 +251,8 @@ impl VoiceCapture {
         max_bytes: u64,
         events: EventSink,
     ) -> Result<Self, CaptureError> {
-        let inputs = listed_inputs()?;
-        let plain: Vec<VoiceInput> = inputs.iter().map(|listed| listed.input.clone()).collect();
-        let index = resolve_input(&plain, requested).ok_or(CaptureError::NoMicrophone)?;
-        let listed = &inputs[index];
-        let source = listed
-            .device
-            .create_element(None)
-            .map_err(|error| failed(format!("microphone source: {error}")))?;
-        Self::start_with_source(source, Some(listed.input.clone()), max_bytes, events)
+        let (source, input) = microphone(requested)?;
+        Self::start_with_source(source, Some(input), max_bytes, events)
     }
 
     /// Starts capturing from a source element, which tests replace with a generated signal.
@@ -273,54 +265,33 @@ impl VoiceCapture {
         init()?;
         let convert = element("audioconvert")?;
         let resample = element("audioresample")?;
-        let raw = gst::ElementFactory::make("capsfilter")
-            .property(
-                "caps",
-                gst::Caps::builder("audio/x-raw")
-                    .field("format", "S16LE")
-                    .field("layout", "interleaved")
-                    .field("channels", 1_i32)
-                    .field("rate", CAPTURE_SAMPLE_RATE)
-                    .build(),
-            )
-            .build()
-            .map_err(|_| {
-                CaptureError::Unavailable("the GStreamer element capsfilter is missing".into())
-            })?;
+        let raw = mono_filter(CAPTURE_SAMPLE_RATE)?;
         let encoder = element("opusenc")?;
         encoder.set_property("bitrate", CAPTURE_BITRATE);
         let muxer = element("oggmux")?;
-        let sink = element("fakesink")?;
-        sink.set_property("sync", false);
-        sink.set_property("async", false);
+        let sink = discard()?;
 
         let pipeline = gst::Pipeline::new();
         let chain = [&source, &convert, &resample, &raw, &encoder, &muxer, &sink];
         pipeline.add_many(chain).map_err(failed)?;
         gst::Element::link_many(chain).map_err(failed)?;
 
-        let shared = Arc::new(Shared {
+        let monitor = Arc::new(Monitor::new(events));
+        let encoded = Arc::new(Encoded {
             bytes: Mutex::new(Vec::new()),
-            byte_count: AtomicU64::new(0),
             max_bytes,
             overflowed: AtomicBool::new(false),
-            stopping: AtomicBool::new(false),
-            level: Mutex::new(LevelWindow {
-                peak: 0.0,
-                last_sent: None,
-            }),
-            events,
         });
         let raw_pad = raw
             .static_pad("src")
             .ok_or_else(|| failed("capsfilter has no src pad"))?;
-        let level_shared = Arc::clone(&shared);
+        let level_monitor = Arc::clone(&monitor);
         let cleanup = Mutex::new(VoiceCleanup::new());
         raw_pad.add_probe(
             gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST,
             move |_, info| {
                 each_buffer_mut(info, |buffer| {
-                    measure_and_clean(&level_shared, &cleanup, buffer);
+                    measure_and_clean(&level_monitor, &cleanup, buffer);
                 });
                 gst::PadProbeReturn::Ok
             },
@@ -328,50 +299,20 @@ impl VoiceCapture {
         let muxed_pad = muxer
             .static_pad("src")
             .ok_or_else(|| failed("oggmux has no src pad"))?;
-        let data_shared = Arc::clone(&shared);
+        let (size_monitor, data) = (Arc::clone(&monitor), Arc::clone(&encoded));
         muxed_pad.add_probe(
             gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST,
             move |_, info| {
-                each_buffer(info, |buffer| collect(&data_shared, buffer));
+                each_buffer(info, |buffer| collect(&size_monitor, &data, buffer));
                 gst::PadProbeReturn::Ok
             },
         );
 
-        let bus = pipeline
-            .bus()
-            .ok_or_else(|| failed("pipeline has no bus"))?;
-        let (sender, outcome) = mpsc::channel();
-        let watched = Arc::clone(&shared);
-        let watcher = std::thread::Builder::new()
-            .name("voice-capture-bus".into())
-            .spawn(move || {
-                while !watched.stopping.load(Ordering::Relaxed) {
-                    let Some(message) = bus.timed_pop_filtered(
-                        gst::ClockTime::from_mseconds(BUS_POLL.as_millis() as u64),
-                        &[gst::MessageType::Eos, gst::MessageType::Error],
-                    ) else {
-                        continue;
-                    };
-                    match message.view() {
-                        gst::MessageView::Eos(_) => {
-                            let _ = sender.send(BusOutcome::Ended);
-                        }
-                        gst::MessageView::Error(error) => {
-                            if !watched.stopping.load(Ordering::Relaxed) {
-                                (watched.events)(CaptureEvent::Failed);
-                            }
-                            let _ = sender.send(BusOutcome::Failed(error.error().to_string()));
-                        }
-                        _ => continue,
-                    }
-                    return;
-                }
-            })
-            .map_err(failed)?;
-
+        let (outcome, watcher) = watch_bus(&pipeline, Arc::clone(&monitor))?;
         let capture = Self {
             pipeline,
-            shared,
+            monitor,
+            encoded,
             outcome,
             watcher: Some(watcher),
             input,
@@ -402,12 +343,12 @@ impl VoiceCapture {
                 return Err(failed("the capture stopped before it finished"));
             }
         }
-        if self.shared.overflowed.load(Ordering::Relaxed) {
+        if self.encoded.overflowed.load(Ordering::Relaxed) {
             return Err(CaptureError::TooLarge);
         }
         Ok(std::mem::take(
             &mut *self
-                .shared
+                .encoded
                 .bytes
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner),
@@ -420,7 +361,7 @@ impl VoiceCapture {
     }
 
     fn stop(&mut self) {
-        self.shared.stopping.store(true, Ordering::Relaxed);
+        self.monitor.stop();
         let _ = self.pipeline.set_state(gst::State::Null);
         if let Some(watcher) = self.watcher.take() {
             let _ = watcher.join();

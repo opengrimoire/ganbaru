@@ -1,4 +1,4 @@
-//! Microphone listing and voice capture for Quick note recordings on Linux.
+//! Microphone listing and voice capture on Linux, for Quick note recordings and for dictation.
 //!
 //! WebKitGTK records media through GStreamer muxers that many distributions do not ship in a
 //! working state (WebM and Ogg recording need GStreamer 1.24.9, and its MP4 fallback writes
@@ -7,6 +7,9 @@
 //! way browsers clean microphone audio, encoded as Opus, and muxed into Ogg in memory. Only
 //! core GStreamer and elements of `gst-plugins-base` are needed beyond the microphone source.
 //!
+//! Speech recognition gets 16 kHz mono audio without that cleanup, straight from the microphone or
+//! decoded from a recording.
+//!
 //! The listing and selection rules here are pure; the GStreamer pipeline exists on Linux only.
 
 use serde::Serialize;
@@ -14,19 +17,27 @@ use serde::Serialize;
 #[cfg(target_os = "linux")]
 mod cleanup;
 #[cfg(target_os = "linux")]
+mod monitor;
+#[cfg(target_os = "linux")]
 mod pipeline;
 #[cfg(target_os = "linux")]
 mod sessions;
+#[cfg(target_os = "linux")]
+mod speech;
 
 #[cfg(target_os = "linux")]
 pub use pipeline::{EventSink, VoiceCapture, list_inputs};
 #[cfg(target_os = "linux")]
 pub use sessions::VoiceCaptures;
+#[cfg(target_os = "linux")]
+pub use speech::{AudioSink, SpeechCapture, decode_speech};
 
 /// Sample rate of the encoded recording.
 pub const CAPTURE_SAMPLE_RATE: i32 = 48_000;
 /// Opus bitrate of the encoded recording; speech stays clear and 30 minutes stay near 14 MB.
 pub const CAPTURE_BITRATE: i32 = 64_000;
+/// Sample rate of the audio speech recognition hears.
+pub const SPEECH_SAMPLE_RATE: i32 = 16_000;
 /// Shortest interval between two level events.
 pub const LEVEL_INTERVAL_MS: u64 = 50;
 
@@ -46,7 +57,8 @@ pub struct VoiceInput {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum CaptureEvent {
-    /// Loudness of the latest audio, between 0 and 1, and the encoded size so far.
+    /// Loudness of the latest audio, between 0 and 1, and the size of the
+    /// audio so far.
     Level { level: f32, bytes: u64 },
     /// The microphone stopped delivering audio, for example because it was unplugged.
     Failed,

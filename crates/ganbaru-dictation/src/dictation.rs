@@ -345,4 +345,4 @@ fn start_thread(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

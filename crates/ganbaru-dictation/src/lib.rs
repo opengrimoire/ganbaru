@@ -13,11 +13,15 @@ mod dictation;
 #[cfg(feature = "engine")]
 pub mod engine;
 mod locate;
+mod phrasing;
 pub mod protocol;
+mod sessions;
 
 #[cfg(feature = "engine")]
 pub use dictation::ModelBytes;
 pub use dictation::{Dictation, DictationError, EventSink, Recognizer};
+pub use phrasing::{Passage, Phrasing};
+pub use sessions::{Dictations, Listener};
 
 use serde::{Deserialize, Serialize};
 

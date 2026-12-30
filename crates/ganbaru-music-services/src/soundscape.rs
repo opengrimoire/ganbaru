@@ -1067,21 +1067,20 @@ fn valid_share(share: f64) -> bool {
     share.is_finite() && (0.0..=1.0).contains(&share)
 }
 
-/// The preset output, Music volume times preset level clamped to full scale, shared evenly by the layers.
-fn layer_volume(master: f64, preset_level: f64, count: usize) -> f64 {
-    (master * preset_level).clamp(0.0, 1.0) / count.max(1) as f64
+/// The volume of each layer: the preset output, Music volume times preset level clamped to full scale, shared in
+/// proportion to the layer levels. Volumes never add up to more than the preset output, so a mix of full-scale
+/// layers cannot clip, and a quiet accent takes little from the layers it accompanies.
+fn layer_volumes(master: f64, preset_level: f64, levels: &[f64]) -> Vec<f32> {
+    let output = (master * preset_level).clamp(0.0, 1.0);
+    let share = output / levels.iter().sum::<f64>().max(1.0);
+    levels.iter().map(|level| (share * level) as f32).collect()
 }
 
 fn layer_targets(request: &SoundscapeStartRequest, master: f64) -> Vec<f32> {
-    let base = layer_volume(
-        master,
-        request.preset_level,
-        1 + request.extra_sources.len(),
-    );
-    std::iter::once(request.level)
+    let levels: Vec<f64> = std::iter::once(request.level)
         .chain(request.extra_sources.iter().map(|layer| layer.level))
-        .map(|level| (base * level).clamp(0.0, 1.0) as f32)
-        .collect()
+        .collect();
+    layer_volumes(master, request.preset_level, &levels)
 }
 
 /// Every layer of a request in play order: the first sound, then the extra sources.
@@ -1417,8 +1416,7 @@ mod tests {
             keep_playing_layers: false,
         };
         assert!(validate_request(&request).is_ok());
-        assert!((layer_volume(0.4, 0.5, 2) - 0.1).abs() < f64::EPSILON);
-        assert_eq!(layer_targets(&request, 0.4), vec![0.1, 0.05]);
+        assert_volumes(&layer_targets(&request, 0.6), &[0.2, 0.1]);
         for invalid in [
             SoundscapeStartRequest {
                 level: 1.1,
@@ -1449,11 +1447,33 @@ mod tests {
     }
 
     #[test]
+    fn layers_share_the_output_in_proportion_to_their_levels() {
+        assert_volumes(&layer_volumes(1.0, 1.0, &[0.5]), &[0.5]);
+        assert_volumes(&layer_volumes(1.0, 1.0, &[0.6, 0.4]), &[0.6, 0.4]);
+        assert_volumes(&layer_volumes(1.0, 0.5, &[1.0, 0.25]), &[0.4, 0.1]);
+        assert_volumes(&layer_volumes(1.0, 1.0, &[0.0, 0.0]), &[0.0, 0.0]);
+        for levels in [vec![1.0; 16], vec![1.0, 0.1, 0.05], vec![0.3; 7]] {
+            let total: f32 = layer_volumes(1.0, 2.0, &levels).iter().sum();
+            assert!(total <= 1.0 + 1e-6, "{levels:?} add up to {total}");
+        }
+    }
+
+    fn assert_volumes(volumes: &[f32], expected: &[f32]) {
+        assert_eq!(volumes.len(), expected.len());
+        for (volume, wanted) in volumes.iter().zip(expected) {
+            assert!(
+                (volume - wanted).abs() < 1e-6,
+                "{volumes:?} instead of {expected:?}"
+            );
+        }
+    }
+
+    #[test]
     fn preset_output_follows_music_volume_and_clamps_at_full_scale() {
-        assert_eq!(layer_volume(0.0, 2.0, 1), 0.0);
-        assert_eq!(layer_volume(0.6, 1.0, 1), 0.6);
-        assert_eq!(layer_volume(0.8, 2.0, 1), 1.0);
-        assert_eq!(layer_volume(0.8, 2.0, 4), 0.25);
+        assert_volumes(&layer_volumes(0.0, 2.0, &[1.0]), &[0.0]);
+        assert_volumes(&layer_volumes(0.6, 1.0, &[1.0]), &[0.6]);
+        assert_volumes(&layer_volumes(0.8, 2.0, &[1.0]), &[1.0]);
+        assert_volumes(&layer_volumes(0.8, 2.0, &[1.0; 4]), &[0.25; 4]);
         let mut core = EngineCore::default();
         assert_eq!(core.master, 0.0);
         core.set_master(0.7);

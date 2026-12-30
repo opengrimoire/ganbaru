@@ -11,7 +11,7 @@ Only soundscapes play, one at a time. A soundscape has no volume of its own: it 
 - The soundscape level is a slider from -100% to +100%, a multiplier from 0 to 2 where 0% matches Music. Output never exceeds full scale.
 - A level change saves into the soundscape, so it starts at the same level next time.
 - New soundscapes start at 0%. The seeded rains start at -50% (Rain (heavy)), -25% (Rain (moderate)), and +25% (Rain (soft)).
-- Simultaneous layers share the soundscape's output to avoid sudden loudness.
+- Layers share the soundscape's output in proportion to their levels, so a mix never clips and a quiet layer takes little from the others.
 - Like Music, a soundscape never resumes on its own after an app launch or vault switch. The last soundscape stays selected until it plays again.
 - On Android, the phone's media volume is the Music volume, so the soundscape plays at its level beneath it. Mute still silences both.
 

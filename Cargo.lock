@@ -2469,6 +2469,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ganbaru-soundscape-synthesis"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "ganbaru-sync"
 version = "0.1.0"
 dependencies = [

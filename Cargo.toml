@@ -46,6 +46,7 @@ members = [
   "crates/ganbaru-sync-contracts",
   "crates/ganbaru-sync-replica",
   "crates/ganbaru-server",
+  "crates/ganbaru-soundscape-synthesis",
   "crates/ganbaru-themes",
   "crates/ganbaru-vault",
   "crates/ganbaru-vault-backup",
@@ -121,6 +122,7 @@ ganbaru-sync = { path = "crates/ganbaru-sync" }
 ganbaru-sync-contracts = { path = "crates/ganbaru-sync-contracts" }
 ganbaru-sync-replica = { path = "crates/ganbaru-sync-replica" }
 ganbaru-server = { path = "crates/ganbaru-server" }
+ganbaru-soundscape-synthesis = { path = "crates/ganbaru-soundscape-synthesis" }
 ganbaru-themes = { path = "crates/ganbaru-themes" }
 ganbaru-vault = { path = "crates/ganbaru-vault" }
 ganbaru-vault-backup = { path = "crates/ganbaru-vault-backup" }
@@ -273,6 +275,10 @@ opt-level = 3
 
 # Every database test copies a migrated template and runs its statements against this bundle.
 [profile.dev.package.libsqlite3-sys]
+opt-level = 3
+
+# A generated layer computes 48,000 frames each second, which is too slow for real time when unoptimized.
+[profile.dev.package.ganbaru-soundscape-synthesis]
 opt-level = 3
 
 # Sync tests sign, hash, and seal every record and bind every statement through these crates.

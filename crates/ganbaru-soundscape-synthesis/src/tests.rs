@@ -1,0 +1,215 @@
+use std::f64::consts::TAU;
+
+use super::*;
+
+const SEED: u64 = 0x5eed;
+/// Rain that never stops, as opposed to single drips.
+const STEADY_RAIN: [LayerKind; 7] = [
+    LayerKind::RainDistant,
+    LayerKind::RainSteady,
+    LayerKind::RainHeavy,
+    LayerKind::RainLeaves,
+    LayerKind::RainWindow,
+    LayerKind::RainRoof,
+    LayerKind::RainPuddles,
+];
+
+fn listen(kind: LayerKind, seed: u64, seconds: usize, strength: f32) -> Vec<Frame> {
+    let mut generator = Generator::new(kind, seed);
+    let mut block = [[0.0; 2]; BLOCK_FRAMES];
+    let mut frames = Vec::new();
+    while frames.len() < seconds * SAMPLE_RATE as usize {
+        generator.render(&mut block, strength);
+        frames.extend_from_slice(&block);
+    }
+    frames
+}
+
+/// One ear, through a band about an octave wide around `frequency`.
+fn band(frames: &[Frame], ear: usize, frequency: f64) -> Vec<f64> {
+    let (sin, cos) = (TAU * frequency / f64::from(SAMPLE_RATE)).sin_cos();
+    let alpha = sin / 2.8;
+    let scale = 1.0 / (1.0 + alpha);
+    let mut state = [0.0; 2];
+    frames
+        .iter()
+        .map(|frame| {
+            let input = alpha * scale * f64::from(frame[ear]);
+            let output = input + state[0];
+            state[0] = 2.0 * cos * scale * output + state[1];
+            state[1] = -input - (1.0 - alpha) * scale * output;
+            output
+        })
+        .collect()
+}
+
+fn power(samples: &[f64]) -> f64 {
+    samples.iter().map(|sample| sample * sample).sum::<f64>() / samples.len() as f64
+}
+
+/// How sparse a sound is: 3 for even noise, and more when it comes in separate events.
+fn kurtosis(samples: &[f64]) -> f64 {
+    let fourth = samples.iter().map(|sample| sample.powi(4)).sum::<f64>() / samples.len() as f64;
+    fourth / power(samples).powi(2)
+}
+
+fn correlation(left: &[f64], right: &[f64]) -> f64 {
+    let shared = left.iter().zip(right).map(|(a, b)| a * b).sum::<f64>() / left.len() as f64;
+    shared / (power(left) * power(right)).sqrt()
+}
+
+#[test]
+fn every_kind_has_its_own_stored_name() {
+    for kind in LayerKind::ALL {
+        assert_eq!(LayerKind::from_name(kind.as_str()), Some(kind));
+    }
+    assert_eq!(LayerKind::from_name("rain"), None);
+    assert_eq!(LayerKind::from_name(""), None);
+}
+
+#[test]
+fn a_seed_always_gives_the_same_sound_and_another_seed_does_not() {
+    for kind in LayerKind::ALL {
+        let sound = listen(kind, SEED, 12, 1.0);
+        assert_eq!(sound, listen(kind, SEED, 12, 1.0), "{}", kind.as_str());
+        assert_ne!(sound, listen(kind, SEED + 1, 12, 1.0), "{}", kind.as_str());
+    }
+}
+
+#[test]
+fn every_kind_is_heard_in_both_ears_and_stays_in_range_at_its_strongest() {
+    for kind in LayerKind::ALL {
+        let frames = listen(kind, SEED, 20, gain(HIGHEST_DECIBELS));
+        for ear in 0..2 {
+            let samples: Vec<f64> = frames.iter().map(|frame| f64::from(frame[ear])).collect();
+            let peak = samples.iter().fold(0.0_f64, |peak, sample| {
+                assert!(sample.is_finite(), "{}", kind.as_str());
+                peak.max(sample.abs())
+            });
+            let offset = samples.iter().sum::<f64>() / samples.len() as f64;
+            assert!(
+                (0.05..=1.0).contains(&peak),
+                "{}: peak {peak}",
+                kind.as_str()
+            );
+            assert!(offset.abs() < 0.01, "{}: offset {offset}", kind.as_str());
+        }
+    }
+}
+
+#[test]
+fn rain_is_made_of_drops_instead_of_even_noise() {
+    let noise = listen(LayerKind::Pink, SEED, 20, 1.0);
+    assert!((kurtosis(&band(&noise, 0, 2_000.0)) - 3.0).abs() < 0.3);
+    for kind in STEADY_RAIN {
+        let sparseness = kurtosis(&band(&listen(kind, SEED, 20, 1.0), 0, 2_000.0));
+        assert!(sparseness > 3.5, "{}: {sparseness}", kind.as_str());
+    }
+}
+
+#[test]
+fn rain_has_a_body_under_its_hiss() {
+    // Sharp highs without a body are what makes noise sound like frying.
+    for kind in STEADY_RAIN {
+        let frames = listen(kind, SEED, 20, 1.0);
+        let body = power(&band(&frames, 0, 900.0));
+        let hiss = power(&band(&frames, 0, 9_000.0));
+        assert!(body > 2.0 * hiss, "{}: {body} {hiss}", kind.as_str());
+    }
+}
+
+#[test]
+fn rain_surrounds_the_listener() {
+    for kind in STEADY_RAIN {
+        let frames = listen(kind, SEED, 20, 1.0);
+        let highs = correlation(&band(&frames, 0, 5_000.0), &band(&frames, 1, 5_000.0));
+        assert!(highs.abs() < 0.3, "{}: {highs}", kind.as_str());
+    }
+}
+
+#[test]
+fn steady_layers_are_about_equally_loud() {
+    let loudness = |kind| {
+        let frames = listen(kind, SEED, 20, 1.0);
+        let samples: Vec<f64> = frames.iter().map(|frame| f64::from(frame[0])).collect();
+        10.0 * power(&samples).log10()
+    };
+    for kind in STEADY_RAIN.into_iter().chain([LayerKind::Stream]) {
+        let level = loudness(kind);
+        assert!(
+            (-24.0..=-17.0).contains(&level),
+            "{}: {level} dB",
+            kind.as_str()
+        );
+    }
+}
+
+#[test]
+fn stronger_rain_gets_brighter_as_well_as_louder() {
+    let calm = listen(LayerKind::RainSteady, SEED, 20, gain(-6.0));
+    let strong = listen(LayerKind::RainSteady, SEED, 20, gain(6.0));
+    let rise = |frequency| {
+        10.0 * (power(&band(&strong, 0, frequency)) / power(&band(&calm, 0, frequency))).log10()
+    };
+    assert!(rise(200.0) > 6.0);
+    assert!(rise(5_000.0) > rise(200.0) + 1.0);
+}
+
+#[test]
+fn rain_keeps_its_level_over_a_long_time() {
+    let frames = listen(LayerKind::RainSteady, SEED, 120, 1.0);
+    let (first, last) = frames.split_at(frames.len() / 2);
+    let change = 10.0 * (power(&band(last, 0, 900.0)) / power(&band(first, 0, 900.0))).log10();
+    assert!(change.abs() < 1.5, "{change} dB");
+}
+
+/// Level changes of ten minutes at 100 steps per second.
+fn weather(seed: u64, amount: f32) -> Vec<f32> {
+    let mut variation = Variation::new(seed);
+    (0..60_000)
+        .map(|_| variation.advance(0.01, amount))
+        .collect()
+}
+
+#[test]
+fn a_layer_without_variation_keeps_its_level() {
+    assert!(weather(SEED, 0.0).iter().all(|level| *level == 0.0));
+}
+
+#[test]
+fn variation_swells_and_lulls_within_its_limits_without_jumps() {
+    let levels = weather(SEED, 1.0);
+    assert!(
+        levels
+            .iter()
+            .all(|level| (LOWEST_DECIBELS..=HIGHEST_DECIBELS).contains(level))
+    );
+    assert!(levels.iter().any(|level| *level > 4.0));
+    assert!(levels.iter().any(|level| *level < -8.0));
+    // The mean stays near the level the user chose.
+    let mean = levels.iter().sum::<f32>() / levels.len() as f32;
+    assert!(mean.abs() < 1.5, "{mean} dB");
+    let jump = levels
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).abs())
+        .fold(0.0, f32::max);
+    assert!(jump < 0.4, "{jump} dB");
+}
+
+#[test]
+fn less_variation_moves_less_at_the_same_moments() {
+    let full = weather(SEED, 1.0);
+    let half = weather(SEED, 0.5);
+    assert!(
+        full.iter()
+            .zip(&half)
+            .all(|(full, half)| (full * 0.5 - half).abs() < 1e-4)
+    );
+}
+
+#[test]
+fn layers_with_other_seeds_do_not_move_together() {
+    let first: Vec<f64> = weather(1, 1.0).into_iter().map(f64::from).collect();
+    let second: Vec<f64> = weather(2, 1.0).into_iter().map(f64::from).collect();
+    assert!(correlation(&first, &second).abs() < 0.4);
+}

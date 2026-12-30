@@ -1,0 +1,165 @@
+//! Procedural soundscape layers, rendered block by block without any recording.
+//!
+//! Each [`LayerKind`] has a voice that adds its sound to a stereo block. Rain voices combine a
+//! field of far drops, whose cost does not depend on how many fall, with near drops that are written
+//! ahead one at a time. [`Variation`] moves the level of any layer the way weather does.
+
+mod drops;
+mod dsp;
+mod field;
+mod lanes;
+mod nature;
+mod noise;
+mod rain;
+mod room;
+mod variation;
+
+#[cfg(test)]
+mod tests;
+
+use dsp::{Random, from_decibels, soften_peak};
+use nature::{Stream, Thunder, Waves, Wind};
+use noise::{Noise, NoiseColor};
+use rain::{DistantRain, Dripping, LeafRain, OpenRain, PuddleRain, RoofRain, WindowRain};
+use serde::{Deserialize, Serialize};
+
+pub use dsp::{BLOCK_FRAMES, Block, Frame, SAMPLE_RATE};
+pub use variation::{HIGHEST_DECIBELS, LOWEST_DECIBELS, Variation, gain};
+
+/// A sound that adds itself to a block.
+trait Voice: Send {
+    /// `strength` is the amplitude relative to the usual one. Weather gets denser and brighter
+    /// with it, not only louder.
+    fn render(&mut self, block: &mut Block, strength: f32);
+}
+
+/// Every sound the app can generate.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LayerKind {
+    White,
+    Pink,
+    Brown,
+    RainDistant,
+    RainSteady,
+    RainHeavy,
+    RainLeaves,
+    RainWindow,
+    RainRoof,
+    RainPuddles,
+    RainDripping,
+    Thunder,
+    Wind,
+    Stream,
+    Waves,
+}
+
+impl LayerKind {
+    pub const ALL: [Self; 15] = [
+        Self::White,
+        Self::Pink,
+        Self::Brown,
+        Self::RainDistant,
+        Self::RainSteady,
+        Self::RainHeavy,
+        Self::RainLeaves,
+        Self::RainWindow,
+        Self::RainRoof,
+        Self::RainPuddles,
+        Self::RainDripping,
+        Self::Thunder,
+        Self::Wind,
+        Self::Stream,
+        Self::Waves,
+    ];
+
+    /// The name this kind is stored under.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::White => "white",
+            Self::Pink => "pink",
+            Self::Brown => "brown",
+            Self::RainDistant => "rain-distant",
+            Self::RainSteady => "rain-steady",
+            Self::RainHeavy => "rain-heavy",
+            Self::RainLeaves => "rain-leaves",
+            Self::RainWindow => "rain-window",
+            Self::RainRoof => "rain-roof",
+            Self::RainPuddles => "rain-puddles",
+            Self::RainDripping => "rain-dripping",
+            Self::Thunder => "thunder",
+            Self::Wind => "wind",
+            Self::Stream => "stream",
+            Self::Waves => "waves",
+        }
+    }
+
+    /// The kind stored under `name`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == name)
+    }
+
+    /// Correction that brings every voice to a similar loudness, in decibels.
+    const fn trim(self) -> f32 {
+        match self {
+            Self::White | Self::Pink | Self::Brown | Self::Thunder | Self::Wind | Self::Waves => {
+                0.0
+            }
+            Self::RainRoof => 1.0,
+            Self::RainPuddles => 2.0,
+            Self::RainWindow | Self::RainDripping => 3.0,
+            Self::Stream => 4.0,
+            Self::RainLeaves => -1.0,
+            Self::RainSteady => -2.0,
+            Self::RainHeavy | Self::RainDistant => -2.5,
+        }
+    }
+
+    fn voice(self, random: Random) -> Box<dyn Voice> {
+        match self {
+            Self::White => Box::new(Noise::new(NoiseColor::White, random)),
+            Self::Pink => Box::new(Noise::new(NoiseColor::Pink, random)),
+            Self::Brown => Box::new(Noise::new(NoiseColor::Brown, random)),
+            Self::RainDistant => Box::new(DistantRain::new(random)),
+            Self::RainSteady => Box::new(OpenRain::steady(random)),
+            Self::RainHeavy => Box::new(OpenRain::heavy(random)),
+            Self::RainLeaves => Box::new(LeafRain::new(random)),
+            Self::RainWindow => Box::new(WindowRain::new(random)),
+            Self::RainRoof => Box::new(RoofRain::new(random)),
+            Self::RainPuddles => Box::new(PuddleRain::new(random)),
+            Self::RainDripping => Box::new(Dripping::new(random)),
+            Self::Thunder => Box::new(Thunder::new(random)),
+            Self::Wind => Box::new(Wind::new(random)),
+            Self::Stream => Box::new(Stream::new(random)),
+            Self::Waves => Box::new(Waves::new(random)),
+        }
+    }
+}
+
+/// One generated layer that plays forever.
+pub struct Generator {
+    voice: Box<dyn Voice>,
+    trim: f32,
+}
+
+impl Generator {
+    /// The same seed always gives the same sound.
+    pub fn new(kind: LayerKind, seed: u64) -> Self {
+        Self {
+            voice: kind.voice(Random::new(seed)),
+            trim: from_decibels(kind.trim()),
+        }
+    }
+
+    /// Fills `block` with the next frames at `strength` times the usual amplitude. No sample
+    /// leaves the range from -1 to 1.
+    pub fn render(&mut self, block: &mut Block, strength: f32) {
+        block.fill([0.0; 2]);
+        self.voice.render(block, strength);
+        for frame in block {
+            for sample in frame {
+                *sample = soften_peak(*sample * self.trim);
+            }
+        }
+    }
+}

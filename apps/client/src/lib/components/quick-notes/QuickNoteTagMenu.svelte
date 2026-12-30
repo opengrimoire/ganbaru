@@ -10,6 +10,7 @@
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import type { QuickNoteBackground } from "$lib/quick-notes/types";
   import { activateModalFocus } from "$lib/modal-focus";
+  import { sheetSurfaceStyle } from "$lib/components/ui/sheet-surface";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import type { Theme } from "$lib/themes";
   import { portal } from "$lib/utils/portal";
@@ -20,7 +21,7 @@
   /**
    * The menu of a Quick notes view: rename and delete actions when they apply, and a palette for its color, and the
    * background designs when `onBackground` is given. It opens against `anchor` without covering it, or as a bottom sheet
-   * on phones.
+   * on phones. It takes the Quick notes panel color like every other color panel, so swatches read against a neutral surface.
    */
   let {
     anchor,
@@ -135,7 +136,7 @@
   bind:this={menu}
   use:portal
   class="surface-floating fixed z-100 flex flex-col overflow-y-auto overscroll-contain {mobileLayout ? "" : "w-floating-sm"}"
-  style={menuStyle}
+  style="{sheetSurfaceStyle({ background: "var(--cal-bg)" })}; {menuStyle}"
   role="menu"
   tabindex="-1"
   aria-label={label}

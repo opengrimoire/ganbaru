@@ -592,14 +592,15 @@ const MIND_KNOT_END = mindTangle.length + UNWIND_SWELL_STEPS / 2;
 const thoughtKnot = smoothLineSpan(mindThread, 0, MIND_KNOT_END);
 
 /**
- * The rest of that thread, circling the person behind the head, in `pieces` of even length
- * whose tones run from `from` to `to` so the thread fades as it moves out.
+ * Thin lines from their point `start` to their end, each in `pieces` of even length whose tones run
+ * from `from` to `to`, so the lines fade together as they go.
  */
-function thoughtTrail(pieces: number, from: number, to: number): QuickNoteBackgroundShape[] {
-  const start = MIND_KNOT_END + 1;
-  const count = mindThread.length - 1 - start;
+function fadingLines(lines: readonly (readonly Point[])[], start: number, pieces: number, from: number, to: number): QuickNoteBackgroundShape[] {
   return Array.from({ length: pieces }, (_, piece) => ({
-    d: smoothLineSpan(mindThread, start + Math.round((count * piece) / pieces), start - 1 + Math.round((count * (piece + 1)) / pieces)),
+    d: lines.map((points) => {
+      const count = points.length - 1 - start;
+      return smoothLineSpan(points, start + Math.round((count * piece) / pieces), start - 1 + Math.round((count * (piece + 1)) / pieces));
+    }).join(""),
     tone: from + ((to - from) * piece) / (pieces - 1),
     stroke: 2.4,
   }));
@@ -607,38 +608,24 @@ function thoughtTrail(pieces: number, from: number, to: number): QuickNoteBackgr
 
 const tubes = [testTube(160, 178, 242, 206), testTube(182, 178, 242, 218), testTube(204, 178, 242, 196)];
 
-/** The outline of a line through `points` whose width is `widthAt` the index of each point, rounded at its last point. */
-function brushLine(points: readonly Point[], widthAt: (index: number) => number): string {
-  const left: Point[] = [];
-  const right: Point[] = [];
-  points.forEach(([x, y], index) => {
-    const [fromX, fromY] = points[Math.max(0, index - 1)];
-    const [toX, toY] = points[Math.min(points.length - 1, index + 1)];
-    const reach = widthAt(index) / 2 / Math.hypot(toX - fromX, toY - fromY);
-    left.push([x + (toY - fromY) * reach, y - (toX - fromX) * reach]);
-    right.push([x - (toY - fromY) * reach, y + (toX - fromX) * reach]);
-  });
-  const [endX, endY] = points[points.length - 1];
-  return `${smoothLine([...left, [endX, endY], ...right.reverse()])}Z${circle(endX, endY, widthAt(points.length - 1) / 2)}`;
-}
-
 /** Where the tip of the brush in the art scene touches, how far the brush leans in degrees, and its size. */
-const ART_TIP: Point = [262, 276];
+const ART_TIP: Point = [256, 280];
 const ART_BRUSH_LEAN = 44;
-const ART_BRUSH_SCALE = 1.25;
+const ART_BRUSH_SCALE = 0.86;
 
 /** The paint stroke of the art scene: the middle it sweeps clockwise around, how far it goes in radians, how much it bulges on the way, and how many points it takes. */
-const ART_MIDDLE: Point = [222, 172];
+const ART_MIDDLE: Point = [226, 180];
 const ART_SWEEP = 4.05;
-const ART_BULGE = 12;
+const ART_BULGE = 6;
 const ART_STEPS = 48;
 
 /** The width of the paint stroke at the tip of the brush and where it is widest. */
 const ART_TIP_WIDTH = 3;
-const ART_FULL_WIDTH = 80;
+const ART_FULL_WIDTH = 72;
 
-/** How many points the curl of a paint streak takes per turn. */
+/** How many points the curl of a paint streak takes per turn, and the radius it closes to. */
 const ART_CURL_STEPS = 18;
+const ART_CURL_END = 4;
 
 /** One streak of the paint stroke in the art scene. */
 interface PaintStreak {
@@ -649,25 +636,16 @@ interface PaintStreak {
   /** The radius its curl starts with and how many turns the curl makes. */
   curl: number;
   turns: number;
-  /** The radius its curl ends with and the share of its width left there. */
-  close: number;
-  taper: number;
-  tone: number;
 }
 
-/** The streaks of the paint stroke in the art scene: a dry one that trails off along its back, then the curling ones from the inner edge outward. */
+/** The streaks of the paint stroke in the art scene, from its inner edge outward. */
 const ART_STREAKS: readonly PaintStreak[] = [
-  { side: 0.86, release: 0.66, curl: 142, turns: 0.17, close: 120, taper: 0.05, tone: 0.13 },
-  { side: -0.86, release: 0.36, curl: 25, turns: 1.4, close: 4, taper: 0.34, tone: 0.12 },
-  { side: -0.58, release: 0.49, curl: 36, turns: 1.55, close: 4, taper: 0.34, tone: 0.2 },
-  { side: -0.29, release: 0.62, curl: 30, turns: 1.45, close: 4, taper: 0.34, tone: 0.15 },
-  { side: 0, release: 0.73, curl: 45, turns: 1.6, close: 4, taper: 0.34, tone: 0.25 },
-  { side: 0.29, release: 0.88, curl: 27, turns: 1.45, close: 4, taper: 0.34, tone: 0.17 },
-  { side: 0.58, release: 0.98, curl: 50, turns: 1.6, close: 4, taper: 0.34, tone: 0.22 },
+  { side: -0.9, release: 0.36, curl: 22, turns: 1.4 },
+  { side: -0.45, release: 0.5, curl: 28, turns: 1.45 },
+  { side: 0, release: 0.64, curl: 32, turns: 1.5 },
+  { side: 0.45, release: 0.8, curl: 34, turns: 1.5 },
+  { side: 0.9, release: 0.97, curl: 38, turns: 1.55 },
 ];
-
-/** The share of the paint stroke one streak covers, wider than an even split so neighbors overlap and leave no gap. */
-const ART_STREAK_SHARE = 1.22 / ART_STREAKS.length;
 
 /** The width of the paint stroke at a share of its sweep. */
 function paintWidth(way: number): number {
@@ -683,8 +661,8 @@ function paintPoint(way: number, side: number): Point {
   return [ART_MIDDLE[0] + radius * Math.sin(angle), ART_MIDDLE[1] - radius * Math.cos(angle)];
 }
 
-/** A streak of paint that follows the stroke from the tip of the brush, then leaves it in a closing curl. */
-function paintStreak({ side, release, curl, turns, close, taper, tone }: PaintStreak): QuickNoteBackgroundShape {
+/** The points of a streak of paint that follows the stroke from the tip of the brush, then leaves it in a closing curl. */
+function paintStreak({ side, release, curl, turns }: PaintStreak): Point[] {
   const swept = Math.round(release * ART_STEPS);
   const points = Array.from({ length: swept + 1 }, (_, index) => paintPoint(index / ART_STEPS, side));
   let [x, y] = points[swept];
@@ -692,15 +670,13 @@ function paintStreak({ side, release, curl, turns, close, taper, tone }: PaintSt
   const steps = Math.round(turns * ART_CURL_STEPS);
   const turn = turns * 2 * Math.PI / steps;
   for (let step = 1; step <= steps; step++) {
-    const chord = curl * (close / curl) ** (step / steps) * turn;
+    const chord = curl * (ART_CURL_END / curl) ** (step / steps) * turn;
     x += chord * Math.cos(heading + turn / 2);
     y += chord * Math.sin(heading + turn / 2);
     heading += turn;
     points.push([x, y]);
   }
-  const widthAt = (index: number): number => ART_STREAK_SHARE * paintWidth(Math.min(index, swept) / ART_STEPS)
-    * (1 - (1 - taper) * Math.max(0, index - swept) / steps);
-  return { d: brushLine(points, widthAt), tone };
+  return points;
 }
 
 /** Part of the brush in the art scene, drawn upright around its tip. */
@@ -884,24 +860,20 @@ export const QUICK_NOTE_BACKGROUND_ART:Readonly<Record<QuickNoteBackground, Quic
     ],
   },
   art: {
-    focus: { x: 88, y: 14, size: 284 },
+    focus: { x: 86, y: 28, size: 272 },
     shapes: [
-      { d: circle(240, 186, 156), tone: 0.05 },
-      { d: circle(264, 150, 38), tone: 0.1 },
-      ...ART_STREAKS.map(paintStreak),
-      { d: `${circle(327, 86, 4)}${circle(338, 104, 2.6)}${circle(331, 66, 2.2)}`, tone: 0.2 },
-      { d: brushPart("M-5.5 -78C-9 -112 -7.5 -132 -5 -170Q-3 -230 -2 -260H2Q3 -230 5 -170C7.5 -132 9 -112 5.5 -78Z"), tone: 0.29 },
-      { d: brushPart("M-11 -44L-7 -84Q0 -87 7 -84L11 -44Z"), tone: 0.17 },
-      { d: brushPart("M-10.4 -51Q0 -48 10.4 -51L9.8 -56Q0 -53 -9.8 -56ZM-8.1 -73Q0 -70.5 8.1 -73L7.6 -78Q0 -75.5 -7.6 -78Z"), tone: 0.29 },
-      { d: brushPart("M-11 -45C-16 -26 -10 -10 3 5C8 -8 16 -26 11 -45Q0 -41 -11 -45Z"), tone: 0.37 },
-      { d: brushPart("M-5.5 -36C-8 -24 -5 -12 0 -4M2 -36C3 -24 3 -14 2 -5"), tone: 0.28, stroke: 1.3 },
+      { d: circle(236, 186, 160), tone: 0.05 },
+      ...fadingLines(ART_STREAKS.map(paintStreak), 0, 16, 0.3, 0.13),
+      { d: brushPart("M-5 -76C-8.5 -108 -7 -122 -4.5 -150Q-3 -180 -2.6 -206A2.6 2.6 0 0 1 2.6 -206Q3 -180 4.5 -150C7 -122 8.5 -108 5 -76Z"), tone: 0.19 },
+      { d: brushPart("M-10.5 -46L-7 -80H7L10.5 -46Z"), tone: 0.14 },
+      { d: brushPart("M-10.5 -46C-16 -27 -10 -11 3 5C8 -8 16 -27 10.5 -46Z"), tone: 0.24 },
     ],
   },
   mind: {
     focus: { x: 122, y: 76, size: 224 },
     shapes: [
       { d: circle(MIND_MIDDLE[0], MIND_MIDDLE[1], MIND_HALO), tone: 0.05 },
-      ...thoughtTrail(24, 0.33, 0.15),
+      ...fadingLines([mindThread], MIND_KNOT_END + 1, 24, 0.33, 0.15),
       { d: profileHead(MIND_HEAD.x, MIND_HEAD.base, MIND_HEAD.scale, -1), tone: 0.19 },
       { d: thoughtKnot, tone: 0.33, stroke: 2.4 },
     ],

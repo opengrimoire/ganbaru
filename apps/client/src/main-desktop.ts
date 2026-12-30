@@ -32,7 +32,7 @@ import {
   DESKTOP_SHELL_BACKGROUND_TOKEN,
   readMountedRootBackground,
 } from "./lib/themes/native-background";
-import { mark as perfMark } from "$lib/stores/perf-log.svelte";
+import { pauseLaunch, resumeLaunch } from "$lib/stores/perf-log.svelte";
 import { appRunRequested } from "$lib/benchmark/app-run/marker";
 import { readBootBenchmarkState } from "$lib/benchmark/boot-state";
 
@@ -156,10 +156,12 @@ const appPromise = (async () => {
           layout: "fill",
           onRetry: () => {
             void unmount(notice);
+            resumeLaunch();
             resolve();
           },
         },
       });
+      pauseLaunch();
     });
   }
 
@@ -201,6 +203,7 @@ const appPromise = (async () => {
         },
       },
     });
+    pauseLaunch();
     return setupView;
   }
 
@@ -226,6 +229,7 @@ const appPromise = (async () => {
     let opening: Promise<MountedRoot> | null = null;
     return (currentView) => {
       if (opening) return opening;
+      resumeLaunch();
       opening = Promise.all([appModulePromise, workspacePreparation.catch(prepareWorkspace)])
         .then(async ([{ default: App }]) => {
           await createDefaultsForNewVault();
@@ -234,6 +238,8 @@ const appPromise = (async () => {
         })
         .catch((error: unknown) => {
           opening = null;
+          // The first-use screen stays for another try.
+          if (currentView) pauseLaunch();
           throw error;
         });
       return opening;
@@ -274,6 +280,7 @@ const appPromise = (async () => {
         },
       },
     });
+    pauseLaunch();
     return tourView;
   }
 
@@ -331,12 +338,11 @@ const appPromise = (async () => {
         initialInvitation,
         initialStatus,
         onComplete: async (activeVaultId: string) => {
-          perfMark("boot.onboarding-continue");
           await continueAfterAddDevice(vaultId, activeVaultId, openApp, onboardingView);
         },
       },
     });
-    perfMark("boot.onboarding-mounted");
+    pauseLaunch();
     return onboardingView;
   }
 

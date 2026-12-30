@@ -21,8 +21,10 @@
   } from "$lib/benchmark/registry";
   import type { BenchmarkScenarioMetadata } from "$lib/benchmark/types";
   import { perfLog, type PerfLogEntry, clear as clearPerfLog, setTracking } from "$lib/stores/perf-log.svelte";
+  import { launchTimeRows, type LaunchTimeRow } from "$lib/diagnostics/launch-time";
   import MemoryChart from "./MemoryChart.svelte";
   import type { MemorySample } from "$lib/diagnostics/memory-samples";
+  import { MEMORY_SERIES_COLOR_CLASS } from "$lib/diagnostics/memory-series";
   import { SAMPLE_CAP, SAMPLE_INTERVAL_MS, samplesToCsv } from "$lib/diagnostics/memory-samples";
   import {
     memoryDisplayRows,
@@ -116,38 +118,7 @@
   });
 
   let launchExpanded = $state(false);
-  /**
-   * Boot timeline rows. Each entry shows the time spent reaching that
-   * milestone from the previous one, so the column reads as "this step took
-   * X ms." The synthetic `shell-startup` row at the top covers the gap
-   * between process spawn and `boot.script-start`. `boot.script-start`
-   * itself is the anchor and is omitted: its delta would be 0 by definition.
-   * `boot.rawblocks-set` is also omitted because it fires immediately after
-   * `boot.sql-children-done`, so its delta carries no information.
-   */
-  type BootRow = { label: string; deltaMs: number };
-  const HIDDEN_BOOT_TAGS = new Set(["boot.rawblocks-set"]);
-  const bootRows = $derived.by<BootRow[]>(() => {
-    const rows: BootRow[] = [];
-    if (shellStartupMs !== null) {
-      rows.push({ label: "shell-startup", deltaMs: shellStartupMs });
-    }
-    let prev: PerfLogEntry | null = null;
-    for (const entry of perfLog.entries) {
-      if (!entry.tag.startsWith("boot.")) continue;
-      if (HIDDEN_BOOT_TAGS.has(entry.tag)) continue;
-      if (prev === null) {
-        prev = entry;
-        continue;
-      }
-      rows.push({
-        label: entry.tag.replace(/^boot\./, ""),
-        deltaMs: Math.round((entry.t - prev.t) * 10) / 10,
-      });
-      prev = entry;
-    }
-    return rows;
-  });
+  const bootRows = $derived(launchTimeRows(perfLog.entries, shellStartupMs, perfLog.launchPauses));
 
   /**
    * Headline Launch time, derived as the sum of all visible boot row deltas.
@@ -323,7 +294,7 @@
     if (speedLogEl) speedLogEl.scrollTop = speedLogEl.scrollHeight;
   });
 
-  function formatBootRowText(row: BootRow): string {
+  function formatBootRowText(row: LaunchTimeRow): string {
     const value = formatNumber(locale, row.deltaMs, { maximumFractionDigits: 1 });
     return `  ${row.label.padEnd(20)} ${value} ms`;
   }
@@ -533,7 +504,10 @@
     <div class="mt-2 space-y-1.5" aria-busy={displayReport === null}>
       {#each memoryRows as row (row.label)}
         <div class="flex items-baseline justify-between">
-          <span class="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+          <span class="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+            {#if perfLive}
+              <span class={cn("h-0.5 w-2.5 shrink-0 rounded-full bg-current", MEMORY_SERIES_COLOR_CLASS[row.label])} aria-hidden="true"></span>
+            {/if}
             <span>{memoryLabel(row.label)}</span>
           </span>
           {#if row.mb === null}
@@ -563,7 +537,7 @@
         <MemoryChart
           samples={memorySamples}
           width={240}
-          height={64}
+          height={112}
           onHover={(s) => { chartHoverSample = s; }}
         />
       </div>

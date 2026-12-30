@@ -42,6 +42,13 @@ export function categorizeMemoryProcessName(name: string): MemoryProcessCategory
   return "Frontend";
 }
 
+/** Sums the memory of the processes that belong to each part of the app. */
+export function memoryByCategory(processes: readonly ProcessMemory[]): Record<MemoryProcessCategory, number> {
+  const byCategory: Record<MemoryProcessCategory, number> = { Backend: 0, Frontend: 0, Network: 0 };
+  for (const { name, mb } of processes) byCategory[categorizeMemoryProcessName(name)] += mb;
+  return byCategory;
+}
+
 export function memoryDisplayRows(report: MemoryReport | null): MemoryDisplayRow[] {
   if (!report) {
     return [
@@ -50,14 +57,7 @@ export function memoryDisplayRows(report: MemoryReport | null): MemoryDisplayRow
     ];
   }
 
-  const byCategory: Record<MemoryProcessCategory, number> = {
-    Backend: 0,
-    Frontend: 0,
-    Network: 0,
-  };
-  for (const processMemory of report.processes) {
-    byCategory[categorizeMemoryProcessName(processMemory.name)] += processMemory.mb;
-  }
+  const byCategory = memoryByCategory(report.processes);
 
   return [
     ...MEMORY_PROCESS_CATEGORIES.map((label) => ({ label, mb: byCategory[label] })),

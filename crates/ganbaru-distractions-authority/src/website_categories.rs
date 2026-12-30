@@ -176,18 +176,41 @@ pub fn limit_configuration_digest(root: &Value) -> Result<String, serde_json::Er
         .flatten()
         .filter_map(|limit| limit.get("categories").and_then(Value::as_array))
         .any(|categories| !categories.is_empty());
-    let bytes = if counts_categories {
+    let digested = if counts_categories {
         let rules = &root["distractions"];
-        serde_json::to_vec(&json!([
+        json!([
             limits,
             rules["customCategoryStacks"],
             rules["exceptionHosts"],
             rules["exceptionApps"],
-        ]))?
+        ])
     } else {
-        serde_json::to_vec(limits)?
+        limits.clone()
     };
+    let bytes = serde_json::to_vec(&with_sorted_keys(&digested))?;
     Ok(format!("{:x}", Sha256::digest(bytes)))
+}
+
+/// Copies `value` with the keys of every object in sorted order.
+///
+/// `serde_json` writes object keys sorted or in insertion order, by a Cargo feature that each
+/// binary resolves on its own. The app and the browser host are separate binaries, so they agree
+/// on a digest only when its bytes do not depend on that order.
+fn with_sorted_keys(value: &Value) -> Value {
+    match value {
+        Value::Array(items) => Value::Array(items.iter().map(with_sorted_keys).collect()),
+        Value::Object(fields) => {
+            let mut sorted: Vec<(&String, &Value)> = fields.iter().collect();
+            sorted.sort_by(|left, right| left.0.cmp(right.0));
+            Value::Object(
+                sorted
+                    .into_iter()
+                    .map(|(key, field)| (key.clone(), with_sorted_keys(field)))
+                    .collect(),
+            )
+        }
+        scalar => scalar.clone(),
+    }
 }
 
 /// Normalizes a host or `*.` host pattern, or `None` when `input` is not one.
@@ -273,5 +296,29 @@ mod tests {
             digest(&root(json!(["gaming"]), json!([]))),
             digest(&root(json!(["gaming"]), exception))
         );
+    }
+
+    /// The app and the browser host build `serde_json` with different key orders, so the digest
+    /// is pinned to bytes that neither build can change.
+    #[test]
+    fn limit_digest_ignores_the_key_order_of_the_rules() {
+        let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+        let digest = |text: &str| limit_configuration_digest(&parse(text)).unwrap();
+
+        let entries_only = r#"{"distractions":{"limits":{"items":[{"name":"A","id":"a","categories":[]}],"enabled":true}}}"#;
+        let entries_only_sorted = r#"{"distractions":{"limits":{"enabled":true,"items":[{"categories":[],"id":"a","name":"A"}]}}}"#;
+        assert_eq!(
+            digest(entries_only),
+            "e5225bfb50e6e08369443f1d12d9a4d034ca3c244e3a275771a7c8d60a11f9f1"
+        );
+        assert_eq!(digest(entries_only), digest(entries_only_sorted));
+
+        let with_category = r#"{"distractions":{"limits":{"items":[{"name":"A","id":"a","categories":["gaming"]}],"enabled":true},"exceptionHosts":[{"host":"a.example","enabled":true}]}}"#;
+        let with_category_sorted = r#"{"distractions":{"exceptionHosts":[{"enabled":true,"host":"a.example"}],"limits":{"enabled":true,"items":[{"categories":["gaming"],"id":"a","name":"A"}]}}}"#;
+        assert_eq!(
+            digest(with_category),
+            "e86298eecb63343f4261c1ddeac3ecfe84c50ecb0d7cc22e7bcaa636e97b99e3"
+        );
+        assert_eq!(digest(with_category), digest(with_category_sorted));
     }
 }

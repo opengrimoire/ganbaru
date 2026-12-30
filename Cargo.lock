@@ -2233,6 +2233,7 @@ name = "ganbaru-music-player"
 version = "0.1.0"
 dependencies = [
  "ganbaru-music-library",
+ "gstreamer",
  "rodio",
  "serde",
  "tokio",

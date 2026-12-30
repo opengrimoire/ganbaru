@@ -72,7 +72,7 @@ describe("MusicReviewArtwork", () => {
     const view = await show(trackOf("local-file", "video"), "/Music/first.mp4");
     view.props.videoPath = "/Music/second.mp4";
     await tick();
-    expect(loadMusicVideoStill.mock.calls[0][1].aborted).toBe(true);
+    expect(loadMusicVideoStill.mock.calls[0][2].aborted).toBe(true);
     finish({ picture: document.createElement("canvas"), ratio: 1 });
     await tick();
     expect(view.picture.querySelector("canvas")).toBeNull();

@@ -280,6 +280,10 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
     if pomodoro::overlay::shortcut_watcher::run_if_requested() {
         return;
     }
+    #[cfg(target_os = "linux")]
+    if ganbaru_music_player::video_still::run_if_requested() {
+        return;
+    }
     PROCESS_START.set(std::time::Instant::now()).ok();
 
     let app = benchmark::app_run::with_request_marker(tauri::Builder::default())
@@ -706,6 +710,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::commands::music_tab_cancel_read,
             music::commands::music_tab_show,
             music::player::media_player_probe,
+            #[cfg(target_os = "linux")]
+            music::player::music_video_still,
             music::commands::music_soundscape_start,
             music::commands::music_soundscape_pause,
             music::commands::music_soundscape_resume,

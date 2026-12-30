@@ -33,6 +33,29 @@ pub(crate) async fn media_player_probe(
     })?
 }
 
+/// Reads one frame of a local video as an image data URL, or nothing when it shows no picture.
+/// Linux only, because a page there cannot copy a frame that a graphics card decoded.
+#[cfg(target_os = "linux")]
+#[tauri::command]
+pub(crate) async fn music_video_still(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<Option<String>, String> {
+    let video = tauri::async_runtime::spawn_blocking(move || {
+        super::handles::authorize(
+            &app,
+            &path,
+            ganbaru_music_services::path_authority::MusicPathKind::File,
+        )
+        .map_err(|error| error.message().to_string())
+    })
+    .await
+    .map_err(|error| format!("video still task failed: {error}"))??;
+    let picture = ganbaru_music_player::video_still::read_video_still(&video).await?;
+    Ok(picture
+        .map(|jpeg| ganbaru_music_services::artwork_files::image_data_url("image/jpeg", &jpeg)))
+}
+
 /// Inspect a selected document without mutating decoder or session state.
 #[cfg(target_os = "android")]
 #[tauri::command]

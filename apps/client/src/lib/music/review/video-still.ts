@@ -1,3 +1,6 @@
+import { readVideoStill } from "$lib/api/media-player";
+import { BUILD_PLATFORM } from "$lib/platform";
+
 const STILL_MAX_WIDTH_PX = 640;
 /** The first frames of a video are often black, so the still comes from a little later. */
 const STILL_POSITION_SHARE = 0.1;
@@ -10,7 +13,7 @@ export const DEFAULT_VIDEO_RATIO = 16 / 9;
 
 /** One frame of a video, and the width of the video divided by its height. */
 export interface MusicVideoStill {
-  picture: HTMLCanvasElement;
+  picture: HTMLCanvasElement | HTMLImageElement;
   ratio: number;
 }
 
@@ -32,8 +35,30 @@ export function videoStillPositionS(durationS: number): number {
     : 0;
 }
 
-/** Reads one frame of a local video, or returns null when it was aborted or shows no picture. The decoder closes at once. */
-export async function loadMusicVideoStill(
+/** Reads one frame of the local video at `path`, or returns null when it was aborted or shows no picture. */
+export function loadMusicVideoStill(
+  path: string,
+  hold: () => Promise<HeldFile>,
+  signal: AbortSignal,
+): Promise<MusicVideoStill | null> {
+  // WebKitGTK draws noise for a frame that a graphics card decoded, so the backend reads it on Linux.
+  return BUILD_PLATFORM === "linux" ? readBackendStill(path, signal) : captureVideoStill(hold, signal);
+}
+
+/** Shows the frame that the backend read. */
+export async function readBackendStill(path: string, signal: AbortSignal): Promise<MusicVideoStill | null> {
+  const source = await readVideoStill(path);
+  if (source === null || signal.aborted) return null;
+  const picture = new Image();
+  picture.alt = "";
+  picture.draggable = false;
+  picture.src = source;
+  await picture.decode();
+  return signal.aborted ? null : { picture, ratio: videoAreaRatio(picture.naturalWidth, picture.naturalHeight) };
+}
+
+/** Copies a frame from a video element that no page shows. The decoder closes at once. */
+export async function captureVideoStill(
   hold: () => Promise<HeldFile>,
   signal: AbortSignal,
 ): Promise<MusicVideoStill | null> {

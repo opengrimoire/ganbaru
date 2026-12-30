@@ -62,7 +62,7 @@
     const path = wantedStillPath;
     if (path === null || untrack(() => loadedStill?.path) === path) return;
     const request = new AbortController();
-    loadMusicVideoStill(() => player.holdLocalFile(path), request.signal).then((loaded) => {
+    loadMusicVideoStill(path, () => player.holdLocalFile(path), request.signal).then((loaded) => {
       if (loaded && !request.signal.aborted) loadedStill = { ...loaded, path };
     }, (error: unknown) => {
       console.warn("Unable to read a frame of a Music video.", error);
@@ -70,9 +70,9 @@
     return () => request.abort();
   });
 
-  /** Shows a canvas that was drawn elsewhere. */
-  function showPicture(container: HTMLElement, picture: HTMLCanvasElement): { update: (next: HTMLCanvasElement) => void } {
-    const show = (next: HTMLCanvasElement) => {
+  /** Shows a picture that was made elsewhere. */
+  function showPicture(container: HTMLElement, picture: MusicVideoStill["picture"]): { update: (next: MusicVideoStill["picture"]) => void } {
+    const show = (next: MusicVideoStill["picture"]) => {
       next.className = "h-full w-full object-contain";
       container.replaceChildren(next);
     };

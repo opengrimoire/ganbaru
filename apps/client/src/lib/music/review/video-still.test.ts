@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_VIDEO_RATIO, loadMusicVideoStill, videoAreaRatio, videoStillPositionS } from "./video-still";
+import { captureVideoStill, DEFAULT_VIDEO_RATIO, readBackendStill, videoAreaRatio, videoStillPositionS } from "./video-still";
+
+const { readVideoStill } = vi.hoisted(() => ({ readVideoStill: vi.fn() }));
+
+vi.mock("$lib/api/media-player", () => ({ readVideoStill }));
 
 describe("video still layout", () => {
   it("follows the shape of the video but never gets narrower than a square", () => {
@@ -20,7 +24,40 @@ describe("video still layout", () => {
   });
 });
 
-describe("loadMusicVideoStill", () => {
+describe("readBackendStill", () => {
+  const decode = vi.fn(async () => undefined);
+
+  beforeEach(() => {
+    // jsdom decodes no pictures.
+    Object.defineProperties(HTMLImageElement.prototype, {
+      decode: { configurable: true, value: decode },
+      naturalWidth: { configurable: true, get: () => 640 },
+      naturalHeight: { configurable: true, get: () => 480 },
+    });
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("shows the frame that the backend read in the shape of the video", async () => {
+    readVideoStill.mockResolvedValue("data:image/jpeg;base64,AAAA");
+    const still = await readBackendStill("/Music/clip.webm", new AbortController().signal);
+    expect(readVideoStill).toHaveBeenCalledWith("/Music/clip.webm");
+    expect(still?.picture.getAttribute("src")).toBe("data:image/jpeg;base64,AAAA");
+    expect(still?.ratio).toBeCloseTo(4 / 3);
+  });
+
+  it("returns no still for a video without a picture or a track that changed", async () => {
+    readVideoStill.mockResolvedValue(null);
+    expect(await readBackendStill("/Music/broken.webm", new AbortController().signal)).toBeNull();
+    readVideoStill.mockResolvedValue("data:image/jpeg;base64,AAAA");
+    expect(await readBackendStill("/Music/clip.webm", AbortSignal.abort())).toBeNull();
+    expect(decode).not.toHaveBeenCalled();
+  });
+});
+
+describe("captureVideoStill", () => {
   const release = vi.fn();
   const drawImage = vi.fn();
   let video: HTMLVideoElement;
@@ -51,7 +88,7 @@ describe("loadMusicVideoStill", () => {
   }
 
   it("draws a later frame at a small size and lets the file go", async () => {
-    const loading = loadMusicVideoStill(async () => ({ url: "http://media/clip", release }), new AbortController().signal);
+    const loading = captureVideoStill(async () => ({ url: "http://media/clip", release }), new AbortController().signal);
     await vi.waitFor(() => expect(video.getAttribute("src")).toBe("http://media/clip"));
     decode(1280, 720);
     expect(video.currentTime).toBe(10);
@@ -66,7 +103,7 @@ describe("loadMusicVideoStill", () => {
   });
 
   it("returns no still for a file that does not decode", async () => {
-    const loading = loadMusicVideoStill(async () => ({ url: "http://media/broken", release }), new AbortController().signal);
+    const loading = captureVideoStill(async () => ({ url: "http://media/broken", release }), new AbortController().signal);
     await vi.waitFor(() => expect(video.hasAttribute("src")).toBe(true));
     video.dispatchEvent(new Event("error"));
 
@@ -76,7 +113,7 @@ describe("loadMusicVideoStill", () => {
 
   it("stops and lets the file go when the track changes", async () => {
     const request = new AbortController();
-    const loading = loadMusicVideoStill(async () => ({ url: "http://media/clip", release }), request.signal);
+    const loading = captureVideoStill(async () => ({ url: "http://media/clip", release }), request.signal);
     await vi.waitFor(() => expect(video.hasAttribute("src")).toBe(true));
     request.abort();
 

@@ -560,6 +560,7 @@ mod tests {
             ("commands.rs", "music_register_media_file"),
             ("commands.rs", "music_register_track_artwork"),
             ("player.rs", "media_player_probe"),
+            ("player.rs", "music_video_still"),
         ] {
             let source =
                 std::fs::read_to_string(root.join(file)).expect("read Music command source");

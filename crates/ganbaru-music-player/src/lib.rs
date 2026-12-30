@@ -15,6 +15,8 @@ use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, SampleRate, Sou
 use serde::{Deserialize, Serialize};
 
 pub mod app_sounds;
+#[cfg(target_os = "linux")]
+pub mod video_still;
 mod worker;
 use worker::{DeliveryAuthority, PlaybackController};
 

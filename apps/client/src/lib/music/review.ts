@@ -15,6 +15,7 @@ import { isManagedMusicArtworkReference } from "$lib/music/managed-artwork";
 import { orderMusicPlaylists } from "$lib/music/playlists/order";
 import { sidecarArtworkRelativePath } from "$lib/music/artwork-identity";
 import { resolveLocalMusicPath } from "$lib/music/platform-paths";
+import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
 import { localFileSourceFromPath, spotifyTrackSourceFromId, youtubeVideoSourceFromId, type MusicSource } from "./sources";
 
 export function parseMusicReviewAutoplay(value: unknown): boolean {
@@ -55,6 +56,17 @@ export function musicReviewSource(
     item.titleOverride ?? item.originalTitle,
     artworkPath,
   );
+}
+
+/** The file whose frames Review shows for a local video, or null for anything else and on a device that plays no local video. */
+export function musicReviewVideoPath(
+  detail: MusicInspectorDetail,
+  bindings: readonly LocalRootBinding[],
+): string | null {
+  const { sourceKind, mediaKind } = detail.item;
+  if (BUILD_PLATFORM_PROFILE.shell !== "desktop" || sourceKind !== "local-file" || mediaKind !== "video") return null;
+  const source = musicReviewSource(detail, bindings);
+  return source?.kind === "local-file" ? source.path : null;
 }
 
 /** Loads builder-only review artwork without starting another media decoder. */

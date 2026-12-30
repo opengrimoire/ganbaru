@@ -1,5 +1,6 @@
 interface SurfaceClaim {
-  element: HTMLElement;
+  /** Where the video goes, or null to keep it out of sight while this owner has nothing to show. */
+  element: HTMLElement | null;
   priority: number;
   order: number;
 }
@@ -11,7 +12,7 @@ export class MusicSurfaceClaims {
 
   constructor(private readonly apply: (element: HTMLElement | null) => void) {}
 
-  claim(owner: string, element: HTMLElement, priority: number): () => void {
+  claim(owner: string, element: HTMLElement | null, priority: number): () => void {
     this.claims.set(owner, { element, priority, order: ++this.nextOrder });
     this.sync();
     return () => {

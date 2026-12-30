@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coverPlaybackHostRect } from "./playback-host-layout";
+import { coverPlaybackHostRect, playbackHostClipPath } from "./playback-host-layout";
 
 describe("coverPlaybackHostRect", () => {
   it("expands fractional bounds to complete physical pixels", () => {
@@ -42,5 +42,21 @@ describe("coverPlaybackHostRect", () => {
       width: 5,
       height: 7,
     });
+  });
+});
+
+describe("playbackHostClipPath", () => {
+  const host = { left: 100, top: 100, width: 160, height: 90 };
+
+  it("leaves a surface that is fully in sight alone", () => {
+    expect(playbackHostClipPath(host, [])).toBeNull();
+    expect(playbackHostClipPath(host, [{ left: 0, top: 0, right: 500, bottom: 500 }])).toBeNull();
+  });
+
+  it("cuts the parts that any scroll area moved out of sight", () => {
+    expect(playbackHostClipPath(host, [
+      { left: 0, top: 130, right: 500, bottom: 500 },
+      { left: 0, top: 120, right: 250, bottom: 180 },
+    ])).toBe("inset(30px 10px 10px 0px)");
   });
 });

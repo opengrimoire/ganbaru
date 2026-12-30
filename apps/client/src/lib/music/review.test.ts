@@ -23,6 +23,7 @@ import {
   musicReviewArtworkDataUrl,
   musicReviewDurationMs,
   musicReviewSource,
+  musicReviewVideoPath,
   nextMusicWeight,
   parseMusicReviewAutoplay,
   sortReviewPlaylists,
@@ -72,6 +73,19 @@ describe("music review helpers", () => {
       .toMatchObject({ kind: "local-file", path: "/Music/album/song.flac" });
     expect(musicReviewSource(detail("youtube-video"), []))
       .toMatchObject({ kind: "youtube-video", videoId: "abc12345" });
+  });
+
+  it("finds the file of a local video only", () => {
+    const bindings = [{ rootId: "root", folderPath: "/Music", status: "available" as const }];
+    const video = detail("local-file");
+    video.item.mediaKind = "video";
+    const online = detail("youtube-video");
+    online.item.mediaKind = "video";
+
+    expect(musicReviewVideoPath(video, bindings)).toBe("/Music/album/song.flac");
+    expect(musicReviewVideoPath(video, [])).toBeNull();
+    expect(musicReviewVideoPath(detail("local-file"), bindings)).toBeNull();
+    expect(musicReviewVideoPath(online, bindings)).toBeNull();
   });
 
   it("resolves scanner-detected sidecar artwork for review playback", () => {

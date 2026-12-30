@@ -24,7 +24,7 @@ import {
   type MusicArtworkPresentation,
 } from "$lib/stores/music-player/artwork-presentation";
 import { loadPlayerArtwork, musicArtworkTrack } from "$lib/stores/music-player/player-artwork";
-import { createMusicHostedMediaController } from "$lib/stores/music-player/hosted-media-controller";
+import { createMusicHostedMediaController, type HeldMusicMedia } from "$lib/stores/music-player/hosted-media-controller";
 import { createDeviceVolume } from "$lib/stores/music-player/device-volume";
 import { createMusicExternalControls } from "$lib/stores/music-player/external-controls";
 import { createMusicWebviewLocalAdapter } from "$lib/stores/music-player/webview-local-adapter";
@@ -687,7 +687,9 @@ class MusicPlayerStore {
   clearQueueItemSnooze(_index: number): void { this.refreshQueue(); }
   applyCurrentQueueWeight(_weight: MusicWeight): void { this.refreshQueue(); }
   applyLibraryMetadata(_itemId: string, _identityKey: string, _title: string, _artworkUrl?: string | null): void { this.refreshQueue(); }
-  claimSurface(owner: string, element: HTMLElement, priority = 0): () => void { return this.surfaceClaims.claim(owner, element, priority); }
+  claimSurface(owner: string, element: HTMLElement | null, priority = 0): () => void { return this.surfaceClaims.claim(owner, element, priority); }
+  /** Hosts a local file beside the one that plays, until the caller releases it. */
+  holdLocalFile(path: string): Promise<HeldMusicMedia> { return this.hostedMediaController.hold((generation) => registerMediaFile(path, generation)); }
   registerLocalMedia(element: HTMLMediaElement | null): void { this.webviewLocalAdapter.register(element); }
   resumeSnapshotScheduler(): void { void this.heartbeat(); }
   handleVolumeWheel(event: WheelEvent): void {

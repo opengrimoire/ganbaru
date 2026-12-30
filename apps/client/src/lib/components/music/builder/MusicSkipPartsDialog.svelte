@@ -11,7 +11,7 @@
   import type { MusicBuilderInspectorController } from "$lib/music/builder/inspector.svelte";
   import { editMusicSkipParts, type MusicSkipPartsEditor as SkipPartsEditor } from "$lib/music/builder/skip-parts-editor.svelte";
   import type { LocalRootBinding, MusicInspectorDetail, MusicItemListEntry } from "$lib/music/library/contracts";
-  import { musicReviewArtworkDataUrl, musicReviewDurationMs } from "$lib/music/review";
+  import { musicReviewArtworkDataUrl, musicReviewDurationMs, musicReviewVideoPath } from "$lib/music/review";
   import type { MusicReviewAuditionController } from "$lib/music/review/audition.svelte";
   import { followMusicSkipParts } from "$lib/music/review/skip-parts-playback.svelte";
   import { musicErrorMessage } from "$lib/music/user-errors";
@@ -115,7 +115,7 @@
   onClose={() => { void close(); }}
 >
   {#snippet leading()}
-    <MusicReviewArtwork {item} {player} {ready} {artworkUrl} surfaceOwner="playlist-builder-skip-parts" surfacePriority={110} dialog />
+    <MusicReviewArtwork {item} {player} {ready} {artworkUrl} videoPath={phase.kind === "editing" ? musicReviewVideoPath(phase.detail, bindings) : null} surfaceOwner="playlist-builder-skip-parts" surfacePriority={110} dialog />
   {/snippet}
   <div class="pt-1">
     {#if phase.kind === "loading"}

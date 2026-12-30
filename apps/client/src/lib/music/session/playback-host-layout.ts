@@ -36,3 +36,27 @@ export function coverPlaybackHostRect(
     height: Math.max(0, bottom - top),
   };
 }
+
+/**
+ * Clips the media layer to the scroll areas that hold its surface, since the layer floats above them.
+ *
+ * Returns a `clip-path` value, or null while the whole surface is in sight.
+ */
+export function playbackHostClipPath(
+  host: PixelAlignedPlaybackHostRect,
+  scrollAreas: readonly PlaybackHostRect[],
+): string | null {
+  const right = host.left + host.width;
+  const bottom = host.top + host.height;
+  let clip = { top: 0, right: 0, bottom: 0, left: 0 };
+  for (const area of scrollAreas) {
+    clip = {
+      top: Math.max(clip.top, area.top - host.top),
+      right: Math.max(clip.right, right - area.right),
+      bottom: Math.max(clip.bottom, bottom - area.bottom),
+      left: Math.max(clip.left, area.left - host.left),
+    };
+  }
+  if (clip.top < 1 && clip.right < 1 && clip.bottom < 1 && clip.left < 1) return null;
+  return `inset(${clip.top}px ${clip.right}px ${clip.bottom}px ${clip.left}px)`;
+}

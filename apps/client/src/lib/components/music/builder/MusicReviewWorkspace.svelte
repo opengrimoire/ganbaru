@@ -37,6 +37,7 @@
     isMusicReviewEditableTarget,
     musicReviewArtworkDataUrl,
     musicReviewDurationMs,
+    musicReviewVideoPath,
   } from "$lib/music/review";
   import {
     firstMusicReviewTreeItemId,
@@ -204,6 +205,7 @@
     || (reviewPlayerReady && player.tabLoading)
   )));
   const prefetchedArtworkUrl = $derived(item ? prefetchedArtworkUrls[item.id] ?? null : null);
+  const reviewVideoPath = $derived(detail ? musicReviewVideoPath(detail, sources.bindings) : null);
   const previewDurationMs = $derived(musicReviewDurationMs(
     reviewPlayerReady ? player.snapshot.durationMs : null,
     detail?.item.durationMs ?? item?.durationMs ?? null,
@@ -703,7 +705,7 @@
       </div>
     {:else if item}
       <div class="review-player mt-4 flex min-w-0 items-center gap-4">
-        <MusicReviewArtwork {item} {player} ready={reviewPlayerReady} artworkUrl={prefetchedArtworkUrl} surfaceOwner="playlist-builder-review" surfacePriority={100} {active} />
+        <MusicReviewArtwork {item} {player} ready={reviewPlayerReady} artworkUrl={prefetchedArtworkUrl} videoPath={reviewVideoPath} surfaceOwner="playlist-builder-review" surfacePriority={100} {active} />
 
         <div class="min-w-0 flex-1">
           <div class="min-w-0">

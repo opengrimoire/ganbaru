@@ -3,7 +3,10 @@
 use std::sync::LazyLock;
 
 use super::scopes::VAULT_SCOPES;
-use super::{DefaultField, DomainManifest, GroupAddition, Manifest, Retirement};
+use super::{
+    DefaultField, DomainManifest, GroupAddition, Manifest, Retired, RetiredField, RetiredGroup,
+    Retirement, group_id,
+};
 
 pub mod calendar;
 pub mod chat;
@@ -20,7 +23,7 @@ pub mod quick_notes;
 pub mod themes;
 
 /// Current vault manifest version.
-pub const VAULT_MANIFEST_VERSION: u16 = 9;
+pub const VAULT_MANIFEST_VERSION: u16 = 10;
 
 /// Oldest vault manifest version whose operations this build applies. It never rises to get past
 /// a removal, which is a [`Retirement`] instead; it rises only in a planned release that requires
@@ -42,6 +45,12 @@ pub const VAULT_GROUP_ADDITIONS: &[GroupAddition] = &[
         group: music::item_group::FILE,
         since: 9,
         defaults: &[DefaultField::Null, DefaultField::Null, DefaultField::Null],
+    },
+    GroupAddition {
+        table: music::ITEMS_TABLE,
+        group: music::item_group::SKIPS,
+        since: 10,
+        defaults: &[],
     },
     GroupAddition {
         table: music::COLLECTIONS_TABLE,
@@ -95,7 +104,17 @@ pub const VAULT_GROUP_ADDITIONS: &[GroupAddition] = &[
 
 /// Tables and groups vault manifest versions after the minimum retire, in table and group order.
 /// Removing a replicated table or group adds an entry here under a version bump.
-pub const VAULT_RETIREMENTS: &[Retirement] = &[];
+pub const VAULT_RETIREMENTS: &[Retirement] = &[
+    // The skip ranges of a playlist membership, which belong to the item.
+    Retirement {
+        table: music::MEMBERSHIPS_TABLE,
+        retired: Retired::Group(RetiredGroup {
+            id: group_id(8),
+            fields: &[RetiredField::Owned],
+        }),
+        since: 10,
+    },
+];
 
 /// Registered vault domains in dependency order, one line per domain.
 pub const VAULT_DOMAINS: &[&DomainManifest] = &[

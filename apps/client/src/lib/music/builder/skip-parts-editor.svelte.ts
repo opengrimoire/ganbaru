@@ -1,0 +1,154 @@
+import { saveMusicItemSkipRanges } from "$lib/api/music-library";
+import { translate } from "$lib/i18n/translator.svelte";
+import type { MusicBuilderInspectorController } from "$lib/music/builder/inspector.svelte";
+import type { MusicInspectorDetail, MusicSkipRange } from "$lib/music/library/contracts";
+import {
+  addMusicSkipPart,
+  moveMusicSkipEdge,
+  type MusicSkipEdge,
+} from "$lib/music/builder/skip-parts";
+import { musicErrorMessage } from "$lib/music/user-errors";
+
+/** Waits this long after a change, so a run of small moves is saved once. */
+const SAVE_DELAY_MS = 500;
+
+export interface MusicSkipPartsEditorOptions {
+  itemId: string;
+  parts: readonly MusicSkipRange[];
+  /** Stores the parts of the item. */
+  save: (itemId: string, parts: readonly MusicSkipRange[]) => Promise<void>;
+  /** Turns a failed save into the message a person sees. */
+  errorMessage: (cause: unknown) => string;
+}
+
+/** The skipped parts of one track while a person edits them, saved as they change. */
+export class MusicSkipPartsEditor {
+  /** The parts in the order they are reached. */
+  parts = $state.raw<readonly MusicSkipRange[]>([]);
+  /** Where the part that is being marked begins, or null while none is. */
+  markedMs = $state<number | null>(null);
+  /** Whether the last mark was refused because it left nothing to play. */
+  leftNothing = $state(false);
+  /** The message of the last save when it failed. */
+  saveError = $state<string | null>(null);
+
+  /** Whether the parts changed since the editor opened. */
+  get changed(): boolean { return this.parts !== this.options.parts; }
+
+  readonly itemId: string;
+  private readonly options: MusicSkipPartsEditorOptions;
+  private savedParts: readonly MusicSkipRange[];
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private saveTask: Promise<boolean> | null = null;
+
+  constructor(options: MusicSkipPartsEditorOptions) {
+    this.options = options;
+    this.itemId = options.itemId;
+    this.parts = options.parts;
+    this.savedParts = options.parts;
+  }
+
+  /** Begins a part at a position. */
+  mark(positionMs: number): void {
+    this.leftNothing = false;
+    this.markedMs = positionMs;
+  }
+
+  cancelMark(): void {
+    this.markedMs = null;
+  }
+
+  /**
+   * Skips the sound between two positions.
+   *
+   * @returns The index of the part, or null when it was refused.
+   */
+  add(fromMs: number, toMs: number, durationMs: number): number | null {
+    const result = addMusicSkipPart(this.parts, fromMs, toMs, durationMs);
+    this.leftNothing = result.kind === "whole-track";
+    if (result.kind !== "added") return null;
+    this.markedMs = null;
+    this.change(result.parts);
+    return result.index;
+  }
+
+  /** Moves an edge and returns whether it moved. */
+  move(index: number, edge: MusicSkipEdge, targetMs: number, durationMs: number): boolean {
+    const next = moveMusicSkipEdge(this.parts, index, edge, targetMs, durationMs);
+    if (next === this.parts) return false;
+    this.leftNothing = false;
+    this.change(next);
+    return true;
+  }
+
+  remove(index: number): void {
+    this.leftNothing = false;
+    this.change(this.parts.filter((_, position) => position !== index));
+  }
+
+  /** Saves the changes that wait, and resolves whether everything is stored. */
+  flush(): Promise<boolean> {
+    if (this.saveTimer !== null) clearTimeout(this.saveTimer);
+    this.saveTimer = null;
+    if (!this.saveTask) {
+      const task = this.saveChanges().finally(() => {
+        if (this.saveTask === task) this.saveTask = null;
+      });
+      this.saveTask = task;
+    }
+    return this.saveTask;
+  }
+
+  /**
+   * Saves what waits before the editor closes.
+   *
+   * @returns Whether to close: after a failed save the editor stays open once, so its message is seen.
+   */
+  async finish(): Promise<boolean> {
+    const warned = this.saveError !== null;
+    return await this.flush() || warned;
+  }
+
+  /** Saves what waits after the editor is gone, reporting a failure where one can still be seen. */
+  async saveDetached(report: (message: string) => void): Promise<void> {
+    if (!await this.flush() && this.saveError) report(this.saveError);
+  }
+
+  private change(parts: readonly MusicSkipRange[]): void {
+    this.parts = parts;
+    if (this.saveTimer !== null) clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => { void this.flush(); }, SAVE_DELAY_MS);
+  }
+
+  /** Saves until the stored parts are the shown ones, since a person can go on editing during a save. */
+  private async saveChanges(): Promise<boolean> {
+    while (this.savedParts !== this.parts) {
+      const parts = this.parts;
+      try {
+        await this.options.save(this.itemId, parts);
+        this.savedParts = parts;
+        this.saveError = null;
+      } catch (cause) {
+        this.saveError = this.options.errorMessage(cause);
+        return false;
+      }
+    }
+    return true;
+  }
+}
+
+/** Edits the parts of a loaded track, and keeps the builder's copy of the track current. */
+export function editMusicSkipParts(
+  detail: MusicInspectorDetail,
+  inspector: Pick<MusicBuilderInspectorController, "setSkipRanges">,
+): MusicSkipPartsEditor {
+  return new MusicSkipPartsEditor({
+    itemId: detail.item.id,
+    parts: detail.skipRanges,
+    save: async (itemId, parts) => {
+      const saved = await saveMusicItemSkipRanges(itemId, parts);
+      inspector.setSkipRanges(saved.itemId, saved.skipRanges);
+    },
+    errorMessage: (cause) => musicErrorMessage(cause, translate("music.errors.trackSettingsSaveFailed")),
+  });
+}

@@ -401,32 +401,18 @@ pub async fn load_queue(
     if entries.is_empty() {
         return Err(validation("empty queues do not replace active playback"));
     }
-    if let Some(playlist_id) = &state.playlist_id {
-        let ranges: Vec<(String, i64, i64)> = sqlx::query_as(
-            "SELECT skip.membership_id, skip.start_ms, skip.end_ms FROM music_membership_skip_ranges AS skip
-             JOIN music_playlist_memberships AS membership ON membership.id = skip.membership_id
-             WHERE membership.playlist_id = ? ORDER BY skip.membership_id, skip.ordinal LIMIT ?")
-            .bind(playlist_id).bind((MAX_SKIP_RANGES + 1) as i64).fetch_all(&mut *connection).await
-            .map_err(|error| MusicLibraryError::database("read session skip ranges", error))?;
-        if ranges.len() > MAX_SKIP_RANGES {
-            return Err(validation(
-                "playlist skip ranges exceed the native queue limit",
-            ));
-        }
-        let mut by_membership: HashMap<String, Vec<SessionSkipRange>> = HashMap::new();
-        for (membership, start, end) in ranges {
-            if let (Ok(start_ms), Ok(end_ms)) = (u64::try_from(start), u64::try_from(end)) {
-                by_membership
-                    .entry(membership)
-                    .or_default()
-                    .push(SessionSkipRange { start_ms, end_ms });
-            }
-        }
+    if state.owner != SessionOwner::Review {
+        let item_ids = entries
+            .iter()
+            .filter_map(|entry| entry.item_id.as_deref())
+            .collect::<Vec<_>>();
+        let ranges = load_skip_ranges(connection, &item_ids).await?;
         for entry in &mut entries {
             entry.skip_ranges = entry
-                .membership_id
+                .item_id
                 .as_ref()
-                .and_then(|id| by_membership.remove(id))
+                .and_then(|id| ranges.get(id))
+                .cloned()
                 .unwrap_or_default();
         }
     }
@@ -434,6 +420,43 @@ pub async fn load_queue(
     state.definition = Some(definition.clone());
     state.queue_revision += 1;
     Ok(selected)
+}
+
+/// Reads the skipped parts of tracks, in order. Tracks without any are left out.
+pub async fn load_skip_ranges(
+    connection: &mut SqliteConnection,
+    item_ids: &[&str],
+) -> MusicLibraryResult<HashMap<String, Vec<SessionSkipRange>>> {
+    let mut by_item: HashMap<String, Vec<SessionSkipRange>> = HashMap::new();
+    let mut remaining = MAX_SKIP_RANGES;
+    for batch in item_ids.chunks(ITEM_BATCH_SIZE) {
+        let mut query = QueryBuilder::<Sqlite>::new(
+            "SELECT item_id, start_ms, end_ms FROM music_item_skip_ranges WHERE item_id IN (",
+        );
+        let mut separated = query.separated(", ");
+        for id in batch {
+            separated.push_bind(*id);
+        }
+        separated.push_unseparated(") ORDER BY item_id, ordinal LIMIT ");
+        query.push_bind((remaining + 1) as i64);
+        let ranges = query
+            .build_query_as::<(String, i64, i64)>()
+            .fetch_all(&mut *connection)
+            .await
+            .map_err(|error| MusicLibraryError::database("read session skip ranges", error))?;
+        remaining = remaining
+            .checked_sub(ranges.len())
+            .ok_or_else(|| validation("skip ranges exceed the native queue limit"))?;
+        for (item_id, start, end) in ranges {
+            if let (Ok(start_ms), Ok(end_ms)) = (u64::try_from(start), u64::try_from(end)) {
+                by_item
+                    .entry(item_id)
+                    .or_default()
+                    .push(SessionSkipRange { start_ms, end_ms });
+            }
+        }
+    }
+    Ok(by_item)
 }
 
 async fn load_items(

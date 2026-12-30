@@ -645,3 +645,69 @@ async fn native_music_queue_plays_a_received_copy_only_without_the_own_file() {
     .unwrap();
     assert_eq!(path().await.as_deref(), Some("/library/own.mp3"));
 }
+
+#[tokio::test]
+async fn queues_skip_the_marked_parts_of_their_tracks_except_in_review() {
+    let pool = pool().await;
+    sqlx::raw_sql(
+        "INSERT INTO music_playlists (id, name, created_at_ms, updated_at_ms, order_key)
+         VALUES ('playlist', 'Focus', 1, 1, 'a0');
+         INSERT INTO music_playlist_memberships
+            (id, playlist_id, item_id, order_key, created_at_ms, updated_at_ms)
+         VALUES ('membership', 'playlist', 'item', 'a0', 1, 1);
+         INSERT INTO music_item_skip_ranges (item_id, ordinal, start_ms, end_ms)
+         VALUES ('item', 0, 1000, 2000), ('item', 1, 3000, 4000);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut transaction = pool.begin().await.unwrap();
+    let marked = vec![
+        SessionSkipRange {
+            start_ms: 1_000,
+            end_ms: 2_000,
+        },
+        SessionSkipRange {
+            start_ms: 3_000,
+            end_ms: 4_000,
+        },
+    ];
+    for (definition, expected) in [
+        (
+            SessionQueueIntent::SavedPlaylist {
+                playlist_id: "playlist".into(),
+                explicit_item_id: None,
+                avoid_item_id: None,
+            },
+            marked.clone(),
+        ),
+        (
+            SessionQueueIntent::LibraryItems {
+                item_ids: vec!["item".into()],
+                selected_item_id: None,
+                name: "Queue".into(),
+            },
+            marked,
+        ),
+        (
+            SessionQueueIntent::ReviewItem {
+                item_id: "item".into(),
+            },
+            Vec::new(),
+        ),
+    ] {
+        let mut state = SessionPolicy::new("session".into(), 1);
+        queue::load_queue(
+            &mut transaction,
+            &DeviceFiles::default(),
+            &definition,
+            &mut state,
+            10,
+        )
+        .await
+        .unwrap();
+        assert_eq!(state.queue[0].skip_ranges, expected);
+    }
+    transaction.rollback().await.unwrap();
+    pool.close().await;
+}

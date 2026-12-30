@@ -251,7 +251,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::library::commands::music_library_bulk_set_review_state,
             music::library::commands::music_library_apply_review_selection,
             music::library::commands::music_library_bulk_snooze,
-            music::library::commands::music_library_save_advanced_membership,
+            music::library::commands::music_library_save_item_skip_ranges,
             music::library::commands::music_library_remove_memberships,
             music::library::commands::music_library_remove_snooze,
             music::library::commands::music_library_preview_transfer,

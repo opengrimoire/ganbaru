@@ -70,6 +70,7 @@ describe("MusicSourceContentList", () => {
         onShowLocation: vi.fn(async () => undefined),
         onSnooze: vi.fn(async () => undefined),
         onRemoveSnooze: vi.fn(async () => undefined),
+        onSkipParts: vi.fn(),
       },
     });
     await tick();

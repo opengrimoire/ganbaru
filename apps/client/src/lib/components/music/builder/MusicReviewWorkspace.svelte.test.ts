@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   getMusicPlaylistSummaries: vi.fn(),
   getMusicSourceSummaries: vi.fn(),
   removeMusicMemberships: vi.fn(),
+  saveMusicItemSkipRanges: vi.fn(),
   setMusicItemSignals: vi.fn(),
   setMusicReviewState: vi.fn(),
   upsertMusicMemberships: vi.fn(),
@@ -55,7 +56,7 @@ function listItem(id: string, reviewState: MusicReviewState): MusicItemListEntry
     relativePath: `${id}.flac`, sourceCollectionIds: ["source"], originalArtworkIdentity: null, artworkOverride: null,
     youtubeResolutionState: null, spotifyImageId: null, durationMs: 1_000, availability: "available", reviewState,
     discoveredAtMs: 1, updatedAtMs: 1, version: 1, playlistCount: 0, activeSnoozeCount: 0, lastPlayedAtMs: null, playCount: 0,
-    membershipId: null, membershipOrderKey: null, membershipWeight: null, membershipEnabled: null, membershipVersion: null, fileReceived: false, membershipSkipCount: 0,
+    membershipId: null, membershipOrderKey: null, membershipWeight: null, membershipEnabled: null, membershipVersion: null, fileReceived: false, skipRangeCount: 0,
   };
 }
 
@@ -69,7 +70,7 @@ function detail(entry: MusicItemListEntry): MusicInspectorDetail {
       durationMs: entry.durationMs, availability: entry.availability, reviewState: entry.reviewState,
       reviewChangedAtMs: null, reviewDeferredUntilMs: null, discoveredAtMs: 1, updatedAtMs: 1, version: 1,
     },
-    locations: [], memberships: [], membershipSkipRanges: [], snoozes: [], signals: [], statistics: null, sourceCollectionIds: [],
+    locations: [], memberships: [], skipRanges: [], snoozes: [], signals: [], statistics: null, sourceCollectionIds: [],
   };
 }
 
@@ -252,6 +253,32 @@ describe("MusicReviewWorkspace preparing the next item", () => {
       expect(document.querySelector("[role='dialog']")).toBeNull();
       expect(viewState.managingPlaylists).toBe(false);
       expect(target?.querySelector(".review-actions")?.getAttribute("aria-disabled")).toBe("false");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("edits skipped parts beside the player and saves them when another track takes its place", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe(): void {} unobserve(): void {} disconnect(): void {} });
+    try {
+      api.saveMusicItemSkipRanges.mockImplementation(async (itemId: string, skipRanges: unknown) => ({ itemId, skipRanges }));
+      const { library, inspector, previousId } = await mountOnMiddleItem("unreviewed");
+      const currentId = library.selectedItem!.id;
+      inspector.setSkipRanges(currentId, [{ startMs: 200, endMs: 800 }]);
+      await settle();
+      expect(target?.querySelectorAll("[data-skip-mark]")).toHaveLength(1);
+
+      target?.querySelector<HTMLButtonElement>("button[aria-label='Skip parts']")?.click();
+      await settle();
+      target?.querySelector<HTMLButtonElement>("button[aria-label='Remove part 1']")?.click();
+      await settle();
+      expect(target?.querySelector("[data-skip-part]")).toBeNull();
+
+      selectPreviousWithKeyboard();
+      await settle();
+      expect(library.selectedItem?.id).toBe(previousId);
+      expect(target?.querySelector("[data-skip-play]")).toBeNull();
+      await vi.waitFor(() => expect(api.saveMusicItemSkipRanges).toHaveBeenCalledWith(currentId, []));
     } finally {
       vi.unstubAllGlobals();
     }

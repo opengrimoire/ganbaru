@@ -1,7 +1,7 @@
 import type {
   LocalRootBinding,
   MusicItemAvailability,
-  MusicMembershipSkipRange,
+  MusicSkipRange,
   MusicPlaylistPlaybackEntry,
   MusicWeight,
   MusicYouTubeResolutionState,
@@ -35,7 +35,7 @@ export interface MusicSavedQueueEntry {
   enabled: boolean;
   snoozedUntil: number | null;
   snoozedIndefinitely: boolean;
-  skipRanges: MusicMembershipSkipRange[];
+  skipRanges: MusicSkipRange[];
   /** Volume multiplier from 0 to 1, converted from stored thousandths. */
   volume: number | null;
   /** Playback rate multiplier from 0.25 to 2, converted from stored thousandths. */

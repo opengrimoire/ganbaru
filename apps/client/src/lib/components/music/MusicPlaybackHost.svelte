@@ -35,6 +35,8 @@
   const hasFullscreenSurface = $derived(Boolean(
     player.surfaceElement && player.currentSource && !player.playsInOtherWindow,
   ));
+  /** Above the builder dialogs while one of them shows the video. */
+  const surfaceLayer = $derived(player.surfaceElement?.closest("[data-music-builder-dialog]") ? 95 : 60);
   const hostIsFullscreen = $derived(Boolean(
     surfaceFullscreen
       && hostElement
@@ -278,7 +280,7 @@
 <div
   bind:this={hostElement}
   class="music-playback-host pointer-events-none fixed overflow-hidden"
-  style={`z-index: 60; ${hostStyle}`}
+  style={`z-index: ${surfaceLayer}; ${hostStyle}`}
   tabindex="-1"
   aria-hidden={!hasHostSurface && !hostIsFullscreen}
   onkeydown={handleFullscreenSurfaceKeydown}

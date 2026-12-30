@@ -4,7 +4,7 @@
   import Check from "@lucide/svelte/icons/check";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Clock3 from "@lucide/svelte/icons/clock-3";
-  import FastForward from "@lucide/svelte/icons/fast-forward";
+  import Scissors from "@lucide/svelte/icons/scissors";
   import FolderSearch from "@lucide/svelte/icons/folder-search";
   import Info from "@lucide/svelte/icons/info";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
@@ -16,6 +16,7 @@
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { musicItemPlaysHere } from "$lib/music/online-eligibility";
   import { musicErrorMessage } from "$lib/music/user-errors";
   import type { MusicItemListEntry, MusicSnooze, MusicWeight } from "$lib/music/library/contracts";
   import { formatMusicDuration } from "$lib/music/builder/presentation";
@@ -231,8 +232,8 @@
           {@render panelRow(t("music.builder.snoozeTrack"), item.activeSnoozeCount > 0 ? t("music.builder.snoozed") : "", Clock3, () => showSubpanel("snooze"))}
           {#if context === "playlist"}
             {@render panelRow(t("music.builder.frequency"), weightLabel(item.membershipWeight), SlidersHorizontal, () => showSubpanel("weight"))}
-            {#if onSkipParts}{@render panelRow(t("music.skipParts.title"), item.membershipSkipCount > 0 ? String(item.membershipSkipCount) : "", FastForward, openSkipParts)}{/if}
           {/if}
+          {#if onSkipParts && musicItemPlaysHere(item)}{@render panelRow(t("music.skipParts.title"), item.skipRangeCount > 0 ? String(item.skipRangeCount) : "", Scissors, openSkipParts)}{/if}
           {#if item.sourceKind === "local-file" && showLocationAction}
             <button type="button" class="menu-item" disabled={busy} onclick={() => { void run(() => onShowLocation(item)); }}><FolderSearch size={14} />{t("music.itemMenu.showLocation")}</button>
           {/if}

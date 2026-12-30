@@ -523,16 +523,22 @@ pub async fn music_library_bulk_snooze(
 }
 
 #[tauri::command]
-pub async fn music_library_save_advanced_membership(
+pub async fn music_library_save_item_skip_ranges(
     app: tauri::AppHandle,
     db_url: String,
-    request: MusicAdvancedMembershipWrite,
-) -> MusicLibraryResult<MusicAdvancedMembershipReceipt> {
+    request: MusicItemSkipRangesWrite,
+) -> MusicLibraryResult<MusicItemSkipRanges> {
     let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
-    let result = ganbaru_music_library::writes::save_advanced_membership(&pool, request).await;
-    after_library_change(&app, result)
+    let saved = ganbaru_music_library::writes::save_item_skip_ranges(&pool, request).await?;
+    if let Some(music) = crate::music::handles::try_service(&app)
+        && let Err(error) = music.skip_ranges_changed(saved.item_id.clone())
+    {
+        // The save holds either way, and the next queue reads it.
+        eprintln!("music library: {error}");
+    }
+    Ok(saved)
 }
 
 #[tauri::command]

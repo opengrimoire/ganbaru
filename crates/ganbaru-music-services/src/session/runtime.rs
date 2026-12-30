@@ -95,6 +95,10 @@ enum Request {
     Control(SessionIntent),
     Focus(ganbaru_pomodoro::CommittedFocusEffect),
     FollowFocus(Option<FollowedFocusPhase>),
+    /// The saved skip ranges of a track changed.
+    SkipRangesChanged {
+        item_id: String,
+    },
     #[cfg(desktop)]
     CalendarChanged,
     #[cfg(desktop)]
@@ -614,6 +618,7 @@ impl Owner {
             Request::Control(intent) => self.intent(intent, None).await?,
             Request::Focus(effect) => self.reconcile_focus(effect).await?,
             Request::FollowFocus(followed) => self.follow_focus(followed).await?,
+            Request::SkipRangesChanged { item_id } => self.reload_skip_ranges(&item_id).await?,
             #[cfg(target_os = "android")]
             Request::BackendUnavailable {
                 session_id,
@@ -794,6 +799,29 @@ impl Owner {
             .await
             .map_err(|error| MusicLibraryError::database("commit new music queue", error))?;
         self.install(next, transition).await
+    }
+
+    /// Applies the saved skip ranges of a track to the queues that hold it, without a new load.
+    async fn reload_skip_ranges(&mut self, item_id: &str) -> MusicLibraryResult<()> {
+        if !self.state.holds_item(item_id) {
+            return Ok(());
+        }
+        let mut connection = self
+            .pool
+            .as_ref()
+            .expect("initialized pool")
+            .acquire()
+            .await
+            .map_err(|error| MusicLibraryError::database("reload skip ranges", error))?;
+        let ranges = queue::load_skip_ranges(&mut connection, &[item_id])
+            .await?
+            .remove(item_id)
+            .unwrap_or_default();
+        drop(connection);
+        let mut next = self.state.clone();
+        let transition = next.set_item_skip_ranges(item_id, &ranges);
+        // A checkpoint holds no skip ranges, so there is nothing to write.
+        self.commit(next, transition, None, false).await
     }
 
     async fn intent(

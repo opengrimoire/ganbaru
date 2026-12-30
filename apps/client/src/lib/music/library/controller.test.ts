@@ -13,7 +13,7 @@ function window(id: string, title = id): MusicItemWindow {
       reviewState: "unreviewed", discoveredAtMs: 1, updatedAtMs: 1, version: 1,
       playlistCount: 0, activeSnoozeCount: 0, lastPlayedAtMs: null, playCount: 0,
       membershipId: null, membershipOrderKey: null, membershipWeight: null,
-      membershipEnabled: null, membershipVersion: null, fileReceived: false, membershipSkipCount: 0,
+      membershipEnabled: null, membershipVersion: null, fileReceived: false, skipRangeCount: 0,
     }],
     groups: [], totalCount: 1, offset: 0, limit: 50,
   };

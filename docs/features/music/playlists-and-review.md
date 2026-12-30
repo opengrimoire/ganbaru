@@ -23,7 +23,7 @@ A membership connects one canonical media item to one playlist and can define:
 - Enabled state and stored order.
 - Mix frequency (ignored by In order and Shuffle).
 - Start and end positions.
-- Skipped parts, such as a long ending or a section in the middle. The track menu of the playlist edits them, and playback jumps over them on every source, YouTube and Spotify included. A track in several playlists can skip the same parts in all of them.
+- Skipped parts, such as a long ending or a section in the middle. They belong to the track, so every playlist with that track skips them, on every source, YouTube and Spotify included.
 - Volume and playback rate overrides.
 - Snooze, scoped to one playlist or everywhere.
 
@@ -46,6 +46,13 @@ Newly discovered items enter review. Review shows source hierarchy, metadata, ar
 - A folder linked on several devices shows once, under this device when it is linked here. Review is a list of work, so each track has one place in it.
 - On desktop, YouTube and Spotify always show. One button on the online heading adds a link of either service. Android shows a service only when it has tracks.
 - Review tree search matches folder names, titles, artists, albums, and paths. It keeps the spaces that the user types. Folders show matching and total track counts. Selecting a folder during a search selects only its matches.
+
+A person finds a skipped part by ear, because nobody knows the exact times of a cut. Review therefore edits skipped parts next to its player, and the track menus of a playlist and of Sources open the same editor with the same player in a dialog.
+
+- The person marks a part while the track plays, drags its edges on the timeline, or moves them in small steps. The editor then plays the cut, so the person hears the result at once.
+- A person can seek into a skipped part of the Review player and hear it. Playback jumps over the part only when it runs into it.
+- Changes save on their own. A failed save shows its error in the editor.
+- The option is hidden for a track that the device cannot play, such as a YouTube track on Android.
 
 Opening the builder does not interrupt current playback unless Review autoplay is on. Review playback suspends the prior player source, queue, position, and play state, and returning to the player restores them. Explicit playback of another playlist, or Calendar or Focus automation, replaces the suspended state instead. YouTube and Spotify durations learned during playback are stored and used at once.
 

@@ -19,7 +19,7 @@ const item: MusicItemListEntry = {
   availability: "available", reviewState: "reviewed", discoveredAtMs: 1, updatedAtMs: 1, version: 1,
   playlistCount: 1, activeSnoozeCount: 1, lastPlayedAtMs: null, playCount: 0,
   membershipId: "membership", membershipOrderKey: "a0", membershipWeight: "normal",
-  membershipEnabled: true, membershipVersion: 1, fileReceived: false, membershipSkipCount: 2,
+  membershipEnabled: true, membershipVersion: 1, fileReceived: false, skipRangeCount: 2,
 };
 
 describe("MusicPlaylistItemMenu Snooze", () => {
@@ -80,5 +80,26 @@ describe("MusicPlaylistItemMenu Snooze", () => {
     await tick();
     expect(onSkipParts).toHaveBeenCalledWith(item);
     expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("offers skipped parts outside a playlist, but not for a track that this device cannot play", async () => {
+    const { default: MusicPlaylistItemMenu } = await import("./MusicPlaylistItemMenu.svelte");
+    const rowFor = async (entry: MusicItemListEntry) => {
+      target = document.createElement("div");
+      document.body.append(target);
+      component = mount(MusicPlaylistItemMenu, { target, props: {
+        item: entry, context: "source", onShowLocation: vi.fn().mockResolvedValue(undefined), onSnooze: vi.fn().mockResolvedValue(undefined), onSkipParts: vi.fn(),
+      } });
+      await tick();
+      target.querySelector<HTMLButtonElement>(".menu-trigger")?.click();
+      await tick();
+      const found = [...document.querySelectorAll(".panel-row")].some((row) => row.textContent?.includes("Skip parts"));
+      await unmount(component);
+      component = null;
+      target.remove();
+      return found;
+    };
+    expect(await rowFor({ ...item, membershipId: null })).toBe(true);
+    expect(await rowFor({ ...item, membershipId: null, availability: "missing" })).toBe(false);
   });
 });

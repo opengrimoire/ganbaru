@@ -62,8 +62,8 @@ pub const ASSIGNMENTS_TABLE: TableId = TableId(62);
 /// `music_root_device_links`.
 pub const ROOT_LINKS_TABLE: TableId = TableId(63);
 
-/// Owned skip ranges of a membership.
-pub const SKIP_RANGES_OWNED: &str = "music_membership_skip_ranges";
+/// Owned skip ranges of an item.
+pub const SKIP_RANGES_OWNED: &str = "music_item_skip_ranges";
 
 /// Artwork overrides of Music items, at most 10 MiB each.
 pub const ARTWORK_CLASS: AssetClass = AssetClass {
@@ -122,6 +122,8 @@ pub mod item_group {
     pub const COVER: GroupId = group_id(10);
     /// `file_sha256`, `file_content_type`, `file_byte_size`: the synced copy of a local file.
     pub const FILE: GroupId = group_id(11);
+    /// Owned skip ranges.
+    pub const SKIPS: GroupId = group_id(12);
 }
 
 /// Signal field groups.
@@ -226,7 +228,7 @@ pub mod playlist_group {
     pub const FILE_SYNC: GroupId = group_id(6);
 }
 
-/// Membership field groups.
+/// Membership field groups. Id 8 is retired.
 pub mod membership_group {
     use super::{GroupId, group_id};
 
@@ -246,8 +248,6 @@ pub mod membership_group {
     pub const BREAK_ITEM: GroupId = group_id(6);
     /// The break copies of the range columns.
     pub const BREAK_RANGE: GroupId = group_id(7);
-    /// Owned skip ranges.
-    pub const SKIPS: GroupId = group_id(8);
     /// `updated_at_ms`.
     pub const UPDATED: GroupId = group_id(9);
     /// Existence register.
@@ -672,6 +672,19 @@ pub const ITEMS: TableSpec = TableSpec {
                 optional_integer("file_byte_size", 1, MAX_TRACK_BYTES as i64),
             ],
         ),
+        GroupSpec {
+            id: item_group::SKIPS,
+            name: "skips",
+            kind: MergeKind::Register,
+            storage: GroupStorage::Owned {
+                columns: &[],
+                tables: &[SKIP_RANGES],
+            },
+            references: &[],
+            surfaced: false,
+            recoverable: true,
+            bumps_revision: false,
+        },
     ],
     local_columns: &[
         local("availability", "'unknown'"),
@@ -1032,10 +1045,10 @@ const BREAK_RANGE_COLUMNS: [ColumnSpec; 4] = [
     optional_integer("break_rate_milli", MIN_RATE_MILLI, MAX_RATE_MILLI),
 ];
 
-/// The canonical skip list of a membership: sorted, non-overlapping ranges in ordinal order.
+/// The canonical skip list of an item: sorted, non-overlapping ranges in ordinal order.
 pub const SKIP_RANGES: OwnedTable = OwnedTable {
     table: SKIP_RANGES_OWNED,
-    parent_column: "membership_id",
+    parent_column: "item_id",
     order: OwnedOrder::Ordinal("ordinal"),
     columns: &[
         integer("start_ms", 0, i64::MAX),
@@ -1108,19 +1121,6 @@ pub const MEMBERSHIPS: TableSpec = TableSpec {
             MergeKind::Register,
             &BREAK_RANGE_COLUMNS,
         )),
-        GroupSpec {
-            id: membership_group::SKIPS,
-            name: "skips",
-            kind: MergeKind::Register,
-            storage: GroupStorage::Owned {
-                columns: &[],
-                tables: &[SKIP_RANGES],
-            },
-            references: &[],
-            surfaced: false,
-            recoverable: true,
-            bumps_revision: false,
-        },
         group(
             membership_group::UPDATED,
             "updated",

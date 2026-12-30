@@ -47,6 +47,7 @@
     onShowLocation,
     onSnooze,
     onRemoveSnooze,
+    onSkipParts,
   }: {
     nodes: MusicSourceBrowserNode[];
     selectedNode: MusicSourceBrowserNode | null;
@@ -78,6 +79,7 @@
     onShowLocation: (item: MusicItemListEntry) => Promise<void>;
     onSnooze: (item: MusicItemListEntry, duration: MusicSnoozePreset, everywhere: boolean) => Promise<void>;
     onRemoveSnooze: (item: MusicItemListEntry) => Promise<void>;
+    onSkipParts: (item: MusicItemListEntry) => void;
   } = $props();
 
   const { t } = getLocalization();
@@ -214,6 +216,7 @@
         {onShowLocation}
         {onSnooze}
         {onRemoveSnooze}
+        {onSkipParts}
       />
     </div>
   {/if}

@@ -156,7 +156,7 @@ export interface MusicPlaylistPlaybackEntry {
   snoozed: boolean;
   snoozedUntil: number | null;
   snoozedIndefinitely: boolean;
-  skipRanges: MusicMembershipSkipRange[];
+  skipRanges: MusicSkipRange[];
 }
 export type MusicSelectionKind = "automatic" | "manual";
 export type MusicListeningOutcome = "started" | "completed" | "skipped";
@@ -194,12 +194,10 @@ export interface MusicBulkSnoozeWrite {
   createdAtMs: number;
 }
 export interface MusicMembershipRemove { membershipIds: string[] }
-/** A stored skip range; `ordinal` is its index in `(startMs, endMs)` order, from 0 to 63. */
-export interface MusicMembershipSkipRange { membershipId: string; ordinal: number; startMs: number; endMs: number }
-/** One skip range in an advanced membership save; ranges must not overlap and are stored in start order. */
-export interface MusicMembershipSkipRangeWrite { startMs: number; endMs: number }
-export interface MusicAdvancedMembershipWrite { membership: MusicMembershipWrite; skipRanges: MusicMembershipSkipRangeWrite[] }
-export interface MusicAdvancedMembershipReceipt { membership: MusicWriteReceipt; skipRanges: MusicMembershipSkipRange[] }
+/** A part of a track that playback jumps over, in the order it is reached. An end past the track is its end. */
+export interface MusicSkipRange { startMs: number; endMs: number }
+/** The ranges a track skips, replacing every range it had. */
+export interface MusicItemSkipRanges { itemId: string; skipRanges: MusicSkipRange[] }
 export interface MusicSnoozeWrite {
   id: string;
   itemId: string;
@@ -292,8 +290,8 @@ export interface MusicItemListEntry {
   membershipWeight: MusicWeight | null;
   membershipEnabled: boolean | null;
   membershipVersion: number | null;
-  /** How many parts of the track the playlist of the window skips. */
-  membershipSkipCount: number;
+  /** How many parts of the track playback skips. */
+  skipRangeCount: number;
 }
 export interface MusicGroupCount { key: string; count: number }
 export interface MusicItemWindow {
@@ -506,7 +504,7 @@ export interface MusicInspectorDetail {
   item: MusicLibraryItem;
   locations: MusicLocalLocation[];
   memberships: MusicPlaylistMembership[];
-  membershipSkipRanges: MusicMembershipSkipRange[];
+  skipRanges: MusicSkipRange[];
   snoozes: MusicSnooze[];
   signals: MusicItemSignal[];
   statistics: MusicListeningStatistics | null;
@@ -673,9 +671,9 @@ export function parseOrderReceipts(value: unknown, label = "music order receipts
     return { id: string(row.id, `${entryLabel}.id`), orderKey, version: number(row.version, `${entryLabel}.version`) };
   }, label);
 }
-export function parseAdvancedMembershipReceipt(value: unknown, label = "advanced membership receipt"): MusicAdvancedMembershipReceipt {
+export function parseMusicItemSkipRanges(value: unknown, label = "music item skip ranges"): MusicItemSkipRanges {
   const row = object(value, label);
-  return { membership: parseWriteReceipt(row.membership, `${label}.membership`), skipRanges: array(row.skipRanges, parseMembershipSkipRange, `${label}.skipRanges`) };
+  return { itemId: string(row.itemId, `${label}.itemId`), skipRanges: array(row.skipRanges, parseSkipRange, `${label}.skipRanges`) };
 }
 export function parseMusicCount(value: unknown, label = "music count"): number {
   return number(value, label);
@@ -759,7 +757,7 @@ function parseItemEntry(value: unknown, label: string): MusicItemListEntry {
     membershipOrderKey: nullable(row.membershipOrderKey, string, `${label}.membershipOrderKey`),
     membershipWeight: row.membershipWeight === null ? null : enumeration(row.membershipWeight, weights, `${label}.membershipWeight`),
     membershipEnabled: nullable(row.membershipEnabled, boolean, `${label}.membershipEnabled`), membershipVersion: nullable(row.membershipVersion, number, `${label}.membershipVersion`),
-    membershipSkipCount: number(row.membershipSkipCount, `${label}.membershipSkipCount`),
+    skipRangeCount: number(row.skipRangeCount, `${label}.skipRangeCount`),
   };
 }
 export function parseItemWindow(value: unknown, label = "music item window"): MusicItemWindow {
@@ -806,8 +804,8 @@ function parseLocation(value: unknown, label: string): MusicLocalLocation {
 function parseMembership(value: unknown, label: string): MusicPlaylistMembership {
   const row = object(value, label); return { id: string(row.id, `${label}.id`), playlistId: string(row.playlistId, `${label}.playlistId`), itemId: string(row.itemId, `${label}.itemId`), orderKey: string(row.orderKey, `${label}.orderKey`), weight: enumeration(row.weight, weights, `${label}.weight`), enabled: boolean(row.enabled, `${label}.enabled`), startMs: nullable(row.startMs, number, `${label}.startMs`), endMs: nullable(row.endMs, number, `${label}.endMs`), volumeMilli: nullable(row.volumeMilli, number, `${label}.volumeMilli`), rateMilli: nullable(row.rateMilli, number, `${label}.rateMilli`), updatedAtMs: number(row.updatedAtMs, `${label}.updatedAtMs`), createdAtMs: number(row.createdAtMs, `${label}.createdAtMs`), version: number(row.version, `${label}.version`) };
 }
-function parseMembershipSkipRange(value: unknown, label: string): MusicMembershipSkipRange {
-  const row = object(value, label); return { membershipId: string(row.membershipId, `${label}.membershipId`), ordinal: number(row.ordinal, `${label}.ordinal`), startMs: number(row.startMs, `${label}.startMs`), endMs: number(row.endMs, `${label}.endMs`) };
+function parseSkipRange(value: unknown, label: string): MusicSkipRange {
+  const row = object(value, label); return { startMs: number(row.startMs, `${label}.startMs`), endMs: number(row.endMs, `${label}.endMs`) };
 }
 function parseSnooze(value: unknown, label: string): MusicSnooze {
   const row = object(value, label); return { id: string(row.id, `${label}.id`), itemId: string(row.itemId, `${label}.itemId`), scope: enumeration(row.scope, snoozeScopes, `${label}.scope`), playlistId: nullable(row.playlistId, string, `${label}.playlistId`), startsAtMs: number(row.startsAtMs, `${label}.startsAtMs`), endsAtMs: nullable(row.endsAtMs, number, `${label}.endsAtMs`), reason: string(row.reason, `${label}.reason`), createdAtMs: number(row.createdAtMs, `${label}.createdAtMs`) };
@@ -816,7 +814,7 @@ function parseStatistics(value: unknown, label: string): MusicListeningStatistic
   const row = object(value, label); return { itemId: string(row.itemId, `${label}.itemId`), lastPlayedAtMs: nullable(row.lastPlayedAtMs, number, `${label}.lastPlayedAtMs`), playCount: number(row.playCount, `${label}.playCount`), completionCount: number(row.completionCount, `${label}.completionCount`), skipCount: number(row.skipCount, `${label}.skipCount`), updatedAtMs: number(row.updatedAtMs, `${label}.updatedAtMs`) };
 }
 export function parseInspectorDetail(value: unknown): MusicInspectorDetail {
-  const row = object(value, "music inspector"); return { item: parseLibraryItem(row.item, "music inspector.item"), locations: array(row.locations, parseLocation, "music inspector.locations"), memberships: array(row.memberships, parseMembership, "music inspector.memberships"), membershipSkipRanges: array(row.membershipSkipRanges, parseMembershipSkipRange, "music inspector.membershipSkipRanges"), snoozes: array(row.snoozes, parseSnooze, "music inspector.snoozes"), signals: array(row.signals, (entry, label) => enumeration(entry, signals, label), "music inspector.signals"), statistics: row.statistics === null ? null : parseStatistics(row.statistics, "music inspector.statistics"), sourceCollectionIds: array(row.sourceCollectionIds, string, "music inspector.sourceCollectionIds") };
+  const row = object(value, "music inspector"); return { item: parseLibraryItem(row.item, "music inspector.item"), locations: array(row.locations, parseLocation, "music inspector.locations"), memberships: array(row.memberships, parseMembership, "music inspector.memberships"), skipRanges: array(row.skipRanges, parseSkipRange, "music inspector.skipRanges"), snoozes: array(row.snoozes, parseSnooze, "music inspector.snoozes"), signals: array(row.signals, (entry, label) => enumeration(entry, signals, label), "music inspector.signals"), statistics: row.statistics === null ? null : parseStatistics(row.statistics, "music inspector.statistics"), sourceCollectionIds: array(row.sourceCollectionIds, string, "music inspector.sourceCollectionIds") };
 }
 function parseRoot(value: unknown, label: string): MusicLocalRoot { const row = object(value, label); return { id: string(row.id, `${label}.id`), name: string(row.name, `${label}.name`), createdAtMs: number(row.createdAtMs, `${label}.createdAtMs`), updatedAtMs: number(row.updatedAtMs, `${label}.updatedAtMs`), version: number(row.version, `${label}.version`) }; }
 export const parseRoots = (value: unknown): MusicLocalRoot[] => array(value, parseRoot, "music roots");
@@ -862,7 +860,7 @@ function parsePlaylistPlaybackEntry(value: unknown, label: string): MusicPlaylis
     snoozed: boolean(row.snoozed, `${label}.snoozed`),
     snoozedUntil: nullable(row.snoozedUntil, number, `${label}.snoozedUntil`),
     snoozedIndefinitely: boolean(row.snoozedIndefinitely, `${label}.snoozedIndefinitely`),
-    skipRanges: array(row.skipRanges, parseMembershipSkipRange, `${label}.skipRanges`),
+    skipRanges: array(row.skipRanges, parseSkipRange, `${label}.skipRanges`),
   };
 }
 export const parsePlaylistPlaybackEntries = (value: unknown): MusicPlaylistPlaybackEntry[] => array(value, parsePlaylistPlaybackEntry, "playlist playback entries");

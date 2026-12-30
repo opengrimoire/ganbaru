@@ -892,3 +892,64 @@ fn a_queue_without_a_playable_entry_stops_the_player_instead_of_pausing_a_missin
         );
     }
 }
+
+#[test]
+fn changed_skip_ranges_reach_the_playing_track_without_a_reload() {
+    let mut state = session(2);
+    state.initial(Some("item-0"), None, true, 100);
+    state.apply(observe(&state, 1, SessionStatus::Playing, 12_000), 200);
+    let (generation, queue_revision) = (state.generation, state.queue_revision);
+
+    let changed = state.set_item_skip_ranges("item-0", &[skip(10_000, 15_000)]);
+    assert!(changed.changed);
+    assert!(changed.effects.is_empty());
+    assert_eq!(state.position_ms, 12_000);
+    assert_eq!(state.generation, generation);
+    assert_eq!(state.queue_revision, queue_revision + 1);
+    let skipped = state.apply(observe(&state, 2, SessionStatus::Playing, 12_000), 300);
+    assert!(skipped.effects.iter().any(|effect| matches!(
+        effect,
+        SessionEffect::Seek {
+            position_ms: 15_000,
+            ..
+        }
+    )));
+
+    assert!(
+        !state
+            .set_item_skip_ranges("item-0", &[skip(10_000, 15_000)])
+            .changed
+    );
+    assert!(
+        !state
+            .set_item_skip_ranges("other", &[skip(10_000, 15_000)])
+            .changed
+    );
+    assert!(state.set_item_skip_ranges("item-0", &[]).changed);
+    assert!(state.queue[0].skip_ranges.is_empty());
+}
+
+#[test]
+fn review_plays_the_whole_track_and_hands_changed_skip_ranges_to_the_restored_queue() {
+    let mut state = session(2);
+    state.initial(Some("item-0"), None, true, 100);
+    state.apply(SessionIntent::SuspendReview, 200);
+    let checkpoint_id = state.review_checkpoint_id.clone().unwrap();
+    state.queue = Arc::new(vec![entry(0)]);
+    state.current = Some(0);
+    state.queue_revision += 1;
+    let review_revision = state.queue_revision;
+
+    assert!(state.holds_item("item-1"));
+    let changed = state.set_item_skip_ranges("item-0", &[skip(10_000, 15_000)]);
+    assert!(!changed.changed);
+    assert!(state.queue[0].skip_ranges.is_empty());
+
+    state.apply(SessionIntent::RestoreReview { checkpoint_id }, 300);
+    assert_eq!(state.queue.len(), 2);
+    assert_eq!(state.queue[0].skip_ranges, [skip(10_000, 15_000)]);
+    assert!(
+        state.queue_revision > review_revision,
+        "subscribers must take the restored queue"
+    );
+}

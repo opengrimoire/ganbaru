@@ -32,7 +32,7 @@ function item(patch: Partial<MusicItemListEntry>): MusicItemListEntry {
     membershipWeight: null,
     membershipEnabled: null,
     membershipVersion: null,
-    fileReceived: false, membershipSkipCount: 0,
+    fileReceived: false, skipRangeCount: 0,
     ...patch,
   };
 }

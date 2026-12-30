@@ -968,6 +968,8 @@ impl SessionPolicy {
                     let browser_host = self.browser_host;
                     let tab_players = self.tab_players;
                     let online = self.online;
+                    // Subscribers tell queues apart by revision, and the review queue used some.
+                    let queue_revision = self.queue_revision + 1;
                     let autoplay = prior.status == SessionStatus::Playing;
                     *self = *prior;
                     self.generation = generation;
@@ -977,7 +979,7 @@ impl SessionPolicy {
                     self.tab_players = tab_players;
                     self.online = online;
                     self.last_sequence = 0;
-                    self.queue_revision += 1;
+                    self.queue_revision = queue_revision;
                     self.review_checkpoint_id = None;
                     self.load_effect(autoplay, &mut transition);
                 }
@@ -987,6 +989,55 @@ impl SessionPolicy {
             }
         }
         self.finish(transition)
+    }
+
+    /// Whether the queue, or the queue that review set aside, holds the track.
+    pub fn holds_item(&self, item_id: &str) -> bool {
+        self.queue
+            .iter()
+            .any(|entry| entry.item_id.as_deref() == Some(item_id))
+            || self
+                .suspended
+                .as_ref()
+                .is_some_and(|suspended| suspended.holds_item(item_id))
+    }
+
+    /// Gives the queued entries of a track its saved skip ranges and keeps the playback position.
+    ///
+    /// The next observation performs a skip that covers the position. Review plays the whole track,
+    /// so its queue stays as it is and only the queue that it set aside changes.
+    pub fn set_item_skip_ranges(
+        &mut self,
+        item_id: &str,
+        ranges: &[SessionSkipRange],
+    ) -> Transition {
+        let mut transition = Transition::default();
+        if let Some(suspended) = &mut self.suspended {
+            suspended.replace_skip_ranges(item_id, ranges);
+        }
+        if self.owner != SessionOwner::Review && self.replace_skip_ranges(item_id, ranges) {
+            self.queue_revision += 1;
+            transition.changed = true;
+        }
+        self.finish(transition)
+    }
+
+    fn replace_skip_ranges(&mut self, item_id: &str, ranges: &[SessionSkipRange]) -> bool {
+        let stale = |entry: &SessionQueueEntry| {
+            entry.item_id.as_deref() == Some(item_id) && entry.skip_ranges != ranges
+        };
+        if !self.queue.iter().any(stale) {
+            return false;
+        }
+        if self.current_entry().is_some_and(stale) {
+            self.last_skip_target = None;
+        }
+        for entry in Arc::make_mut(&mut self.queue) {
+            if stale(entry) {
+                entry.skip_ranges = ranges.to_vec();
+            }
+        }
+        true
     }
 
     fn finish(&mut self, transition: Transition) -> Transition {

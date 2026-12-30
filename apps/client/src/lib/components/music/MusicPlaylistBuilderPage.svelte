@@ -154,7 +154,7 @@
   let playlistCreate = $state({ open: false, name: "", icon: DEFAULT_NEW_PLAYLIST_ICON });
   let playlistSurfaceReturnsToCurrentView = $state(false);
   let playlistSurfaceTargetId = $state<string | null>(null);
-  let skipPartsTarget = $state.raw<{ item: MusicItemListEntry; playlistId: string } | null>(null);
+  let skipPartsTarget = $state.raw<{ item: MusicItemListEntry; startMs: number } | null>(null);
   let reviewAutoplay = $state(parseMusicReviewAutoplay(getConfigKey<unknown>("music.review.autoplay", undefined)));
   let choosingFirstUseFolder = $state(false);
   let firstUseFolderError = $state<string | null>(null);
@@ -381,6 +381,7 @@
   });
 
   $effect(() => {
+    if (!active) skipPartsTarget = null;
     if (!active && previouslyActive && audition.active) void audition.restore();
     previouslyActive = active;
   });
@@ -395,6 +396,7 @@
   }
 
   async function loadVault(vaultId: string): Promise<void> {
+    skipPartsTarget = null;
     const generation = ++firstUseFinalizationGeneration;
     builderInitializing = true;
     firstUsePreparationActive = false;
@@ -635,6 +637,7 @@
 
   async function navigateNow(next: MusicBuilderDestination): Promise<void> {
     if (next.kind === "soundscapes" && !supportsSoundscapes) return;
+    skipPartsTarget = null;
     const token = beginDestinationChange();
     history = pushMusicBuilderRoute(history, { destination: next, inspectorItemId: null }, routeContext);
     library.navigate(next);
@@ -708,6 +711,12 @@
   async function openPlayerFromBuilder(): Promise<void> {
     if (audition.active) await audition.restore();
     onOpenPlayer();
+  }
+
+  /** Opens the skip editor of a track, at the moment it plays when it is the current one. */
+  function openSkipParts(item: MusicItemListEntry): void {
+    const playsNow = playingItemId === item.id && audition.musicPlayer.currentSource !== null;
+    skipPartsTarget = { item, startMs: playsNow ? audition.musicPlayer.snapshot.positionMs : 0 };
   }
 
   function takePlaybackOwnership(): void {
@@ -1252,7 +1261,7 @@
             onSnooze={snoozePlaylistItem}
             onRemoveSnooze={(item) => removeItemSnoozes(item, destination.kind === "playlist" ? destination.playlistId : null)}
             onWeight={setPlaylistItemWeight}
-            onSkipParts={(item) => { if (destination.kind === "playlist") skipPartsTarget = { item, playlistId: destination.playlistId }; }}
+            onSkipParts={openSkipParts}
             onRemove={removePlaylistItem}
             hasMore={library.currentWindow.items.length < library.currentWindow.totalCount}
             loadingMore={library.loadingMore}
@@ -1285,6 +1294,7 @@
           onShowLocation={showItemLocation}
           onSnooze={async (item, duration) => snoozeSourceItem(item, duration)}
           onRemoveSnooze={(item) => removeItemSnoozes(item, null)}
+          onSkipParts={openSkipParts}
         />
       {:else if destination.kind === "soundscapes"}
         <MusicSoundscapeBuilder onPlaybackStart={takePlaybackOwnership} />
@@ -1340,10 +1350,11 @@
     {#if skipPartsTarget}
       <MusicSkipPartsDialog
         item={skipPartsTarget.item}
-        playlistId={skipPartsTarget.playlistId}
-        positionMs={playingItemId === skipPartsTarget.item.id && audition.musicPlayer.currentSource ? audition.musicPlayer.snapshot.positionMs : null}
-        onSaved={async () => { await library.refreshAfterMutation(); await playlist.refreshActivePlayback(sources.bindings); }}
-        onClose={() => skipPartsTarget = null}
+        startMs={skipPartsTarget.startMs}
+        bindings={sources.bindings}
+        {inspector}
+        {audition}
+        onClose={(changed) => { skipPartsTarget = null; if (changed) void library.refreshAfterMutation(); }}
       />
     {/if}
     {#if interchange.open}<MusicInterchangeDialog controller={interchange} playlists={library.playlistSummaries} onClose={() => interchange.close()} onImported={() => { void library.refreshAfterMutation(); void sources.load(); }} />{/if}

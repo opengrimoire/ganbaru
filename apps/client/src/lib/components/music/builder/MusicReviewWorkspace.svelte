@@ -1,11 +1,10 @@
 <script lang="ts">
-  import { isOnlineMusicSourceKind } from "$lib/music/online-eligibility";
+  import { isOnlineMusicSourceKind, musicItemPlaysHere } from "$lib/music/online-eligibility";
   import { overflowTooltip } from "$lib/utils/overflow-tooltip";
-  import { onDestroy, tick, type Snippet } from "svelte";
+  import { onDestroy, tick, untrack, type Snippet } from "svelte";
   import Check from "@lucide/svelte/icons/check";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import ChevronUp from "@lucide/svelte/icons/chevron-up";
-  import Disc3 from "@lucide/svelte/icons/disc-3";
   import Eye from "@lucide/svelte/icons/eye";
   import EyeOff from "@lucide/svelte/icons/eye-off";
   import ListPlus from "@lucide/svelte/icons/list-plus";
@@ -13,6 +12,7 @@
   import Pencil from "@lucide/svelte/icons/pencil";
   import Pause from "@lucide/svelte/icons/pause";
   import Play from "@lucide/svelte/icons/play";
+  import Scissors from "@lucide/svelte/icons/scissors";
   import Slash from "@lucide/svelte/icons/slash";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import X from "@lucide/svelte/icons/x";
@@ -23,9 +23,11 @@
   import { musicIssueMessageKey } from "$lib/music/library/issue-presentation";
   import { formatList } from "$lib/i18n/formatters";
   import type { MusicBuilderInspectorController } from "$lib/music/builder/inspector.svelte";
+  import { editMusicSkipParts, type MusicSkipPartsEditor as SkipPartsEditor } from "$lib/music/builder/skip-parts-editor.svelte";
   import type { MusicBulkEditController } from "$lib/music/builder/bulk-edit-controller.svelte";
   import type { MusicLibraryController } from "$lib/music/library/controller.svelte";
   import type { MusicReviewAuditionController } from "$lib/music/review/audition.svelte";
+  import { followMusicSkipParts } from "$lib/music/review/skip-parts-playback.svelte";
   import type { MusicReviewController } from "$lib/music/review/controller.svelte";
   import type { MusicReviewWorkspaceViewState } from "$lib/music/builder/view-state";
   import type { MusicSourcesController } from "$lib/music/sources/controller.svelte";
@@ -48,6 +50,9 @@
   import MusicPlaylistCreateForm from "./MusicPlaylistCreateForm.svelte";
   import MusicPlaylistManager from "./MusicPlaylistManager.svelte";
   import MusicPlaylistPicker from "./MusicPlaylistPicker.svelte";
+  import MusicReviewArtwork from "./MusicReviewArtwork.svelte";
+  import MusicSkipMarks from "./MusicSkipMarks.svelte";
+  import MusicSkipPartsEditor from "./MusicSkipPartsEditor.svelte";
 
   let {
     items,
@@ -108,7 +113,6 @@
   } = $props();
 
   const { t, locale } = getLocalization();
-  let surface = $state<HTMLElement | null>(null);
   let lastSelectedId = $state<string | null>(null);
   let lastAutoplayedId = $state<string | null>(null);
   let checklistRoot = $state<HTMLElement | null>(null);
@@ -119,6 +123,7 @@
   let ignoreConfirmOpen = $state(false);
   let selectionPlaybackHandled = $state(false);
   let reviewStartItemId = $state<string | null>(null);
+  let openedSkipEditor = $state.raw<SkipPartsEditor | null>(null);
   interface PlaylistManagerHandle {
     cancelManaging: () => Promise<void>;
     finishManaging: () => Promise<void>;
@@ -206,6 +211,19 @@
   const seekSliderProgress = $derived(reviewPlayerReady && player.progressMax > 0
     ? `${Math.min(100, Math.max(0, (player.progressValue / player.progressMax) * 100))}%`
     : "0%");
+  /** The skip editor of the current track, which closes when another track or a selection takes its place. */
+  const skipPartsEditor = $derived(!selectionMode && openedSkipEditor?.itemId === item?.id ? openedSkipEditor : null);
+  const skipParts = $derived(skipPartsEditor?.parts ?? detail?.skipRanges ?? []);
+
+  followMusicSkipParts(() => player, () => ({
+    active: active && reviewPlayerReady && (skipPartsEditor === null || skipPartsEditor.markedMs === null),
+    parts: skipParts,
+    editing: skipPartsEditor !== null,
+  }));
+
+  $effect(() => {
+    if (openedSkipEditor && !skipPartsEditor) untrack(leaveSkipParts);
+  });
 
   $effect(() => {
     const validItemIds = new Set(items.map((item) => item.id));
@@ -251,11 +269,6 @@
   }
 
   $effect(() => {
-    if (!active || !surface) return;
-    return player.claimSurface("playlist-builder-review", surface, 100);
-  });
-
-  $effect(() => {
     const nextId = item?.id ?? null;
     if (selectionMode || !nextId || nextId === lastSelectedId) return;
     lastSelectedId = nextId;
@@ -296,6 +309,7 @@
   });
 
   onDestroy(() => {
+    untrack(leaveSkipParts);
     inspector.clear();
   });
 
@@ -512,6 +526,29 @@
     }
   }
 
+  function openSkipParts(): void {
+    if (!detail) return;
+    openedSkipEditor = editMusicSkipParts(detail, inspector);
+    if (!reviewPlayerReady && reviewStartItemId === null) void startReviewPreview();
+  }
+
+  /** Closes the skip editor once its changes are saved. */
+  async function finishSkipParts(): Promise<void> {
+    const editor = openedSkipEditor;
+    if (!editor || !await editor.finish() || openedSkipEditor !== editor) return;
+    openedSkipEditor = null;
+    if (editor.changed) void library.refreshSummariesAfterMutation();
+  }
+
+  /** Saves the changes of the skip editor after its track is gone from Review. */
+  function leaveSkipParts(): void {
+    const editor = openedSkipEditor;
+    openedSkipEditor = null;
+    if (!editor?.changed) return;
+    void editor.saveDetached((message) => { player.playerError = message; })
+      .then(() => library.refreshSummariesAfterMutation());
+  }
+
   function handleKeydown(event: KeyboardEvent): void {
     if (!active || viewState.managingPlaylists) return;
     if (event.isComposing || event.altKey || isMusicReviewEditableTarget(event.target)) return;
@@ -666,31 +703,7 @@
       </div>
     {:else if item}
       <div class="review-player mt-4 flex min-w-0 items-center gap-4">
-        <div bind:this={surface} class:review-media-youtube={item.sourceKind === "youtube-video"} class="review-media relative grid h-28 w-28 shrink-0 place-items-center overflow-hidden rounded-xl">
-          {#if isOnlineMusicSourceKind(item.sourceKind)}
-            {#if prefetchedArtworkUrl}
-              <img src={prefetchedArtworkUrl} alt="" class="absolute inset-0 h-full w-full object-contain" draggable="false" />
-            {:else if !player.currentSource || !reviewPlayerReady}
-              <div class="grid h-full w-full place-items-center rounded-xl bg-primary/10 text-primary">
-                <Disc3 size={38} strokeWidth={1.3} />
-              </div>
-            {/if}
-          {:else if item.sourceKind === "local-file" && !player.localHasVideo}
-            {#if prefetchedArtworkUrl}
-              <img src={prefetchedArtworkUrl} alt="" class="absolute inset-0 h-full w-full object-contain" draggable="false" onload={() => player.handleArtworkLoaded()} />
-            {:else if reviewPlayerReady && player.currentArtworkUrl}
-              <img src={player.currentArtworkUrl} alt="" class="absolute inset-0 h-full w-full object-contain" draggable="false" onload={() => player.handleArtworkLoaded()} onerror={() => player.handleArtworkError()} />
-            {:else}
-              <div class="grid h-full w-full place-items-center rounded-xl bg-primary/10 text-primary">
-                <Disc3 size={38} strokeWidth={1.3} />
-              </div>
-            {/if}
-          {:else if !player.currentSource || !reviewPlayerReady}
-            <div class="grid h-full w-full place-items-center rounded-xl bg-primary/10 text-primary">
-              <Disc3 size={38} strokeWidth={1.3} />
-            </div>
-          {/if}
-        </div>
+        <MusicReviewArtwork {item} {player} ready={reviewPlayerReady} artworkUrl={prefetchedArtworkUrl} surfaceOwner="playlist-builder-review" surfacePriority={100} {active} />
 
         <div class="min-w-0 flex-1">
           <div class="min-w-0">
@@ -705,20 +718,38 @@
             {/if}
           </div>
 
-          <div class="mt-4 flex items-center gap-3">
-            <div class="min-w-0 flex-1 text-xs tabular-nums text-muted-foreground">
-              <input type="range" min="0" max={reviewPlayerReady ? player.progressMax : previewDurationMs} value={reviewPlayerReady ? player.progressValue : 0} disabled={!reviewPlayerReady} oninput={(event) => { void player.seekToMs(Number(event.currentTarget.value)); }} class="sound-slider block w-full" style={`--sound-slider-end: ${seekSliderProgress}; --sound-slider-hit-height: 1rem; --sound-slider-track-height: 0.3rem;`} aria-label={t("music.seek")} />
-              <div class="mt-1 flex justify-between">
-                <span>{formatPlaybackTime(reviewPlayerReady ? player.snapshot.positionMs : 0)}</span>
-                <span>{formatPlaybackTime(previewDurationMs)}</span>
-              </div>
+          {#if skipPartsEditor}
+            <div class="mt-3 flex items-center justify-between gap-3">
+              <h3 class="min-w-0 truncate text-xs font-semibold">{t("music.skipParts.title")}</h3>
+              <button type="button" onclick={() => { void finishSkipParts(); }} class="h-8 shrink-0 rounded-md bg-secondary px-3 text-xs font-medium text-secondary-foreground hover:bg-accent pointer-coarse:h-10">{t("common.done")}</button>
             </div>
-            <button type="button" onclick={() => { void toggleReviewPlayback(); }} disabled={!detail || item.availability !== "available" || reviewPlaybackStarting} class="review-play shrink-0" aria-label={reviewPlaybackStarting ? t("music.builder.loading") : reviewPlayerReady && player.isPlaying ? t("music.pause") : t("music.play")} title={t("music.builder.reviewPlayTitle", formatShortcut("Space"))}>
-              {#if reviewPlaybackStarting}<LoaderCircle size={20} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />{:else if reviewPlayerReady && player.isPlaying}<Pause size={18} fill="currentColor" />{:else}<Play size={18} fill="currentColor" />{/if}
-            </button>
-          </div>
+          {:else}
+            <div class="mt-4 flex items-center gap-3">
+              <div class="min-w-0 flex-1 text-xs tabular-nums text-muted-foreground">
+                <div class="relative">
+                  <input type="range" min="0" max={reviewPlayerReady ? player.progressMax : previewDurationMs} value={reviewPlayerReady ? player.progressValue : 0} disabled={!reviewPlayerReady} oninput={(event) => { void player.seekToMs(Number(event.currentTarget.value)); }} class="sound-slider block w-full" style={`--sound-slider-end: ${seekSliderProgress}; --sound-slider-hit-height: 1rem; --sound-slider-track-height: 0.3rem;`} aria-label={t("music.seek")} />
+                  <MusicSkipMarks parts={skipParts} durationMs={previewDurationMs} height="0.5rem" />
+                </div>
+                <div class="mt-1 flex justify-between">
+                  <span>{formatPlaybackTime(reviewPlayerReady ? player.snapshot.positionMs : 0)}</span>
+                  <span>{formatPlaybackTime(previewDurationMs)}</span>
+                </div>
+              </div>
+              {#if musicItemPlaysHere(item)}
+                <button type="button" onclick={openSkipParts} disabled={!detail} class="-mr-2 grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-40 pointer-coarse:size-10" aria-label={t("music.skipParts.title")} title={t("music.skipParts.title")}><Scissors size={15} /></button>
+              {/if}
+              <button type="button" onclick={() => { void toggleReviewPlayback(); }} disabled={!detail || item.availability !== "available" || reviewPlaybackStarting} class="review-play shrink-0" aria-label={reviewPlaybackStarting ? t("music.builder.loading") : reviewPlayerReady && player.isPlaying ? t("music.pause") : t("music.play")} title={t("music.builder.reviewPlayTitle", formatShortcut("Space"))}>
+                {#if reviewPlaybackStarting}<LoaderCircle size={20} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />{:else if reviewPlayerReady && player.isPlaying}<Pause size={18} fill="currentColor" />{:else}<Play size={18} fill="currentColor" />{/if}
+              </button>
+            </div>
+          {/if}
         </div>
       </div>
+      {#if skipPartsEditor}
+        <div class="mt-3">
+          <MusicSkipPartsEditor editor={skipPartsEditor} {player} ready={reviewPlayerReady} starting={reviewPlaybackStarting} durationMs={previewDurationMs} onTogglePlay={() => { void toggleReviewPlayback(); }} />
+        </div>
+      {/if}
       {#if previewError}<Notice class="mt-2 text-xs" message={previewError} copy={false} onRetry={startReviewPreview} onDismiss={() => audition.dismissError()} />{/if}
     {/if}
   </section>
@@ -799,7 +830,6 @@
   .review-action { display: inline-flex; min-height: 2.25rem; align-items: center; justify-content: center; gap: 0.375rem; border-radius: 0.5rem; padding: 0 0.5rem; font-size: var(--text-xs); font-weight: 600; }
   .review-action:disabled { cursor: not-allowed; }
   .review-action:disabled:not(.review-save) { opacity: 0.4; }
-  .review-media-youtube { width: calc(7rem * 16 / 9); }
   .review-controls-locked :global(button),
   .review-controls-locked :global(input),
   .review-controls-locked :global([role="button"]) { cursor: not-allowed !important; opacity: 0.38; }
@@ -808,7 +838,6 @@
     .review-toolbar-actions { flex-wrap: nowrap; column-gap: 0.125rem; }
     .review-toolbar-action { gap: 0.25rem; padding-inline: 0.375rem; }
     .review-audition { padding: 0.625rem; }
-    .review-media-youtube { height: calc(9.3333rem * 9 / 16); width: 9.3333rem; }
   }
   /* The compact workspace scrolls as a whole on short screens, while the browser keeps a bounded height of its own. */
   .review-compact { overflow-y: auto; }
@@ -816,7 +845,6 @@
   @container (width < 380px) {
     .review-player { align-items: flex-start; }
     .review-media { height: 5rem; width: 5rem; }
-    .review-media-youtube { height: calc(6.6667rem * 9 / 16); width: 6.6667rem; }
     .review-play { height: 2rem; width: 2rem; }
   }
   @container (width >= 620px) and (width < 860px) {

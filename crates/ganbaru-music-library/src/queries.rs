@@ -139,33 +139,26 @@ pub async fn playlist_playback_entries(
         .into_iter()
         .map(TryInto::try_into)
         .collect::<MusicLibraryResult<Vec<MusicPlaylistPlaybackEntry>>>()?;
-    let skip_ranges = sqlx::query_as::<_, (String, i64, i64, i64)>(
-        "SELECT skip.membership_id, skip.ordinal, skip.start_ms, skip.end_ms
-         FROM music_membership_skip_ranges AS skip
-         JOIN music_playlist_memberships AS membership ON membership.id = skip.membership_id
+    let skip_ranges = sqlx::query_as::<_, (String, i64, i64)>(
+        "SELECT skip.item_id, skip.start_ms, skip.end_ms
+         FROM music_playlist_memberships AS membership
+         JOIN music_item_skip_ranges AS skip ON skip.item_id = membership.item_id
          WHERE membership.playlist_id = ?
-         ORDER BY skip.membership_id, skip.ordinal",
+         ORDER BY skip.item_id, skip.ordinal",
     )
     .bind(playlist_id)
     .fetch_all(pool)
     .await
     .map_err(|error| MusicLibraryError::database("load playlist playback skip ranges", error))?;
-    let mut by_membership: HashMap<String, Vec<MusicMembershipSkipRange>> = HashMap::new();
-    for (membership_id, ordinal, start_ms, end_ms) in skip_ranges {
-        by_membership
-            .entry(membership_id.clone())
+    let mut by_item: HashMap<String, Vec<MusicSkipRange>> = HashMap::new();
+    for (item_id, start_ms, end_ms) in skip_ranges {
+        by_item
+            .entry(item_id)
             .or_default()
-            .push(MusicMembershipSkipRange {
-                membership_id,
-                ordinal,
-                start_ms,
-                end_ms,
-            });
+            .push(MusicSkipRange { start_ms, end_ms });
     }
     for entry in &mut entries {
-        entry.skip_ranges = by_membership
-            .remove(&entry.membership_id)
-            .unwrap_or_default();
+        entry.skip_ranges = by_item.remove(&entry.item_id).unwrap_or_default();
     }
     Ok(entries)
 }
@@ -391,8 +384,8 @@ pub async fn item_window(
             membership.id AS membership_id, membership.order_key AS membership_order_key,
             membership.weight AS membership_weight, membership.enabled AS membership_enabled,
             membership.version AS membership_version,
-            (SELECT COUNT(*) FROM music_membership_skip_ranges AS skip
-             WHERE skip.membership_id = membership.id) AS membership_skip_count",
+            (SELECT COUNT(*) FROM music_item_skip_ranges AS skip
+             WHERE skip.item_id = item.id) AS skip_range_count",
     );
     push_item_from(&mut item_query, &request);
     push_item_filters(&mut item_query, &request);
@@ -834,26 +827,15 @@ pub async fn inspector_detail(
     .into_iter()
     .map(MusicPlaylistMembership::try_from)
     .collect::<MusicLibraryResult<Vec<_>>>()?;
-    let membership_skip_ranges = sqlx::query_as::<_, (String, i64, i64, i64)>(
-        "SELECT skip.membership_id, skip.ordinal, skip.start_ms, skip.end_ms
-         FROM music_membership_skip_ranges AS skip
-         JOIN music_playlist_memberships AS membership ON membership.id = skip.membership_id
-         WHERE membership.item_id = ?
-         ORDER BY skip.membership_id, skip.ordinal",
+    let skip_ranges = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT start_ms, end_ms FROM music_item_skip_ranges WHERE item_id = ? ORDER BY ordinal",
     )
     .bind(item_id)
     .fetch_all(pool)
     .await
-    .map_err(|error| MusicLibraryError::database("load membership skip ranges", error))?
+    .map_err(|error| MusicLibraryError::database("load item skip ranges", error))?
     .into_iter()
-    .map(
-        |(membership_id, ordinal, start_ms, end_ms)| MusicMembershipSkipRange {
-            membership_id,
-            ordinal,
-            start_ms,
-            end_ms,
-        },
-    )
+    .map(|(start_ms, end_ms)| MusicSkipRange { start_ms, end_ms })
     .collect();
     let snoozes = sqlx::query_as::<_, MusicSnoozeRow>(
         "SELECT id, item_id, scope, playlist_id, starts_at_ms, ends_at_ms, reason, created_at_ms
@@ -903,7 +885,7 @@ pub async fn inspector_detail(
         item,
         locations,
         memberships,
-        membership_skip_ranges,
+        skip_ranges,
         snoozes,
         signals,
         statistics,

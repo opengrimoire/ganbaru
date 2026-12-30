@@ -46,7 +46,7 @@ const item = {
   membershipWeight: null,
   membershipEnabled: null,
   membershipVersion: null,
-  fileReceived: false, membershipSkipCount: 0,
+  fileReceived: false, skipRangeCount: 0,
 };
 
 describe("music library contracts", () => {
@@ -106,7 +106,7 @@ describe("music library contracts", () => {
         durationMs: null, availability: "available", reviewState: "reviewed", reviewChangedAtMs: null, reviewDeferredUntilMs: null,
         discoveredAtMs: 1, updatedAtMs: 1, version: 1,
       },
-      locations: [], memberships: [], membershipSkipRanges: [], snoozes: [], signals: ["invented"],
+      locations: [], memberships: [], skipRanges: [], snoozes: [], signals: ["invented"],
       statistics: null, sourceCollectionIds: [],
     })).toThrow("signals[0] is not supported");
   });

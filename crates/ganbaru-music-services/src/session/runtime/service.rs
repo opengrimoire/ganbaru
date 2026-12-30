@@ -426,6 +426,15 @@ impl MusicService {
         )
     }
 
+    /// Makes the running session, and a session that review set aside, use the saved skip ranges of
+    /// a track. The track keeps playing.
+    pub fn skip_ranges_changed(&self, item_id: String) -> Result<(), String> {
+        self.post(
+            Request::SkipRangesChanged { item_id },
+            "enqueue changed skip ranges",
+        )
+    }
+
     /// Wakes the Calendar soundtrack check on the next observation tick after a Calendar or
     /// soundtrack assignment change, and makes it read again whether any assignment exists.
     #[cfg(desktop)]

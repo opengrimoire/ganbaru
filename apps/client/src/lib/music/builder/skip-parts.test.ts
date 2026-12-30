@@ -1,106 +1,119 @@
 import { describe, expect, it } from "vitest";
-import type { MusicInspectorDetail, MusicPlaylistMembership } from "$lib/music/library/contracts";
 import {
+  addMusicSkipPart,
+  formatMusicSkipTime,
+  moveMusicSkipEdge,
+  musicPlaybackRanOn,
+  musicSkipLeadInMs,
+  musicSkipReachesEnd,
+  nextMusicSkipJump,
+  MUSIC_SKIP_PART_LIMIT,
   MUSIC_SKIP_TO_END_MS,
-  musicSkipPartDraft,
-  musicSkipPartsWrites,
-  normalizeMusicSkipTime,
-  parseMusicSkipTime,
-  readMusicSkipParts,
-  selectMusicSkipParts,
 } from "./skip-parts";
 
-const draft = (start: string, end: string) => ({ start, end, saved: null });
+const DURATION_MS = 200_000;
+const middle = { startMs: 60_000, endMs: 90_000 };
+const ending = { startMs: 180_000, endMs: MUSIC_SKIP_TO_END_MS };
 
-function membership(id: string, playlistId: string): MusicPlaylistMembership {
-  return {
-    id, playlistId, itemId: "song", weight: "more-often", enabled: true, startMs: null, endMs: null,
-    volumeMilli: 800, rateMilli: null, orderKey: "a0", createdAtMs: 1, updatedAtMs: 1, version: 3,
-  };
-}
-
-function detail(ranges: MusicInspectorDetail["membershipSkipRanges"]): MusicInspectorDetail {
-  return {
-    memberships: [membership("m1", "p1"), membership("m2", "p2")],
-    membershipSkipRanges: ranges,
-  } as Partial<MusicInspectorDetail> as MusicInspectorDetail;
-}
-
-describe("skipped part times", () => {
-  it("reads times with and without a separator", () => {
-    expect(parseMusicSkipTime("1:30")).toBe(90_000);
-    expect(parseMusicSkipTime("1.30")).toBe(90_000);
-    expect(parseMusicSkipTime("1:02:03")).toBe(3_723_000);
-    expect(parseMusicSkipTime("90")).toBe(90_000);
-    expect(parseMusicSkipTime("130")).toBe(90_000);
-    expect(parseMusicSkipTime("1230")).toBe(750_000);
-    expect(parseMusicSkipTime("10203")).toBe(3_723_000);
-    expect(parseMusicSkipTime(" 5 ")).toBe(5_000);
-  });
-
-  it("rejects text that is not a time", () => {
-    for (const text of ["", "abc", "1:7", "1:75", "175", "1:75:00", "-5", "1:2:3:4"]) {
-      expect(parseMusicSkipTime(text)).toBeNull();
-    }
-  });
-
-  it("shows a typed time in the usual form and keeps other text for correction", () => {
-    expect(normalizeMusicSkipTime("130")).toBe("1:30");
-    expect(normalizeMusicSkipTime("soon")).toBe("soon");
-    expect(normalizeMusicSkipTime("")).toBe("");
+describe("formatMusicSkipTime", () => {
+  it("shows tenths and carries them into the seconds", () => {
+    expect(formatMusicSkipTime(90_540)).toBe("1:30.5");
+    expect(formatMusicSkipTime(59_960)).toBe("1:00.0");
   });
 });
 
-describe("skipped part rows", () => {
-  it("uses the ends of the track for empty fields and leaves out empty rows", () => {
-    expect(readMusicSkipParts([draft("3:00", ""), draft("", ""), draft("", "0:10")], 200_000)).toEqual({
-      kind: "valid",
-      parts: [{ startMs: 0, endMs: 10_000 }, { startMs: 180_000, endMs: MUSIC_SKIP_TO_END_MS }],
+describe("addMusicSkipPart", () => {
+  it("marks a part in either direction and keeps the order of the track", () => {
+    expect(addMusicSkipPart([ending], 90_000, 60_000, DURATION_MS)).toEqual({ kind: "added", parts: [middle, ending], index: 0 });
+  });
+
+  it("stores an end beside the end of the track as the end of the track", () => {
+    expect(addMusicSkipPart([middle], 180_000, DURATION_MS - 300, DURATION_MS)).toEqual({ kind: "added", parts: [middle, ending], index: 1 });
+  });
+
+  it("joins the parts it meets", () => {
+    expect(addMusicSkipPart([middle, { startMs: 100_000, endMs: 110_000 }], 80_000, 100_000, DURATION_MS)).toEqual({
+      kind: "added", parts: [{ startMs: 60_000, endMs: 110_000 }], index: 0,
     });
   });
 
-  it("orders parts and joins the ones that overlap or touch", () => {
-    expect(readMusicSkipParts([draft("1:00", "1:20"), draft("0:30", "0:40"), draft("0:40", "1:10")], null)).toEqual({
-      kind: "valid",
-      parts: [{ startMs: 30_000, endMs: 80_000 }],
-    });
-  });
-
-  it("names the row that cannot be saved", () => {
-    expect(readMusicSkipParts([draft("0:10", "0:20"), draft("x", "")], null)).toEqual({ kind: "invalid", issue: "time", index: 1 });
-    expect(readMusicSkipParts([draft("0:20", "0:20")], null)).toEqual({ kind: "invalid", issue: "order", index: 0 });
-    expect(readMusicSkipParts([draft("4:00", "")], 200_000)).toEqual({ kind: "invalid", issue: "outside", index: 0 });
-  });
-
-  it("refuses parts that leave nothing to play", () => {
-    expect(readMusicSkipParts([draft("", "2:00"), draft("1:30", "")], null)).toEqual({ kind: "invalid", issue: "whole-track", index: null });
-    expect(readMusicSkipParts([draft("", "3:30")], 200_000)).toEqual({ kind: "invalid", issue: "whole-track", index: null });
-  });
-
-  it("keeps the exact saved times while their text is unchanged", () => {
-    const saved = musicSkipPartDraft({ startMs: 10_400, endMs: 20_300 });
-    expect(saved).toMatchObject({ start: "0:10", end: "0:20" });
-    expect(readMusicSkipParts([{ ...saved, end: "0:25" }], null)).toEqual({ kind: "valid", parts: [{ startMs: 10_400, endMs: 25_000 }] });
-    expect(musicSkipPartDraft({ startMs: 0, endMs: MUSIC_SKIP_TO_END_MS })).toMatchObject({ start: "", end: "" });
+  it("refuses a part that is too short, leaves nothing to play, or is one too many", () => {
+    expect(addMusicSkipPart([], 1_000, 1_200, DURATION_MS)).toEqual({ kind: "too-short" });
+    expect(addMusicSkipPart([{ startMs: 0, endMs: 100_000 }], 100_000, MUSIC_SKIP_TO_END_MS, DURATION_MS)).toEqual({ kind: "whole-track" });
+    const full = Array.from({ length: MUSIC_SKIP_PART_LIMIT }, (_, index) => ({ startMs: index * 2_000, endMs: index * 2_000 + 1_000 }));
+    expect(addMusicSkipPart(full, 150_000, 160_000, DURATION_MS)).toEqual({ kind: "full" });
   });
 });
 
-describe("skipped parts across playlists", () => {
-  const range = (membershipId: string, startMs: number) => ({ membershipId, ordinal: 0, startMs, endMs: startMs + 1_000 });
-
-  it("tells whether every playlist skips the same parts", () => {
-    expect(selectMusicSkipParts(detail([]), "p1")).toEqual({ parts: [], shared: true, uniform: true });
-    expect(selectMusicSkipParts(detail([range("m1", 0), range("m2", 0)]), "p1")?.uniform).toBe(true);
-    expect(selectMusicSkipParts(detail([range("m2", 5_000)]), "p1")).toEqual({ parts: [], shared: true, uniform: false });
-    expect(selectMusicSkipParts(detail([]), "gone")).toBeNull();
+describe("moveMusicSkipEdge", () => {
+  it("stops an edge at the other edge and at the parts beside it", () => {
+    expect(moveMusicSkipEdge([middle, ending], 0, "start", 95_000, DURATION_MS)[0]).toEqual({ startMs: 89_500, endMs: 90_000 });
+    expect(moveMusicSkipEdge([middle, ending], 0, "end", 190_000, DURATION_MS)[0]).toEqual({ startMs: 60_000, endMs: 179_500 });
+    expect(moveMusicSkipEdge([middle, ending], 1, "start", 10_000, DURATION_MS)[1]).toEqual({ startMs: 90_500, endMs: MUSIC_SKIP_TO_END_MS });
   });
 
-  it("writes one playlist or all of them and keeps their other settings", () => {
-    const parts = [{ startMs: 0, endMs: 1_000 }];
-    const one = musicSkipPartsWrites(detail([]), "p2", parts, false, 50);
-    expect(one).toHaveLength(1);
-    expect(one[0].membership).toMatchObject({ playlistId: "p2", weight: "more-often", volumeMilli: 800, expectedVersion: 3, updatedAtMs: 50 });
-    expect(one[0].skipRanges).toEqual(parts);
-    expect(musicSkipPartsWrites(detail([]), "p2", parts, true, 50).map((write) => write.membership.playlistId)).toEqual(["p1", "p2"]);
+  it("brings an end back from the end of the track and returns it there", () => {
+    const shorter = moveMusicSkipEdge([ending], 0, "end", 195_000, DURATION_MS);
+    expect(shorter).toEqual([{ startMs: 180_000, endMs: 195_000 }]);
+    expect(moveMusicSkipEdge(shorter, 0, "end", 250_000, DURATION_MS)).toEqual([ending]);
+  });
+
+  it("returns the same parts when nothing moves or nothing would be left to play", () => {
+    const parts = [ending];
+    expect(moveMusicSkipEdge(parts, 0, "start", 180_020, DURATION_MS)).toBe(parts);
+    expect(moveMusicSkipEdge(parts, 0, "start", 0, DURATION_MS)).toBe(parts);
+    expect(moveMusicSkipEdge(parts, 3, "start", 0, DURATION_MS)).toBe(parts);
+  });
+});
+
+describe("musicSkipLeadInMs", () => {
+  it("starts shortly before a part, but after the part before it", () => {
+    expect(musicSkipLeadInMs([middle, { startMs: 91_000, endMs: 95_000 }], 0)).toBe(58_000);
+    expect(musicSkipLeadInMs([middle, { startMs: 91_000, endMs: 95_000 }], 1)).toBe(90_000);
+  });
+
+  it("starts after a part that opens the track", () => {
+    expect(musicSkipLeadInMs([{ startMs: 0, endMs: 12_000 }], 0)).toBe(12_000);
+  });
+});
+
+describe("musicSkipReachesEnd", () => {
+  it("counts an end at or past the end of a known duration", () => {
+    expect(musicSkipReachesEnd(ending, 0)).toBe(true);
+    expect(musicSkipReachesEnd({ startMs: 0, endMs: 200_000 }, DURATION_MS)).toBe(true);
+    expect(musicSkipReachesEnd(middle, 0)).toBe(false);
+  });
+});
+
+describe("musicPlaybackRanOn", () => {
+  it("tells playback from a seek by how far the position moved", () => {
+    const before = { positionMs: 10_000, atMs: 0 };
+    expect(musicPlaybackRanOn(before, { positionMs: 10_260, atMs: 250 }, 1)).toBe(true);
+    expect(musicPlaybackRanOn(before, { positionMs: 12_000, atMs: 1_000 }, 2)).toBe(true);
+    expect(musicPlaybackRanOn(before, { positionMs: 11_000, atMs: 250 }, 1)).toBe(false);
+    expect(musicPlaybackRanOn(before, { positionMs: 9_000, atMs: 250 }, 1)).toBe(false);
+  });
+});
+
+describe("nextMusicSkipJump", () => {
+  it("plans a jump only when the next part is close", () => {
+    expect(nextMusicSkipJump([middle, ending], 50_000, 50_250, true)).toBeNull();
+    expect(nextMusicSkipJump([middle, ending], 58_750, 59_000, true)).toEqual({ aheadMs: 1_000, part: middle });
+  });
+
+  it("jumps at once after playback ran into a part", () => {
+    expect(nextMusicSkipJump([middle], 59_900, 60_150, true)).toEqual({ aheadMs: 0, part: middle });
+  });
+
+  it("plays a part that a person seeks into", () => {
+    expect(nextMusicSkipJump([middle], null, 60_150, true)).toBeNull();
+    expect(nextMusicSkipJump([middle], 61_000, 61_250, true)).toBeNull();
+  });
+
+  it("jumps over an opening part unless it is being edited", () => {
+    const opening = { startMs: 0, endMs: 12_000 };
+    expect(nextMusicSkipJump([opening], null, 0, true)).toEqual({ aheadMs: 0, part: opening });
+    expect(nextMusicSkipJump([opening], null, 0, false)).toBeNull();
+    expect(nextMusicSkipJump([opening], null, 5_000, true)).toBeNull();
   });
 });

@@ -16,7 +16,7 @@ const MAX_RELATIVE_PATH_BYTES: usize = 4_096;
 pub(crate) const MAX_ITEM_WINDOW: i64 = 200;
 pub(crate) const MAX_SUMMARY_WINDOW: i64 = 500;
 const MAX_SEARCH_CHARS: usize = 300;
-/// Most skip ranges one membership holds, matching the schema ordinal bound.
+/// Most skip ranges one item holds, matching the schema ordinal bound.
 pub(crate) const MAX_SKIP_RANGES: usize = 64;
 /// Membership volume override in thousandths of full volume.
 pub(crate) const MEMBERSHIP_VOLUME_MILLI: std::ops::RangeInclusive<i64> = 0..=1_000;
@@ -605,16 +605,16 @@ pub(crate) fn validate_membership_remove(
     validate_bounded_unique_ids(&request.membership_ids, "membershipIds")
 }
 
-pub(crate) fn validate_advanced_membership_write(
-    request: &MusicAdvancedMembershipWrite,
+pub(crate) fn validate_item_skip_ranges_write(
+    request: &MusicItemSkipRangesWrite,
 ) -> MusicLibraryResult<()> {
-    validate_membership_write(&request.membership)?;
+    validate_id(&request.item_id, "itemId")?;
     validate_skip_ranges(
         request
-            .skip_ranges
+            .ranges
             .iter()
             .map(|range| (range.start_ms, range.end_ms)),
-        "skipRanges",
+        "ranges",
     )
 }
 

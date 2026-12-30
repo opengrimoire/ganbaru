@@ -25,7 +25,7 @@ function show(refresh: Partial<MusicSourceRefreshStatus>, refreshing: boolean) {
         collectionId: "mix", kind: "spotify-playlist", name: "Mix", state: "running", progress: null, tabProgress: null, error: null, ...refresh,
       }],
       onChooseFolder: vi.fn(), onAddFolder: vi.fn(), onRemoveSource: vi.fn(), onRepairSource: vi.fn(), onSelect: vi.fn(),
-      onRefresh: vi.fn(), onTogglePlayback: vi.fn(), onShowLocation: vi.fn(), onSnooze: vi.fn(), onRemoveSnooze: vi.fn(),
+      onRefresh: vi.fn(), onTogglePlayback: vi.fn(), onShowLocation: vi.fn(), onSnooze: vi.fn(), onRemoveSnooze: vi.fn(), onSkipParts: vi.fn(),
     },
   });
   flushSync();

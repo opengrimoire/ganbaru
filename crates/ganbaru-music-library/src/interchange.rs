@@ -490,10 +490,9 @@ async fn import_membership(
     .fetch_optional(&mut **transaction)
     .await
     .map_err(|error| MusicLibraryError::database("match imported membership", error))?;
-    let membership_id = match existing {
+    match existing {
         Some(membership_id) => {
             update_imported_membership(transaction, &membership_id, membership, request).await?;
-            membership_id
         }
         None => {
             let membership_id = super::identity::membership_id(playlist_id, item_id)?;
@@ -520,18 +519,17 @@ async fn import_membership(
             .execute(&mut **transaction)
             .await
             .map_err(|error| MusicLibraryError::database("import playlist membership", error))?;
-            membership_id
         }
-    };
+    }
     let skip_ranges = membership
         .skip_ranges
         .iter()
-        .map(|range| MusicMembershipSkipRangeWrite {
+        .map(|range| MusicSkipRange {
             start_ms: range.start_ms,
             end_ms: range.end_ms,
         })
         .collect::<Vec<_>>();
-    super::writes::replace_skip_ranges(transaction, &membership_id, &skip_ranges).await?;
+    super::writes::adopt_skip_ranges(transaction, item_id, &skip_ranges).await?;
     for (snooze_index, snooze) in membership.snoozes.iter().enumerate() {
         let mapped_playlist_id = if snooze.scope == MusicSnoozeScope::Playlist {
             Some(playlist_id)

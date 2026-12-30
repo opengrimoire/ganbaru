@@ -31,7 +31,7 @@ import {
   parseWriteReceipt,
   parseSpotifySnapshotResult,
   parseYouTubeSnapshotResult,
-  parseAdvancedMembershipReceipt,
+  parseMusicItemSkipRanges,
   type LocalRootBinding,
   type MusicLocalRootDevices,
   type MusicBulkMembershipWrite,
@@ -39,8 +39,8 @@ import {
   type MusicBulkMembershipResult,
   type MusicBulkReviewWrite,
   type MusicBulkSnoozeWrite,
-  type MusicAdvancedMembershipWrite,
-  type MusicAdvancedMembershipReceipt,
+  type MusicItemSkipRanges,
+  type MusicSkipRange,
   type MusicInspectorDetail,
   type MusicInterchangeImportResult,
   type MusicItemRepairApply,
@@ -276,8 +276,9 @@ export const bulkSnoozeMusicItems = (request: MusicBulkSnoozeWrite): Promise<Mus
     if (typeof value !== "object" || value === null || !("changedCount" in value) || typeof value.changedCount !== "number") throw new Error("bulk snooze result must contain changedCount");
     return { changedCount: value.changedCount };
   });
-export const saveMusicAdvancedMembership = (request: MusicAdvancedMembershipWrite): Promise<MusicAdvancedMembershipReceipt> =>
-  call("music_library_save_advanced_membership", databaseArgs({ request }), parseAdvancedMembershipReceipt);
+/** Replaces the parts of a track that playback skips. */
+export const saveMusicItemSkipRanges = (itemId: string, ranges: readonly MusicSkipRange[]): Promise<MusicItemSkipRanges> =>
+  call("music_library_save_item_skip_ranges", databaseArgs({ request: { itemId, ranges } }), parseMusicItemSkipRanges);
 export const removeMusicMemberships = (request: MusicMembershipRemove): Promise<void> =>
   call("music_library_remove_memberships", databaseArgs({ request }), parseVoid);
 export const removeMusicSnooze = (snoozeId: string): Promise<void> =>

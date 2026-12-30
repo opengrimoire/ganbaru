@@ -452,7 +452,7 @@ class MusicPlayerStore {
         sourceKind: entry.source.kind, availability: entry.availability,
         youtubeResolutionState: null, weight: entry.weight, enabled: entry.enabled,
         snoozedUntil: entry.snoozedUntil, snoozedIndefinitely: entry.snoozedIndefinitely,
-        skipRanges: entry.skipRanges.map((range, ordinal) => ({ ...range, membershipId: entry.membershipId ?? "", ordinal })),
+        skipRanges: entry.skipRanges.map((range) => ({ ...range })),
         volume: entry.volume, rate: entry.rate,
       })) : [];
     }

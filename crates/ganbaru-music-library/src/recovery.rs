@@ -7,10 +7,7 @@
 //! its break range.
 
 use ganbaru_sync::RecoveryDescendant;
-use ganbaru_sync::codec;
-use ganbaru_sync::manifest::vault::music::{
-    MEMBERSHIPS_TABLE, SKIP_RANGES, membership_group, playlist_group,
-};
+use ganbaru_sync::manifest::vault::music::{MEMBERSHIPS_TABLE, membership_group, playlist_group};
 use ganbaru_sync_contracts::{Field, GroupId, Value};
 use ring::rand::{SecureRandom, SystemRandom};
 use sqlx::{Connection, Sqlite, SqliteConnection, Transaction};
@@ -40,7 +37,6 @@ struct RecoveredMembership {
     range: [Option<i64>; 4],
     break_item_id: Option<String>,
     break_range: [Option<i64>; 4],
-    skips: Vec<(i64, i64)>,
 }
 
 /// A random version 4 UUID, the form the frontend gives new playlists.
@@ -203,19 +199,6 @@ fn range(fields: &[Field]) -> MusicLibraryResult<[Option<i64>; 4]> {
     ])
 }
 
-fn skip_ranges(bytes: &[u8]) -> MusicLibraryResult<Vec<(i64, i64)>> {
-    codec::decode(&SKIP_RANGES, bytes)
-        .map_err(|reason| invalid(format!("decode recovered skip ranges: {reason}")))?
-        .into_iter()
-        .map(|row| match row.fields.as_slice() {
-            [Field::Integer(start), Field::Integer(end)] => Ok((*start, *end)),
-            _ => Err(invalid(
-                "a recovered skip range has the wrong shape".to_string(),
-            )),
-        })
-        .collect()
-}
-
 fn recovered_membership(values: &[(GroupId, Value)]) -> MusicLibraryResult<RecoveredMembership> {
     let mut membership = RecoveredMembership::default();
     for (group, value) in values {
@@ -237,9 +220,6 @@ fn recovered_membership(values: &[(GroupId, Value)]) -> MusicLibraryResult<Recov
                 membership.break_item_id = Some(item_id.clone());
             }
             (membership_group::BREAK_RANGE, fields) => membership.break_range = range(fields)?,
-            (membership_group::SKIPS, [Field::Blob(bytes)]) => {
-                membership.skips = skip_ranges(bytes)?;
-            }
             _ => {}
         }
     }
@@ -321,25 +301,11 @@ async fn insert_membership(
     .execute(&mut **transaction)
     .await
     .map_err(|error| map_database_error("restore playlist membership", error))?;
-    for ((start_ms, end_ms), ordinal) in membership.skips.iter().zip(0_i64..) {
-        sqlx::query(
-            "INSERT INTO music_membership_skip_ranges (membership_id, ordinal, start_ms, end_ms)
-             VALUES (?, ?, ?, ?)",
-        )
-        .bind(&id)
-        .bind(ordinal)
-        .bind(start_ms)
-        .bind(end_ms)
-        .execute(&mut **transaction)
-        .await
-        .map_err(|error| MusicLibraryError::database("restore membership skip range", error))?;
-    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use ganbaru_sync::codec::OwnedRow;
     use ganbaru_sync::manifest::vault::music::PLAYLISTS_TABLE;
 
     use super::*;
@@ -370,13 +336,7 @@ mod tests {
         item_id: &str,
         order_key: &str,
         break_item_id: Option<&str>,
-        skips: &[(i64, i64)],
     ) -> RecoveryDescendant {
-        let rows: Vec<OwnedRow> = skips
-            .iter()
-            .map(|(start, end)| OwnedRow::flat(vec![Field::Integer(*start), Field::Integer(*end)]))
-            .collect();
-        let skips = codec::encode(&SKIP_RANGES, &rows).unwrap();
         let range = |start: i64| {
             value(vec![
                 Field::Integer(start),
@@ -402,7 +362,6 @@ mod tests {
                     value(vec![break_item_id.map_or(Field::Null, text)]),
                 ),
                 (membership_group::BREAK_RANGE, range(2_000)),
-                (membership_group::SKIPS, value(vec![Field::Blob(skips)])),
             ],
         }
     }
@@ -414,9 +373,9 @@ mod tests {
             seed_item(&pool, "item-a", "local-file:a").await;
             seed_item(&pool, "item-b", "local-file:b").await;
             let descendants = vec![
-                membership("item-b", "b", Some("item-a"), &[(10, 20), (30, 40)]),
-                membership("item-gone", "c", None, &[]),
-                membership("item-a", "a", Some("item-gone"), &[]),
+                membership("item-b", "b", Some("item-a")),
+                membership("item-gone", "c", None),
+                membership("item-a", "a", Some("item-gone")),
             ];
             let id = restore_recovered_playlist(
                 &mut pool.acquire().await.unwrap(),
@@ -486,15 +445,6 @@ mod tests {
                     expected("item-b", Some("item-a"), Some(2_000)),
                 ]
             );
-            let skips: Vec<(i64, i64, i64)> = sqlx::query_as(
-                "SELECT ordinal, start_ms, end_ms FROM music_membership_skip_ranges
-                 WHERE membership_id = ? ORDER BY ordinal",
-            )
-            .bind(crate::identity::membership_id(&id, "item-b").unwrap())
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-            assert_eq!(skips, vec![(0, 10, 20), (1, 30, 40)]);
         });
     }
 

@@ -47,7 +47,7 @@ fn canonical_music_schema_keeps_device_paths_out_of_logical_roots() {
             "music_source_collection_items",
             "music_item_signals",
             "music_playlist_memberships",
-            "music_membership_skip_ranges",
+            "music_item_skip_ranges",
             "music_snoozes",
             "music_listening_statistics",
             "music_recent_selections",
@@ -341,8 +341,10 @@ fn music_sync_shape_rejects_missing_keys_bad_ranges_and_extra_skips() {
             "UPDATE music_playlist_memberships SET rate_milli = 249",
             "UPDATE music_playlist_memberships SET break_start_ms = 10, break_end_ms = 5",
             "UPDATE music_playlist_memberships SET break_rate_milli = 2001",
-            "INSERT INTO music_membership_skip_ranges (membership_id, ordinal, start_ms, end_ms)
-             VALUES ('m', 64, 0, 1)",
+            "INSERT INTO music_item_skip_ranges (item_id, ordinal, start_ms, end_ms)
+             VALUES ('item-1', 64, 0, 1)",
+            "INSERT INTO music_item_skip_ranges (item_id, ordinal, start_ms, end_ms)
+             VALUES ('item-1', 0, -1, 5)",
             "INSERT INTO music_listening_statistics (device_id, item_id, updated_at_ms, sync_key)
              VALUES (' ', 'item-1', 1, 'statistics-blank')",
             "INSERT INTO music_item_signals (item_id, signal, created_at_ms)
@@ -714,5 +716,98 @@ fn spotify_rows_need_an_exact_identity_and_image_id() {
         assert!(cover(image.to_uppercase()).await.is_err());
         assert!(cover(image[1..].to_string()).await.is_err());
         assert!(cover(image.to_string()).await.is_ok());
+    });
+}
+
+/// Version of the migration that moves skip ranges from playlist memberships to their items.
+const ITEM_SKIP_RANGES_VERSION: i64 = 20_261_230_183_500;
+
+#[test]
+fn skip_ranges_of_one_membership_move_to_their_item_and_leave_no_sync_state() {
+    super::block_on(async {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::raw_sql("PRAGMA foreign_keys=ON")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let up_to = |last: i64| {
+            sqlx::migrate::Migrator::with_migrations(
+                crate::up_migrations()
+                    .filter(|migration| migration.version <= last)
+                    .cloned()
+                    .collect(),
+            )
+        };
+        up_to(ITEM_SKIP_RANGES_VERSION - 1)
+            .run(&pool)
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms) VALUES (zeroblob(16), 'vault', 0);
+             INSERT INTO music_library_items
+                 (id, identity_key, source_kind, discovered_at_ms, updated_at_ms)
+             VALUES ('twice', 'local:root:a.mp3', 'local-file', 1, 1),
+                    ('plain', 'local:root:b.mp3', 'local-file', 1, 1);
+             INSERT INTO music_playlists (id, name, order_key, created_at_ms, updated_at_ms)
+             VALUES ('p', 'P', 'a0', 1, 1), ('q', 'Q', 'a1', 1, 1), ('r', 'R', 'a2', 1, 1);
+             INSERT INTO music_playlist_memberships
+                 (id, playlist_id, item_id, order_key, created_at_ms, updated_at_ms)
+             VALUES ('m1', 'p', 'twice', 'a0', 1, 1), ('m2', 'q', 'twice', 'a0', 1, 1),
+                    ('m3', 'r', 'twice', 'a0', 1, 1), ('m4', 'p', 'plain', 'a1', 1, 1);
+             INSERT INTO sync_rows (table_id, row_key, space_id, state)
+             VALUES (57, 'm2', zeroblob(16), 'live');
+             INSERT INTO sync_register_versions
+                 (table_id, row_key, group_id, writer_id, seq, clock, value_hash, value)
+             VALUES (57, 'm2', 7, zeroblob(16), 1, 1, zeroblob(32), x'00'),
+                    (57, 'm2', 8, zeroblob(16), 1, 1, zeroblob(32), x'00');
+             DELETE FROM sync_capture;
+             UPDATE music_playlist_memberships SET weight = 'more-often' WHERE id = 'm3';
+             INSERT INTO music_membership_skip_ranges (membership_id, ordinal, start_ms, end_ms)
+             VALUES ('m1', 0, 7, 7),
+                    ('m2', 0, 5, 5), ('m2', 1, 10, 20), ('m2', 2, 30, 40),
+                    ('m3', 0, 50, 60);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        up_to(ITEM_SKIP_RANGES_VERSION).run(&pool).await.unwrap();
+
+        // The lowest membership with a usable range wins, and unusable ranges leave no gap.
+        let ranges: Vec<(String, i64, i64, i64)> =
+            sqlx::query_as("SELECT * FROM music_item_skip_ranges ORDER BY item_id, ordinal")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            ranges,
+            [("twice".into(), 0, 10, 20), ("twice".into(), 1, 30, 40)]
+        );
+        // The copy waits to be published, and nothing names the retired membership group.
+        let captures: Vec<(i64, String, i64)> = sqlx::query_as(
+            "SELECT table_id, row_key, mask FROM sync_capture ORDER BY table_id, row_key",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(captures, [(49, "twice".into(), 4096), (57, "m3".into(), 8)]);
+        let groups: Vec<i64> = sqlx::query_scalar("SELECT group_id FROM sync_register_versions")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(groups, [7]);
+        sqlx::query("DELETE FROM music_library_items WHERE id = 'twice'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM music_item_skip_ranges")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 0);
     });
 }

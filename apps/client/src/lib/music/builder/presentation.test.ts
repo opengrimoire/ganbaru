@@ -36,7 +36,7 @@ const item: MusicItemListEntry = {
   membershipWeight: null,
   membershipEnabled: null,
   membershipVersion: null,
-  fileReceived: false, membershipSkipCount: 0,
+  fileReceived: false, skipRangeCount: 0,
 };
 
 describe("music builder presentation", () => {

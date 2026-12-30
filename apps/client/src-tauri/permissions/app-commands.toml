@@ -429,7 +429,7 @@ commands.allow = [
   "music_library_remove_source",
   "music_library_reorder_playlist",
   "music_library_reorder_playlists",
-  "music_library_save_advanced_membership",
+  "music_library_save_item_skip_ranges",
   "music_library_set_item_signals",
   "music_library_set_metadata_overrides",
   "music_library_set_review_state",

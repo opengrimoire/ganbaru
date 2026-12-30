@@ -69,7 +69,7 @@ pub const MAX_IDENTITY_KEY_CHARS: usize = 8192;
 /// Characters in a location fingerprint.
 pub const MAX_FINGERPRINT_CHARS: usize = 1024;
 
-/// Skip ranges one membership holds.
+/// Skip ranges one item holds.
 pub const MAX_SKIP_RANGES: usize = 64;
 
 /// Membership volume in thousandths of full volume.
@@ -439,6 +439,8 @@ fn validate_item(group: GroupId, value: &Value) -> Result<(), AdapterError> {
         artwork_asset(value).map(|_| ())
     } else if group == item_group::FILE {
         track_asset(value).map(|_| ())
+    } else if group == item_group::SKIPS {
+        validate_skip_ranges(value)
     } else if group == item_group::REVIEW {
         let [state, _, _] = fields(value, "music review")?;
         one_of(state, allowed::REVIEW_STATES, "music review state")
@@ -529,8 +531,6 @@ fn validate_membership(group: GroupId, value: &Value) -> Result<(), AdapterError
     } else if group == membership_group::RANGE || group == membership_group::BREAK_RANGE {
         let [start, end, _, _] = fields(value, "music membership range")?;
         ordered_bounds(start, end, "music membership range")
-    } else if group == membership_group::SKIPS {
-        validate_skip_ranges(value)
     } else {
         Ok(())
     }

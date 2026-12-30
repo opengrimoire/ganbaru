@@ -709,7 +709,7 @@ pub struct MusicPlaylistPlaybackEntry {
     pub snoozed: bool,
     pub snoozed_until: Option<i64>,
     pub snoozed_indefinitely: bool,
-    pub skip_ranges: Vec<MusicMembershipSkipRange>,
+    pub skip_ranges: Vec<MusicSkipRange>,
 }
 
 string_enum!(MusicSelectionKind {
@@ -973,36 +973,28 @@ pub struct MusicMembershipRemove {
     pub membership_ids: Vec<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+/// A part of a track that playback jumps over.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MusicMembershipSkipRange {
-    pub membership_id: String,
-    /// Index of the range in `(start_ms, end_ms)` order, from 0 to 63.
-    pub ordinal: i64,
+pub struct MusicSkipRange {
     pub start_ms: i64,
     pub end_ms: i64,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MusicAdvancedMembershipWrite {
-    pub membership: MusicMembershipWrite,
-    /// Non-overlapping ranges, at most 64; they are stored in `(start_ms, end_ms)` order.
-    pub skip_ranges: Vec<MusicMembershipSkipRangeWrite>,
+pub struct MusicItemSkipRangesWrite {
+    pub item_id: String,
+    /// All skipped parts of the track: at most 64, in order, and without overlap.
+    pub ranges: Vec<MusicSkipRange>,
 }
 
+/// The skipped parts of a track, in order.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MusicMembershipSkipRangeWrite {
-    pub start_ms: i64,
-    pub end_ms: i64,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MusicAdvancedMembershipReceipt {
-    pub membership: MusicWriteReceipt,
-    pub skip_ranges: Vec<MusicMembershipSkipRange>,
+pub struct MusicItemSkipRanges {
+    pub item_id: String,
+    pub skip_ranges: Vec<MusicSkipRange>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1066,8 +1058,8 @@ pub struct MusicItemListEntry {
     pub membership_weight: Option<MusicWeight>,
     pub membership_enabled: Option<bool>,
     pub membership_version: Option<i64>,
-    /// How many parts of the track the playlist of the window skips.
-    pub membership_skip_count: i64,
+    /// How many parts of the track playback skips.
+    pub skip_range_count: i64,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1241,7 +1233,7 @@ pub struct MusicInspectorDetail {
     pub item: MusicLibraryItem,
     pub locations: Vec<MusicLocalLocation>,
     pub memberships: Vec<MusicPlaylistMembership>,
-    pub membership_skip_ranges: Vec<MusicMembershipSkipRange>,
+    pub skip_ranges: Vec<MusicSkipRange>,
     pub snoozes: Vec<MusicSnooze>,
     pub signals: Vec<MusicItemSignal>,
     pub statistics: Option<MusicListeningStatistics>,

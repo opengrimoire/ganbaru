@@ -48,6 +48,7 @@ describe("shortcut search", () => {
       "Zoom in",
       "Zoom out",
       "Reset zoom",
+      "Undo while a message offers it",
       "Toggle light/dark mode",
       "Open theme picker",
       "Toggle diagnostics panel",

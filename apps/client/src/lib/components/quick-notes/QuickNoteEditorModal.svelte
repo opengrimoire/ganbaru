@@ -147,6 +147,7 @@
   import QuickNoteReminderPicker from "./QuickNoteReminderPicker.svelte";
   import QuickNoteTagPicker from "./QuickNoteTagPicker.svelte";
   import { getViewport } from "$lib/stores/viewport.svelte";
+  import { undoShortcut } from "$lib/undo-shortcut";
   import { writeTextToClipboard } from "$lib/utils/clipboard";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { KEYBOARD_REVEAL_MARGIN_PX, OPENING_MAY_FOCUS_TEXT, revealFocusedTextEntry } from "$lib/mobile/keyboard";
@@ -1702,7 +1703,7 @@
           <div class="mb-2 text-xs" data-quick-note-notice>
             <Notice message={t("quickNotes.recordings.removed")} icon={Trash2} role="status" copy={false} onDismiss={() => { recordingNotice = null; }}>
               {#snippet actions()}
-                <button class="notice-action-text" type="button" onclick={undoRecordingRemoval}>{t("quickNotes.action.undo")}</button>
+                <button use:undoShortcut class="notice-action-text" type="button" onclick={undoRecordingRemoval}>{t("quickNotes.action.undo")}</button>
               {/snippet}
             </Notice>
           </div>
@@ -1715,7 +1716,7 @@
           <div class="mb-2 text-xs" data-quick-note-notice>
             <Notice message={t("quickNotes.images.removed")} icon={Trash2} role="status" copy={false} onDismiss={() => { imageNotice = null; }}>
               {#snippet actions()}
-                <button class="notice-action-text" type="button" onclick={undoImageRemoval}>{t("quickNotes.action.undo")}</button>
+                <button use:undoShortcut class="notice-action-text" type="button" onclick={undoImageRemoval}>{t("quickNotes.action.undo")}</button>
               {/snippet}
             </Notice>
           </div>

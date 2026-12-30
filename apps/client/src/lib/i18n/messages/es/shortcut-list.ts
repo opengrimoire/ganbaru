@@ -49,6 +49,7 @@ export const shortcutList = {
     toggleMusicPanel: "Abrir o cerrar el panel de música",
     toggleQuickNotes: "Abrir o cerrar Notas rápidas",
     newQuickNote: "Nueva nota rápida",
+    undoOffered: "Deshacer mientras un mensaje lo ofrece",
     searchQuickNotes: "Buscar en Notas rápidas",
     toggleNotifications: "Abrir o cerrar notificaciones",
     openOrCloseSettings: "Abrir o cerrar ajustes",

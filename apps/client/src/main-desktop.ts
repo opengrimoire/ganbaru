@@ -27,6 +27,7 @@ import {
 } from "./lib/pomodoro/blocked-screen";
 import { applyPlatformProfileToDocument, preventOverwriteMode } from "./lib/platform";
 import { installModalKeyboardRouter } from "./lib/modal-focus";
+import { installUndoShortcut } from "./lib/undo-shortcut";
 import { finishDesktopReadiness } from "./lib/windows/desktop-readiness";
 import {
   DESKTOP_SHELL_BACKGROUND_TOKEN,
@@ -39,6 +40,7 @@ import { readBootBenchmarkState } from "$lib/benchmark/boot-state";
 applyPlatformProfileToDocument();
 preventOverwriteMode();
 installModalKeyboardRouter();
+installUndoShortcut();
 
 interface BenchmarkBootProbe {
   vaultMode?: "user" | "benchmark";

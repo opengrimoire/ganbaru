@@ -1364,7 +1364,7 @@
       </div>
     {:else if undoAction}
       <div class="pointer-events-auto col-start-1 row-start-1 flex max-w-full justify-center" transition:fly={selectionBarMotion}>
-        <ActionToast anchored class="max-w-full" message={undoMessage} actionLabel={t("quickNotes.action.undo")} onAction={runUndo} onDismiss={dismissUndo} />
+        <ActionToast anchored class="max-w-full" message={undoMessage} undoes actionLabel={t("quickNotes.action.undo")} onAction={runUndo} onDismiss={dismissUndo} />
       </div>
     {/if}
   </div>

@@ -1,6 +1,7 @@
 import { FIND_SHORTCUT, NEW_QUICK_NOTE_SHORTCUT, TITLE_BAR_SHORTCUTS, shortcutParts as platformShortcutParts } from "$lib/keyboard-shortcuts";
 import type { Translate } from "$lib/i18n/translator.svelte";
 import { QUICK_NOTE_SHORTCUTS } from "$lib/quick-notes/shortcuts";
+import { UNDO_SHORTCUT } from "$lib/undo-shortcut";
 
 export interface ShortcutItem {
   keys: string[];
@@ -36,6 +37,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = Object.freeze([
       { keys: ["Mod + +"], action: "Zoom in" },
       { keys: ["Mod + -"], action: "Zoom out" },
       { keys: ["Mod + 0"], action: "Reset zoom" },
+      { keys: [UNDO_SHORTCUT], action: "Undo while a message offers it" },
       { keys: [TITLE_BAR_SHORTCUTS.themeToggle], action: "Toggle light/dark mode" },
       { keys: [TITLE_BAR_SHORTCUTS.themePicker], action: "Open theme picker" },
       { keys: [TITLE_BAR_SHORTCUTS.diagnostics], action: "Toggle diagnostics panel" },
@@ -251,6 +253,8 @@ function localizedAction(action: string, t: Translate): string {
       return t("shortcutList.action.openChatCommandMenu");
     case "Toggle Quick notes":
       return t("shortcutList.action.toggleQuickNotes");
+    case "Undo while a message offers it":
+      return t("shortcutList.action.undoOffered");
     case "New quick note":
       return t("shortcutList.action.newQuickNote");
     case "Search in Quick notes":

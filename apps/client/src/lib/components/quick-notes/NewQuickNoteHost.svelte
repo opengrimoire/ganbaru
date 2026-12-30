@@ -173,6 +173,7 @@
     message={outcome.message}
     variant={outcome.kind === "failed" ? "error" : "default"}
     actionLabel={outcome.kind === "moved" ? t("quickNotes.action.undo") : undefined}
+    undoes
     onAction={undoMove}
     onDismiss={() => { outcome = null; }}
   />

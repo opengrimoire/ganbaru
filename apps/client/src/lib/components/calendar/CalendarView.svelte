@@ -1822,6 +1822,7 @@
       reserveActionLabel={t("calendar.view.undo")}
       controlsVisible={!deleteToast.pending}
       dismissLabel={t("calendar.view.dismissEventNotification")}
+      undoes
       onAction={undoDeletedEvent}
       onDismiss={() => deleteController.dismissUndo()}
     />

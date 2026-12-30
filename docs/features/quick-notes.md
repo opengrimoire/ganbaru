@@ -150,7 +150,7 @@ A reminder shows a notification with the note's title and the start of its text.
 
 ## Lifecycle
 
-Active notes can be pinned, archived, or moved to Trash. Archive and Trash clear pin state. Restore returns a note to active or Archive, wherever it came from.
+Active notes can be pinned, archived, or moved to Trash. Archive and Trash clear pin state. Restore returns a note to active or Archive, wherever it came from. While a message offers Undo, the undo shortcut (Ctrl+Z) does the same from anywhere in the app. In a text field, text typed after the message appeared is undone first.
 
 Trashed notes are read-only and are permanently deleted after seven days. Manual permanent deletion and Empty Trash require confirmation.
 

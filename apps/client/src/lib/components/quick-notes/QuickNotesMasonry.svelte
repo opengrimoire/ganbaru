@@ -627,10 +627,11 @@
   {#each elementNotes as note (note.id)}
     {@const position = positions[note.id]}
     <!-- The element with the focus takes the reorder keys, so a note keeps them wherever its focus rests. -->
+    <!-- The selection outline is on a pseudo-element: when the outline of the note itself goes away, WebKitGTK leaves parts of the selection circle painted. -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
       use:measure={note.id}
-      class={`absolute left-0 top-0 ${animateLayout || drag || settling ? "will-change-transform" : ""} ${drag?.noteId === note.id ? "cursor-grabbing opacity-95 shadow-2xl" : settling?.noteId === note.id ? "quick-note-drop-settling opacity-95 shadow-2xl" : reorderable ? "cursor-grab" : ""} ${(animateLayout || drag || settling) && drag?.noteId !== note.id && settling?.noteId !== note.id && handoffId !== note.id ? "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out" : ""} ${selectedIds.has(note.id) ? "rounded-xl outline-2 outline-offset-2 outline-primary" : "outline-none"}`}
+      class={`absolute left-0 top-0 outline-none ${animateLayout || drag || settling ? "will-change-transform" : ""} ${drag?.noteId === note.id ? "cursor-grabbing opacity-95 shadow-2xl" : settling?.noteId === note.id ? "quick-note-drop-settling opacity-95 shadow-2xl" : reorderable ? "cursor-grab" : ""} ${(animateLayout || drag || settling) && drag?.noteId !== note.id && settling?.noteId !== note.id && handoffId !== note.id ? "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out" : ""} ${selectedIds.has(note.id) ? "rounded-xl after:pointer-events-none after:absolute after:inset-0 after:rounded-xl after:outline-2 after:outline-offset-2 after:outline-primary" : ""}`}
       tabindex="-1"
       data-quick-note-id={note.id}
       data-quick-note-dragged={suppressClickFor === note.id || undefined}

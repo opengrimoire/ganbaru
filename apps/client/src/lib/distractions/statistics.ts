@@ -4,7 +4,7 @@ import { DISTRACTIONS_SOURCE_COLOR_ORDER, distractionsSourceColor } from "./sour
 import { distractionsUsageServiceSlots, distractionsUsageServices } from "./usage-services";
 
 /** The parts of the blocker that statistics can describe. */
-export const DISTRACTIONS_STATISTICS_SCOPES = ["limits", "websites", "mobile-apps", "desktop-apps", "categories"] as const;
+export const DISTRACTIONS_STATISTICS_SCOPES = ["limits", "websites", "mobile-apps", "desktop-apps"] as const;
 export type DistractionsStatisticsScope = (typeof DISTRACTIONS_STATISTICS_SCOPES)[number];
 
 /** The periods that statistics can cover, each one ending today. */
@@ -298,52 +298,65 @@ function foldSeries(named: readonly StatisticsSeries[], rest: readonly (readonly
 }
 
 /**
- * Builds the series of the usage chart: one for each category in the scope of all categories, and one for each service
- * elsewhere.
+ * Adds up the usage of each category.
  *
- * A category keeps the color it has in every other place. A service takes a color from its name, so it keeps that color
- * when the period or the other services change. Only the most used series get one; the rest fold into the last series.
+ * A category keeps the color it has in every other place. Usage that no category covers now, or whose category no
+ * longer exists, folds into the last series together with the categories past the limit.
+ *
+ * @param categories - Every category that exists now.
+ * @param limit - How many categories keep a series of their own.
+ * @returns The categories, the most used first, and then the series of the rest when it holds usage.
+ */
+export function statisticsCategorySeries(
+  statistics: DistractionsStatistics,
+  categories: readonly StatisticsCategory[],
+  limit: number = DISTRACTIONS_STATISTICS_LIST_LIMIT,
+): StatisticsSeries[] {
+  const buckets = statistics.buckets.length;
+  const byCategory = new Map<string, number[]>();
+  const uncategorized: number[][] = [];
+  for (const source of statistics.sources) {
+    if (source.category === null) {
+      uncategorized.push(source.seconds);
+      continue;
+    }
+    const values = byCategory.get(source.category) ?? Array.from({ length: buckets }, () => 0);
+    byCategory.set(source.category, values);
+    source.seconds.forEach((value, index) => {
+      if (index < buckets) values[index] += value;
+    });
+  }
+  const known: StatisticsSeries[] = [];
+  const unknown: number[][] = [...uncategorized, statistics.otherSeconds];
+  for (const [id, values] of byCategory) {
+    const category = categories.find((option) => option.id === id);
+    if (category) known.push({ key: id, label: category.name, color: category.color, values, total: sum(values) });
+    else unknown.push(values);
+  }
+  known.sort((left, right) => right.total - left.total || left.key.localeCompare(right.key));
+  return foldSeries(
+    known.slice(0, limit).filter((series) => series.total > 0),
+    [...known.slice(limit).map((series) => series.values), ...unknown],
+    buckets,
+  );
+}
+
+/**
+ * Builds the series of the usage chart, one for each service.
+ *
+ * A service takes a color from its name, so it keeps that color when the period or the other services change. Only the
+ * most used services get one; the rest fold into the last series.
  *
  * @param services - The services of the period, the most used first.
- * @param categories - Every category that exists now.
  * @param limit - How many series keep a color of their own.
  * @returns The series, the most used first, and then the series of the rest when it holds usage.
  */
 export function statisticsSeries(
   statistics: DistractionsStatistics,
   services: readonly StatisticsService[],
-  categories: readonly StatisticsCategory[],
   limit: number = DISTRACTIONS_STATISTICS_SERIES_LIMIT,
 ): StatisticsSeries[] {
   const buckets = statistics.buckets.length;
-  if (statistics.scope === "categories") {
-    const byCategory = new Map<string, number[]>();
-    const uncategorized: number[][] = [];
-    for (const source of statistics.sources) {
-      if (source.category === null) {
-        uncategorized.push(source.seconds);
-        continue;
-      }
-      const values = byCategory.get(source.category) ?? Array.from({ length: buckets }, () => 0);
-      byCategory.set(source.category, values);
-      source.seconds.forEach((value, index) => {
-        if (index < buckets) values[index] += value;
-      });
-    }
-    const known: StatisticsSeries[] = [];
-    const unknown: number[][] = [...uncategorized, statistics.otherSeconds];
-    for (const [id, values] of byCategory) {
-      const category = categories.find((option) => option.id === id);
-      if (category) known.push({ key: id, label: category.name, color: category.color, values, total: sum(values) });
-      else unknown.push(values);
-    }
-    known.sort((left, right) => right.total - left.total || left.key.localeCompare(right.key));
-    return foldSeries(
-      known.slice(0, limit).filter((series) => series.total > 0),
-      [...known.slice(limit).map((series) => series.values), ...unknown],
-      buckets,
-    );
-  }
   const named = services.slice(0, limit).filter((service) => service.total > 0);
   const slots = distractionsUsageServiceSlots(named.map((service) => service.key), DISTRACTIONS_SOURCE_COLOR_ORDER.length);
   return foldSeries(

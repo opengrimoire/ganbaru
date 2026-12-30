@@ -11,7 +11,14 @@
   import DistractionsRuleList from "./DistractionsRuleList.svelte";
 
   /** One editable list of websites, `list`, which asks before it turns a website off or deletes it. */
-  let { list }: { list: DistractionsHostList } = $props();
+  let {
+    list,
+    showStatistics = false,
+  }: {
+    list: DistractionsHostList;
+    /** Whether each website offers its own statistics. Only blocked websites have a history of their own. */
+    showStatistics?: boolean;
+  } = $props();
 
   const distractions = getDistractions();
   const { t } = getLocalization();
@@ -99,6 +106,7 @@
   onAdd={addWebsites}
   onEnabledChange={requestEnabledChange}
   onDelete={(host) => (pendingAction = { type: "delete", host })}
+  statisticsScope={showStatistics && list === "blocked" ? "websites" : undefined}
 />
 
 {#if pendingAction}

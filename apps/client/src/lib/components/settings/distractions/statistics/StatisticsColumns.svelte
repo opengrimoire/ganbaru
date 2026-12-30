@@ -31,7 +31,8 @@
 
   /**
    * A column chart with one axis. Each column stacks its parts from the baseline, and pointing at a column, or pressing
-   * it on a touch screen, reads its figures. The compact form drops the axis and suits a row of small charts.
+   * it on a touch screen, reads its figures. The compact form drops the axis and suits a row of small charts, and the
+   * filling form grows its plot into the height that its card has left.
    */
   let {
     columns,
@@ -40,6 +41,7 @@
     labels = [],
     reference = null,
     compact = false,
+    fill = false,
     summary,
   }: {
     columns: readonly StatisticsColumn[];
@@ -50,6 +52,8 @@
     /** A value drawn as a dashed line across the plot. */
     reference?: number | null;
     compact?: boolean;
+    /** Whether the plot grows past its usual height to fill a taller card. */
+    fill?: boolean;
     /** Names the chart for assistive technology. */
     summary: string;
   } = $props();
@@ -77,7 +81,7 @@
   }
 </script>
 
-<div class={["statistics-columns", compact && "compact"]} role="group" aria-label={summary}>
+<div class={["statistics-columns", compact && "compact", fill && "fill"]} role="group" aria-label={summary}>
   {#if !compact}
     <div class="statistics-columns-axis text-panel-detail text-muted-foreground tabular-nums" aria-hidden="true">
       <span class="invisible">{widestTick}</span>
@@ -146,6 +150,16 @@
     --plot-height: 2.5rem;
     grid-template-columns: minmax(0, 1fr);
     padding-top: 0;
+  }
+
+  .statistics-columns.fill {
+    flex: 1 1 auto;
+    grid-template-rows: minmax(var(--plot-height), 1fr) auto;
+  }
+
+  .statistics-columns.fill > .statistics-columns-axis,
+  .statistics-columns.fill > .statistics-columns-plot {
+    height: auto;
   }
 
   .statistics-columns-axis {

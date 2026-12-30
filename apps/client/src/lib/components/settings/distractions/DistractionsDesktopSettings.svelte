@@ -277,7 +277,7 @@
 
     <section class="flex flex-col gap-4">
       <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.distractions.desktop.blocklist")}</h2>
-      <DistractionsBlockedCategories kind="apps" {showStatistics} />
+      <DistractionsBlockedCategories kind="apps" />
       <DistractionsRuleList
         id={appSections.blocked.id}
         heading={appSections.blocked.heading}
@@ -289,6 +289,7 @@
         selectorLabel={t("settings.distractions.desktop.addApp")}
         onEnabledChange={(identity, enabled) => requestAppEnabledChange(appSections.blocked, identity, enabled)}
         onDelete={(identity) => requestAppDelete(appSections.blocked, identity)}
+        statisticsScope={showStatistics ? "desktop-apps" : undefined}
       />
       <DistractionsAppExceptions platform="desktop" />
     </section>

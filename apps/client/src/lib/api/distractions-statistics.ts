@@ -197,11 +197,14 @@ export function parseDistractionsStatistics(
  *
  * @param scope - The part of the blocker to describe.
  * @param range - The period to cover, which ends today.
+ * @param target - One blocked website or app of the scope to describe alone: the host, the package name, or the
+ *   identity of its rule. Null describes the whole scope.
  * @throws When the vault cannot be read or the response is not valid.
  */
 export async function loadDistractionsStatistics(
   scope: DistractionsStatisticsScope,
   range: DistractionsStatisticsRange,
+  target: string | null = null,
 ): Promise<DistractionsStatistics> {
-  return parseDistractionsStatistics(await invoke<unknown>("distractions_load_statistics", { scope, range }), scope, range);
+  return parseDistractionsStatistics(await invoke<unknown>("distractions_load_statistics", { scope, range, target }), scope, range);
 }

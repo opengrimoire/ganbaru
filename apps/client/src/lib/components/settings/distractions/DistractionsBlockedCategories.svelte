@@ -12,20 +12,12 @@
   import { getDistractions } from "$lib/stores/distractions.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import DeferredDialog from "$lib/components/ui/DeferredDialog.svelte";
-  import DistractionsStatisticsButton from "./statistics/DistractionsStatisticsButton.svelte";
 
   /**
    * The preset and custom categories that blocking covers, with a dialog that adds or edits a custom one. The presets
    * have one switch for websites and another for apps, and a custom category has one for all it holds.
    */
-  let {
-    kind,
-    showStatistics = false,
-  }: {
-    kind: "websites" | "apps";
-    /** Whether the heading offers the statistics of every category. Onboarding has no history to show. */
-    showStatistics?: boolean;
-  } = $props();
+  let { kind }: { kind: "websites" | "apps" } = $props();
 
   const distractions = getDistractions();
   const { t } = getLocalization();
@@ -157,16 +149,13 @@
 </script>
 
 <div class="flex flex-col gap-2 px-1 py-1">
-  <div class="flex items-center justify-between gap-4">
-    <div class="min-w-0">
-      <h3 class="text-[0.866667rem] text-foreground">{t("settings.distractions.browser.blockedCategories")}</h3>
-      <div class="mt-0.5 text-[0.8rem] text-muted-foreground">
-        {kind === "apps"
-          ? t("settings.distractions.apps.blockedCategoriesDescription")
-          : t("settings.distractions.browser.blockedCategoriesDescription")}
-      </div>
+  <div class="min-w-0">
+    <h3 class="text-[0.866667rem] text-foreground">{t("settings.distractions.browser.blockedCategories")}</h3>
+    <div class="mt-0.5 text-[0.8rem] text-muted-foreground">
+      {kind === "apps"
+        ? t("settings.distractions.apps.blockedCategoriesDescription")
+        : t("settings.distractions.browser.blockedCategoriesDescription")}
     </div>
-    {#if showStatistics}<DistractionsStatisticsButton scope="categories" />{/if}
   </div>
 
   <div class="flex flex-wrap gap-2 py-1.5">

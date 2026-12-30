@@ -6,15 +6,16 @@ Status: implemented in source. Physical acceptance on desktop and Android is pen
 
 ## Entry points
 
-Settings > Distractions has one Statistics button for each part of the blocker. Each button opens the dashboard for its own scope.
+Settings > Distractions has one Statistics button beside the configuration heading of each part of the blocker. Each button opens the general dashboard for its own scope.
 
-| Button | Scope |
+| Tab | Scope |
 | --- | --- |
-| Usage limits switch | Sources that a usage limit counts, and the times a limit ran out |
-| Browser switch | Websites that a category, a limit, or the website list names |
-| Mobile apps switch | Phone apps that a category, a limit, or the app list names |
-| Desktop apps switch | Desktop apps that a category, a limit, or the app list names |
-| Blocked categories heading | Sources of every place that a category covers, grouped by category |
+| Usage limits | Sources that a usage limit counts, and the times a limit ran out |
+| Browser | Websites that a category, a limit, or the website list names |
+| Mobile apps | Phone apps that a category, a limit, or the app list names |
+| Desktop apps | Desktop apps that a category, a limit, or the app list names |
+
+Each blocked website, phone app, and desktop app in the lists also has a Statistics button. It opens a dashboard for that one rule. A website rule covers its host and the subdomains, without the exception hosts below it.
 
 On a phone, the Browser and Desktop apps tabs are read-only, but their statistics stay available.
 
@@ -25,12 +26,15 @@ The dashboard covers the last week, 30 days, 13 weeks, or 52 weeks, and each per
 ## Content
 
 - Four summary figures: total time, daily average, busiest day or week, and times blocked.
-- Time per day, stacked by service or by category.
+- Time per day, stacked by service.
+- Time by category, in a general dashboard of the Browser, Mobile apps, or Desktop apps tab when a category has usage.
 - The most used services, with the kinds of place that each one was used in.
 - One small chart for each usage limit, in the Usage limits scope.
 - Time by kind of place and by device, when there is more than one.
 - Time by day of the week.
 - Blocks by decision, the most blocked services, and blocks by hour of the week.
+
+The dashboard of one rule leaves out the lists that compare services.
 
 Colors identify a service or a category. They do not grade the user. The dashboard has no score, no streak, and no ranking against other people, as the principles in the [Distraction blocker](README.md) require.
 

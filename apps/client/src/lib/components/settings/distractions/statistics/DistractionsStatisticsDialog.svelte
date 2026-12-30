@@ -18,12 +18,14 @@
     DISTRACTIONS_STATISTICS_RANGES,
     STATISTICS_OTHER_SERIES_KEY,
     distractionsLimitCategoryOptions,
+    distractionsLimitName,
     distractionsSourceColor,
     formatStatisticsDuration,
     shiftStatisticsDate,
     statisticsAxisLabelIndexes,
     statisticsBlockHours,
     statisticsBlockedServices,
+    statisticsCategorySeries,
     statisticsCountTicks,
     statisticsDurationTicks,
     statisticsLimitRows,
@@ -50,6 +52,7 @@
   import { getTheme } from "$lib/stores/theme.svelte";
   import { createBackdropPress } from "$lib/utils/backdrop-press";
   import { portal } from "$lib/utils/portal";
+  import type { DistractionsStatisticsTarget } from "./DistractionsStatisticsButton.svelte";
   import StatisticsColumns, { type StatisticsColumn, type StatisticsColumnLabel } from "./StatisticsColumns.svelte";
   import StatisticsHeatmap, { type StatisticsHeatmapRow } from "./StatisticsHeatmap.svelte";
   import StatisticsPanel from "./StatisticsPanel.svelte";
@@ -58,13 +61,16 @@
   /**
    * The history of one part of the blocker as a dashboard: how much time went where, on which days, from which devices,
    * and how often the blocker acted. It reads recorded usage and block events and groups them with the rules that exist
-   * now, so it shows what happened and never grades it.
+   * now, so it shows what happened and never grades it. With a `target` it describes one blocked website or app alone
+   * and leaves out the comparisons between several.
    */
   let {
     scope,
+    target = null,
     onClose,
   }: {
     scope: DistractionsStatisticsScope;
+    target?: DistractionsStatisticsTarget | null;
     onClose: () => void;
   } = $props();
 
@@ -84,6 +90,9 @@
     color: string | null;
   }
 
+  /** A card that takes half of a row when the dashboard has two columns. */
+  type HalfCard = "byCategory" | "mostUsed" | "places" | "devices" | "weekday" | "mostBlocked" | "heatmap";
+
   interface Tile {
     key: string;
     label: string;
@@ -96,7 +105,6 @@
     websites: "settings.distractions.statistics.title.websites",
     "mobile-apps": "settings.distractions.statistics.title.mobileApps",
     "desktop-apps": "settings.distractions.statistics.title.desktopApps",
-    categories: "settings.distractions.statistics.title.categories",
   } as const satisfies Record<DistractionsStatisticsScope, TranslationKey>;
 
   const EMPTY_KEYS = {
@@ -104,7 +112,6 @@
     websites: "settings.distractions.statistics.empty.websites",
     "mobile-apps": "settings.distractions.statistics.empty.mobileApps",
     "desktop-apps": "settings.distractions.statistics.empty.desktopApps",
-    categories: "settings.distractions.statistics.empty.categories",
   } as const satisfies Record<DistractionsStatisticsScope, TranslationKey>;
 
   const RANGE_KEYS = {
@@ -161,7 +168,7 @@
     tooltip.clear();
     load = { phase: "loading", request: id, range, shown: load.phase === "failed" ? null : load.shown };
     try {
-      const shown = await loadDistractionsStatistics(scope, range);
+      const shown = await loadDistractionsStatistics(scope, range, target?.key ?? null);
       if (load.phase === "loading" && load.request === id) load = { phase: "ready", shown };
     } catch (error: unknown) {
       console.error(`load the distraction statistics of "${scope}" failed`, error);
@@ -183,6 +190,11 @@
 
   function count(value: number): string {
     return formatNumber(localization.locale, value);
+  }
+
+  /** The card that has no neighbor in a run of half cards, which takes the whole row so the row has no hole. */
+  function unpairedCard(cards: readonly HalfCard[]): HalfCard | null {
+    return cards.length % 2 === 1 ? cards[cards.length - 1] ?? null : null;
   }
 
   function total(values: readonly number[]): number {
@@ -268,12 +280,13 @@
     const shown = statistics;
     if (shown === null) return null;
     /** Scopes that add up websites, phone apps, and desktop apps, where the kind of place is worth telling apart. */
-    const mixed = shown.scope === "limits" || shown.scope === "categories";
+    const mixed = shown.scope === "limits";
+    const single = target !== null;
     const categories = distractionsLimitCategoryOptions(distractions.customCategories, (key) => t(key));
     const summary = statisticsSummary(shown);
     const tracked = statisticsTrackedDays(shown);
     const services = statisticsServices(shown);
-    const series = statisticsSeries(shown, services, categories);
+    const series = statisticsSeries(shown, services);
     const seriesName = (label: string | null): string => label ?? t("settings.distractions.statistics.other");
     const weekly = shown.bucketDays !== 1;
 
@@ -314,22 +327,22 @@
     }
 
     const seriesColors = new Map(series.map((entry) => [entry.key, paint(entry.color)]));
-    const categoryColors = new Map(categories.map((category) => [category.id, paint(category.color)]));
     const rankedServices = statisticsRanked(services, total(shown.otherSeconds));
-    const mostUsed: StatisticsRankedRow[] = rankedServices.shown.map((service) => ({
+    const mostUsed: StatisticsRankedRow[] = single ? [] : rankedServices.shown.map((service) => ({
       key: service.key,
       label: service.label,
-      color: shown.scope === "categories"
-        ? (service.category === null ? undefined : categoryColors.get(service.category)) ?? OTHER_COLOR
-        : seriesColors.get(service.key) ?? OTHER_COLOR,
+      color: seriesColors.get(service.key) ?? OTHER_COLOR,
       value: service.total,
       valueLabel: formatStatisticsDuration(service.total),
       places: servicePlaces(service, mixed),
       tooltip: { title: service.label, rows: placeRows(service, mixed, formatStatisticsDuration) },
     }));
-    if (rankedServices.rest) mostUsed.push(restRow(rankedServices.rest, formatStatisticsDuration));
+    if (!single && rankedServices.rest) mostUsed.push(restRow(rankedServices.rest, formatStatisticsDuration));
 
-    const byCategory: StatisticsRankedRow[] = shown.scope !== "categories" ? [] : series.map((entry) => {
+    /** The categories tell a general dashboard apart. A limit is a group already, and one website or app has one category at most. */
+    const categorySeries = mixed || single ? [] : statisticsCategorySeries(shown, categories);
+    const categorized = categorySeries.some((entry) => entry.key !== STATISTICS_OTHER_SERIES_KEY);
+    const byCategory: StatisticsRankedRow[] = !categorized ? [] : categorySeries.map((entry) => {
       const label = seriesName(entry.label);
       return {
         key: entry.key,
@@ -342,7 +355,9 @@
       };
     });
 
-    const limits = statisticsLimitRows(shown).map((limit) => {
+    const limits = statisticsLimitRows(shown).map((row) => {
+      const stored = distractions.usageLimits.find((candidate) => candidate.id === row.id);
+      const limit = stored ? { ...row, name: distractionsLimitName(stored, categories) } : row;
       const reference = limit.reference?.seconds ?? null;
       const peak = Math.max(reference ?? 0, ...limit.perDay.map((value) => value ?? 0));
       const columns: StatisticsColumn[] = shown.buckets.map((bucket, index) => {
@@ -445,7 +460,7 @@
     });
 
     const rankedBlocked = statisticsRanked(statisticsBlockedServices(shown));
-    const mostBlocked: StatisticsRankedRow[] = rankedBlocked.shown.map((service) => ({
+    const mostBlocked: StatisticsRankedRow[] = single ? [] : rankedBlocked.shown.map((service) => ({
       key: service.key,
       label: service.label,
       color: SINGLE_COLOR,
@@ -454,7 +469,7 @@
       places: servicePlaces(service, mixed),
       tooltip: { title: service.label, rows: placeRows(service, mixed, count) },
     }));
-    if (rankedBlocked.rest) mostBlocked.push(restRow(rankedBlocked.rest, count));
+    if (!single && rankedBlocked.rest) mostBlocked.push(restRow(rankedBlocked.rest, count));
 
     const blockHours = statisticsBlockHours(shown);
     const heatmapRows: StatisticsHeatmapRow[] = blockHours.rows.map((cells, weekday) => ({
@@ -498,7 +513,24 @@
       },
     ];
 
+    const weekdayShown = shown.range !== "week" && summary.totalSeconds > 0;
+    const heatmapShown = blockHours.max > 0;
+    /** The chart of weekdays shares its cell with the short lists of places and devices, which stack above it. */
+    const usageCards: HalfCard[] = [];
+    if (byCategory.length > 0) usageCards.push("byCategory");
+    if (mostUsed.length > 0) usageCards.push("mostUsed");
+    if (weekdayShown) usageCards.push("weekday");
+    else {
+      if (places.length > 1) usageCards.push("places");
+      if (devices.length > 1) usageCards.push("devices");
+    }
+    const blockCards: HalfCard[] = [];
+    if (mostBlocked.length > 0) blockCards.push("mostBlocked");
+    if (heatmapShown) blockCards.push("heatmap");
+    const wideCards = [unpairedCard(usageCards), unpairedCard(blockCards)];
+
     return {
+      wide: (card: HalfCard): boolean => wideCards.includes(card),
       empty: summary.totalSeconds <= 0 && summary.blockCount + summary.allowedCount <= 0,
       truncated: shown.truncated || shown.blocks.truncated,
       weekly,
@@ -509,7 +541,7 @@
       limits,
       places,
       devices,
-      weekday: shown.range === "week" || summary.totalSeconds <= 0 ? null : {
+      weekday: !weekdayShown ? null : {
         columns: weekdayColumns,
         ticks: statisticsDurationTicks(Math.max(0, ...weekdayAverages.map((value) => value ?? 0))),
         labels: weekdayColumns.map((_, weekday) => ({ index: weekday, text: weekdayName(weekday, "short") })),
@@ -521,7 +553,7 @@
         legend: decisionsShown.length > 1 ? decisionsShown.map(({ key, label, color }) => ({ key, label, color })) : [],
       },
       mostBlocked,
-      heatmap: blockHours.max > 0
+      heatmap: heatmapShown
         ? { rows: heatmapRows, max: blockHours.max, hourLabels: LABELED_HOURS.map((hour) => ({ hour, text: hourName(hour) })) }
         : null,
     };
@@ -572,6 +604,22 @@
   {/if}
 {/snippet}
 
+{#snippet placesPanel(rows: readonly StatisticsRankedRow[], wide: boolean)}
+  {#if rows.length > 1}
+    <StatisticsPanel title={t("settings.distractions.statistics.byPlace")} {wide}>
+      <StatisticsRankedList {rows} />
+    </StatisticsPanel>
+  {/if}
+{/snippet}
+
+{#snippet devicesPanel(rows: readonly StatisticsRankedRow[], wide: boolean)}
+  {#if rows.length > 1}
+    <StatisticsPanel title={t("settings.distractions.statistics.byDevice")} {wide}>
+      <StatisticsRankedList {rows} />
+    </StatisticsPanel>
+  {/if}
+{/snippet}
+
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
@@ -595,7 +643,7 @@
     onscrollcapture={() => tooltip.clear()}
   >
     <header class="statistics-header">
-      <h2 id="distractions-statistics-dialog-title" class="statistics-title truncate text-[1rem] font-semibold">{t(TITLE_KEYS[scope])}</h2>
+      <h2 id="distractions-statistics-dialog-title" class="statistics-title truncate text-[1rem] font-semibold">{target === null ? t(TITLE_KEYS[scope]) : t("settings.distractions.statistics.title.one", target.label)}</h2>
       <div class="statistics-ranges flex items-center gap-0.5" role="group" aria-label={t("settings.distractions.statistics.period")}>
         {#each DISTRACTIONS_STATISTICS_RANGES as option (option)}
           <button
@@ -622,7 +670,7 @@
       {:else}
         <div class={["flex min-h-full flex-col gap-3 transition-opacity", load.phase === "loading" && "opacity-60"]}>
           {#if view.empty}
-            <p class="m-auto max-w-80 py-8 text-center text-panel text-muted-foreground">{t(EMPTY_KEYS[scope])}</p>
+            <p class="m-auto max-w-80 py-8 text-center text-panel text-muted-foreground">{target === null ? t(EMPTY_KEYS[scope]) : t("settings.distractions.statistics.empty.one")}</p>
           {:else}
             <div class="statistics-tiles">
               {#each view.tiles as tile (tile.key)}
@@ -683,9 +731,10 @@
                           summary={limit.name}
                         />
                         {#if limit.average || limit.daysAbove}
-                          <p class="text-panel-detail text-muted-foreground">
-                            {[limit.average, limit.daysAbove].filter((line) => line !== null).join(" · ")}
-                          </p>
+                          <div class="text-panel-detail text-muted-foreground">
+                            {#if limit.average}<p>{limit.average}</p>{/if}
+                            {#if limit.daysAbove}<p>{limit.daysAbove}</p>{/if}
+                          </div>
                         {/if}
                       </div>
                     {/each}
@@ -694,39 +743,39 @@
               {/if}
 
               {#if view.byCategory.length > 0}
-                <StatisticsPanel title={t("settings.distractions.statistics.byCategory")}>
+                <StatisticsPanel title={t("settings.distractions.statistics.byCategory")} wide={view.wide("byCategory")}>
                   <StatisticsRankedList rows={view.byCategory} />
                 </StatisticsPanel>
               {/if}
 
               {#if view.mostUsed.length > 0}
-                <StatisticsPanel title={t("settings.distractions.statistics.mostUsed")}>
+                <StatisticsPanel title={t("settings.distractions.statistics.mostUsed")} wide={view.wide("mostUsed")}>
                   <StatisticsRankedList rows={view.mostUsed} />
                 </StatisticsPanel>
               {/if}
 
-              {#if view.places.length > 1}
-                <StatisticsPanel title={t("settings.distractions.statistics.byPlace")}>
-                  <StatisticsRankedList rows={view.places} />
-                </StatisticsPanel>
-              {/if}
-
-              {#if view.devices.length > 1}
-                <StatisticsPanel title={t("settings.distractions.statistics.byDevice")}>
-                  <StatisticsRankedList rows={view.devices} />
-                </StatisticsPanel>
-              {/if}
-
               {#if view.weekday}
-                <StatisticsPanel title={t("settings.distractions.statistics.byWeekday")}>
-                  <StatisticsColumns
-                    columns={view.weekday.columns}
-                    ticks={view.weekday.ticks}
-                    formatTick={formatStatisticsDuration}
-                    labels={view.weekday.labels}
-                    summary={t("settings.distractions.statistics.byWeekday")}
-                  />
-                </StatisticsPanel>
+                <div class={["statistics-stack", view.wide("weekday") && "wide"]}>
+                  {#if view.places.length > 1 || view.devices.length > 1}
+                    <div class="statistics-stack-lists">
+                      {@render placesPanel(view.places, false)}
+                      {@render devicesPanel(view.devices, false)}
+                    </div>
+                  {/if}
+                  <StatisticsPanel title={t("settings.distractions.statistics.byWeekday")} fill>
+                    <StatisticsColumns
+                      columns={view.weekday.columns}
+                      ticks={view.weekday.ticks}
+                      formatTick={formatStatisticsDuration}
+                      labels={view.weekday.labels}
+                      summary={t("settings.distractions.statistics.byWeekday")}
+                      fill
+                    />
+                  </StatisticsPanel>
+                </div>
+              {:else}
+                {@render placesPanel(view.places, view.wide("places"))}
+                {@render devicesPanel(view.devices, view.wide("devices"))}
               {/if}
 
               {#if view.blocks}
@@ -744,13 +793,13 @@
               {/if}
 
               {#if view.mostBlocked.length > 0}
-                <StatisticsPanel title={t("settings.distractions.statistics.mostBlocked")}>
+                <StatisticsPanel title={t("settings.distractions.statistics.mostBlocked")} wide={view.wide("mostBlocked")}>
                   <StatisticsRankedList rows={view.mostBlocked} />
                 </StatisticsPanel>
               {/if}
 
               {#if view.heatmap}
-                <StatisticsPanel title={t("settings.distractions.statistics.blocksByHour")}>
+                <StatisticsPanel title={t("settings.distractions.statistics.blocksByHour")} wide={view.wide("heatmap")}>
                   <StatisticsHeatmap
                     rows={view.heatmap.rows}
                     max={view.heatmap.max}
@@ -800,6 +849,15 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 0.75rem;
   }
+  /* The lists above the chart keep their own height, and the chart takes what is left of the row. */
+  .statistics-stack,
+  .statistics-stack-lists {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .statistics-stack.wide { grid-column: 1 / -1; }
   .statistics-limits {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr));
@@ -842,6 +900,12 @@
   }
   @container (min-width: 44rem) {
     .statistics-panels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    /* A stack with the whole row puts the lists beside the chart. */
+    .statistics-stack.wide {
+      display: grid;
+      grid-auto-columns: minmax(0, 1fr);
+      grid-auto-flow: column;
+    }
   }
 
   @media (pointer: coarse) {

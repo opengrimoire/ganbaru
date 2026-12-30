@@ -214,12 +214,13 @@ export const distractions = {
   },
   statistics: {
     open: "Estadísticas",
+    openOne: (name: string) => `Estadísticas de ${name}`,
     title: {
       limits: "Estadísticas de los límites de uso",
       websites: "Estadísticas de sitios web",
       mobileApps: "Estadísticas de apps móviles",
       desktopApps: "Estadísticas de apps de escritorio",
-      categories: "Estadísticas de las categorías bloqueadas",
+      one: (name: string) => `Estadísticas de ${name}`,
     },
     period: "Periodo",
     range: { week: "7 días", month: "30 días", quarter: "3 meses", year: "1 año" },
@@ -236,7 +237,7 @@ export const distractions = {
       websites: "Aquí aparecerá el tiempo en sitios web bloqueados y cada vez que se bloquee uno",
       mobileApps: "Aquí aparecerá el tiempo en apps del teléfono bloqueadas y cada vez que se bloquee una",
       desktopApps: "Aquí aparecerá el tiempo en apps de escritorio bloqueadas y cada vez que se cierre una",
-      categories: "Aquí aparecerá el tiempo en los sitios web y las apps de las categorías bloqueadas",
+      one: "Aquí aparecerá el tiempo que pases aquí y cada vez que se bloquee",
     },
     totalTime: "Tiempo total",
     dailyAverage: "Promedio diario",
@@ -264,8 +265,7 @@ export const distractions = {
     averagePerDay: (duration: string) => `${duration} al día en promedio`,
     budgetDay: (duration: string) => `${duration} al día`,
     budgetWeek: (duration: string) => `${duration} a la semana`,
-    daysAboveLimit: (count: number) =>
-      `${count} ${count === 1 ? "día" : "días"} por encima del límite que tiene ahora`,
+    daysAboveLimit: (count: number) => `${count} ${count === 1 ? "día" : "días"} por encima del límite`,
     byPlace: "Sitios web y apps",
     places: { website: "Sitios web", mobileApp: "Apps del teléfono", desktopApp: "Apps de escritorio" },
     byDevice: "Por dispositivo",

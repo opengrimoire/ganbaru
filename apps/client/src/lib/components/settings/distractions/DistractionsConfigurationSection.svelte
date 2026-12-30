@@ -47,7 +47,7 @@
     modeDescription?: string;
     blacklistDescription?: string;
     whitelistDescription?: string;
-    /** The part of the blocker whose statistics open from the row of the main switch. */
+    /** The part of the blocker whose statistics open from the right of the title. */
     statisticsScope?: DistractionsStatisticsScope;
     onScheduleChange: (toggle: ScheduleToggle, checked: boolean) => void;
     onModeChange?: (mode: DistractionsMode) => void;
@@ -57,18 +57,17 @@
 </script>
 
 <section class="flex flex-col gap-4">
-  <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{title}</h2>
+  <div class="flex min-h-(--control-height) items-center justify-between gap-3 px-1">
+    <h2 class="min-w-0 text-[0.866667rem] font-semibold text-foreground">{title}</h2>
+    {#if statisticsScope}<DistractionsStatisticsButton scope={statisticsScope} />{/if}
+  </div>
   <div class="flex flex-col gap-3">
     <SwitchField
       label={enabledLabel}
       description={enabledDescription}
       checked={enabled}
       onChange={(checked) => onScheduleChange("enabled", checked)}
-    >
-      {#snippet trailing()}
-        {#if statisticsScope}<DistractionsStatisticsButton scope={statisticsScope} />{/if}
-      {/snippet}
-    </SwitchField>
+    />
 
     <fieldset
       disabled={!enabled}

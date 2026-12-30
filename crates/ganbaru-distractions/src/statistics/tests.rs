@@ -100,25 +100,17 @@ impl Vault {
         .unwrap();
     }
 
-    async fn block(
-        &self,
-        source_type: &str,
-        key: &str,
-        occurred_at: &str,
-        decision: &str,
-        category: Option<&str>,
-    ) {
+    async fn block(&self, source_type: &str, key: &str, occurred_at: &str, decision: &str) {
         sqlx::query(
             "INSERT INTO distractions_block_events
-                 (id, occurred_at, source_type, source_key, decision, category_id, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, '2026-10-02T00:00:00.000Z')",
+                 (id, occurred_at, source_type, source_key, decision, created_at)
+             VALUES (?, ?, ?, ?, ?, '2026-10-02T00:00:00.000Z')",
         )
         .bind(self.next_id())
         .bind(occurred_at)
         .bind(source_type)
         .bind(key)
         .bind(decision)
-        .bind(category)
         .execute(&self.pool)
         .await
         .unwrap();
@@ -137,19 +129,43 @@ impl Vault {
         zone: &str,
         bounds: ReadBounds,
     ) -> DistractionsStatistics {
+        self.try_load(root, scope, range, None, zone, bounds)
+            .await
+            .unwrap()
+    }
+
+    async fn load_target(
+        &self,
+        scope: StatisticsScope,
+        range: StatisticsRange,
+        target: &str,
+    ) -> DistractionsStatistics {
+        self.try_load(&root(), scope, range, Some(target), "UTC", READ_BOUNDS)
+            .await
+            .unwrap()
+    }
+
+    async fn try_load(
+        &self,
+        root: &Value,
+        scope: StatisticsScope,
+        range: StatisticsRange,
+        target: Option<&str>,
+        zone: &str,
+        bounds: ReadBounds,
+    ) -> Result<DistractionsStatistics, String> {
         let rules = SourceRules::from_root(root).unwrap();
         let zone = ganbaru_civil_time::zone(zone).unwrap();
         let request = StatisticsRequest {
             scope,
             range,
+            target,
             today: date(TODAY),
             zone: &zone,
             device_id: OWN,
         };
         let mut connection = self.pool.acquire().await.unwrap();
-        load_bounded(&mut connection, &rules, &request, bounds)
-            .await
-            .unwrap()
+        load_bounded(&mut connection, &rules, &request, bounds).await
     }
 }
 
@@ -328,10 +344,9 @@ async fn each_scope_returns_only_sources_that_a_rule_names() {
         keys(&vault.load(StatisticsScope::Limits, week).await),
         ["video.example.com", "novels.example", "com.example.chat"]
     );
-    let categories = vault.load(StatisticsScope::Categories, week).await;
-    assert_eq!(keys(&categories), ["video.example.com", "novels.example"]);
-    assert_eq!(categories.sources[1].category.as_deref(), Some("reading"));
-    assert!(categories.limits.is_empty());
+    assert_eq!(websites.sources[0].category, None);
+    assert_eq!(websites.sources[2].category.as_deref(), Some("reading"));
+    assert!(websites.limits.is_empty());
     assert!(
         !serde_json::to_string(&websites)
             .unwrap()
@@ -362,7 +377,7 @@ async fn a_built_in_category_is_named_before_a_custom_one() {
     let statistics = vault
         .load_with(
             &rules,
-            StatisticsScope::Categories,
+            StatisticsScope::Websites,
             StatisticsRange::Week,
             "UTC",
             READ_BOUNDS,
@@ -483,7 +498,7 @@ async fn weekday_days_start_when_tracking_does() {
     assert_eq!(month.weekday_days, [1, 1, 1, 2, 2, 1, 1]);
     assert!(month.sources.is_empty());
     let all = vault
-        .load(StatisticsScope::Categories, StatisticsRange::Month)
+        .load(StatisticsScope::Limits, StatisticsRange::Month)
         .await;
     assert_eq!(all.tracked_since_local_date.as_deref(), Some("2026-09-01"));
     assert_eq!(all.weekday_days.iter().sum::<u64>(), 30);
@@ -526,7 +541,6 @@ async fn blocks_fall_on_the_local_day_and_hour() {
             "blocked.example",
             "2026-10-02T05:30:00.000Z",
             "blocked",
-            None,
         )
         .await;
     // Local Saturday, after the range.
@@ -536,7 +550,6 @@ async fn blocks_fall_on_the_local_day_and_hour() {
             "blocked.example",
             "2026-10-03T06:00:00.000Z",
             "blocked",
-            None,
         )
         .await;
     // The last local minute of the previous period.
@@ -546,7 +559,6 @@ async fn blocks_fall_on_the_local_day_and_hour() {
             "blocked.example",
             "2026-09-26T05:59:00.000Z",
             "blocked",
-            None,
         )
         .await;
     let week = vault
@@ -569,16 +581,16 @@ async fn blocks_fall_on_the_local_day_and_hour() {
 async fn block_scopes_count_their_own_places_and_decisions() {
     let vault = Vault::new().await;
     let at = "2026-10-02T12:00:00.000Z";
-    for (source_type, key, decision, category) in [
-        ("browser", "unlisted.example", "blocked", None),
-        ("browser", "novels.example", "limit_exhausted", None),
-        ("browser", "novels.example", "temporary_allowed", None),
-        ("browser", "novels.example", "false_positive_reported", None),
-        ("mobile_app", "com.Example.Chat", "blocked", None),
-        ("mobile_app", "com.example.chat", "limit_exhausted", None),
-        ("desktop_app", "oldgame", "blocked", Some("deleted")),
+    for (source_type, key, decision) in [
+        ("browser", "unlisted.example", "blocked"),
+        ("browser", "novels.example", "limit_exhausted"),
+        ("browser", "novels.example", "temporary_allowed"),
+        ("browser", "novels.example", "false_positive_reported"),
+        ("mobile_app", "com.Example.Chat", "blocked"),
+        ("mobile_app", "com.example.chat", "limit_exhausted"),
+        ("desktop_app", "oldgame", "blocked"),
     ] {
-        vault.block(source_type, key, at, decision, category).await;
+        vault.block(source_type, key, at, decision).await;
     }
     let week = StatisticsRange::Week;
     let counts = |blocked, limit_reached, allowed| BlockCounts {
@@ -608,11 +620,281 @@ async fn block_scopes_count_their_own_places_and_decisions() {
     assert_eq!(desktop.blocks.buckets[6], counts(1, 0, 0));
     let limits = vault.load(StatisticsScope::Limits, week).await;
     assert_eq!(limits.blocks.buckets[6], counts(0, 2, 0));
-    // A stored category still counts after the category is gone.
-    let categories = vault.load(StatisticsScope::Categories, week).await;
-    assert!(sources(&categories).contains(&("oldgame".into(), 1)));
-    assert!(sources(&categories).contains(&("novels.example".into(), 1)));
-    assert!(!sources(&categories).contains(&("unlisted.example".into(), 1)));
+}
+
+#[tokio::test]
+async fn a_website_target_takes_only_its_host_and_subdomains() {
+    let vault = Vault::new().await;
+    for (key, local_date, seconds) in [
+        ("blocked.example", TODAY, 10),
+        ("sub.blocked.example", TODAY, 20),
+        ("work.blocked.example", TODAY, 900),
+        ("notblocked.example", TODAY, 900),
+        ("other.example", TODAY, 900),
+        ("novels.example", TODAY, 900),
+        ("blocked.example", "2026-09-20", 5),
+        ("novels.example", "2026-01-05", 900),
+    ] {
+        vault.sample("website", key, local_date, seconds).await;
+    }
+    vault
+        .total(OTHER, "sub.blocked.example", "2026-03-01", 7)
+        .await;
+    vault.total(OTHER, "blocked.example", TODAY, 40).await;
+    vault
+        .total("third-device", "novels.example", TODAY, 1)
+        .await;
+    let mut rules = root();
+    rules["distractions"]["blockedHosts"] = json!([
+        {"host": "blocked.example", "enabled": false},
+        {"host": "other.example", "enabled": true}
+    ]);
+    for mode in ["blacklist", "whitelist"] {
+        rules["distractions"]["mode"] = mode.into();
+        let week = vault
+            .try_load(
+                &rules,
+                StatisticsScope::Websites,
+                StatisticsRange::Week,
+                Some("blocked.example"),
+                "UTC",
+                READ_BOUNDS,
+            )
+            .await
+            .unwrap();
+        assert_eq!(keys(&week), ["blocked.example", "sub.blocked.example"]);
+        assert_eq!(week.sources[0].seconds[6], 50);
+        assert_eq!(week.previous_seconds, Some(5));
+        assert_eq!(week.weekday_seconds, [0, 0, 0, 0, 70, 0, 0]);
+        assert_eq!(week.devices.len(), 2);
+        assert_eq!(week.tracked_since_local_date.as_deref(), Some("2026-03-01"));
+        assert!(week.limits.is_empty() && !week.truncated);
+    }
+}
+
+#[tokio::test]
+async fn tracking_of_a_target_starts_with_its_first_usage() {
+    let vault = Vault::new().await;
+    vault
+        .sample("website", "novels.example", "2026-01-05", 10)
+        .await;
+    vault
+        .sample("website", "blocked.example", "2026-09-30", 10)
+        .await;
+    let week = StatisticsRange::Week;
+    let statistics = vault
+        .load_target(StatisticsScope::Websites, week, "blocked.example")
+        .await;
+    assert_eq!(
+        statistics.tracked_since_local_date.as_deref(),
+        Some("2026-09-30")
+    );
+    assert_eq!(statistics.weekday_days, [0, 0, 1, 1, 1, 0, 0]);
+
+    // More rows before the period than the bound visits, all in one span of dates.
+    for _ in 0..2 {
+        vault
+            .sample("website", "novels.example", "2026-01-06", 10)
+            .await;
+    }
+    let bounded = vault
+        .try_load(
+            &root(),
+            StatisticsScope::Websites,
+            week,
+            Some("blocked.example"),
+            "UTC",
+            ReadBounds {
+                usage_rows: 2,
+                ..READ_BOUNDS
+            },
+        )
+        .await
+        .unwrap();
+    assert!(bounded.truncated);
+    assert_eq!(
+        bounded.tracked_since_local_date.as_deref(),
+        Some("2026-09-30")
+    );
+}
+
+#[tokio::test]
+async fn an_app_target_takes_what_its_rule_matches() {
+    let vault = Vault::new().await;
+    for (source_type, key) in [
+        ("mobile-app", "com.blocked.phone"),
+        ("mobile-app", "com.example.chat"),
+        ("desktop-app", "blockedgame"),
+        ("desktop-app", "blocked game"),
+        ("desktop-app", "blocked-game"),
+        ("desktop-app", "privatetool"),
+    ] {
+        vault.sample(source_type, key, TODAY, 10).await;
+    }
+    let week = StatisticsRange::Week;
+    let phone = vault
+        .load_target(StatisticsScope::MobileApps, week, "COM.Blocked.phone")
+        .await;
+    assert_eq!(keys(&phone), ["com.blocked.phone"]);
+    let mut rules = root();
+    rules["distractions"]["desktop"]["blockedApps"]
+        .as_array_mut()
+        .unwrap()
+        .push(
+            json!({"identity": "tool", "name": "privatetool", "enabled": true,
+                     "matchNames": []}),
+        );
+    let desktop = vault
+        .try_load(
+            &rules,
+            StatisticsScope::DesktopApps,
+            week,
+            Some("blocked-game"),
+            "UTC",
+            READ_BOUNDS,
+        )
+        .await
+        .unwrap();
+    let mut names = keys(&desktop);
+    names.sort_unstable();
+    assert_eq!(names, ["blocked game", "blockedgame"]);
+}
+
+#[tokio::test]
+async fn a_target_that_its_list_does_not_name_covers_nothing() {
+    let vault = Vault::new().await;
+    let at = "2026-10-02T12:00:00.000Z";
+    vault.sample("website", "private.example", TODAY, 10).await;
+    vault
+        .sample("website", "sub.blocked.example", TODAY, 10)
+        .await;
+    vault
+        .sample("mobile-app", "com.example.chat", TODAY, 10)
+        .await;
+    vault.sample("desktop-app", "blockedgame", TODAY, 10).await;
+    vault
+        .block("browser", "private.example", at, "blocked")
+        .await;
+    vault
+        .block("browser", "sub.blocked.example", at, "blocked")
+        .await;
+    for (scope, target) in [
+        (StatisticsScope::Websites, "private.example"),
+        // The rule is about the host above this one.
+        (StatisticsScope::Websites, "sub.blocked.example"),
+        (StatisticsScope::Websites, "video.example.com"),
+        (StatisticsScope::Websites, ""),
+        (StatisticsScope::MobileApps, "com.example.chat"),
+        // The match name of a rule is not its identity.
+        (StatisticsScope::DesktopApps, "blockedgame"),
+    ] {
+        let statistics = vault
+            .load_target(scope, StatisticsRange::Week, target)
+            .await;
+        assert!(statistics.sources.is_empty(), "{target}");
+        assert!(statistics.devices.is_empty());
+        assert_eq!(statistics.other_seconds, [0; 7]);
+        assert_eq!(statistics.previous_seconds, Some(0));
+        assert_eq!(statistics.tracked_since_local_date, None);
+        assert_eq!(statistics.weekday_days, [0; 7]);
+        assert!(statistics.blocks.sources.is_empty());
+        assert_eq!(statistics.blocks.previous_total, Some(0));
+        assert!(
+            statistics
+                .blocks
+                .buckets
+                .iter()
+                .all(|counts| *counts == BlockCounts::default())
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_target_needs_a_place_scope_and_a_bounded_length() {
+    let vault = Vault::new().await;
+    let long = "a".repeat(crate::limits::MAX_SOURCE_KEY_BYTES + 1);
+    for (scope, target, accepted) in [
+        (StatisticsScope::Limits, "blocked.example", false),
+        (StatisticsScope::Websites, long.as_str(), false),
+        (StatisticsScope::Websites, &long[1..], true),
+    ] {
+        let result = vault
+            .try_load(
+                &root(),
+                scope,
+                StatisticsRange::Week,
+                Some(target),
+                "UTC",
+                READ_BOUNDS,
+            )
+            .await;
+        assert_eq!(result.is_ok(), accepted);
+    }
+}
+
+#[tokio::test]
+async fn blocks_of_a_target_leave_every_other_source_out() {
+    let vault = Vault::new().await;
+    let at = "2026-10-02T12:00:00.000Z";
+    for (source_type, key, occurred_at, decision) in [
+        ("browser", "blocked.example", at, "blocked"),
+        ("browser", "sub.blocked.example", at, "limit_exhausted"),
+        ("browser", "blocked.example", at, "temporary_allowed"),
+        ("browser", "novels.example", at, "blocked"),
+        ("browser", "novels.example", at, "temporary_allowed"),
+        (
+            "browser",
+            "blocked.example",
+            "2026-09-24T12:00:00.000Z",
+            "blocked",
+        ),
+        (
+            "browser",
+            "novels.example",
+            "2026-09-24T12:00:00.000Z",
+            "blocked",
+        ),
+        ("mobile_app", "com.Blocked.Phone", at, "blocked"),
+        ("mobile_app", "com.example.chat", at, "blocked"),
+        ("desktop_app", "blockedgame", at, "blocked"),
+        ("desktop_app", "othergame", at, "blocked"),
+    ] {
+        vault.block(source_type, key, occurred_at, decision).await;
+    }
+    let week = StatisticsRange::Week;
+    let websites = vault
+        .load_target(StatisticsScope::Websites, week, "blocked.example")
+        .await
+        .blocks;
+    assert_eq!(
+        websites.buckets[6],
+        BlockCounts {
+            blocked: 1,
+            limit_reached: 1,
+            allowed: 1
+        }
+    );
+    assert_eq!(websites.previous_total, Some(1));
+    assert_eq!(websites.hours.iter().sum::<u64>(), 2);
+    let names: Vec<_> = websites
+        .sources
+        .iter()
+        .map(|source| source.source_key.as_str())
+        .collect();
+    assert_eq!(names, ["blocked.example", "sub.blocked.example"]);
+    for (scope, target, key) in [
+        (
+            StatisticsScope::MobileApps,
+            "com.blocked.phone",
+            "com.blocked.phone",
+        ),
+        (StatisticsScope::DesktopApps, "blocked-game", "blockedgame"),
+    ] {
+        let blocks = vault.load_target(scope, week, target).await.blocks;
+        assert_eq!(blocks.sources.len(), 1);
+        assert_eq!(blocks.sources[0].source_key, key);
+        assert_eq!(blocks.buckets[6].blocked, 1);
+    }
 }
 
 #[tokio::test]
@@ -625,7 +907,6 @@ async fn block_lists_and_reads_are_bounded_with_the_newest_first() {
                 &format!("h{index:02}.example"),
                 "2026-10-01T12:00:00.000Z",
                 "blocked",
-                None,
             )
             .await;
     }
@@ -635,7 +916,6 @@ async fn block_lists_and_reads_are_bounded_with_the_newest_first() {
             "newest.example",
             "2026-10-02T12:00:00.000Z",
             "blocked",
-            None,
         )
         .await;
     let week = vault
@@ -664,7 +944,7 @@ async fn block_lists_and_reads_are_bounded_with_the_newest_first() {
 #[test]
 fn spellings_of_a_source_share_one_classification() {
     let rules = SourceRules::from_root(&root()).unwrap();
-    let mut classifier = rules.classifier(StatisticsScope::Limits);
+    let mut classifier = rules.classifier(StatisticsScope::Limits, None).unwrap();
     let first = classifier.include(SourceType::MobileApp, "COM.Example.Chat");
     assert_eq!(first, Some(0));
     assert_eq!(
@@ -760,7 +1040,6 @@ fn the_wire_names_are_the_contract() {
         (StatisticsScope::Websites, "websites"),
         (StatisticsScope::MobileApps, "mobile-apps"),
         (StatisticsScope::DesktopApps, "desktop-apps"),
-        (StatisticsScope::Categories, "categories"),
     ] {
         assert_eq!(serde_json::to_value(scope).unwrap(), name);
         assert_eq!(
@@ -768,6 +1047,7 @@ fn the_wire_names_are_the_contract() {
             scope
         );
     }
+    assert!(serde_json::from_value::<StatisticsScope>("categories".into()).is_err());
     for source_type in [
         SourceType::Website,
         SourceType::DesktopApp,

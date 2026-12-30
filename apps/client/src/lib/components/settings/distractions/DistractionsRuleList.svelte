@@ -4,8 +4,10 @@
   import Power from "@lucide/svelte/icons/power";
   import Trash2 from "@lucide/svelte/icons/trash";
   import UnavailableAction from "$lib/components/ui/UnavailableAction.svelte";
+  import type { DistractionsStatisticsScope } from "$lib/distractions";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn } from "$lib/utils";
+  import DistractionsStatisticsButton from "./statistics/DistractionsStatisticsButton.svelte";
 
   interface DistractionsRuleListItem {
     id: string;
@@ -32,6 +34,7 @@
     selectorLabel = t("settings.distractions.shared.add"),
     onEnabledChange,
     onDelete,
+    statisticsScope,
   }: {
     id: string;
     heading: string;
@@ -48,6 +51,8 @@
     /** Turns a rule on or off; a list without it can only add and remove. */
     onEnabledChange?: (id: string, enabled: boolean) => void;
     onDelete: (id: string) => void;
+    /** The part of the blocker that the rules belong to, when each rule offers its own statistics. The id of a rule names it there. */
+    statisticsScope?: DistractionsStatisticsScope;
   } = $props();
 
   let draft = $state("");
@@ -168,6 +173,9 @@
                   <span>{t("settings.distractions.shared.disabled")}</span>
                 {/if}
               </button>
+            {/if}
+            {#if statisticsScope}
+              <DistractionsStatisticsButton scope={statisticsScope} target={{ key: item.id, label: item.label }} />
             {/if}
             <button
               type="button"

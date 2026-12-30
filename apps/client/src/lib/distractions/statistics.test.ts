@@ -6,6 +6,7 @@ import {
   statisticsAxisLabelIndexes,
   statisticsBlockHours,
   statisticsBlockedServices,
+  statisticsCategorySeries,
   statisticsChange,
   statisticsCountTicks,
   statisticsDurationTicks,
@@ -119,7 +120,7 @@ describe("services and series", () => {
   });
 
   it("gives each service a series and folds the rest with the uncounted sources", () => {
-    const series = statisticsSeries(shown, statisticsServices(shown), [], 2);
+    const series = statisticsSeries(shown, statisticsServices(shown), 2);
     expect(series.map((entry) => [entry.key, entry.label, entry.total])).toEqual([
       ["x", "X", 700],
       ["youtube", "YouTube", 60],
@@ -132,23 +133,22 @@ describe("services and series", () => {
 
   it("keeps the color of a service when the other services change", () => {
     const services = statisticsServices(shown);
-    const all = statisticsSeries(shown, services, []);
-    const alone = statisticsSeries(shown, services.slice(0, 1), []);
+    const all = statisticsSeries(shown, services);
+    const alone = statisticsSeries(shown, services.slice(0, 1));
     expect(alone[0]?.color).toBe(all.find((entry) => entry.key === "x")?.color);
   });
 
   it("has no series for the rest when nothing is left over", () => {
     const exact = statistics({ sources: [source("website", "x.com", [0, 0, 0, 0, 0, 0, 100])] });
-    expect(statisticsSeries(exact, statisticsServices(exact), []).map((entry) => entry.key)).toEqual(["x"]);
+    expect(statisticsSeries(exact, statisticsServices(exact)).map((entry) => entry.key)).toEqual(["x"]);
   });
 
-  it("stacks by category in the scope of all categories", () => {
-    const byCategory = { ...shown, scope: "categories" as const };
+  it("adds up the usage of each category, the most used first", () => {
     const categories = [
       { id: "video", name: "Video", color: 3 },
       { id: "social-media", name: "Social media", color: 5 },
     ];
-    const series = statisticsSeries(byCategory, statisticsServices(byCategory), categories);
+    const series = statisticsCategorySeries(shown, categories);
     expect(series.map((entry) => [entry.key, entry.label, entry.color, entry.total])).toEqual([
       ["social-media", "Social media", 5, 700],
       ["video", "Video", 3, 60],
@@ -157,8 +157,7 @@ describe("services and series", () => {
   });
 
   it("folds a category that no longer exists into the rest", () => {
-    const byCategory = { ...shown, scope: "categories" as const };
-    const series = statisticsSeries(byCategory, statisticsServices(byCategory), [{ id: "video", name: "Video", color: 3 }]);
+    const series = statisticsCategorySeries(shown, [{ id: "video", name: "Video", color: 3 }]);
     expect(series.map((entry) => [entry.key, entry.total])).toEqual([["video", 60], [STATISTICS_OTHER_SERIES_KEY, 740]]);
   });
 

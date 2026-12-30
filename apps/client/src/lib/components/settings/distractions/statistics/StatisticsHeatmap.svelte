@@ -72,7 +72,6 @@
 <style>
   .statistics-heatmap {
     display: grid;
-    max-width: 34rem;
     grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
     row-gap: 2px;

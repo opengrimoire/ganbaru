@@ -107,6 +107,63 @@ pub(super) async fn tracked_since(
         .min())
 }
 
+/// The earliest retained date with usage of the sources of the target. `usage` holds the first
+/// date of the period, so this visits only older rows, at most `max_rows` of them, the oldest days
+/// first. Reaching that bound marks `usage` as truncated.
+pub(super) async fn target_tracked_since(
+    connection: &mut SqliteConnection,
+    classifier: &mut Classifier<'_>,
+    request: &StatisticsRequest<'_>,
+    period: &Period,
+    usage: &mut UsageAggregate,
+    max_rows: i64,
+) -> Result<Option<NaiveDate>, String> {
+    let earliest = request
+        .today
+        .checked_sub_days(Days::new(USAGE_RETENTION_DAYS))
+        .ok_or("usage retention is outside the supported dates")?;
+    let before_period = period
+        .first_day()
+        .pred_opt()
+        .ok_or("usage retention is outside the supported dates")?;
+    let mut remaining = max_rows;
+    for span in date_chunks(earliest, before_period).into_iter().rev() {
+        let mut first = None;
+        let mut find = |source_type: &str, source_key: &str, local_date: &str| {
+            let included = SourceType::from_usage(source_type)
+                .and_then(|source_type| classifier.include(source_type, source_key))
+                .is_some();
+            if included {
+                first = first.into_iter().chain(parse_date(local_date)).min();
+            }
+        };
+        for (local_date, source_type, source_key, _, _, samples) in
+            own_samples(connection, request, span, remaining + 1).await?
+        {
+            remaining -= samples;
+            find(&source_type, &source_key, &local_date);
+        }
+        if remaining >= 0 {
+            for (local_date, source_type, source_key, ..) in
+                other_totals(connection, request, span, remaining + 1).await?
+            {
+                remaining -= 1;
+                find(&source_type, &source_key, &local_date);
+            }
+        }
+        if remaining < 0 {
+            usage.truncated = true;
+        }
+        if first.is_some() {
+            return Ok(first);
+        }
+        if remaining < 0 {
+            break;
+        }
+    }
+    Ok(usage.first_date)
+}
+
 /// One recorded source and day of one device.
 struct UsageRow<'a> {
     local_date: &'a str,
@@ -131,6 +188,8 @@ pub(super) struct UsageAggregate {
     devices: HashMap<String, i64>,
     /// Seconds per day of the range of each limit, empty until the limit counts any.
     limit_days: Vec<Vec<i64>>,
+    /// The earliest date with usage of an included source, in the range or the period before it.
+    first_date: Option<NaiveDate>,
     pub previous_seconds: i64,
     pub weekday_seconds: [i64; DAYS_PER_WEEK],
     pub truncated: bool,
@@ -156,6 +215,7 @@ impl UsageAggregate {
             sources: Vec::new(),
             devices: HashMap::new(),
             limit_days: vec![Vec::new(); limits],
+            first_date: None,
             previous_seconds: 0,
             weekday_seconds: [0; DAYS_PER_WEEK],
             truncated: false,
@@ -176,6 +236,7 @@ impl UsageAggregate {
         let Some(position) = classifier.include(source_type, row.source_key) else {
             return;
         };
+        self.first_date = Some(self.first_date.map_or(date, |first| first.min(date)));
         let day = match placement {
             Placement::Previous => {
                 self.previous_seconds = self.previous_seconds.saturating_add(row.seconds);
@@ -311,6 +372,46 @@ impl UsageAggregate {
     }
 }
 
+/// Date, source type, source key, display name, seconds, and how many samples the row sums.
+type SampleGroup = (String, String, String, Option<String>, i64, i64);
+/// Date, source type, source key, display name, seconds, and device.
+type DeviceTotal = (String, String, String, Option<String>, i64, String);
+
+async fn own_samples(
+    connection: &mut SqliteConnection,
+    request: &StatisticsRequest<'_>,
+    (first, last): (NaiveDate, NaiveDate),
+    max_samples: i64,
+) -> Result<Vec<SampleGroup>, String> {
+    sqlx::query_as(AssertSqlSafe(own_samples_sql()))
+        .bind(date_key(first))
+        .bind(date_key(last))
+        .bind(request.scope.source_type().map(SourceType::as_usage))
+        .bind(MAX_SOURCE_KEY_BYTES as i64)
+        .bind(max_samples)
+        .fetch_all(connection)
+        .await
+        .map_err(|error| format!("read own usage statistics: {error}"))
+}
+
+async fn other_totals(
+    connection: &mut SqliteConnection,
+    request: &StatisticsRequest<'_>,
+    (first, last): (NaiveDate, NaiveDate),
+    max_totals: i64,
+) -> Result<Vec<DeviceTotal>, String> {
+    sqlx::query_as(AssertSqlSafe(other_totals_sql()))
+        .bind(date_key(first))
+        .bind(date_key(last))
+        .bind(request.scope.source_type().map(SourceType::as_usage))
+        .bind(MAX_SOURCE_KEY_BYTES as i64)
+        .bind(max_totals)
+        .bind(request.device_id)
+        .fetch_all(connection)
+        .await
+        .map_err(|error| format!("read usage statistics of other devices: {error}"))
+}
+
 /// Aggregates this device's samples and then the totals of every other device, at most `max_rows`
 /// rows together. The totals this device flushed are left out because its samples count that usage.
 pub(super) async fn read(
@@ -320,23 +421,11 @@ pub(super) async fn read(
     period: &Period,
     max_rows: i64,
 ) -> Result<UsageAggregate, String> {
-    type SampleGroup = (String, String, String, Option<String>, i64, i64);
-    type DeviceTotal = (String, String, String, Option<String>, i64, String);
-
-    let source_type = request.scope.source_type().map(SourceType::as_usage);
     let chunks = date_chunks(period.first_day(), period.today);
     let mut aggregate = UsageAggregate::new(classifier.limit_count());
     let mut remaining = max_rows;
-    for (first, last) in &chunks {
-        let rows: Vec<SampleGroup> = sqlx::query_as(AssertSqlSafe(own_samples_sql()))
-            .bind(date_key(*first))
-            .bind(date_key(*last))
-            .bind(source_type)
-            .bind(MAX_SOURCE_KEY_BYTES as i64)
-            .bind(remaining + 1)
-            .fetch_all(&mut *connection)
-            .await
-            .map_err(|error| format!("read own usage statistics: {error}"))?;
+    for &span in &chunks {
+        let rows = own_samples(connection, request, span, remaining + 1).await?;
         for (local_date, source_type, source_key, display_name, seconds, samples) in rows {
             remaining -= samples;
             aggregate.add(
@@ -358,17 +447,8 @@ pub(super) async fn read(
             return Ok(aggregate);
         }
     }
-    for (first, last) in &chunks {
-        let rows: Vec<DeviceTotal> = sqlx::query_as(AssertSqlSafe(other_totals_sql()))
-            .bind(date_key(*first))
-            .bind(date_key(*last))
-            .bind(source_type)
-            .bind(MAX_SOURCE_KEY_BYTES as i64)
-            .bind(remaining + 1)
-            .bind(request.device_id)
-            .fetch_all(&mut *connection)
-            .await
-            .map_err(|error| format!("read usage statistics of other devices: {error}"))?;
+    for &span in &chunks {
+        let rows = other_totals(connection, request, span, remaining + 1).await?;
         for (local_date, source_type, source_key, display_name, seconds, device_id) in rows {
             remaining -= 1;
             if remaining < 0 {

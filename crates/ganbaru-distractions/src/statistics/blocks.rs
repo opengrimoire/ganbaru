@@ -24,7 +24,7 @@ const TEMPORARY_ALLOWED: &str = "temporary_allowed";
 /// The counted events of one span of instants, the newest first. The optional filters stay inside
 /// `OR` so that the order of the instant index answers the read.
 pub(super) const BLOCK_EVENTS_SQL: &str =
-    "SELECT occurred_at, source_type, source_key, display_name, decision, category_id
+    "SELECT occurred_at, source_type, source_key, display_name, decision
      FROM distractions_block_events
      WHERE occurred_at >= ?1 AND occurred_at < ?2
            AND decision IN ('blocked', 'limit_exhausted', 'temporary_allowed')
@@ -40,7 +40,6 @@ struct BlockEvent {
     source_key: String,
     display_name: Option<String>,
     decision: String,
-    category_id: Option<String>,
 }
 
 fn local_time(occurred_at: &str, zone: &TimeZone) -> Option<NaiveDateTime> {
@@ -143,8 +142,8 @@ fn instant_chunks(period: &Period) -> Result<Vec<(NaiveDate, NaiveDate)>, String
         .ok_or_else(|| "block history is outside the supported dates".into())
 }
 
-/// Counts the block events of the scope, at most `max_events` of them. An event with an unreadable
-/// time is skipped.
+/// Counts the block events of the scope, or of the sources of its target, among at most
+/// `max_events` of them. An event with an unreadable time is skipped.
 pub(super) async fn read(
     connection: &mut SqliteConnection,
     classifier: &mut Classifier<'_>,
@@ -180,8 +179,7 @@ pub(super) async fn read(
             let Some(local) = local_time(&event.occurred_at, request.zone) else {
                 continue;
             };
-            let in_scope = request.scope != StatisticsScope::Categories
-                || event.category_id.is_some()
+            let in_scope = request.target.is_none()
                 || classifier.include(source_type, &event.source_key).is_some();
             if in_scope {
                 aggregate.add(period, source_type, local, event);

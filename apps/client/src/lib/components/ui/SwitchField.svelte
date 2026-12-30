@@ -9,7 +9,6 @@
     onChange,
     disabled = false,
     afterLabel,
-    trailing,
   }: {
     label: string;
     description?: string;
@@ -18,8 +17,6 @@
     disabled?: boolean;
     /** A small control that sits right after the label text, such as a shortcut to where the value comes from. */
     afterLabel?: Snippet;
-    /** An action of the same subject that sits right before the switch, so the switches of a column stay aligned. */
-    trailing?: Snippet;
   } = $props();
 </script>
 
@@ -38,12 +35,5 @@
       <div class="mt-0.5 text-[0.8rem] text-muted-foreground">{description}</div>
     {/if}
   </div>
-  {#if trailing}
-    <div class="flex shrink-0 items-center gap-3">
-      {@render trailing()}
-      <Switch {checked} {onChange} ariaLabel={label} {disabled} />
-    </div>
-  {:else}
-    <Switch {checked} {onChange} ariaLabel={label} {disabled} />
-  {/if}
+  <Switch {checked} {onChange} ariaLabel={label} {disabled} />
 </div>

@@ -49,15 +49,13 @@ pub enum StatisticsScope {
     MobileApps,
     /// Desktop apps that a limit, a category, or the block list names.
     DesktopApps,
-    /// Sources that a category covers.
-    Categories,
 }
 
 impl StatisticsScope {
     /// The only source type of the scope, or `None` when it covers every type.
     fn source_type(self) -> Option<SourceType> {
         match self {
-            Self::Limits | Self::Categories => None,
+            Self::Limits => None,
             Self::Websites => Some(SourceType::Website),
             Self::MobileApps => Some(SourceType::MobileApp),
             Self::DesktopApps => Some(SourceType::DesktopApp),
@@ -141,6 +139,9 @@ impl SourceType {
 pub struct StatisticsRequest<'a> {
     pub scope: StatisticsScope,
     pub range: StatisticsRange,
+    /// The host, package name, or desktop identity of one block list rule of the scope, which
+    /// narrows the response to the sources that this rule matches.
+    pub target: Option<&'a str>,
     /// The current date in `zone`.
     pub today: NaiveDate,
     /// The zone that block event instants are read in.
@@ -160,7 +161,8 @@ pub struct DistractionsStatistics {
     pub bucket_days: u64,
     /// The first local date of each bucket, oldest first.
     pub buckets: Vec<String>,
-    /// The earliest retained date with any usage of the source types of the scope.
+    /// The earliest retained date with any usage of the source types of the scope, or of the
+    /// sources that the target rule matches.
     pub tracked_since_local_date: Option<String>,
     /// The longest used first, at most [`MAX_STATISTICS_SOURCES`].
     pub sources: Vec<SourceSeries>,
@@ -394,9 +396,8 @@ async fn load_bounded(
     bounds: ReadBounds,
 ) -> Result<DistractionsStatistics, String> {
     let period = Period::new(request.range, request.today)?;
-    let mut classifier = rules.classifier(request.scope);
-    let tracked_since = usage_read::tracked_since(connection, request).await?;
-    let usage = usage_read::read(
+    let mut classifier = rules.classifier(request.scope, request.target)?;
+    let mut usage = usage_read::read(
         connection,
         &mut classifier,
         request,
@@ -404,6 +405,19 @@ async fn load_bounded(
         bounds.usage_rows,
     )
     .await?;
+    let tracked_since = if request.target.is_some() {
+        usage_read::target_tracked_since(
+            connection,
+            &mut classifier,
+            request,
+            &period,
+            &mut usage,
+            bounds.usage_rows,
+        )
+        .await?
+    } else {
+        usage_read::tracked_since(connection, request).await?
+    };
     let blocks = blocks::read(
         connection,
         &mut classifier,

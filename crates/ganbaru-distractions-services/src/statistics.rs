@@ -7,12 +7,14 @@ use ganbaru_vault::access::VaultAccess;
 
 use crate::rule_store;
 
-/// Reads the statistics of `scope` over `range`, ending today. It neither flushes this device's
-/// totals nor writes anything else to the vault.
+/// Reads the statistics of `scope` over `range`, ending today. A `target` narrows them to one rule
+/// of the block list of the scope. It neither flushes this device's totals nor writes anything
+/// else to the vault.
 pub async fn load(
     vault: &VaultAccess,
     scope: StatisticsScope,
     range: StatisticsRange,
+    target: Option<&str>,
 ) -> Result<DistractionsStatistics, String> {
     let snapshot = rule_store::snapshot(vault).await?;
     let vault_id = snapshot.vault_id;
@@ -47,6 +49,7 @@ pub async fn load(
     let request = StatisticsRequest {
         scope,
         range,
+        target,
         today,
         zone: &zone,
         device_id: &device_id,
@@ -113,18 +116,33 @@ mod tests {
             .expect("store a sample");
         }
 
-        let statistics = load(&vault, StatisticsScope::Websites, StatisticsRange::Week)
+        for target in [None, Some("listed.example")] {
+            let statistics = load(
+                &vault,
+                StatisticsScope::Websites,
+                StatisticsRange::Week,
+                target,
+            )
             .await
             .expect("read statistics");
-
-        let keys: Vec<_> = statistics
-            .sources
-            .iter()
-            .map(|source| source.source_key.as_str())
-            .collect();
-        assert_eq!(keys, ["listed.example"]);
-        assert_eq!(statistics.devices.len(), 1);
-        assert!(statistics.devices[0].this_device);
+            let keys: Vec<_> = statistics
+                .sources
+                .iter()
+                .map(|source| source.source_key.as_str())
+                .collect();
+            assert_eq!(keys, ["listed.example"]);
+            assert_eq!(statistics.devices.len(), 1);
+            assert!(statistics.devices[0].this_device);
+        }
+        let unlisted = load(
+            &vault,
+            StatisticsScope::Websites,
+            StatisticsRange::Week,
+            Some("private.example"),
+        )
+        .await
+        .expect("read the statistics of an unlisted host");
+        assert!(unlisted.sources.is_empty() && unlisted.devices.is_empty());
         let totals: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM distractions_usage_totals")
             .fetch_one(&pool)
             .await

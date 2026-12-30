@@ -233,6 +233,11 @@ export const vaultSetup = {
     headline: "Reproduce YouTube y Spotify en tu navegador",
     installFirst: "Después de instalar la extensión, activa la música de YouTube o de Spotify en ella.",
     turnOn: "Activa la música de YouTube o de Spotify en la extensión de Ganbaru.",
+    on: "La música de YouTube y de Spotify está activada.",
+    onlyOn: {
+      youtube: "La música de YouTube está activada, y también puedes activar la de Spotify en la extensión de Ganbaru.",
+      spotify: "La música de Spotify está activada, y también puedes activar la de YouTube en la extensión de Ganbaru.",
+    },
   },
   agents: {
     headline: "Usa los agentes de IA que ya tienes",

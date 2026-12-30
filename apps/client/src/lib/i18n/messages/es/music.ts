@@ -31,14 +31,12 @@ export const music = {
     youtube: {
       title: "Activa la música de YouTube",
       switchLabel: "Música de YouTube",
-      on: "La música de YouTube está activada.",
       turnOn: "Activa Música de YouTube en la extensión de Ganbaru.",
       install: "La música de YouTube se reproduce en tu navegador mediante la extensión de Ganbaru, así que instálala primero.",
     },
     spotify: {
       title: "Activa la música de Spotify",
       switchLabel: "Música de Spotify",
-      on: "La música de Spotify está activada.",
       turnOn: "Activa Música de Spotify en la extensión de Ganbaru.",
       install: "La música de Spotify se reproduce en tu navegador mediante la extensión de Ganbaru, así que instálala primero.",
     },

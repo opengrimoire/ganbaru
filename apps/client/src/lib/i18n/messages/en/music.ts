@@ -33,14 +33,12 @@ export const music = {
     youtube: {
       title: "Turn on YouTube music",
       switchLabel: "YouTube music",
-      on: "YouTube music is on.",
       turnOn: "Turn on YouTube music in the Ganbaru extension.",
       install: "YouTube music plays in your browser through the Ganbaru extension, so install it first.",
     },
     spotify: {
       title: "Turn on Spotify music",
       switchLabel: "Spotify music",
-      on: "Spotify music is on.",
       turnOn: "Turn on Spotify music in the Ganbaru extension.",
       install: "Spotify music plays in your browser through the Ganbaru extension, so install it first.",
     },

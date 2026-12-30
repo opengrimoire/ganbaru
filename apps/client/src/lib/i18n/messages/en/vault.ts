@@ -225,6 +225,11 @@ export const vaultSetup = {
     headline: "Play YouTube and Spotify in your browser",
     installFirst: "After you install the extension, turn on YouTube or Spotify music in it.",
     turnOn: "Turn on YouTube or Spotify music in the Ganbaru extension.",
+    on: "YouTube and Spotify music are on.",
+    onlyOn: {
+      youtube: "YouTube music is on, and you can turn on Spotify music in the Ganbaru extension too.",
+      spotify: "Spotify music is on, and you can turn on YouTube music in the Ganbaru extension too.",
+    },
   },
   agents: {
     headline: "Use the AI agents you already have",

@@ -64,5 +64,4 @@ pub(crate) use service::{
     accepting_device_keys, enrollment_sealer, ensure_admin_key, ensure_space_admin_key,
     log_admission_source, quarantined_devices, stored_admin_key, sync_hub,
 };
-#[cfg(desktop)]
 pub use status::emit_applied;

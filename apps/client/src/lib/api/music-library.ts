@@ -11,6 +11,7 @@ import {
   parseBindings,
   parseCollections,
   parseDeleteImpact,
+  parsePlaylistFileSyncSize,
   parseInspectorDetail,
   parseItemRepairPreview,
   parseMusicCount,
@@ -58,6 +59,8 @@ import {
   type MusicPlaylistCreate,
   type MusicPlaylistDelete,
   type MusicPlaylistDeleteImpact,
+  type MusicPlaylistFileSyncSize,
+  type MusicPlaylistFileSyncWrite,
   type MusicPlaylistDuplicate,
   type MusicPlaylistSummary,
   type MusicPlaylistUpdate,
@@ -193,6 +196,12 @@ export const duplicateMusicPlaylist = (request: MusicPlaylistDuplicate): Promise
   call("music_library_duplicate_playlist", databaseArgs({ request }), parseWriteReceipt);
 export const getMusicPlaylistDeleteImpact = (playlistId: string): Promise<MusicPlaylistDeleteImpact> =>
   call("music_library_playlist_delete_impact", databaseArgs({ playlistId }), parseDeleteImpact);
+/** What syncing the local files of a playlist transfers now. */
+export const getMusicPlaylistFileSyncSize = (playlistId: string): Promise<MusicPlaylistFileSyncSize> =>
+  call("music_library_playlist_file_sync_size", databaseArgs({ playlistId }), parsePlaylistFileSyncSize);
+/** Chooses whether the local files of a playlist sync to the other devices of the user. */
+export const setMusicPlaylistFileSync = (request: MusicPlaylistFileSyncWrite): Promise<MusicWriteReceipt> =>
+  call("music_library_set_playlist_file_sync", databaseArgs({ request }), parseWriteReceipt);
 export const deleteMusicPlaylist = (request: MusicPlaylistDelete): Promise<MusicPlaylistDeleteImpact> =>
   call("music_library_delete_playlist", databaseArgs({ request }), parseDeleteImpact);
 export const setMusicReviewState = (request: MusicReviewWrite): Promise<MusicWriteReceipt> =>

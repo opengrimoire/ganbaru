@@ -1503,6 +1503,7 @@ pub const MESSAGES: TableSpec = TableSpec {
 pub const ATTACHMENTS_CLASS: AssetClass = AssetClass {
     name: "chat/attachments",
     max_bytes: MAX_ATTACHMENT_BYTES,
+    bulk: false,
 };
 
 /// `chat_communication_attachment_references`, the attachments of one revision in order. Each

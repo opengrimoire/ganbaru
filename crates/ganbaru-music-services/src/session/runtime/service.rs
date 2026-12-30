@@ -2,12 +2,9 @@
 
 use super::*;
 use crate::{session::backend::PlaybackBackend, soundscape::Soundscape};
+use crate::{surroundings::MusicNeighbors, track_files::TrackFileScheduler};
 #[cfg(desktop)]
-use crate::{
-    surroundings::{MusicNeighbors, MusicSurroundings},
-    sync::RootRefreshScheduler,
-    youtube_tab::YoutubeTab,
-};
+use crate::{surroundings::MusicSurroundings, sync::RootRefreshScheduler, youtube_tab::YoutubeTab};
 use ganbaru_vault::{access::VaultAccess, preferences::Preferences};
 use tokio::task::AbortHandle;
 
@@ -28,8 +25,10 @@ pub struct MusicHost {
     /// The windows, tray, and media controls that show the session.
     #[cfg(desktop)]
     pub surroundings: Arc<dyn MusicSurroundings>,
+    /// Copies a document of this device into the private storage of the app.
+    #[cfg(target_os = "android")]
+    pub track_copier: crate::track_files::TrackCopier,
     /// The domains that hear about the library and tell about the browser extension.
-    #[cfg(desktop)]
     pub neighbors: Arc<dyn MusicNeighbors>,
 }
 
@@ -44,6 +43,7 @@ struct ServiceState {
     tab_player: TabPlayback,
     #[cfg(desktop)]
     root_refreshes: RootRefreshScheduler,
+    track_files: TrackFileScheduler,
     /// The owner and what feeds it.
     tasks: Vec<AbortHandle>,
 }
@@ -94,6 +94,7 @@ impl MusicService {
             tab_player,
             #[cfg(desktop)]
             root_refreshes: RootRefreshScheduler::default(),
+            track_files: TrackFileScheduler::default(),
             tasks: vec![
                 owner,
                 #[cfg(desktop)]
@@ -119,7 +120,6 @@ impl MusicService {
     }
 
     /// The domains beside this owner.
-    #[cfg(desktop)]
     pub(crate) fn neighbors(&self) -> &Arc<dyn MusicNeighbors> {
         &self.0.host.neighbors
     }
@@ -128,6 +128,22 @@ impl MusicService {
     #[cfg(desktop)]
     pub fn root_refreshes(&self) -> &RootRefreshScheduler {
         &self.0.root_refreshes
+    }
+
+    /// The pass over synced files that waits or runs.
+    pub(crate) fn track_files(&self) -> &TrackFileScheduler {
+        &self.0.track_files
+    }
+
+    /// Copies the media at `locator` to `target` in the private storage of the app.
+    #[cfg(target_os = "android")]
+    pub(crate) async fn copy_track(
+        &self,
+        locator: String,
+        target: std::path::PathBuf,
+    ) -> Result<(), String> {
+        let limit = u64::from(ganbaru_sync::domains::music::MAX_TRACK_BYTES);
+        (self.0.host.track_copier)(locator, target, limit).await
     }
 
     /// Fences manual background starts and recovery against the current native vault lifecycle.

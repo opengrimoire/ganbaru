@@ -91,6 +91,7 @@ Manufacturer task cleaners can still override standard behavior. The app offers 
 Local audio uses a Media3 session service and ExoPlayer. They own background playback, audio focus, the media notification, and lock-screen, headset, and system controls.
 
 - Sources use a retained document-tree permission and stable tree-relative identities.
+- Copies of [synced playlist files](../../features/music/library-and-sources.md#synced-files) play from the vault without a tree permission.
 - Library, playlist, assignment, and playback state stay canonical in SQLite.
 
 Soundscapes play through the shared Rust audio engine in a separate media playback foreground service with its own notification. Rust decides what plays.

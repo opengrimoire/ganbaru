@@ -5,6 +5,7 @@ import {
   formatDateTime,
   formatList,
   formatListParts,
+  formatByteSize,
   formatNumber,
   formatRelativeDays,
   formatRelativeMinutes,
@@ -35,6 +36,13 @@ describe("locale-aware formatters", () => {
   it("formats numbers with the requested locale", () => {
     expect(formatNumber("en", 1234.5)).toBe("1,234.5");
     expect(formatNumber("es", 1234.5)).toBe("1234,5");
+  });
+
+  it("formats sizes in the largest unit that fits", () => {
+    expect(formatByteSize("en", 0)).toBe("0 B");
+    expect(formatByteSize("en", 900)).toBe("900 B");
+    expect(formatByteSize("es", 1.5 * 1024 ** 3)).toBe("1,5 GB");
+    expect(formatByteSize("en", 380 * 1024 ** 2)).toBe("380 MB");
   });
 
   it("formats lists with Intl.ListFormat", () => {

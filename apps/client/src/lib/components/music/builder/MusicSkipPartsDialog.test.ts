@@ -19,7 +19,7 @@ const item: MusicItemListEntry = {
   availability: "available", reviewState: "reviewed", discoveredAtMs: 1, updatedAtMs: 1, version: 1,
   playlistCount: 2, activeSnoozeCount: 0, lastPlayedAtMs: null, playCount: 0,
   membershipId: "m1", membershipOrderKey: "a0", membershipWeight: "normal",
-  membershipEnabled: true, membershipVersion: 1, membershipSkipCount: 0,
+  membershipEnabled: true, membershipVersion: 1, fileReceived: false, membershipSkipCount: 0,
 };
 
 const membership = (id: string, playlistId: string) => ({

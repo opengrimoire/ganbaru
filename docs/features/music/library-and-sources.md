@@ -1,6 +1,6 @@
 # Music library and sources
 
-The Music library records media from local folders and from YouTube and Spotify links, never media bytes. The library, sources, and playlists sync. Folder bindings and availability stay on each device.
+The Music library records media from local folders and from YouTube and Spotify links. Media files stay where the user keeps them. The library, sources, and playlists sync, and a playlist can also [sync its local files](#synced-files). Folder bindings and availability stay on each device.
 
 ## Canonical model
 
@@ -30,6 +30,22 @@ The folder chosen for a root is device-local state, not vault data. A root witho
 - A root linked on several devices shows under each of them. A root that no device links stays under this device. Tracks whose folder the library no longer has list under Unlinked files.
 - A root linked only on another device shows as Not on this device with a Choose folder action. Its tracks are listed but do not play here.
 - When synced changes bring new or changed locations for a root bound on this desktop, the app refreshes that root shortly after. On Android, availability catches up at the next refresh of that source.
+
+### Synced files
+
+A playlist with local tracks can sync their files, so the tracks play on devices that link no folder for them. The choice is off by default. The dialog that edits a playlist holds it.
+
+- Turning it on first shows the number of tracks and the current size on each device, and says that the size grows with the playlist. It also shows how much already syncs with other playlists, and what does not sync.
+- Turning it off removes the received copies from the other devices, unless another playlist still syncs the track. The user's own files are never touched.
+- The choice belongs to the playlist, so it applies to every device of the vault. A duplicated playlist starts with the choice off.
+- Each track has one copy per device, however many playlists contain it.
+- A desktop shares the user's file in place and stores no second copy. Android shares a copy in the vault, because the system gives access to documents, not to files.
+- Only audio files of at most 64 MiB sync. Videos and larger files stay on their device.
+- Copies travel between the user's devices on the local network, after all other files. They never pass through a relay, and backups leave them out. Reason: they are large, and the original stays with the user.
+- A device stops receiving copies when less than 1 GiB of free space would remain.
+- When the shared file changes, the device that shared it publishes the new version. A second device with a different file for the same track never replaces it.
+
+The file of a linked folder plays first. A received copy plays when this device has no file of its own for the track.
 
 ## Local sources on Android
 

@@ -35,10 +35,13 @@ impl<H: SyncHost> ActiveVaultAssets<H> {
         }
         let root = host.active_vault_path()?;
         let engine = Engine::vault();
-        let files = checks.iter().fold(
-            ContentAddressedStore::new(root.clone()).with_in_flight(InFlightAssets::process()),
-            |files, (class, check)| files.with_check(class, *check),
-        );
+        let files = checks
+            .iter()
+            .fold(
+                ContentAddressedStore::new(root.clone()).with_in_flight(InFlightAssets::process()),
+                |files, (class, check)| files.with_check(class, *check),
+            )
+            .with_originals(host.config_dir()?, vault_id.to_string());
         files
             .remove_stale_staging(engine.manifest().asset_classes(), STALE_STAGING_AGE)
             .map_err(|error| error.describe())?;

@@ -551,13 +551,15 @@ fn spotify_migration_keeps_every_music_row_and_what_references_it() {
             .execute(&pool)
             .await
             .unwrap();
-        let earlier = sqlx::migrate::Migrator::with_migrations(
-            crate::up_migrations()
-                .filter(|migration| migration.version < SPOTIFY_SOURCES_VERSION)
-                .cloned()
-                .collect(),
-        );
-        earlier.run(&pool).await.unwrap();
+        let up_to = |last: i64| {
+            sqlx::migrate::Migrator::with_migrations(
+                crate::up_migrations()
+                    .filter(|migration| migration.version <= last)
+                    .cloned()
+                    .collect(),
+            )
+        };
+        up_to(SPOTIFY_SOURCES_VERSION - 1).run(&pool).await.unwrap();
         sqlx::raw_sql(
             "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms) VALUES (zeroblob(16), 'vault', 0);
              INSERT INTO music_local_roots (id, name, created_at_ms, updated_at_ms)
@@ -619,7 +621,7 @@ fn spotify_migration_keeps_every_music_row_and_what_references_it() {
         );
         assert!(before.0.iter().filter(|(_, rows)| !rows.is_empty()).count() >= 14);
 
-        run_migrations(&pool).await.unwrap();
+        up_to(SPOTIFY_SOURCES_VERSION).run(&pool).await.unwrap();
 
         // The rebuild copies rows without capturing them, so no device publishes them again.
         let after = (

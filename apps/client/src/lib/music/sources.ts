@@ -134,6 +134,14 @@ export function localFileSourceFromPath(path: string, title?: string, artworkPat
   return makeLocalFileSource(path, path, title, artworkPath);
 }
 
+/**
+ * The source of a synced file that this device holds without its library folder. The native session resolves the copy,
+ * so the path only names the file.
+ */
+export function receivedFileSource(relativePath: string | null, title: string, artworkPath: string | null): LocalFileSource {
+  return localFileSourceFromPath(relativePath ?? title, title, artworkPath);
+}
+
 export function youtubeVideoSourceFromId(
   videoId: string,
   options: YouTubeVideoSourceOptions = {},

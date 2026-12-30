@@ -12,19 +12,22 @@ use ganbaru_sync_contracts::music_root_links::root_link_key;
 use ganbaru_sync_contracts::{Field, GroupId, GroupValue, RowKey, TableId, Value};
 
 use crate::adapter::{AdapterError, DomainAdapter, Presentation};
-use crate::assets::{self, AssetRef};
+use crate::assets::{self, AssetRef, MAX_ASSET_BYTES};
 use crate::codec;
 use crate::manifest::vault::music::{
     ADAPTER, ARTWORK_CLASS, ASSIGNMENTS_TABLE, COLLECTION_ITEMS_TABLE, COLLECTIONS_TABLE,
     ITEMS_TABLE, LOCATIONS_TABLE, MEMBERSHIPS_TABLE, PLAYLISTS_TABLE, PRESET_SOUNDS_TABLE,
     ROOT_LINKS_TABLE, SIGNALS_TABLE, SKIP_RANGES, SNOOZES_TABLE, SOUNDSCAPES_TABLE,
-    STATISTICS_TABLE, assignment_group, collection_group, collection_item_group, item_group,
-    location_group, membership_group, playlist_group, preset_sound_group, root_link_group,
-    signal_group, snooze_group, soundscape_group, statistics_group,
+    STATISTICS_TABLE, TRACK_CLASS, assignment_group, collection_group, collection_item_group,
+    item_group, location_group, membership_group, playlist_group, preset_sound_group,
+    root_link_group, signal_group, snooze_group, soundscape_group, statistics_group,
 };
 
 /// Bytes in one artwork file.
 pub const MAX_ARTWORK_BYTES: u32 = 10 * 1024 * 1024;
+
+/// Bytes in one synced track file. The sync wire carries no larger asset.
+pub const MAX_TRACK_BYTES: u32 = MAX_ASSET_BYTES;
 
 /// Characters in a stored artwork reference, `music/artwork/{sha256}.{ext}` with room to spare.
 pub const MAX_ARTWORK_REFERENCE_CHARS: usize = 128;
@@ -86,6 +89,32 @@ pub const MAX_PRESET_LEVEL_MILLI: i64 = 2000;
 
 /// Content types artwork may have.
 pub const ARTWORK_CONTENT_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+
+/// Content types of synced track files by the extension of the original file. Every type maps
+/// back to one extension, which names the copy.
+const TRACK_CONTENT_TYPES: &[(&str, &str)] = &[
+    ("aac", "audio/aac"),
+    ("aif", "audio/aiff"),
+    ("aiff", "audio/aiff"),
+    ("alac", "audio/mp4"),
+    ("ape", "audio/x-ape"),
+    ("flac", "audio/flac"),
+    ("m4a", "audio/mp4"),
+    ("mp3", "audio/mpeg"),
+    ("ogg", "audio/ogg"),
+    ("opus", "audio/opus"),
+    ("wav", "audio/wav"),
+    ("wma", "audio/x-ms-wma"),
+];
+
+/// The content type of a track file with this extension, in any letter case, or `None` for a
+/// file that does not sync.
+pub fn track_content_type(extension: &str) -> Option<&'static str> {
+    TRACK_CONTENT_TYPES
+        .iter()
+        .find(|(known, _)| known.eq_ignore_ascii_case(extension))
+        .map(|(_, content_type)| *content_type)
+}
 
 /// A value that is not a managed artwork reference, or a reference that cannot name an asset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -408,6 +437,8 @@ fn validate_item(group: GroupId, value: &Value) -> Result<(), AdapterError> {
         validate_cover(value)
     } else if group == item_group::ARTWORK {
         artwork_asset(value).map(|_| ())
+    } else if group == item_group::FILE {
+        track_asset(value).map(|_| ())
     } else if group == item_group::REVIEW {
         let [state, _, _] = fields(value, "music review")?;
         one_of(state, allowed::REVIEW_STATES, "music review state")
@@ -428,6 +459,27 @@ fn artwork_asset(value: &Value) -> Result<Option<AssetRef>, AdapterError> {
                 .map_err(|_| AdapterError("music artwork"))
         }
         _ => Err(AdapterError("music artwork")),
+    }
+}
+
+/// The synced copy a file group value names, or `None` for a track whose file does not sync.
+fn track_asset(value: &Value) -> Result<Option<AssetRef>, AdapterError> {
+    match fields(value, "music track file")? {
+        [Field::Null, Field::Null, Field::Null] => Ok(None),
+        [
+            Field::Text(sha256),
+            Field::Text(content_type),
+            Field::Integer(size),
+        ] if TRACK_CONTENT_TYPES
+            .iter()
+            .any(|(_, known)| known == content_type) =>
+        {
+            let size = u32::try_from(*size).map_err(|_| AdapterError("music track file size"))?;
+            AssetRef::new(&TRACK_CLASS, sha256.clone(), content_type.clone(), size)
+                .map(Some)
+                .map_err(|_| AdapterError("music track file"))
+        }
+        _ => Err(AdapterError("music track file")),
     }
 }
 
@@ -615,7 +667,7 @@ impl DomainAdapter for MusicAdapter {
 
     fn asset_groups(&self, table: TableId) -> &'static [GroupId] {
         if table == ITEMS_TABLE {
-            &[item_group::ARTWORK]
+            &[item_group::ARTWORK, item_group::FILE]
         } else {
             &[]
         }
@@ -627,10 +679,16 @@ impl DomainAdapter for MusicAdapter {
         group: GroupId,
         value: &Value,
     ) -> Result<Vec<AssetRef>, AdapterError> {
-        if table != ITEMS_TABLE || group != item_group::ARTWORK {
-            return Ok(Vec::new());
-        }
-        Ok(artwork_asset(value)?.into_iter().collect())
+        let asset = if table != ITEMS_TABLE {
+            None
+        } else if group == item_group::ARTWORK {
+            artwork_asset(value)?
+        } else if group == item_group::FILE {
+            track_asset(value)?
+        } else {
+            None
+        };
+        Ok(asset.into_iter().collect())
     }
 
     fn derived(

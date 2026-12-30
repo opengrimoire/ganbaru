@@ -10,7 +10,9 @@ use ganbaru_focus_services::{CompletionSound, Delivery};
 #[cfg(not(target_os = "ios"))]
 use ganbaru_music_services::session::{FollowedFocusPhase, FollowedFocusState, MusicActivityPhase};
 #[cfg(desktop)]
-use ganbaru_music_services::surroundings::{ExtensionContact, MusicNeighbors};
+use ganbaru_music_services::surroundings::ExtensionContact;
+#[cfg(not(target_os = "ios"))]
+use ganbaru_music_services::surroundings::MusicNeighbors;
 #[cfg(desktop)]
 use ganbaru_pomodoro::FocusExecutionSnapshot;
 use ganbaru_pomodoro::{
@@ -196,7 +198,7 @@ impl FocusNeighbors for HostNeighbors {
     }
 }
 
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 impl MusicNeighbors for HostNeighbors {
     fn library_changed(&self, table: &'static str) {
         if let Some(peers) = self.services.sync() {
@@ -204,6 +206,7 @@ impl MusicNeighbors for HostNeighbors {
         }
     }
 
+    #[cfg(desktop)]
     fn extension_contact(&self) -> Option<ExtensionContact> {
         let vault = self.services.music()?.vault();
         let contact = last_extension_contact(vault.config_dir())?;

@@ -55,7 +55,7 @@ function listItem(id: string, reviewState: MusicReviewState): MusicItemListEntry
     relativePath: `${id}.flac`, sourceCollectionIds: ["source"], originalArtworkIdentity: null, artworkOverride: null,
     youtubeResolutionState: null, spotifyImageId: null, durationMs: 1_000, availability: "available", reviewState,
     discoveredAtMs: 1, updatedAtMs: 1, version: 1, playlistCount: 0, activeSnoozeCount: 0, lastPlayedAtMs: null, playCount: 0,
-    membershipId: null, membershipOrderKey: null, membershipWeight: null, membershipEnabled: null, membershipVersion: null, membershipSkipCount: 0,
+    membershipId: null, membershipOrderKey: null, membershipWeight: null, membershipEnabled: null, membershipVersion: null, fileReceived: false, membershipSkipCount: 0,
   };
 }
 

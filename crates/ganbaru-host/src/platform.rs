@@ -18,6 +18,8 @@ use ganbaru_music_services::session::backend::PlaybackBackend;
 use ganbaru_music_services::soundscape::LoopAuthority;
 #[cfg(desktop)]
 use ganbaru_music_services::surroundings::MusicSurroundings;
+#[cfg(target_os = "android")]
+use ganbaru_music_services::track_files::TrackCopier;
 use ganbaru_peers::host::{PeersEvents, PeersPlatform};
 use ganbaru_people::keys::PersonKeyStore;
 #[cfg(desktop)]
@@ -103,6 +105,9 @@ pub struct MusicPlatform {
     /// Decides which background sound files this device may play.
     #[cfg(target_os = "android")]
     pub loop_authority: LoopAuthority,
+    /// Copies a document into the private storage of the app, to sync it.
+    #[cfg(target_os = "android")]
+    pub track_copier: TrackCopier,
     /// The window that hosts browser playback.
     pub primary_window: String,
     /// The windows, tray, and media controls that show the session.

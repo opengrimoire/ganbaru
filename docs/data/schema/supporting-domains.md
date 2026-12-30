@@ -28,7 +28,7 @@ Themes replicate with their token and palette rows. Seed rows are immutable afte
 
 ## Music
 
-Music separates canonical library identity from source location and playback state. Media bytes stay in the user's library and never enter the vault. Playback revalidates relative identities and platform document handles first.
+Music separates canonical library identity from source location and playback state. Media files stay in the library of the user. The vault holds only the copies that a playlist [syncs between devices](../../features/music/library-and-sources.md#synced-files). Playback revalidates relative identities and platform document handles first.
 
 ### Identity and keys
 
@@ -57,6 +57,8 @@ Music separates canonical library identity from source location and playback sta
 ### Sync
 
 Music tables replicate as listed in [Currently replicated](sync.md#currently-replicated). Rows keyed by a pair of ids use a key derived from that pair, so a removal and a concurrent add settle on one row. For a YouTube or Spotify item, resolved metadata beats a placeholder.
+
+A playlist carries the choice to sync its files. Each item names the one copy of its file by digest, type, and size, so a track in several playlists has one copy. A pass on each device names the files that it holds, clears the names that no playlist asks for, and records which copies arrived. Only the last part is device-local. A desktop serves the file of the user in place through a list of originals in the app config directory, checked by size and modification time.
 
 ### Import, export, and sessions
 

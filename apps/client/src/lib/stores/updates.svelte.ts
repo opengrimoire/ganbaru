@@ -1,6 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getConfigKey, setConfigKey } from "$lib/vault/config";
-import { formatNumber } from "$lib/i18n/formatters";
+import { formatByteSize } from "$lib/i18n/formatters";
 import { getLocalization } from "$lib/i18n/translator.svelte";
 import { userErrorMessage } from "$lib/i18n/user-errors";
 import {
@@ -144,19 +144,7 @@ class UpdateManagerStore {
   }
 
   formatBytes(bytes: number): string {
-    if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-    const units = ["B", "KB", "MB", "GB"] as const;
-    let value = bytes;
-    let unitIndex = 0;
-    while (value >= 1024 && unitIndex < units.length - 1) {
-      value /= 1024;
-      unitIndex += 1;
-    }
-    const digits = unitIndex === 0 || value >= 10 ? 0 : 1;
-    return `${formatNumber(this.localization.locale, value, {
-      minimumFractionDigits: digits,
-      maximumFractionDigits: digits,
-    })} ${units[unitIndex]}`;
+    return formatByteSize(this.localization.locale, bytes);
   }
 
   async checkAutomatically(options: CheckAutomaticallyOptions = {}): Promise<void> {

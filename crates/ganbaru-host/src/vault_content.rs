@@ -3,7 +3,7 @@
 use ganbaru_peers::sync::domains::SyncDomains;
 use ganbaru_sync::Hooks;
 use ganbaru_sync::manifest::vault::chat::ATTACHMENTS_CLASS;
-use ganbaru_sync::manifest::vault::music::ARTWORK_CLASS;
+use ganbaru_sync::manifest::vault::music::{ARTWORK_CLASS, TRACK_CLASS};
 use ganbaru_sync::manifest::vault::notes::{FILES_CLASS, PAGE_COVERS_CLASS, PAGE_ICONS_CLASS};
 use ganbaru_sync::manifest::vault::preferences::PROFILE_CLASS;
 use ganbaru_sync::manifest::vault::projects::ICON_CLASS;
@@ -29,6 +29,10 @@ pub static SYNC_DOMAINS: SyncDomains = SyncDomains {
         (
             &ARTWORK_CLASS,
             ganbaru_music_library::managed_artwork::check_synced_artwork,
+        ),
+        (
+            &TRACK_CLASS,
+            ganbaru_music_library::track_files::check_synced_track,
         ),
         (
             &ICON_CLASS,

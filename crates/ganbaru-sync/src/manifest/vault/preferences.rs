@@ -110,6 +110,7 @@ pub const PREFERENCES: TableSpec = TableSpec {
 pub const PROFILE_CLASS: AssetClass = AssetClass {
     name: "profile",
     max_bytes: MAX_PROFILE_IMAGE_BYTES,
+    bulk: false,
 };
 
 /// The portable preferences domain. Themes take the rest of the 16 to 31 range.

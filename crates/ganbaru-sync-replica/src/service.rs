@@ -345,7 +345,7 @@ impl Default for RuntimeState {
 /// the volume cannot be read. The record backstop then applies its byte and envelope bounds
 /// alone.
 #[cfg(any(target_os = "linux", target_os = "android"))]
-fn volume_free_bytes(path: &Path) -> Option<u64> {
+pub(crate) fn volume_free_bytes(path: &Path) -> Option<u64> {
     let stat = rustix::fs::statvfs(path).ok()?;
     Some(stat.f_bavail.saturating_mul(stat.f_frsize))
 }
@@ -353,7 +353,7 @@ fn volume_free_bytes(path: &Path) -> Option<u64> {
 /// Free space is read on Linux and Android only; elsewhere the record backstop applies its
 /// byte and envelope bounds alone.
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
-fn volume_free_bytes(_path: &Path) -> Option<u64> {
+pub(crate) fn volume_free_bytes(_path: &Path) -> Option<u64> {
     None
 }
 

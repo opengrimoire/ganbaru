@@ -34,7 +34,7 @@ const item: MusicItemListEntry = {
   membershipWeight: "normal",
   membershipEnabled: true,
   membershipVersion: 1,
-  membershipSkipCount: 0,
+  fileReceived: false, membershipSkipCount: 0,
 };
 
 describe("MusicVirtualItemList", () => {

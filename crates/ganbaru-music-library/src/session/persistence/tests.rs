@@ -1,7 +1,15 @@
+use super::super::queue::DeviceFiles;
 use crate::session::{models::*, persistence, policy::*, queue};
 use crate::{MusicListeningOutcome, MusicListeningUpdate, MusicSelectionKind};
 use sqlx::SqlitePool;
 use std::collections::BTreeMap;
+
+fn library_files() -> DeviceFiles {
+    DeviceFiles {
+        roots: BTreeMap::from([("root".to_string(), "/library".to_string())]),
+        vault_root: None,
+    }
+}
 
 async fn pool() -> SqlitePool {
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
@@ -126,7 +134,7 @@ async fn native_music_recovery_is_device_scoped_and_excludes_resolved_paths() {
     let mut transaction = pool.begin().await.unwrap();
     queue::load_queue(
         &mut transaction,
-        &BTreeMap::new(),
+        &DeviceFiles::default(),
         &definition,
         &mut state,
         10,
@@ -193,7 +201,7 @@ async fn native_music_canonical_queue_rejects_unknown_duplicates_and_excess_work
         assert!(
             queue::load_queue(
                 &mut transaction,
-                &BTreeMap::new(),
+                &DeviceFiles::default(),
                 &definition,
                 &mut state,
                 10
@@ -209,7 +217,7 @@ async fn native_music_canonical_queue_rejects_unknown_duplicates_and_excess_work
     };
     queue::load_queue(
         &mut transaction,
-        &BTreeMap::new(),
+        &DeviceFiles::default(),
         &definition,
         &mut state,
         10,
@@ -239,7 +247,7 @@ async fn native_music_queue_sources_prefer_edited_artist_and_album_over_tags() {
     let mut transaction = pool.begin().await.unwrap();
     queue::load_queue(
         &mut transaction,
-        &BTreeMap::new(),
+        &DeviceFiles::default(),
         &definition,
         &mut state,
         10,
@@ -280,7 +288,7 @@ async fn native_music_queue_binds_files_with_a_colon_in_their_path() {
     let mut transaction = pool.begin().await.unwrap();
     queue::load_queue(
         &mut transaction,
-        &BTreeMap::from([("root".to_string(), "/library".to_string())]),
+        &library_files(),
         &definition,
         &mut state,
         10,
@@ -332,7 +340,7 @@ async fn native_music_queue_carries_the_stored_cover_of_each_item() {
     let mut transaction = pool.begin().await.unwrap();
     queue::load_queue(
         &mut transaction,
-        &BTreeMap::from([("root".to_string(), "/library".to_string())]),
+        &library_files(),
         &definition,
         &mut state,
         10,
@@ -585,4 +593,55 @@ fn native_music_restored_tab_selection_waits_for_a_browser_and_then_plays() {
             }]
         );
     }
+}
+
+#[cfg(not(target_os = "android"))]
+#[tokio::test]
+async fn native_music_queue_plays_a_received_copy_only_without_the_own_file() {
+    let pool = pool().await;
+    let digest = "a".repeat(64);
+    sqlx::query("UPDATE music_library_items SET file_sha256 = ?, file_content_type = 'audio/mpeg', file_byte_size = 10")
+        .bind(&digest)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let definition = SessionQueueIntent::LibraryItems {
+        item_ids: vec!["item".into()],
+        selected_item_id: None,
+        name: "Queue".into(),
+    };
+    let files = DeviceFiles {
+        vault_root: Some("/vault".into()),
+        ..library_files()
+    };
+    let path = async || {
+        let mut state = SessionPolicy::new("session".into(), 1);
+        let mut transaction = pool.begin().await.unwrap();
+        queue::load_queue(&mut transaction, &files, &definition, &mut state, 10)
+            .await
+            .unwrap();
+        transaction.rollback().await.unwrap();
+        state.queue[0].source.path.clone()
+    };
+    assert_eq!(
+        path().await,
+        None,
+        "a copy that did not arrive does not play"
+    );
+    sqlx::query("UPDATE music_library_items SET file_received = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        path().await,
+        Some(format!("/vault/assets/music/tracks/{digest}.mp3"))
+    );
+    sqlx::raw_sql(
+        "INSERT INTO music_local_roots (id, name, created_at_ms, updated_at_ms) VALUES ('root', 'Music', 1, 1);
+         INSERT INTO music_local_locations (id, item_id, root_id, relative_path, availability, first_seen_at_ms, updated_at_ms) VALUES ('location', 'item', 'root', 'own.mp3', 'available', 1, 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(path().await.as_deref(), Some("/library/own.mp3"));
 }

@@ -5,6 +5,8 @@ use ganbaru_music_services::library_files;
 use ganbaru_music_services::library_transfer;
 #[cfg(not(target_os = "ios"))]
 use ganbaru_music_services::soundscape_library;
+#[cfg(not(target_os = "ios"))]
+use ganbaru_music_services::track_files::{self, TrackChange};
 use ganbaru_vault::access::VaultAccess;
 
 fn connection_error(error: String) -> MusicLibraryError {
@@ -13,6 +15,40 @@ fn connection_error(error: String) -> MusicLibraryError {
 
 fn vault(app: &tauri::AppHandle) -> MusicLibraryResult<VaultAccess> {
     crate::vault::access(app).map_err(connection_error)
+}
+
+/// Brings the synced files in step after a change that can add, move, or remove some.
+fn after_library_change<T>(
+    app: &tauri::AppHandle,
+    result: MusicLibraryResult<T>,
+) -> MusicLibraryResult<T> {
+    #[cfg(not(target_os = "ios"))]
+    if result.is_ok()
+        && let Some(music) = crate::music::handles::try_service(app)
+    {
+        track_files::schedule(music, TrackChange::Settled);
+    }
+    result
+}
+
+/// Does the same as [`after_library_change`] once a refresh ended.
+fn after_refresh(
+    app: &tauri::AppHandle,
+    result: MusicLibraryResult<MusicRefreshJobProgress>,
+) -> MusicLibraryResult<MusicRefreshJobProgress> {
+    match result {
+        Ok(progress)
+            if matches!(
+                progress.state,
+                MusicRefreshJobState::Completed
+                    | MusicRefreshJobState::Partial
+                    | MusicRefreshJobState::Cancelled
+            ) =>
+        {
+            after_library_change(app, Ok(progress))
+        }
+        other => other,
+    }
 }
 
 #[tauri::command]
@@ -26,10 +62,14 @@ pub async fn music_library_start_local_refresh(
         let pool = connect_sqlite(app.clone(), db_url)
             .await
             .map_err(connection_error)?;
-        super::mobile_refresh::start(&app, &pool, request).await
+        let started = super::mobile_refresh::start(&app, &pool, request).await;
+        after_refresh(&app, started)
     }
     #[cfg(desktop)]
-    library_files::start_refresh(&vault(&app)?, &db_url, request).await
+    after_refresh(
+        &app,
+        library_files::start_refresh(&vault(&app)?, &db_url, request).await,
+    )
 }
 
 #[tauri::command]
@@ -38,13 +78,14 @@ pub async fn music_library_refresh_progress(
     db_url: String,
     job_id: String,
 ) -> MusicLibraryResult<MusicRefreshJobProgress> {
-    let pool = connect_sqlite(app, db_url)
+    let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
     #[cfg(target_os = "android")]
-    return ganbaru_music_library::document_tree_refresh::progress(&pool, &job_id).await;
+    let progress = ganbaru_music_library::document_tree_refresh::progress(&pool, &job_id).await;
     #[cfg(desktop)]
-    ganbaru_music_library::local_refresh::progress(&pool, &job_id).await
+    let progress = ganbaru_music_library::local_refresh::progress(&pool, &job_id).await;
+    after_refresh(&app, progress)
 }
 
 #[tauri::command]
@@ -186,10 +227,11 @@ pub async fn music_library_apply_relink_plan(
     db_url: String,
     request: MusicRelinkApplyRequest,
 ) -> MusicLibraryResult<MusicRelinkPlanSummary> {
-    let pool = connect_sqlite(app, db_url)
+    let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
-    ganbaru_music_library::relink::apply_plan(&pool, request).await
+    let result = ganbaru_music_library::relink::apply_plan(&pool, request).await;
+    after_library_change(&app, result)
 }
 
 #[cfg(desktop)]
@@ -224,10 +266,11 @@ pub async fn music_library_remove_source(
     db_url: String,
     request: MusicSourceRemovalRequest,
 ) -> MusicLibraryResult<MusicSourceRemovalImpact> {
-    let pool = connect_sqlite(app, db_url)
+    let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
-    ganbaru_music_library::source_lifecycle::remove_source(&pool, request).await
+    let result = ganbaru_music_library::source_lifecycle::remove_source(&pool, request).await;
+    after_library_change(&app, result)
 }
 
 #[tauri::command]
@@ -291,15 +334,41 @@ pub async fn music_library_playlist_delete_impact(
 }
 
 #[tauri::command]
+pub async fn music_library_playlist_file_sync_size(
+    app: tauri::AppHandle,
+    db_url: String,
+    playlist_id: String,
+) -> MusicLibraryResult<MusicPlaylistFileSyncSize> {
+    let pool = connect_sqlite(app, db_url)
+        .await
+        .map_err(connection_error)?;
+    ganbaru_music_library::track_files::playlist_file_sync_size(&pool, &playlist_id).await
+}
+
+#[tauri::command]
+pub async fn music_library_set_playlist_file_sync(
+    app: tauri::AppHandle,
+    db_url: String,
+    request: MusicPlaylistFileSyncWrite,
+) -> MusicLibraryResult<MusicWriteReceipt> {
+    let pool = connect_sqlite(app.clone(), db_url)
+        .await
+        .map_err(connection_error)?;
+    let result = ganbaru_music_library::track_files::set_playlist_file_sync(&pool, request).await;
+    after_library_change(&app, result)
+}
+
+#[tauri::command]
 pub async fn music_library_delete_playlist(
     app: tauri::AppHandle,
     db_url: String,
     request: MusicPlaylistDelete,
 ) -> MusicLibraryResult<MusicPlaylistDeleteImpact> {
-    let pool = connect_sqlite(app, db_url)
+    let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
-    ganbaru_music_library::writes::delete_playlist(&pool, request).await
+    let result = ganbaru_music_library::writes::delete_playlist(&pool, request).await;
+    after_library_change(&app, result)
 }
 
 #[tauri::command]
@@ -345,10 +414,11 @@ pub async fn music_library_upsert_memberships(
     db_url: String,
     request: MusicBulkMembershipWrite,
 ) -> MusicLibraryResult<Vec<MusicWriteReceipt>> {
-    let pool = connect_sqlite(app, db_url)
+    let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
-    ganbaru_music_library::writes::upsert_memberships(&pool, request).await
+    let result = ganbaru_music_library::writes::upsert_memberships(&pool, request).await;
+    after_library_change(&app, result)
 }
 
 #[tauri::command]
@@ -357,10 +427,11 @@ pub async fn music_library_bulk_edit_memberships(
     db_url: String,
     request: MusicBulkMembershipEdit,
 ) -> MusicLibraryResult<MusicBulkMembershipResult> {
-    let pool = connect_sqlite(app, db_url)
+    let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
-    ganbaru_music_library::playlist_edits::bulk_edit_memberships(&pool, request).await
+    let result = ganbaru_music_library::playlist_edits::bulk_edit_memberships(&pool, request).await;
+    after_library_change(&app, result)
 }
 
 #[tauri::command]
@@ -431,10 +502,12 @@ pub async fn music_library_apply_review_selection(
     db_url: String,
     request: MusicReviewSelectionWrite,
 ) -> MusicLibraryResult<MusicReviewSelectionResult> {
-    let pool = connect_sqlite(app, db_url)
+    let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
-    ganbaru_music_library::playlist_edits::apply_review_selection(&pool, request).await
+    let result =
+        ganbaru_music_library::playlist_edits::apply_review_selection(&pool, request).await;
+    after_library_change(&app, result)
 }
 
 #[tauri::command]
@@ -455,10 +528,11 @@ pub async fn music_library_save_advanced_membership(
     db_url: String,
     request: MusicAdvancedMembershipWrite,
 ) -> MusicLibraryResult<MusicAdvancedMembershipReceipt> {
-    let pool = connect_sqlite(app, db_url)
+    let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
-    ganbaru_music_library::writes::save_advanced_membership(&pool, request).await
+    let result = ganbaru_music_library::writes::save_advanced_membership(&pool, request).await;
+    after_library_change(&app, result)
 }
 
 #[tauri::command]
@@ -467,10 +541,11 @@ pub async fn music_library_remove_memberships(
     db_url: String,
     request: MusicMembershipRemove,
 ) -> MusicLibraryResult<()> {
-    let pool = connect_sqlite(app, db_url)
+    let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
-    ganbaru_music_library::writes::remove_memberships(&pool, request).await
+    let result = ganbaru_music_library::writes::remove_memberships(&pool, request).await;
+    after_library_change(&app, result)
 }
 
 #[tauri::command]
@@ -502,7 +577,7 @@ pub async fn music_library_commit_transfer(
     vault_id: String,
     request: MusicTransferCommit,
 ) -> MusicLibraryResult<MusicInterchangeImportResult> {
-    library_transfer::commit_transfer(
+    let result = library_transfer::commit_transfer(
         &vault(&app)?,
         #[cfg(desktop)]
         crate::music::handles::try_service(&app),
@@ -510,7 +585,8 @@ pub async fn music_library_commit_transfer(
         vault_id,
         request,
     )
-    .await
+    .await;
+    after_library_change(&app, result)
 }
 
 #[tauri::command]
@@ -639,7 +715,8 @@ pub async fn music_library_apply_item_repair(
     db_url: String,
     request: MusicItemRepairApply,
 ) -> MusicLibraryResult<MusicWriteReceipt> {
-    library_files::apply_item_repair(&vault(&app)?, &db_url, request).await
+    let result = library_files::apply_item_repair(&vault(&app)?, &db_url, request).await;
+    after_library_change(&app, result)
 }
 
 #[cfg(desktop)]
@@ -650,10 +727,11 @@ pub async fn music_library_undo_item_repair(
     location_id: String,
     root_id: String,
 ) -> MusicLibraryResult<()> {
-    let pool = connect_sqlite(app, db_url)
+    let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
-    ganbaru_music_library::item_repair::undo(&pool, &location_id, &root_id).await
+    let result = ganbaru_music_library::item_repair::undo(&pool, &location_id, &root_id).await;
+    after_library_change(&app, result)
 }
 
 #[tauri::command]

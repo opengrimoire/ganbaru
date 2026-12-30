@@ -1,4 +1,4 @@
-//! Music: table ids 48 to 95 and the artwork asset class.
+//! Music: table ids 48 to 95 and the artwork and track asset classes.
 //!
 //! Roots, items, locations, source collections, playlists, memberships, snoozes, soundscapes,
 //! presets, Focus phase assignments, and which devices link a folder to each root replicate; the
@@ -10,13 +10,13 @@
 use ganbaru_sync_contracts::music_root_links::ROOT_LINK_OWNER_PREFIX;
 use ganbaru_sync_contracts::{GroupId, TableId};
 
-use crate::assets::AssetClass;
+use crate::assets::{AssetClass, MAX_CONTENT_TYPE_BYTES, SHA256_HEX_CHARS};
 use crate::domains::music::{
     MAX_ARTWORK_BYTES, MAX_ARTWORK_REFERENCE_CHARS, MAX_COLLECTION_NAME_CHARS,
     MAX_DESCRIPTION_CHARS, MAX_ENUM_CHARS, MAX_FINGERPRINT_CHARS, MAX_ICON_CHARS, MAX_ID_CHARS,
     MAX_IDENTITY_KEY_CHARS, MAX_NAME_CHARS, MAX_OVERRIDE_CHARS, MAX_PRESET_LEVEL_MILLI,
     MAX_PRESET_NAME_CHARS, MAX_RATE_MILLI, MAX_REASON_CHARS, MAX_RELATIVE_PATH_CHARS,
-    MAX_SKIP_RANGES, MAX_SOUND_LEVEL_MILLI, MAX_VOLUME_MILLI, MIN_RATE_MILLI,
+    MAX_SKIP_RANGES, MAX_SOUND_LEVEL_MILLI, MAX_TRACK_BYTES, MAX_VOLUME_MILLI, MIN_RATE_MILLI,
 };
 use crate::manifest::{
     Collation, ColumnSpec, ColumnType, Deletion, DerivedKey, DeviceTable, DomainManifest,
@@ -69,6 +69,15 @@ pub const SKIP_RANGES_OWNED: &str = "music_membership_skip_ranges";
 pub const ARTWORK_CLASS: AssetClass = AssetClass {
     name: "music/artwork",
     max_bytes: MAX_ARTWORK_BYTES,
+    bulk: false,
+};
+
+/// Local files of the playlists that the user syncs, at most 64 MiB each. The digest names one
+/// copy however many playlists hold the track.
+pub const TRACK_CLASS: AssetClass = AssetClass {
+    name: "music/tracks",
+    max_bytes: MAX_TRACK_BYTES,
+    bulk: true,
 };
 
 /// Root field groups.
@@ -111,6 +120,8 @@ pub mod item_group {
     pub const RESOLUTION: GroupId = group_id(9);
     /// `spotify_image_id`. Coupled: a known cover wins over a concurrent placeholder.
     pub const COVER: GroupId = group_id(10);
+    /// `file_sha256`, `file_content_type`, `file_byte_size`: the synced copy of a local file.
+    pub const FILE: GroupId = group_id(11);
 }
 
 /// Signal field groups.
@@ -211,6 +222,8 @@ pub mod playlist_group {
     pub const ORDER: GroupId = group_id(4);
     /// `updated_at_ms`.
     pub const UPDATED: GroupId = group_id(5);
+    /// `sync_files`.
+    pub const FILE_SYNC: GroupId = group_id(6);
 }
 
 /// Membership field groups.
@@ -649,10 +662,21 @@ pub const ITEMS: TableSpec = TableSpec {
             MergeKind::Coupled,
             &[optional_text("spotify_image_id", MAX_ID_CHARS)],
         ),
+        group(
+            item_group::FILE,
+            "file",
+            MergeKind::Register,
+            &[
+                optional_text("file_sha256", SHA256_HEX_CHARS),
+                optional_text("file_content_type", MAX_CONTENT_TYPE_BYTES),
+                optional_integer("file_byte_size", 1, MAX_TRACK_BYTES as i64),
+            ],
+        ),
     ],
     local_columns: &[
         local("availability", "'unknown'"),
         local("original_artwork_identity", "NULL"),
+        local("file_received", "0"),
         VERSION,
     ],
     resolutions: &[
@@ -665,6 +689,10 @@ pub const ITEMS: TableSpec = TableSpec {
         Resolution::WithinGroup {
             columns: &["artwork_override", "artwork_override_byte_size"],
             group: item_group::ARTWORK,
+        },
+        Resolution::WithinGroup {
+            columns: &["file_sha256", "file_content_type", "file_byte_size"],
+            group: item_group::FILE,
         },
     ],
     redirects: true,
@@ -977,6 +1005,12 @@ pub const PLAYLISTS: TableSpec = TableSpec {
             "updated",
             MergeKind::Max,
             &[any_ms("updated_at_ms")],
+        ),
+        group(
+            playlist_group::FILE_SYNC,
+            "file_sync",
+            MergeKind::Register,
+            &[flag("sync_files")],
         ),
     ],
     local_columns: &[VERSION],
@@ -1461,5 +1495,5 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         device("music_transfer_receipts"),
     ],
     engine: &[],
-    assets: &[ARTWORK_CLASS],
+    assets: &[ARTWORK_CLASS, TRACK_CLASS],
 };

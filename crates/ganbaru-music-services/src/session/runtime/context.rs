@@ -361,7 +361,7 @@ impl Owner {
                 };
                 queue::load_queue(
                     &mut transaction,
-                    &self.roots,
+                    &self.files,
                     &definition,
                     &mut next,
                     now_ms(),

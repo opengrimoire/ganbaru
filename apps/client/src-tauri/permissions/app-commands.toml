@@ -413,6 +413,8 @@ commands.allow = [
   "music_library_local_roots",
   "music_library_membership_matrix",
   "music_library_playlist_delete_impact",
+  "music_library_playlist_file_sync_size",
+  "music_library_set_playlist_file_sync",
   "music_library_playlist_detail",
   "music_library_playlist_playback_entries",
   "music_library_playlist_summaries",

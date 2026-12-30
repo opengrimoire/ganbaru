@@ -9,7 +9,7 @@ const playlist = (id: string): MusicPlaylistSummary => ({
   icon: "lucide:list-music",
   shuffleEnabled: false,
   mixEnabled: false,
-  repeatMode: "all",
+  repeatMode: "all", syncFiles: false,
   totalCount: 1,
   eligibleCount: 1,
   unavailableCount: 0,

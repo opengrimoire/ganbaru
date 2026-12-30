@@ -3,15 +3,40 @@
 use super::{models::*, policy::SessionPolicy};
 use crate::{
     MusicItemAvailability, MusicLibraryError, MusicLibraryResult, MusicLibrarySourceKind,
-    MusicRepeatMode, MusicWeight, from_thousandths,
+    MusicRepeatMode, MusicWeight, from_thousandths, track_files::copy_path,
 };
 use ganbaru_sync::domains::music::spotify_track_id;
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
 
 const ITEM_BATCH_SIZE: usize = 400;
 const MAX_SKIP_RANGES: usize = 100_000;
 const MAX_SOURCE_TEXT: usize = 16_384;
+
+/// Where the local files of this device are.
+#[derive(Clone, Debug, Default)]
+pub struct DeviceFiles {
+    /// The folder bound to each library root.
+    pub roots: BTreeMap<String, String>,
+    /// The active vault, which holds the synced copies of tracks.
+    pub vault_root: Option<PathBuf>,
+}
+
+impl DeviceFiles {
+    /// The synced copy that `row` names, when this device holds it.
+    fn copy_of(&self, row: &QueueRow) -> Option<String> {
+        if !row.file_received {
+            return None;
+        }
+        let path = copy_path(
+            self.vault_root.as_deref()?,
+            row.file_sha256.as_deref()?,
+            row.file_content_type.as_deref()?,
+        )?;
+        Some(path.to_string_lossy().into_owned())
+    }
+}
 
 #[derive(sqlx::FromRow)]
 struct QueueRow {
@@ -39,6 +64,9 @@ struct QueueRow {
     rate_milli: Option<i64>,
     snoozed_until: Option<i64>,
     snoozed_indefinitely: i64,
+    file_sha256: Option<String>,
+    file_content_type: Option<String>,
+    file_received: bool,
 }
 
 fn validation(message: impl Into<String>) -> MusicLibraryError {
@@ -110,7 +138,7 @@ fn local_backend(path: &str, media_kind: Option<&str>) -> SessionBackend {
 ///
 /// A colon is an ordinary file name character everywhere except on Windows, where it can name a
 /// drive or an alternate data stream.
-fn resolve_path(root: Option<&String>, relative: Option<&str>) -> Option<String> {
+pub fn resolve_path(root: Option<&String>, relative: Option<&str>) -> Option<String> {
     let root = root?;
     let relative = relative?;
     if relative.is_empty()
@@ -192,12 +220,9 @@ fn artwork_location(
         .or_else(|| resolve_path(root, original_identity?.strip_prefix("sidecar:")))
 }
 
-fn row_entry(
-    row: QueueRow,
-    roots: &BTreeMap<String, String>,
-) -> MusicLibraryResult<SessionQueueEntry> {
-    let root = row.root_id.as_ref().and_then(|root| roots.get(root));
-    let path = resolve_path(root, row.relative_path.as_deref());
+fn row_entry(row: QueueRow, files: &DeviceFiles) -> MusicLibraryResult<SessionQueueEntry> {
+    let root = row.root_id.as_ref().and_then(|root| files.roots.get(root));
+    let path = resolve_path(root, row.relative_path.as_deref()).or_else(|| files.copy_of(&row));
     let artwork_path = artwork_location(
         root,
         row.artwork_override,
@@ -274,6 +299,7 @@ fn row_query(playlist_id: Option<&str>, now_ms: i64) -> QueryBuilder<Sqlite> {
          COALESCE(NULLIF(item.artist_override, ''), NULLIF(item.original_artist, '')) AS artist,
          COALESCE(NULLIF(item.album_override, ''), NULLIF(item.original_album, '')) AS album,
          item.availability, item.artwork_override, item.original_artwork_identity,
+         item.file_sha256, item.file_content_type, item.file_received,
          (SELECT root_id FROM music_local_locations WHERE item_id = item.id AND availability = 'available'
           ORDER BY updated_at_ms DESC, id LIMIT 1) AS root_id,
          (SELECT relative_path FROM music_local_locations WHERE item_id = item.id AND availability = 'available'
@@ -304,7 +330,7 @@ fn row_query(playlist_id: Option<&str>, now_ms: i64) -> QueryBuilder<Sqlite> {
 /// Reads each queue from one caller-owned SQLite snapshot, with bounded children.
 pub async fn load_queue(
     connection: &mut SqliteConnection,
-    roots: &BTreeMap<String, String>,
+    files: &DeviceFiles,
     definition: &SessionQueueIntent,
     state: &mut SessionPolicy,
     now_ms: i64,
@@ -348,7 +374,7 @@ pub async fn load_queue(
             }
             let entries = rows
                 .into_iter()
-                .map(|row| row_entry(row, roots))
+                .map(|row| row_entry(row, files))
                 .collect::<MusicLibraryResult<Vec<_>>>()?;
             (entries, explicit_item_id.clone())
         }
@@ -360,14 +386,14 @@ pub async fn load_queue(
             bounded_text(name, "queue.name")?;
             state.queue_name = name.clone();
             (
-                load_items(connection, roots, item_ids, now_ms).await?,
+                load_items(connection, files, item_ids, now_ms).await?,
                 selected_item_id.clone(),
             )
         }
         SessionQueueIntent::ReviewItem { item_id } => {
             state.owner = SessionOwner::Review;
             (
-                load_items(connection, roots, std::slice::from_ref(item_id), now_ms).await?,
+                load_items(connection, files, std::slice::from_ref(item_id), now_ms).await?,
                 Some(item_id.clone()),
             )
         }
@@ -412,7 +438,7 @@ pub async fn load_queue(
 
 async fn load_items(
     connection: &mut SqliteConnection,
-    roots: &BTreeMap<String, String>,
+    files: &DeviceFiles,
     ids: &[String],
     now_ms: i64,
 ) -> MusicLibraryResult<Vec<SessionQueueEntry>> {
@@ -441,7 +467,7 @@ async fn load_items(
             .await
             .map_err(|error| MusicLibraryError::database("read session items", error))?;
         for row in rows {
-            by_id.insert(row.item_id.clone(), row_entry(row, roots)?);
+            by_id.insert(row.item_id.clone(), row_entry(row, files)?);
         }
     }
     ids.iter()

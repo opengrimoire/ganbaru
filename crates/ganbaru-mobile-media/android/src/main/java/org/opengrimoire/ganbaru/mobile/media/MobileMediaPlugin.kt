@@ -395,10 +395,7 @@ class MobileMediaPlugin(private val activity: Activity) : Plugin(activity) {
     Thread {
       try {
         require(args.maxBytes > 0) { "Audio copy size limit is invalid" }
-        val uri = Uri.parse(args.uri)
-        requireForeignAudioDocument(uri)
-        val granted = activity.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
-        check(granted) { "Ganbaru has no lasting access to the selected audio file" }
+        val uri = grantedAudioDocument(args.uri)
         val target = File(args.path).canonicalFile
         val privateRoot = activity.dataDir.canonicalFile
         require(target.path.startsWith(privateRoot.path + File.separator)) { "Audio copies stay in the app's private storage" }
@@ -417,6 +414,18 @@ class MobileMediaPlugin(private val activity: Activity) : Plugin(activity) {
     }.start()
   }
 
+  /** Resolves a document of a library folder, or a picked document with lasting access. */
+  private fun grantedAudioDocument(locator: String): Uri {
+    if (locator.startsWith(SAF_LOCATOR_PREFIX)) {
+      return resolveMediaUri(locator).also { requireForeignAudioDocument(it) }
+    }
+    val uri = Uri.parse(locator)
+    requireForeignAudioDocument(uri)
+    val granted = activity.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
+    check(granted) { "Ganbaru has no lasting access to the selected audio file" }
+    return uri
+  }
+
   /** Copies [uri] into [target], refusing a document longer than [maxBytes]. */
   private fun copyBounded(uri: Uri, target: File, maxBytes: Long) {
     val input = checkNotNull(activity.contentResolver.openInputStream(uri)) { "The selected audio file is unavailable" }
@@ -428,7 +437,7 @@ class MobileMediaPlugin(private val activity: Activity) : Plugin(activity) {
           val read = source.read(buffer)
           if (read < 0) break
           copied += read
-          check(copied <= maxBytes) { "The selected audio file is too large for a background loop" }
+          check(copied <= maxBytes) { "The selected audio file is too large" }
           sink.write(buffer, 0, read)
         }
         sink.fd.sync()

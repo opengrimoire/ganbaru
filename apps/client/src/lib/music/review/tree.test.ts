@@ -27,7 +27,7 @@ function item(id: string, relativePath: string | null, sourceKind: MusicItemList
     localRootId: sourceKind === "local-file" ? "root-1" : null, relativePath, sourceCollectionIds: [], originalArtworkIdentity: null, artworkOverride: null, youtubeResolutionState: null, spotifyImageId: null, durationMs: null, availability: "available", reviewState: "unreviewed",
     discoveredAtMs: 1, updatedAtMs: 1, version: 1, playlistCount: 0, activeSnoozeCount: 0,
     lastPlayedAtMs: null, playCount: 0, membershipId: null, membershipOrderKey: null,
-    membershipWeight: null, membershipEnabled: null, membershipVersion: null, membershipSkipCount: 0,
+    membershipWeight: null, membershipEnabled: null, membershipVersion: null, fileReceived: false, membershipSkipCount: 0,
   };
 }
 

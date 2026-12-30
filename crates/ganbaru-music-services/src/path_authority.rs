@@ -1,12 +1,14 @@
 //! Desktop authority for Music file paths that arrive from the webview.
 //!
 //! A path is usable only when a folder or file the user granted on this device covers it:
-//! a native picker result or a root binding of the active vault. Grants persist in
-//! device-local app state so restored sessions keep playing after a restart. Coverage is
-//! lexical, so symlinks the user placed inside a granted folder keep working, while `..`
-//! segments and device namespaces are rejected before any filesystem call. Network shares
-//! are reachable only through such a grant.
+//! a native picker result, a root binding of the active vault, or its folder of synced
+//! tracks. Grants persist in device-local app state so restored sessions keep playing after
+//! a restart. Coverage is lexical, so symlinks the user placed inside a granted folder keep
+//! working, while `..` segments and device namespaces are rejected before any filesystem
+//! call. Network shares are reachable only through such a grant.
 
+#[cfg(desktop)]
+use ganbaru_sync::manifest::vault::music::TRACK_CLASS;
 #[cfg(desktop)]
 use ganbaru_vault::access::VaultAccess;
 #[cfg(desktop)]
@@ -50,7 +52,14 @@ pub fn is_granted(vault: &VaultAccess, key: &PathKey, kind: MusicPathKind) -> bo
     }
     // Resolving the active vault reads its marker, so it runs only when no grant matched.
     let vault_id = vault.vault_id().ok();
-    is_covered(key, kind, [], &bound_roots(&state, vault_id.as_deref()))
+    let mut roots = bound_roots(&state, vault_id.as_deref());
+    roots.extend(
+        vault
+            .vault_path()
+            .ok()
+            .and_then(|root| path_key(&TRACK_CLASS.directory(&root)).ok()),
+    );
+    is_covered(key, kind, [], &roots)
 }
 
 /// Checks the file type with `stat`, which never opens the path and so never blocks on a

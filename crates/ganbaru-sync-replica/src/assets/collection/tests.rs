@@ -22,6 +22,7 @@ const GRACE: Duration = Duration::from_secs(60 * 60);
 static PINS_CLASS: AssetClass = AssetClass {
     name: "test/pins",
     max_bytes: 1024,
+    bulk: false,
 };
 
 /// A domain whose only reference to its class is a `Local` table, as a device-only cover or

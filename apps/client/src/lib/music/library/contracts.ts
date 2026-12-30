@@ -58,6 +58,25 @@ export interface MusicPlaylistDuplicate {
   name: string;
   createdAtMs: number;
 }
+export interface MusicPlaylistFileSyncWrite {
+  playlistId: string;
+  syncFiles: boolean;
+  expectedVersion: number;
+  updatedAtMs: number;
+}
+/** What syncing the local files of a playlist transfers now. */
+export interface MusicPlaylistFileSyncSize {
+  /** Local tracks whose files sync. */
+  trackCount: number;
+  /** Bytes of the tracks with a known size. */
+  totalBytes: number;
+  /** Part of the total that another synced playlist already transfers. */
+  sharedBytes: number;
+  /** Tracks whose size this device does not know. */
+  unknownSizeCount: number;
+  /** Local tracks that never sync: videos and files over the size limit. */
+  excludedCount: number;
+}
 export interface MusicPlaylistDelete {
   playlistId: string;
   replacementPlaylistId: string | null;
@@ -122,6 +141,8 @@ export interface MusicPlaylistPlaybackEntry {
   originalArtworkIdentity: string | null;
   artworkOverride: string | null;
   availability: MusicItemAvailability;
+  /** Whether this device holds a synced copy of the file. */
+  fileReceived: boolean;
   rootId: string | null;
   relativePath: string | null;
   /** Entries sort by `(orderKey, membershipId)` compared by code unit, never by locale. */
@@ -256,6 +277,8 @@ export interface MusicItemListEntry {
   youtubeResolutionState: MusicYouTubeResolutionState | null;
   durationMs: number | null;
   availability: MusicItemAvailability;
+  /** Whether this device holds a synced copy of the file. */
+  fileReceived: boolean;
   reviewState: MusicReviewState;
   discoveredAtMs: number;
   updatedAtMs: number;
@@ -287,6 +310,8 @@ export interface MusicPlaylistSummary {
   shuffleEnabled: boolean;
   mixEnabled: boolean;
   repeatMode: MusicRepeatMode;
+  /** Whether the local files sync to the other devices of the user. */
+  syncFiles: boolean;
   /** Playlists sort by `(orderKey, id)` compared by code unit, never by locale. */
   orderKey: string;
   totalCount: number;
@@ -574,6 +599,8 @@ export interface MusicPlaylist {
   shuffleEnabled: boolean;
   mixEnabled: boolean;
   repeatMode: MusicRepeatMode;
+  /** Whether the local files sync to the other devices of the user. */
+  syncFiles: boolean;
   /** Playlists sort by `(orderKey, id)` compared by code unit, never by locale. */
   orderKey: string;
   createdAtMs: number;
@@ -708,6 +735,12 @@ export function parseDeleteImpact(value: unknown, label = "playlist delete impac
     }, `${label}.assignments`),
   };
 }
+export function parsePlaylistFileSyncSize(value: unknown, label = "playlist file sync size"): MusicPlaylistFileSyncSize {
+  const row = object(value, label); return {
+    trackCount: number(row.trackCount, `${label}.trackCount`), totalBytes: number(row.totalBytes, `${label}.totalBytes`), sharedBytes: number(row.sharedBytes, `${label}.sharedBytes`),
+    unknownSizeCount: number(row.unknownSizeCount, `${label}.unknownSizeCount`), excludedCount: number(row.excludedCount, `${label}.excludedCount`),
+  };
+}
 function parseItemEntry(value: unknown, label: string): MusicItemListEntry {
   const row = object(value, label); return {
     id: string(row.id, `${label}.id`), identityKey: string(row.identityKey, `${label}.identityKey`),
@@ -718,7 +751,7 @@ function parseItemEntry(value: unknown, label: string): MusicItemListEntry {
     originalArtworkIdentity: nullable(row.originalArtworkIdentity, string, `${label}.originalArtworkIdentity`), artworkOverride: nullable(row.artworkOverride, string, `${label}.artworkOverride`),
     spotifyImageId: nullable(row.spotifyImageId, string, `${label}.spotifyImageId`),
     youtubeResolutionState: nullable(row.youtubeResolutionState, (entry, entryLabel) => enumeration(entry, youtubeResolutionStates, entryLabel), `${label}.youtubeResolutionState`),
-    durationMs: nullable(row.durationMs, number, `${label}.durationMs`), availability: enumeration(row.availability, itemAvailability, `${label}.availability`),
+    durationMs: nullable(row.durationMs, number, `${label}.durationMs`), availability: enumeration(row.availability, itemAvailability, `${label}.availability`), fileReceived: boolean(row.fileReceived, `${label}.fileReceived`),
     reviewState: enumeration(row.reviewState, reviewStates, `${label}.reviewState`), discoveredAtMs: number(row.discoveredAtMs, `${label}.discoveredAtMs`),
     updatedAtMs: number(row.updatedAtMs, `${label}.updatedAtMs`), version: number(row.version, `${label}.version`), playlistCount: number(row.playlistCount, `${label}.playlistCount`),
     activeSnoozeCount: number(row.activeSnoozeCount, `${label}.activeSnoozeCount`), lastPlayedAtMs: nullable(row.lastPlayedAtMs, number, `${label}.lastPlayedAtMs`),
@@ -739,7 +772,7 @@ export function parseItemWindow(value: unknown, label = "music item window"): Mu
 function parsePlaylistSummary(value: unknown, label: string): MusicPlaylistSummary {
   const row = object(value, label); return {
     id: string(row.id, `${label}.id`), name: string(row.name, `${label}.name`), icon: string(row.icon, `${label}.icon`),
-    shuffleEnabled: boolean(row.shuffleEnabled, `${label}.shuffleEnabled`), mixEnabled: boolean(row.mixEnabled, `${label}.mixEnabled`), repeatMode: enumeration(row.repeatMode, repeatModes, `${label}.repeatMode`),
+    shuffleEnabled: boolean(row.shuffleEnabled, `${label}.shuffleEnabled`), mixEnabled: boolean(row.mixEnabled, `${label}.mixEnabled`), repeatMode: enumeration(row.repeatMode, repeatModes, `${label}.repeatMode`), syncFiles: boolean(row.syncFiles, `${label}.syncFiles`),
     orderKey: string(row.orderKey, `${label}.orderKey`),
     totalCount: number(row.totalCount, `${label}.totalCount`), eligibleCount: number(row.eligibleCount, `${label}.eligibleCount`), unavailableCount: number(row.unavailableCount, `${label}.unavailableCount`),
     snoozedCount: number(row.snoozedCount, `${label}.snoozedCount`), localCount: number(row.localCount, `${label}.localCount`), onlineCount: number(row.onlineCount, `${label}.onlineCount`), version: number(row.version, `${label}.version`),
@@ -789,7 +822,7 @@ function parseRoot(value: unknown, label: string): MusicLocalRoot { const row = 
 export const parseRoots = (value: unknown): MusicLocalRoot[] => array(value, parseRoot, "music roots");
 function parseCollection(value: unknown, label: string): MusicSourceCollection { const row = object(value, label); return { id: string(row.id, `${label}.id`), kind: enumeration(row.kind, collectionKinds, `${label}.kind`), identityKey: string(row.identityKey, `${label}.identityKey`), name: string(row.name, `${label}.name`), localRootId: nullable(row.localRootId, string, `${label}.localRootId`), youtubePlaylistId: nullable(row.youtubePlaylistId, string, `${label}.youtubePlaylistId`), spotifyPlaylistId: nullable(row.spotifyPlaylistId, string, `${label}.spotifyPlaylistId`), spotifyImageId: nullable(row.spotifyImageId, string, `${label}.spotifyImageId`), firstItemPictureId: nullable(row.firstItemPictureId, string, `${label}.firstItemPictureId`), refreshState: enumeration(row.refreshState, refreshStates, `${label}.refreshState`), lastSuccessfulRefreshAtMs: nullable(row.lastSuccessfulRefreshAtMs, number, `${label}.lastSuccessfulRefreshAtMs`), previousSuccessfulRefreshAtMs: nullable(row.previousSuccessfulRefreshAtMs, number, `${label}.previousSuccessfulRefreshAtMs`), lastRefreshErrorCode: nullable(row.lastRefreshErrorCode, string, `${label}.lastRefreshErrorCode`), snapshotGeneration: number(row.snapshotGeneration, `${label}.snapshotGeneration`), createdAtMs: number(row.createdAtMs, `${label}.createdAtMs`), updatedAtMs: number(row.updatedAtMs, `${label}.updatedAtMs`), version: number(row.version, `${label}.version`), discoveryEnabled: boolean(row.discoveryEnabled, `${label}.discoveryEnabled`), removedAtMs: nullable(row.removedAtMs, number, `${label}.removedAtMs`) }; }
 export const parseCollections = (value: unknown): MusicSourceCollection[] => array(value, parseCollection, "music collections");
-export function parsePlaylist(value: unknown): MusicPlaylist { const row = object(value, "music playlist"); return { id: string(row.id, "music playlist.id"), name: string(row.name, "music playlist.name"), icon: string(row.icon, "music playlist.icon"), shuffleEnabled: boolean(row.shuffleEnabled, "music playlist.shuffleEnabled"), mixEnabled: boolean(row.mixEnabled, "music playlist.mixEnabled"), repeatMode: enumeration(row.repeatMode, repeatModes, "music playlist.repeatMode"), orderKey: string(row.orderKey, "music playlist.orderKey"), createdAtMs: number(row.createdAtMs, "music playlist.createdAtMs"), updatedAtMs: number(row.updatedAtMs, "music playlist.updatedAtMs"), version: number(row.version, "music playlist.version") }; }
+export function parsePlaylist(value: unknown): MusicPlaylist { const row = object(value, "music playlist"); return { id: string(row.id, "music playlist.id"), name: string(row.name, "music playlist.name"), icon: string(row.icon, "music playlist.icon"), shuffleEnabled: boolean(row.shuffleEnabled, "music playlist.shuffleEnabled"), mixEnabled: boolean(row.mixEnabled, "music playlist.mixEnabled"), repeatMode: enumeration(row.repeatMode, repeatModes, "music playlist.repeatMode"), syncFiles: boolean(row.syncFiles, "music playlist.syncFiles"), orderKey: string(row.orderKey, "music playlist.orderKey"), createdAtMs: number(row.createdAtMs, "music playlist.createdAtMs"), updatedAtMs: number(row.updatedAtMs, "music playlist.updatedAtMs"), version: number(row.version, "music playlist.version") }; }
 function parseBinding(value: unknown, label: string): LocalRootBinding { const row = object(value, label); return { rootId: string(row.rootId, `${label}.rootId`), folderPath: nullable(row.folderPath, string, `${label}.folderPath`), status: enumeration(row.status, rootStatuses, `${label}.status`) }; }
 export const parseBindings = (value: unknown): LocalRootBinding[] => array(value, parseBinding, "music root bindings");
 export const parseBindingResult = (value: unknown): LocalRootBinding => parseBinding(value, "music root binding");
@@ -816,6 +849,7 @@ function parsePlaylistPlaybackEntry(value: unknown, label: string): MusicPlaylis
     originalArtworkIdentity: nullable(row.originalArtworkIdentity, string, `${label}.originalArtworkIdentity`),
     artworkOverride: nullable(row.artworkOverride, string, `${label}.artworkOverride`),
     availability: enumeration(row.availability, itemAvailability, `${label}.availability`),
+    fileReceived: boolean(row.fileReceived, `${label}.fileReceived`),
     rootId: nullable(row.rootId, string, `${label}.rootId`),
     relativePath: nullable(row.relativePath, string, `${label}.relativePath`),
     orderKey: string(row.orderKey, `${label}.orderKey`),

@@ -287,7 +287,7 @@ Backups are encrypted whole-vault archives, and `ganbaru-sync-contracts` owns th
 - A vault outside sync writes a backup that only the kit opens. A vault without a kit cannot write a backup.
 - The app reads no plaintext backups. The Android replaced-vault copies are the only plaintext archives, and they stay app-private.
 
-Backup creation reads a consistent snapshot and never puts plaintext on disk outside private staging. Startup sweeps staging that a crash left behind. Archives leave out hidden entries directly under `projects/`, because Git and coding agents read configuration from hidden folders in a parent folder.
+Backup creation reads a consistent snapshot and never puts plaintext on disk outside private staging. Startup sweeps staging that a crash left behind. Archives leave out hidden entries directly under `projects/`, because Git and coding agents read configuration from hidden folders in a parent folder. They also leave out the files of [bulk asset classes](exchange.md#managed-assets-in-exchange).
 
 A backup file has no origin authentication: anyone with the recovery public key can write a file that the kit opens. So restore treats the file as content, never as authority:
 

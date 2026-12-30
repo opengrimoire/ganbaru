@@ -37,11 +37,12 @@ pub mod soundscape_library;
 pub mod soundscape_paths;
 #[cfg(not(target_os = "ios"))]
 pub mod spotify;
-#[cfg(desktop)]
 pub mod surroundings;
 pub mod sync;
 #[cfg(all(desktop, any(test, feature = "test-support")))]
 pub mod test_support;
+#[cfg(not(target_os = "ios"))]
+pub mod track_files;
 #[cfg(not(target_os = "ios"))]
 pub mod youtube;
 #[cfg(desktop)]

@@ -26,6 +26,8 @@ use ganbaru_focus_services::{FocusHost, FocusService};
 use ganbaru_music_services::session::{MusicHost, MusicService};
 #[cfg(not(target_os = "ios"))]
 use ganbaru_music_services::soundscape::Soundscape;
+#[cfg(not(target_os = "ios"))]
+use ganbaru_music_services::track_files;
 use ganbaru_peers::context::PeersHost;
 use ganbaru_peers::{Collaboration, SyncServices, collaboration, contacts, sync};
 use ganbaru_people::identity::LocalPerson;
@@ -396,9 +398,13 @@ impl Host {
             primary_window: platform.primary_window,
             #[cfg(desktop)]
             surroundings: platform.surroundings,
-            #[cfg(desktop)]
+            #[cfg(target_os = "android")]
+            track_copier: platform.track_copier,
             neighbors: self.neighbors(),
         }));
+        if let Some(music) = self.services.music() {
+            track_files::schedule(music, track_files::TrackChange::Settled);
+        }
     }
 
     #[cfg(not(target_os = "ios"))]

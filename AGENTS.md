@@ -167,12 +167,12 @@ Ganbaru/
   ganbaru.sqlite: SQLite source of truth for structured data, portable preferences, Notes, and indexes
   .database-rollbacks/: device-local copies kept by Reset local data, rollback restores, and snapshot copy replacements, bounded and restorable from Settings > Data
   projects/{project name}/: managed working folder created for every project, named when the project is created
-  assets/: managed user assets (profile/, chat/attachments/, chat/browser-artifacts/, notes/page-icons/, notes/page-covers/, notes/files/, project-icons/, quick-notes/images/, quick-notes/recordings/, music/artwork/)
+  assets/: managed user assets (profile/, chat/attachments/, chat/browser-artifacts/, notes/page-icons/, notes/page-covers/, notes/files/, project-icons/, quick-notes/images/, quick-notes/recordings/, music/artwork/, music/tracks/)
 ```
 
 Nothing else belongs in the vault: Notes, the planned diary and reports, and every other domain live in SQLite, and exports go to a location the user picks.
 
-Music files stay wherever the user keeps them; the vault stores library metadata, source identities, playlists, assignments, and playback state, not media bytes. Backups are encrypted and open with the recovery kit. Desktop backups go to a user-selected path outside the vault. Android backups are exported to shared Downloads and restored through the system document picker.
+Music files stay wherever the user keeps them; the vault stores library metadata, source identities, playlists, assignments, and playback state, plus copies of the local files of playlists that the user chose to sync between devices. Backups are encrypted and open with the recovery kit. Desktop backups go to a user-selected path outside the vault. Android backups are exported to shared Downloads and restored through the system document picker.
 
 Tauri's platform app config directory stores device-local bootstrap and runtime state only (`app-state.json`, benchmark state and SQLite, device preferences per vault, anti-distraction runtime snapshots, Chat preview web data per working folder). Production and dev builds keep separate app config directories and therefore separate active-folder pointers.
 

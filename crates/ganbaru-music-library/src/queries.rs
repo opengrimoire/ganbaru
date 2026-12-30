@@ -87,6 +87,7 @@ pub async fn playlist_playback_entries(
             item.original_artwork_identity,
             item.artwork_override,
             item.availability,
+            item.file_received,
             (SELECT location.root_id FROM music_local_locations AS location
              WHERE location.item_id = item.id AND location.availability = 'available'
              ORDER BY location.updated_at_ms DESC, location.id LIMIT 1) AS root_id,
@@ -367,7 +368,7 @@ pub async fn item_window(
             item.artwork_override,
             item.spotify_image_id,
             item.youtube_resolution_state,
-            item.duration_ms, item.availability, item.review_state,
+            item.duration_ms, item.availability, item.file_received, item.review_state,
             item.discovered_at_ms, item.updated_at_ms, item.version,
             (SELECT COUNT(*) FROM music_playlist_memberships AS all_memberships
              WHERE all_memberships.item_id = item.id) AS playlist_count,
@@ -448,6 +449,7 @@ struct PlaylistSummaryRow {
     shuffle_enabled: i64,
     mix_enabled: i64,
     repeat_mode: String,
+    sync_files: i64,
     order_key: String,
     total_count: i64,
     eligible_count: i64,
@@ -470,7 +472,7 @@ pub async fn playlist_summaries(
     }
     let rows = sqlx::query_as::<_, PlaylistSummaryRow>(concat!(
         "SELECT playlist.id, playlist.name, playlist.icon, playlist.shuffle_enabled, playlist.mix_enabled,
-                playlist.repeat_mode, playlist.order_key,
+                playlist.repeat_mode, playlist.sync_files, playlist.order_key,
                 COUNT(membership.id) AS total_count,
                 SUM(CASE WHEN membership.enabled = 1 AND ",
         item_playable_sql!(),
@@ -538,6 +540,7 @@ pub async fn playlist_summaries(
                 },
                 repeat_mode: MusicRepeatMode::try_from(row.repeat_mode.as_str())
                     .map_err(|message| MusicLibraryError::validation("repeatMode", message))?,
+                sync_files: parse_query_bool(row.sync_files, "syncFiles")?,
                 order_key: row.order_key,
                 total_count: row.total_count,
                 eligible_count: row.eligible_count,
@@ -1026,7 +1029,7 @@ pub async fn playlist_detail(
     playlist_id: &str,
 ) -> MusicLibraryResult<MusicPlaylist> {
     let row = sqlx::query_as::<_, MusicPlaylistRow>(
-        "SELECT id, name, icon, shuffle_enabled, mix_enabled, repeat_mode, order_key,
+        "SELECT id, name, icon, shuffle_enabled, mix_enabled, repeat_mode, sync_files, order_key,
                 created_at_ms, updated_at_ms, version
          FROM music_playlists WHERE id = ?",
     )

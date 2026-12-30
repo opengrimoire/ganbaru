@@ -589,12 +589,14 @@ const fn search_trigger(name: &'static str) -> DomainTrigger {
 pub const IMAGES_CLASS: AssetClass = AssetClass {
     name: "quick-notes/images",
     max_bytes: MAX_IMAGE_BYTES,
+    bulk: false,
 };
 
 /// Audio files that note recording lists reference.
 pub const RECORDINGS_CLASS: AssetClass = AssetClass {
     name: "quick-notes/recordings",
     max_bytes: MAX_RECORDING_BYTES,
+    bulk: false,
 };
 
 /// The Quick notes domain.

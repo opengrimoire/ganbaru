@@ -12,7 +12,7 @@ function item(): MusicItemListEntry {
     originalArtworkIdentity: null, artworkOverride: null, youtubeResolutionState: null, spotifyImageId: null, durationMs: null, availability: "missing",
     reviewState: "unreviewed", discoveredAtMs: 1, updatedAtMs: 1, version: 1, playlistCount: 0,
     activeSnoozeCount: 0, lastPlayedAtMs: null, playCount: 0, membershipId: null,
-    membershipOrderKey: null, membershipWeight: null, membershipEnabled: null, membershipVersion: null, membershipSkipCount: 0,
+    membershipOrderKey: null, membershipWeight: null, membershipEnabled: null, membershipVersion: null, fileReceived: false, membershipSkipCount: 0,
   };
 }
 

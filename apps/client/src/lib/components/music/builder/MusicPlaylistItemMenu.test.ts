@@ -19,7 +19,7 @@ const item: MusicItemListEntry = {
   availability: "available", reviewState: "reviewed", discoveredAtMs: 1, updatedAtMs: 1, version: 1,
   playlistCount: 1, activeSnoozeCount: 1, lastPlayedAtMs: null, playCount: 0,
   membershipId: "membership", membershipOrderKey: "a0", membershipWeight: "normal",
-  membershipEnabled: true, membershipVersion: 1, membershipSkipCount: 2,
+  membershipEnabled: true, membershipVersion: 1, fileReceived: false, membershipSkipCount: 2,
 };
 
 describe("MusicPlaylistItemMenu Snooze", () => {

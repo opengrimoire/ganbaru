@@ -18,6 +18,8 @@ use tauri::AppHandle;
 pub(super) fn platform(app: &AppHandle) -> MusicPlatform {
     #[cfg(target_os = "android")]
     let loops_app = app.clone();
+    #[cfg(target_os = "android")]
+    let copies_app = app.clone();
     MusicPlatform {
         #[cfg(desktop)]
         backend: Arc::new(DesktopPlayback::default()),
@@ -26,6 +28,19 @@ pub(super) fn platform(app: &AppHandle) -> MusicPlatform {
         #[cfg(target_os = "android")]
         loop_authority: Box::new(move |path| {
             soundscape_loops::authorize(&loops_app, std::path::Path::new(path)).map(|_| ())
+        }),
+        #[cfg(target_os = "android")]
+        track_copier: Box::new(move |locator, target, max_bytes| {
+            use ganbaru_mobile_media::MobileMediaExt;
+            let app = copies_app.clone();
+            Box::pin(async move {
+                let target = target
+                    .to_str()
+                    .ok_or_else(|| "The music copy path is not valid text".to_string())?;
+                app.mobile_media()
+                    .copy_audio_document(&locator, target, max_bytes)
+                    .await
+            })
         }),
         primary_window: handles::primary_window_label(app),
         #[cfg(desktop)]

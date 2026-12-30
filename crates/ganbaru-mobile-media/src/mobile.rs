@@ -233,7 +233,7 @@ impl<R: Runtime> MobileMedia<R> {
             .map(|response| response.document)
     }
 
-    /// Copies a picked audio document to `path` inside the app's private storage, reading at most
+    /// Copies a picked audio document, or one of a selected library folder, to `path` inside the app's private storage, reading at most
     /// `max_bytes`. The copy replaces an earlier file at `path` only once it is complete.
     pub async fn copy_audio_document(
         &self,

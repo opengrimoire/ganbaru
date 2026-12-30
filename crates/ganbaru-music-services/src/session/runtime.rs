@@ -136,7 +136,7 @@ struct Owner {
     pool: Option<SqlitePool>,
     vault_id: Option<String>,
     device_id: String,
-    roots: BTreeMap<String, String>,
+    files: queue::DeviceFiles,
     subscriptions: Subscriptions,
     checkpoint_at: i64,
     frozen: bool,
@@ -204,21 +204,27 @@ fn resume_owner(runtime: &MusicSessionState) -> Result<(), String> {
         .map(|_| ())
 }
 
-/// Resolves only native device bindings. These values never enter a checkpoint.
-fn root_bindings(
+/// Resolves only where this device keeps local files. These values never enter a checkpoint.
+fn device_files(
     vault: &ganbaru_vault::access::VaultAccess,
-) -> MusicLibraryResult<BTreeMap<String, String>> {
+) -> MusicLibraryResult<queue::DeviceFiles> {
     let vault_id = vault
         .vault_id()
         .map_err(|error| MusicLibraryError::runtime("resolve music session vault", error))?;
     let state = vault
         .app_state()
         .map_err(|error| MusicLibraryError::runtime("read music session bindings", error))?;
-    Ok(state
-        .music_root_bindings
-        .get(&vault_id)
-        .cloned()
-        .unwrap_or_default())
+    let vault_root = vault
+        .vault_path()
+        .map_err(|error| MusicLibraryError::runtime("resolve music session vault", error))?;
+    Ok(queue::DeviceFiles {
+        roots: state
+            .music_root_bindings
+            .get(&vault_id)
+            .cloned()
+            .unwrap_or_default(),
+        vault_root: Some(vault_root),
+    })
 }
 
 impl Owner {
@@ -237,7 +243,7 @@ impl Owner {
             pool: None,
             vault_id: None,
             device_id: String::new(),
-            roots: BTreeMap::new(),
+            files: queue::DeviceFiles::default(),
             subscriptions,
             checkpoint_at: 0,
             frozen: false,
@@ -290,18 +296,18 @@ impl Owner {
 
     async fn ensure_context(&mut self) -> MusicLibraryResult<()> {
         let vault = self.host.vault.clone();
-        let (vault_id, device_id, roots) = tokio::task::spawn_blocking(move || {
+        let (vault_id, device_id, files) = tokio::task::spawn_blocking(move || {
             let vault_id = vault
                 .vault_id()
                 .map_err(|error| MusicLibraryError::runtime("resolve music vault", error))?;
             let device_id = vault
                 .device_id()
                 .map_err(|error| MusicLibraryError::runtime("resolve music device", error))?;
-            Ok::<_, MusicLibraryError>((vault_id, device_id, root_bindings(&vault)?))
+            Ok::<_, MusicLibraryError>((vault_id, device_id, device_files(&vault)?))
         })
         .await
         .map_err(|error| MusicLibraryError::runtime("read music device state", error))??;
-        self.roots = roots;
+        self.files = files;
         if self.frozen {
             return Err(MusicLibraryError::conflict(
                 "Music is quiesced while this vault is handed off",
@@ -360,7 +366,7 @@ impl Owner {
         let pool = self.pool.as_ref().expect("session pool initialized");
         // Bindings live in app state, so links they imply may be missing from a vault opened
         // after a restore, a snapshot copy, or an app that stopped before recording them.
-        let bound: Vec<String> = self.roots.keys().cloned().collect();
+        let bound: Vec<String> = self.files.roots.keys().cloned().collect();
         if let Err(error) = ganbaru_music_library::root_links::reconcile_root_links(
             pool,
             &self.device_id,
@@ -380,7 +386,7 @@ impl Owner {
             })?;
             match queue::load_queue(
                 &mut transaction,
-                &self.roots,
+                &self.files,
                 definition,
                 &mut restored,
                 now_ms(),
@@ -715,7 +721,7 @@ impl Owner {
         }
         let selected = queue::load_queue(
             &mut transaction,
-            &self.roots,
+            &self.files,
             &start.queue,
             &mut next,
             now_ms(),
@@ -891,7 +897,7 @@ impl Owner {
         }
         if let Err(error) = queue::load_queue(
             &mut transaction,
-            &self.roots,
+            &self.files,
             &definition,
             &mut next,
             now_ms(),
@@ -916,7 +922,7 @@ impl Owner {
                 };
                 queue::load_queue(
                     &mut transaction,
-                    &self.roots,
+                    &self.files,
                     &detached,
                     &mut next,
                     now_ms(),

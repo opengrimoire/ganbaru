@@ -41,6 +41,7 @@ pub mod source_lifecycle;
 pub mod source_link;
 pub mod spotify;
 pub mod sync_apply;
+pub mod track_files;
 pub mod transfer;
 mod transfer_codec;
 mod transfer_export;

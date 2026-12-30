@@ -471,7 +471,7 @@ pub async fn reconcile_item_availability(
          SET availability = derived.availability
          FROM (
             SELECT candidate.id AS id, CASE
-                WHEN EXISTS (
+                WHEN candidate.file_received = 1 OR EXISTS (
                     SELECT 1 FROM music_local_locations AS location
                     WHERE location.item_id = candidate.id AND location.availability = 'available'
                 ) THEN 'available'

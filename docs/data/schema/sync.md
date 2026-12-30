@@ -129,7 +129,7 @@ Every other trigger on a synced, local, or engine table declares a policy in its
 - Portable preferences, with the profile picture in the `profile` class.
 - User themes with their owned token and palette tables.
 - Contacts with contact requests and the contact card.
-- The Music library (tables 48 to 63), with artwork in the `music/artwork` class.
+- The Music library (tables 48 to 63), with artwork in the `music/artwork` class and the files of chosen playlists in the `music/tracks` class.
 - Projects with working folder bindings (tables 96 to 114), with images in the `project-icons` class.
 - Calendar (tables 160 to 166) with its task and event links.
 - Distraction rules (tables 272 to 277 and 281 to 283), daily usage totals (278), block history (279, published with its closed Focus run), and phone app lists (280, written only by the phone each row names).

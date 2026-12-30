@@ -633,6 +633,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::library::commands::music_library_reorder_playlists,
             music::library::commands::music_library_duplicate_playlist,
             music::library::commands::music_library_playlist_delete_impact,
+            music::library::commands::music_library_playlist_file_sync_size,
+            music::library::commands::music_library_set_playlist_file_sync,
             music::library::commands::music_library_delete_playlist,
             music::library::commands::music_library_set_review_state,
             music::library::commands::music_library_set_metadata_overrides,

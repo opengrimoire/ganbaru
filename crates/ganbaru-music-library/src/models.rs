@@ -317,6 +317,8 @@ pub struct MusicPlaylist {
     pub shuffle_enabled: bool,
     pub mix_enabled: bool,
     pub repeat_mode: MusicRepeatMode,
+    /// Whether the local files sync to the other devices of the user.
+    pub sync_files: bool,
     /// Playlists sort by `(order_key, id)` compared byte-wise.
     pub order_key: String,
     pub created_at_ms: i64,
@@ -572,6 +574,32 @@ pub struct MusicPlaylistUpdate {
     pub updated_at_ms: i64,
 }
 
+/// Chooses whether the local files of a playlist sync to the other devices of the user.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicPlaylistFileSyncWrite {
+    pub playlist_id: String,
+    pub sync_files: bool,
+    pub expected_version: i64,
+    pub updated_at_ms: i64,
+}
+
+/// What syncing the local files of a playlist transfers now.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicPlaylistFileSyncSize {
+    /// Local tracks whose files sync.
+    pub track_count: i64,
+    /// Bytes of the tracks with a known size.
+    pub total_bytes: i64,
+    /// Part of the total that another synced playlist already transfers.
+    pub shared_bytes: i64,
+    /// Tracks whose size this device does not know.
+    pub unknown_size_count: i64,
+    /// Local tracks that never sync: videos and files over the size limit.
+    pub excluded_count: i64,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicPlaylistOrderEntry {
@@ -667,6 +695,8 @@ pub struct MusicPlaylistPlaybackEntry {
     pub original_artwork_identity: Option<String>,
     pub artwork_override: Option<String>,
     pub availability: MusicItemAvailability,
+    /// Whether this device holds a synced copy of the file.
+    pub file_received: bool,
     pub root_id: Option<String>,
     pub relative_path: Option<String>,
     pub order_key: String,
@@ -1021,6 +1051,8 @@ pub struct MusicItemListEntry {
     pub youtube_resolution_state: Option<MusicYouTubeResolutionState>,
     pub duration_ms: Option<i64>,
     pub availability: MusicItemAvailability,
+    /// Whether this device holds a synced copy of the file.
+    pub file_received: bool,
     pub review_state: MusicReviewState,
     pub discovered_at_ms: i64,
     pub updated_at_ms: i64,
@@ -1064,6 +1096,8 @@ pub struct MusicPlaylistSummary {
     pub shuffle_enabled: bool,
     pub mix_enabled: bool,
     pub repeat_mode: MusicRepeatMode,
+    /// Whether the local files sync to the other devices of the user.
+    pub sync_files: bool,
     pub order_key: String,
     pub total_count: i64,
     pub eligible_count: i64,

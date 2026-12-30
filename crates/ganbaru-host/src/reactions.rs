@@ -25,6 +25,10 @@ pub(crate) struct HostReactions {
 impl AppliedReactions for HostReactions {
     fn tables_applied(&self, tables: &[String]) {
         #[cfg(not(target_os = "ios"))]
+        if let Some(music) = self.services.music() {
+            ganbaru_music_services::track_files::on_sync_changes(music, tables);
+        }
+        #[cfg(not(target_os = "ios"))]
         rule_store::on_sync_changes(self.services.distractions(), tables);
         if let Some(runs) = self.services.chat() {
             ganbaru_chat_services::authority_epoch::on_sync_changes(runs.store(), tables);

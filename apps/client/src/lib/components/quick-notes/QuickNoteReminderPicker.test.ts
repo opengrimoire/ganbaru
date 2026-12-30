@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { flushSync, mount, unmount } from "svelte";
+import { flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import QuickNoteReminderPicker from "./QuickNoteReminderPicker.svelte";
 
@@ -82,6 +82,50 @@ describe("QuickNoteReminderPicker", () => {
 
     expect(onAdd).toHaveBeenCalledExactlyOnceWith(new Date(2026, 10, 24, 15, 30).getTime());
     await vi.waitFor(() => expect(buttonWithText("Tomorrow")).toBeDefined());
+  });
+
+  it("sets a custom time with the keyboard alone, from the day to the time to the reminder", async () => {
+    vi.useFakeTimers({ now: new Date(2026, 10, 20, 9, 10), toFake: ["Date"] });
+    const onAdd = vi.fn();
+    const press = async (key: string): Promise<void> => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      flushSync();
+      await tick();
+    };
+    await openCustom(false, onAdd);
+    await vi.waitFor(() => expect(document.activeElement?.hasAttribute("data-date")).toBe(true));
+    const start = document.activeElement?.getAttribute("data-date") ?? "";
+
+    await press("ArrowDown");
+    const day = document.activeElement?.getAttribute("data-date") ?? "";
+    expect(day > start).toBe(true);
+    await press("Enter");
+    const slot = document.activeElement?.getAttribute("data-time");
+    expect(slot).toMatch(/^\d\d:\d\d$/);
+    expect(onAdd).not.toHaveBeenCalled();
+    await press("ArrowDown");
+    const time = document.activeElement?.getAttribute("data-time") ?? "";
+    expect(time).not.toBe(slot);
+    await press("Enter");
+
+    expect(onAdd).toHaveBeenCalledExactlyOnceWith(new Date(`${day}T${time}:00`).getTime());
+    expect(document.querySelector("[data-picker-grid]")).toBeNull();
+  });
+
+  it("adds the highlighted day when the keyboard leaves the calendar without Enter", async () => {
+    vi.useFakeTimers({ now: new Date(2026, 10, 20, 9, 10), toFake: ["Date"] });
+    const onAdd = vi.fn();
+    await openCustom(false, onAdd);
+    await vi.waitFor(() => expect(document.activeElement?.hasAttribute("data-date")).toBe(true));
+    const start = document.activeElement?.getAttribute("data-date");
+    document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute("data-date")).not.toBe(start));
+    const day = document.activeElement?.getAttribute("data-date") ?? "";
+    document.querySelector<HTMLButtonElement>("[data-time='15:30']")?.click();
+    expect(onAdd).not.toHaveBeenCalled();
+    buttonWithText("Add reminder")?.click();
+
+    expect(onAdd).toHaveBeenCalledExactlyOnceWith(new Date(`${day}T15:30:00`).getTime());
   });
 
   it("sets a quick choice from the keyboard and gives the keyboard back when its shortcut opened it", async () => {

@@ -138,7 +138,7 @@ A note can have up to 32 reminders. The bell in the editor, and on a pointed car
 - Next Monday at 8:00 AM.
 - A custom date and time.
 
-Each choice adds or removes that time at once. A panel that the bell opened stays open, so a person can set several times. On desktop, the custom choice shows the times beside the calendar. Cards show the next upcoming reminder and how many more there are. Times that have passed cannot be added. A fired reminder stays on the note until it is removed.
+Each choice adds or removes that time at once. A panel that the bell opened stays open, so a person can set several times. On desktop, the custom choice shows the times beside the calendar. There, Enter on a day moves to the times, and Enter on a time adds the reminder. Cards show the next upcoming reminder and how many more there are. Times that have passed cannot be added. A fired reminder stays on the note until it is removed.
 
 A reminder shows a notification with the note's title and the start of its text. Selecting the notification opens the note.
 

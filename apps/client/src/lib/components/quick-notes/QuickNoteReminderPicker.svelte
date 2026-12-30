@@ -97,6 +97,7 @@
   let firstOption: HTMLButtonElement | null = null;
   let customOption = $state<HTMLButtonElement | null>(null);
   let picker = $state<HTMLDivElement | null>(null);
+  let timeList = $state<HTMLDivElement | null>(null);
   /** Gives the keyboard back to what had it, set only while the shortcut opened the panel. */
   let returnToOrigin: (() => void) | null = null;
   let anchor: DOMRect | null = null;
@@ -105,6 +106,8 @@
   /** The moment the open panel reads its choices from, refreshed when it opens and before each pick. */
   let nowMs = $state(Date.now());
   let draft = $state<QuickNoteReminderWallTime>({ date: "", time: "" });
+  /** The date the custom calendar starts on. The calendar moves its own highlight, and `draft` follows it. */
+  let startDate = $state("");
   /** The time the custom time list centers on, fixed while it is open so a pick does not move the list. */
   let centeredTime = $state("");
   let problem = $state<string | null>(null);
@@ -198,6 +201,7 @@
   function showCustom(): void {
     nowMs = Date.now();
     draft = suggestedQuickNoteReminder(nowMs, timeZone);
+    startDate = draft.date;
     centeredTime = draft.time;
     problem = null;
     custom = true;
@@ -214,6 +218,18 @@
   function pickDraft(next: QuickNoteReminderWallTime): void {
     draft = next;
     problem = null;
+  }
+
+  /** Takes a day. Enter also goes on to the times. */
+  function pickDate(date: string, source?: "keyboard" | "pointer"): void {
+    pickDraft({ ...draft, date });
+    if (source === "keyboard") focusFromKeyboard(timeList?.querySelector<HTMLButtonElement>("button[tabindex='0']"));
+  }
+
+  /** Takes a time. Enter also adds the reminder, while a click leaves the date open to change. */
+  function pickTime(time: string, source?: "keyboard" | "pointer"): void {
+    pickDraft({ ...draft, time });
+    if (source === "keyboard") addCustom();
   }
 
   /** Adds the custom time and leaves the date and time picker, or shows why it can't be used. */
@@ -296,12 +312,13 @@
       </button>
     </div>
     <div use:scrollEdgeFadeAction class="surface-floating-body min-h-0 overflow-y-auto overscroll-contain">
-      <div class="grid grid-cols-[6rem_minmax(0,1fr)] items-start gap-2">
-        <div role="group" aria-label={t("quickNotes.reminder.time")} class="[&_button]:rounded-floating-item">
-          <TimePicker currentTime={draft.time} scrollTime={centeredTime} onSelect={(time) => pickDraft({ ...draft, time })} />
+      <div class="grid grid-cols-[minmax(0,1fr)_6rem] items-start gap-2">
+        <MiniDatePicker selectedDate={startDate} minDate={earliestPickableDate(nowMs, timeZone)} small highlightToday={false}
+          activeHighlight="primary" onActiveDateChange={(date) => pickDraft({ ...draft, date })} onSelect={pickDate} />
+        <div bind:this={timeList} role="group" aria-label={t("quickNotes.reminder.time")}
+          class="[&_button]:rounded-floating-item [&_button:focus]:bg-primary! [&_button:focus]:text-primary-foreground!">
+          <TimePicker currentTime={draft.time} scrollTime={centeredTime} onSelect={pickTime} />
         </div>
-        <MiniDatePicker selectedDate={draft.date} minDate={earliestPickableDate(nowMs, timeZone)} small highlightToday={false}
-          activeHighlight="primary" onSelect={(date) => pickDraft({ ...draft, date })} />
       </div>
       {#if problem}<Notice class="px-2 pt-2 text-panel-detail" message={problem} />{/if}
     </div>

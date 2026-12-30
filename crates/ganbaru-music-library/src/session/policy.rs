@@ -6,7 +6,7 @@ use crate::{
     MusicSelectionKind, MusicWeight,
 };
 use ganbaru_sync::domains::music::is_spotify_id;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// End of a skip range that runs to the end of its track, whatever the length of the track is.
@@ -79,6 +79,9 @@ pub struct SessionPolicy {
     pub history: Vec<usize>,
     pub recent: Vec<String>,
     pub shuffle: Vec<usize>,
+    /// When each library item of the queue last started, on any device. An item that never did is
+    /// absent.
+    pub heard: Arc<HashMap<String, i64>>,
     pub failed: HashSet<usize>,
     pub random_state: u64,
     pub last_sequence: u64,
@@ -141,6 +144,7 @@ impl SessionPolicy {
             history: Vec::new(),
             recent: Vec::new(),
             shuffle: Vec::new(),
+            heard: Arc::new(HashMap::new()),
             failed: HashSet::new(),
             random_state: seed.max(1),
             last_sequence: 0,
@@ -288,14 +292,33 @@ impl SessionPolicy {
         )
     }
 
+    /// Starts a shuffle pass. The half of the tracks not heard for longest comes first, so a queue
+    /// that starts over often, such as at each Focus phase, still reaches all of its tracks.
     fn rebuild_shuffle(&mut self, avoid: Option<usize>, now_ms: i64) {
-        self.shuffle = (0..self.queue.len())
+        let mut pass: Vec<usize> = (0..self.queue.len())
             .filter(|index| Some(*index) != avoid && self.in_shuffle_pass(*index, now_ms))
             .collect();
-        for index in (1..self.shuffle.len()).rev() {
+        // The sort is stable, so this decides which of the tracks heard equally long ago lead.
+        self.shuffle_entries(&mut pass);
+        pass.sort_by_key(|index| self.last_heard(*index));
+        let half = pass.len().div_ceil(2);
+        let (oldest, newest) = pass.split_at_mut(half);
+        self.shuffle_entries(oldest);
+        self.shuffle_entries(newest);
+        self.shuffle = pass;
+    }
+
+    fn shuffle_entries(&mut self, entries: &mut [usize]) {
+        for index in (1..entries.len()).rev() {
             let other = (self.draw() * (index + 1) as f64).floor() as usize;
-            self.shuffle.swap(index, other);
+            entries.swap(index, other);
         }
+    }
+
+    /// Returns when an entry last started. An entry that never did gives `None`, which sorts first.
+    fn last_heard(&self, index: usize) -> Option<i64> {
+        let item_id = self.queue.get(index)?.item_id.as_ref()?;
+        self.heard.get(item_id).copied()
     }
 
     fn next_in_shuffle(&self, eligible: &[usize]) -> Option<usize> {
@@ -547,6 +570,9 @@ impl SessionPolicy {
             return;
         }
         if let Some(item_id) = self.current_entry().and_then(|entry| entry.item_id.clone()) {
+            if outcome == MusicListeningOutcome::Started {
+                Arc::make_mut(&mut self.heard).insert(item_id.clone(), now_ms);
+            }
             transition.listening.push(MusicListeningUpdate {
                 playlist_id: self.playlist_id.clone(),
                 item_id,

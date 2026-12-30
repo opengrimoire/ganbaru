@@ -491,6 +491,83 @@ fn native_music_relaunch_after_a_finished_shuffle_pass_starts_a_new_one_elsewher
     assert!(!restored.shuffle.contains(&left));
 }
 
+/// Puts the preview of one track in place of the queue, as Review does.
+fn preview(state: &mut SessionPolicy) {
+    let mut track = queued(1, PlaybackOrder::InOrder);
+    std::sync::Arc::make_mut(&mut track.queue)[0].item_id = Some("previewed".into());
+    state.queue = track.queue;
+    state.owner = SessionOwner::Review;
+    state.definition = Some(SessionQueueIntent::ReviewItem {
+        item_id: "previewed".into(),
+    });
+    state.current = Some(0);
+    state.position_ms = 5_000;
+    state.history.clear();
+    state.shuffle.clear();
+    state.revision += 1;
+    state.generation += 1;
+}
+
+#[test]
+fn a_checkpoint_during_review_keeps_the_queue_that_review_set_aside() {
+    let mut state = queued(5, PlaybackOrder::Shuffle);
+    state.initial(None, None, true, 100);
+    state.position_ms = 42_000;
+    let before = persistence::checkpoint(&state);
+    state.apply(SessionIntent::SuspendReview, 200);
+    preview(&mut state);
+    let saved = persistence::checkpoint(&state);
+    assert_eq!(
+        (saved.revision, saved.generation),
+        (state.revision, state.generation)
+    );
+    assert_eq!(saved.queue, before.queue);
+    assert_eq!(saved.selected_entry_id, before.selected_entry_id);
+    assert_eq!(saved.remaining_shuffle, before.remaining_shuffle);
+    assert_eq!(saved.position_ms, 42_000);
+}
+
+#[test]
+fn a_checkpoint_of_a_review_that_set_nothing_aside_has_no_queue() {
+    let mut state = SessionPolicy::new("session".into(), 1);
+    state.apply(SessionIntent::SuspendReview, 100);
+    preview(&mut state);
+    let saved = persistence::checkpoint(&state);
+    assert_eq!((saved.queue, saved.selected_entry_id), (None, None));
+}
+
+#[tokio::test]
+async fn a_queue_knows_when_its_tracks_last_started_on_any_device() {
+    let pool = pool().await;
+    let state = SessionPolicy::new("session".into(), 1);
+    for (device, occurred_at) in [("laptop", 700), ("phone", 900), ("mini", 800)] {
+        let mut started = transition();
+        started.listening[0].occurred_at = occurred_at;
+        persistence::commit(&pool, device, &state, &started, None, 1_000)
+            .await
+            .unwrap();
+    }
+    let mut state = SessionPolicy::new("session".into(), 1);
+    let definition = SessionQueueIntent::LibraryItems {
+        item_ids: vec!["item".into()],
+        selected_item_id: None,
+        name: "Queue".into(),
+    };
+    let mut transaction = pool.begin().await.unwrap();
+    queue::load_queue(
+        &mut transaction,
+        &library_files(),
+        &definition,
+        &mut state,
+        1_000,
+    )
+    .await
+    .unwrap();
+    transaction.rollback().await.unwrap();
+    assert_eq!(state.heard.get("item"), Some(&900));
+    pool.close().await;
+}
+
 #[test]
 fn native_music_relaunch_with_one_eligible_track_reselects_it_from_its_start() {
     let mut state = queued(1, PlaybackOrder::Mix);

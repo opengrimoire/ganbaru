@@ -383,6 +383,7 @@ impl Owner {
         }
         if let Some(saved) = persistence::load_checkpoint(pool, &self.device_id).await?
             && let Some(definition) = &saved.queue
+            && definition.is_resumable()
         {
             let mut restored = self.state.clone();
             let mut transaction = pool.begin().await.map_err(|error| {

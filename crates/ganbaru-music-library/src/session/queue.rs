@@ -407,6 +407,7 @@ pub async fn load_queue(
             .filter_map(|entry| entry.item_id.as_deref())
             .collect::<Vec<_>>();
         let ranges = load_skip_ranges(connection, &item_ids).await?;
+        state.heard = std::sync::Arc::new(load_last_heard(connection, &item_ids).await?);
         for entry in &mut entries {
             entry.skip_ranges = entry
                 .item_id
@@ -420,6 +421,32 @@ pub async fn load_queue(
     state.definition = Some(definition.clone());
     state.queue_revision += 1;
     Ok(selected)
+}
+
+/// Reads when each item last started on any device. Items that never did are left out.
+async fn load_last_heard(
+    connection: &mut SqliteConnection,
+    item_ids: &[&str],
+) -> MusicLibraryResult<HashMap<String, i64>> {
+    let mut heard = HashMap::new();
+    for batch in item_ids.chunks(ITEM_BATCH_SIZE) {
+        let mut query = QueryBuilder::<Sqlite>::new(
+            "SELECT item_id, MAX(last_played_at_ms) FROM music_listening_statistics
+             WHERE last_played_at_ms IS NOT NULL AND item_id IN (",
+        );
+        let mut separated = query.separated(", ");
+        for id in batch {
+            separated.push_bind(*id);
+        }
+        separated.push_unseparated(") GROUP BY item_id");
+        let rows = query
+            .build_query_as::<(String, i64)>()
+            .fetch_all(&mut *connection)
+            .await
+            .map_err(|error| MusicLibraryError::database("read when tracks last started", error))?;
+        heard.extend(rows);
+    }
+    Ok(heard)
 }
 
 /// Reads the skipped parts of tracks, in order. Tracks without any are left out.

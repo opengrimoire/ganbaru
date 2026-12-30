@@ -391,6 +391,54 @@ fn native_music_shuffle_pass_never_repeats_and_respects_repeat_off() {
 }
 
 #[test]
+fn a_shuffle_pass_starts_with_the_tracks_not_heard_for_longest() {
+    let mut firsts = std::collections::HashSet::new();
+    for seed in 1..40 {
+        let mut state = session(8);
+        state.random_state = seed * 7_919;
+        state.order = PlaybackOrder::Shuffle;
+        // Tracks 0 and 1 never played, and the others played in order.
+        state.heard = Arc::new(
+            (2..8)
+                .map(|index| (format!("item-{index}"), index))
+                .collect(),
+        );
+        state.initial(None, None, true, 100);
+        let mut played = vec![state.current.unwrap()];
+        for _ in 0..7 {
+            state.apply(SessionIntent::Next, 200);
+            played.push(state.current.unwrap());
+        }
+        firsts.insert(played[0]);
+        played[..4].sort_unstable();
+        played[4..].sort_unstable();
+        assert_eq!(played, [0, 1, 2, 3, 4, 5, 6, 7]);
+    }
+    assert_eq!(firsts.len(), 4, "the order inside a half stays random");
+}
+
+#[test]
+fn a_shuffled_queue_that_keeps_starting_over_reaches_every_track() {
+    let mut heard = Arc::default();
+    let mut plays = [0_u32; 20];
+    for start in 0..60 {
+        let mut state = session(20);
+        state.random_state = start * 104_729 + 1;
+        state.order = PlaybackOrder::Shuffle;
+        state.heard = heard;
+        let now = 1_000 + start as i64 * 100;
+        state.initial(None, None, true, now);
+        state.apply(observe(&state, 1, SessionStatus::Playing, 10), now + 1);
+        plays[state.current.unwrap()] += 1;
+        heard = state.heard;
+    }
+    assert!(
+        plays.iter().all(|count| (2..=5).contains(count)),
+        "{plays:?}"
+    );
+}
+
+#[test]
 fn native_music_mix_matches_shared_selection_fixtures() {
     #[derive(serde::Deserialize)]
     struct Fixture {

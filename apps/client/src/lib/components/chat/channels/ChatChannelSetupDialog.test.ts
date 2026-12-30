@@ -383,6 +383,33 @@ describe("ChatChannelSetupDialog", () => {
     expect(host.querySelector("[data-agent-settings]")).not.toBeNull();
   });
 
+  it("shows whether an existing channel is private, with the reason it can't change", async () => {
+    privateReads.read.mockReturnValue({ phase: "loaded", view: openView });
+    const host = await mountDialog({ ...created, audience: "private" });
+    const row = host.querySelector<HTMLElement>("[data-channel-private]");
+    const toggle = row?.querySelector<HTMLButtonElement>('[role="switch"]');
+    expect(toggle?.getAttribute("aria-checked")).toBe("true");
+    expect(toggle?.disabled).toBe(true);
+    expect(row?.textContent).toContain("This is set when the channel is created");
+  });
+
+  it("keeps #general open and says so", async () => {
+    const host = await mountDialog({ ...created, isDefault: true });
+    const row = host.querySelector<HTMLElement>("[data-channel-private]");
+    expect(row?.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("false");
+    expect(row?.textContent).toContain("Everyone in the project can always read this channel");
+  });
+
+  it("asks to share the project first in the channel of a project nobody shares", async () => {
+    const host = await mountDialog(created);
+    expect(host.querySelector("[data-channel-private]")?.textContent).toContain("Share the project first to talk privately in it");
+  });
+
+  it("leaves the private row out of the members view", async () => {
+    const host = await mountDialog(created, true);
+    expect(host.querySelector("[data-channel-private]")).toBeNull();
+  });
+
   it("lists every active project member by tier and name, with the reader's own row marked as theirs", async () => {
     preferences.setProfileDisplayName("Zed");
     people.read.mockReturnValue(loadedMembers([

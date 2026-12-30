@@ -46,6 +46,7 @@
   import Loading from "$lib/components/ui/Loading.svelte";
   import ChatChannelAgentSettings from "./ChatChannelAgentSettings.svelte";
   import ChatChannelMembers from "./ChatChannelMembers.svelte";
+  import ChatChannelPrivacy from "./ChatChannelPrivacy.svelte";
   import ChatMemberSection from "./ChatMemberSection.svelte";
   import ChatPrivateChannelOption from "./ChatPrivateChannelOption.svelte";
   import { CHAT_OPEN_MEMBERS_EVENT, type ChatOpenMembersDetail } from "./members-panel-events";
@@ -501,6 +502,7 @@
           {/if}
         {/if}
         {#if currentChannel}
+          {#if !membersOnly}<ChatChannelPrivacy channel={currentChannel} />{/if}
           <ChatChannelMembers bind:this={members} channel={currentChannel} onOpenAgentSettings={openAgentSettings} onNewAgent={setUpProvider} onClose={onCancel} />
         {:else}
           {#if projectId}

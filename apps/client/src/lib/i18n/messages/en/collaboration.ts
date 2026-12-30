@@ -434,6 +434,8 @@ export const collaboration = {
     },
     privateOption: "Private channel",
     privateHint: "Only for the people you pick",
+    generalStaysOpen: "Everyone in the project can always read this channel",
+    setWhenCreated: "This is set when the channel is created",
     membersFailed: "Couldn't load the project members",
     openDirect: "New direct message",
     newMember: "New member",

@@ -11,6 +11,7 @@
     distractionsLimitCategories,
     distractionsLimitCategoryOptions,
     distractionsLimitEntryDrafts,
+    distractionsLimitName,
     distractionsLimitEntryHasSource,
     distractionsLimitProblemMessageKey,
     emptyDistractionsLimitEntryDraft,
@@ -163,6 +164,8 @@
     if (target.mode !== "edit") return null;
     return distractions.usageLimits.find((limit) => limit.id === target.limitId) ?? null;
   });
+  /** The category that the edited limit belongs to: such a limit keeps the name of that category and always counts it. */
+  const ownerCategory = $derived(targetLimit?.ownerCategory ?? null);
 
   function dailyBudgetModeForMinutes(minutes: number | null): DailyBudgetOption {
     if (minutes === null) return "none";
@@ -224,6 +227,7 @@
   }
 
   function toggleCategory(id: string): void {
+    if (id === ownerCategory) return;
     draftCategories = draftCategories.includes(id)
       ? draftCategories.filter((category) => category !== id)
       : [...draftCategories, id];
@@ -232,6 +236,7 @@
 
   /** One category names its limit; more than one source needs a name from the user. */
   function limitNameRequirementMessage(): string {
+    if (ownerCategory !== null) return "";
     if (activeEntries().length + chosenCategories.length <= 1 || draftName.trim() !== "") return "";
     return t("settings.distractions.limits.editor.addLimitNameForMultipleSources");
   }
@@ -523,9 +528,13 @@
       <div class="flex min-w-0 items-start justify-between gap-3 border-b border-border/70 pb-4">
         <div class="min-w-0">
           <h1 class="truncate text-[1rem] font-semibold text-foreground">
-            {target.mode === "edit"
-              ? t("settings.distractions.limits.editor.editTitle")
-              : t("settings.distractions.limits.editor.addTitle")}
+            {#if targetLimit && ownerCategory !== null}
+              {t("settings.distractions.shared.edit", distractionsLimitName(targetLimit, categoryOptions))}
+            {:else if target.mode === "edit"}
+              {t("settings.distractions.limits.editor.editTitle")}
+            {:else}
+              {t("settings.distractions.limits.editor.addTitle")}
+            {/if}
           </h1>
           <p class="mt-1 max-w-2xl text-[0.866667rem] text-muted-foreground">
             {t("settings.distractions.limits.editor.intro")}
@@ -541,30 +550,32 @@
       <section class="flex flex-col gap-4">
         <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.distractions.limits.editor.limitDetails")}</h2>
 
-        <div class="flex items-center justify-between gap-4 px-1 py-1 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2">
-          <div class="min-w-0 flex-1">
-            <label for="distractions-limit-name" class="text-[0.866667rem] text-foreground">{t("settings.distractions.limits.editor.limitName")}</label>
-            <div class="mt-0.5 text-[0.8rem] text-muted-foreground">{t("settings.distractions.limits.editor.limitNameDescription")}</div>
+        {#if ownerCategory === null}
+          <div class="flex items-center justify-between gap-4 px-1 py-1 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2">
+            <div class="min-w-0 flex-1">
+              <label for="distractions-limit-name" class="text-[0.866667rem] text-foreground">{t("settings.distractions.limits.editor.limitName")}</label>
+              <div class="mt-0.5 text-[0.8rem] text-muted-foreground">{t("settings.distractions.limits.editor.limitNameDescription")}</div>
+            </div>
+            <div class="flex w-72 max-w-full flex-col gap-1 max-[480px]:w-full">
+              <input
+                id="distractions-limit-name"
+                bind:value={draftName}
+                oninput={() => {
+                  formError = "";
+                }}
+                class="field w-full px-2.5 text-[0.8rem] text-foreground"
+                aria-invalid={limitNameWarning ? "true" : "false"}
+                aria-describedby={limitNameWarning ? "distractions-limit-name-warning" : undefined}
+                placeholder={t("settings.distractions.limits.editor.limitNamePlaceholder")}
+              />
+              {#if limitNameWarning}
+                <div id="distractions-limit-name-warning" class="text-[0.733333rem] text-destructive">
+                  {limitNameWarning}
+                </div>
+              {/if}
+            </div>
           </div>
-          <div class="flex w-72 max-w-full flex-col gap-1 max-[480px]:w-full">
-            <input
-              id="distractions-limit-name"
-              bind:value={draftName}
-              oninput={() => {
-                formError = "";
-              }}
-              class="field w-full px-2.5 text-[0.8rem] text-foreground"
-              aria-invalid={limitNameWarning ? "true" : "false"}
-              aria-describedby={limitNameWarning ? "distractions-limit-name-warning" : undefined}
-              placeholder={t("settings.distractions.limits.editor.limitNamePlaceholder")}
-            />
-            {#if limitNameWarning}
-              <div id="distractions-limit-name-warning" class="text-[0.733333rem] text-destructive">
-                {limitNameWarning}
-              </div>
-            {/if}
-          </div>
-        </div>
+        {/if}
 
         <Select
           label={t("settings.distractions.limits.editor.dailyBudget")}
@@ -639,9 +650,10 @@
             <button
               type="button"
               aria-pressed={chosen}
+              disabled={category.id === ownerCategory}
               onclick={() => toggleCategory(category.id)}
               class={[
-                "flex h-(--control-height) max-w-full items-center gap-2 rounded-full border px-3 text-[0.8rem]",
+                "flex h-(--control-height) max-w-full items-center gap-2 rounded-full border px-3 text-[0.8rem] disabled:cursor-default",
                 chosen
                   ? "border-primary bg-primary/10 text-foreground"
                   : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",

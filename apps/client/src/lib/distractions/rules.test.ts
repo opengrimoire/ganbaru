@@ -58,7 +58,7 @@ describe("parseDistractionsConfig", () => {
       limits: {
         enabled: false,
         items: [{
-          id: "video", name: "Video", enabled: true, minutesPerDay: null, minutesPerWeek: 120, categories: ["streaming"],
+          id: "video", name: "Video", enabled: true, minutesPerDay: null, minutesPerWeek: 120, categories: ["streaming"], ownerCategory: null,
           entries: [{
             id: "tube", name: null, color: 3, websiteHost: "youtube.com", mobileAppName: null,
             mobileAppPackage: null, desktopAppName: null, desktopAppMatchNames: [],
@@ -140,7 +140,8 @@ describe("parseDistractionsConfig", () => {
       { exceptionApps: [{ platform: "tv", identity: "a", name: "A", matchNames: [] }] },
       { desktop: { ...DEFAULT_DISTRACTIONS_CONFIG.desktop, blockedApps: [{ name: "Steam", enabled: true, matchNames: [] }] } },
       { mobile: { ...DEFAULT_DISTRACTIONS_CONFIG.mobile, blockedApps: [{ name: "YouTube", enabled: true }] } },
-      { limits: { enabled: true, items: [{ id: "a", name: "A", enabled: true, minutesPerDay: 1.5, minutesPerWeek: null, entries: [], categories: [] }] } },
+      { limits: { enabled: true, items: [{ id: "a", name: "A", enabled: true, minutesPerDay: 1.5, minutesPerWeek: null, entries: [], categories: [], ownerCategory: null }] } },
+      { limits: { enabled: true, items: [{ id: "a", name: "A", enabled: true, minutesPerDay: 60, minutesPerWeek: null, entries: [], categories: [] }] } },
     ]) {
       expect(() => parseDistractionsConfig({ ...nativeRules(), ...broken })).toThrow();
     }

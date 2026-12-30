@@ -8,6 +8,7 @@
     distractionsEditProblemMessageKey,
     distractionsLimitCategories,
     distractionsLimitCategoryOptions,
+    distractionsLimitName,
     distractionsLimitDraft,
     distractionsLimitEntryName,
     splitDistractionsLimitMinutes,
@@ -47,7 +48,11 @@
   let changes: Promise<void> = Promise.resolve();
 
   const categories = $derived(distractionsLimitCategoryOptions(distractions.customCategories, (key) => t(key)));
-  const listed = $derived(distractionsCategoryLimits(categories, distractions.usageLimits));
+  /** The rows of the categories, and the other limits under the names they show. */
+  const listed = $derived.by(() => {
+    const { rows, groups } = distractionsCategoryLimits(categories, distractions.usageLimits);
+    return { rows, groups: groups.map((limit) => ({ ...limit, name: distractionsLimitName(limit, categories) })) };
+  });
   const floatingRoot = $derived(root?.closest<HTMLElement>("[data-floating-root]") ?? "body");
 
   function change(run: () => Promise<DistractionsEditProblem | null>): void {

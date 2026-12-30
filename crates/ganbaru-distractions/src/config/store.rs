@@ -35,12 +35,13 @@ use crate::rules::{app_name_key, is_protected_desktop_app_name};
 /// List kind and platform values stored in the rule tables.
 const CATEGORY_LIST_KIND: &str = "category";
 const DESKTOP_PLATFORM: &str = "desktop";
-/// Prefix of the digest that names the limit a category gets by default.
-const CATEGORY_LIMIT_ID_PREFIX: &str = "category-limit";
 
 mod app_lists;
+mod category_limits;
 
 pub(super) use app_lists::known_limit_categories;
+pub use category_limits::SettingsRules;
+use category_limits::category_limit_id;
 
 /// Why an edit was refused. The serialized code is what Settings maps to a message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -316,7 +317,8 @@ pub enum RuleEdit {
     AddMobileApp { name: String, package_name: String },
     /// Leaves apps out of every category; apps already left out keep their row.
     AddExceptionApps { apps: Vec<ListedApp> },
-    /// Removes a custom category, host, app, or usage limit.
+    /// Removes a custom category, host, app, or usage limit. The limit of a category cannot be
+    /// removed.
     Remove(RuleTarget),
     /// Creates a custom category when `id` is `None`, otherwise renames it and replaces its
     /// hosts and apps; those it keeps keep their state.
@@ -327,7 +329,7 @@ pub enum RuleEdit {
         apps: Vec<ListedApp>,
     },
     /// Creates a usage limit when `id` is `None`, otherwise replaces its name, budget,
-    /// entries, and categories.
+    /// entries, and categories. The limit of a category keeps its name and its own category.
     SaveUsageLimit {
         id: Option<String>,
         draft: LimitDraft,
@@ -634,6 +636,9 @@ async fn remove(conn: &mut SqliteConnection, target: &RuleTarget) -> Result<(), 
             app_lists::remove_exception_app(conn, *platform, identity).await?;
         }
         RuleTarget::UsageLimit { id } => {
+            if category_limits::is_owned(conn, id).await? {
+                return Err(RuleRefusal::InvalidTarget.into());
+            }
             execute(
                 conn,
                 "DELETE FROM distractions_usage_limits WHERE id = ?",
@@ -1089,18 +1094,24 @@ fn guardian_packages<'a>(entries: impl IntoIterator<Item = &'a LimitEntryRule>) 
 /// categories is refused when Guardian would not publish all of them: a new package past
 /// [`MAX_MOBILE_APP_RULES`] in the limit, or a limit that gains packages while
 /// [`MAX_GUARDIAN_USAGE_LIMITS`] other limits already have some. A limit already over a cap
-/// stays editable as long as it gains no package.
+/// stays editable as long as it gains no package. The limit of a category keeps its name and its
+/// own category whatever the draft says.
 pub(super) async fn save_usage_limit(
     conn: &mut SqliteConnection,
     id: Option<&str>,
     draft: &LimitDraft,
     now_ms: i64,
 ) -> Result<String, RulesError> {
-    let row = match id {
-        Some(id) => LimitRow::Stored(id),
-        None => LimitRow::New(new_rule_id(conn).await?),
-    };
-    write_usage_limit(conn, row, draft, now_ms).await
+    match id {
+        Some(id) => {
+            let draft = category_limits::keep_owned_parts(conn, id, draft).await?;
+            write_usage_limit(conn, LimitRow::Stored(id), &draft, now_ms).await
+        }
+        None => {
+            let row = LimitRow::New(new_rule_id(conn).await?);
+            write_usage_limit(conn, row, draft, now_ms).await
+        }
+    }
 }
 
 /// The row a usage limit save writes.
@@ -1109,22 +1120,6 @@ enum LimitRow<'a> {
     Stored(&'a str),
     /// A limit the save creates under this id.
     New(String),
-}
-
-/// The id of the limit a category gets by default. It follows from the category alone, so two
-/// devices that give the same category its limit write one row.
-fn category_limit_id(category: &str) -> Result<String, RulesError> {
-    let key = derived_key(CATEGORY_LIMIT_ID_PREFIX, &[category])
-        .map_err(|error| RulesError::Storage(format!("derive category limit id: {error:?}")))?
-        .to_string();
-    let digits = key.rsplit(':').next().unwrap_or_default();
-    if is_rule_id(digits) {
-        Ok(digits.to_string())
-    } else {
-        Err(RulesError::Storage(
-            "the derived category limit id is not a rule id".to_string(),
-        ))
-    }
 }
 
 /// Whether the limit `id` is stored, or was stored and sync published it, so that its key cannot

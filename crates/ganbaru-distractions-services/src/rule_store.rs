@@ -6,8 +6,7 @@
 
 use super::service::DistractionsService;
 use ganbaru_distractions::app_categories::PHONE_APPS_KEY;
-use ganbaru_distractions::config::DistractionsConfig;
-use ganbaru_distractions::config::store::{self, RuleEdit, RuleRefusal, RulesError};
+use ganbaru_distractions::config::store::{self, RuleEdit, RuleRefusal, RulesError, SettingsRules};
 use ganbaru_sync::domains::distractions::{RULES_TOPIC, is_rule_table};
 use ganbaru_sync::manifest::vault::distractions::{DEVICE_APPS, DOMAIN};
 use ganbaru_vault::access::VaultAccess;
@@ -22,7 +21,7 @@ static REVISION: AtomicU64 = AtomicU64::new(0);
 #[derive(Debug, Serialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum RulesEditOutcome {
-    Saved { config: Box<DistractionsConfig> },
+    Saved { config: SettingsRules },
     Refused { reason: RuleRefusal },
 }
 
@@ -37,7 +36,7 @@ pub async fn edit(
         Ok(config) => {
             after_rules_changed(service);
             Ok(RulesEditOutcome::Saved {
-                config: Box::new(config),
+                config: SettingsRules::new(&config).map_err(|error| error.to_string())?,
             })
         }
         Err(RulesError::Refused(reason)) => Ok(RulesEditOutcome::Refused { reason }),

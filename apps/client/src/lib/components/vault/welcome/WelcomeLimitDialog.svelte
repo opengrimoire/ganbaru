@@ -67,6 +67,8 @@
       entries: [],
       categories: [],
     });
+  /** The category that the edited limit belongs to: such a limit keeps the name of that category and always counts it. */
+  const ownerCategory = untrack(() => limit?.ownerCategory ?? null);
   let name = $state(initial.name);
   let minutesPerDay = $state<number | null>(initial.minutesPerDay);
   let minutesPerWeek = $state<number | null>(initial.minutesPerWeek);
@@ -111,6 +113,7 @@
   });
 
   function toggleCategory(id: string): void {
+    if (id === ownerCategory) return;
     chosenCategories = chosenCategories.includes(id)
       ? chosenCategories.filter((category) => category !== id)
       : [...chosenCategories, id];
@@ -196,16 +199,18 @@
     class={["flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-5 py-1 text-foreground", TOUCH_PICKERS ? "gap-5 text-base" : "gap-4 text-panel"]}
     data-sheet-scroll
   >
-    <input
-      bind:value={name}
-      oninput={() => { saveError = ""; }}
-      type="text"
-      autocomplete="off"
-      spellcheck="false"
-      aria-label={t("settings.distractions.limits.editor.limitName")}
-      placeholder={onlyCategory?.name ?? t("settings.distractions.limits.editor.limitName")}
-      class="field w-full shrink-0 px-2.5"
-    />
+    {#if ownerCategory === null}
+      <input
+        bind:value={name}
+        oninput={() => { saveError = ""; }}
+        type="text"
+        autocomplete="off"
+        spellcheck="false"
+        aria-label={t("settings.distractions.limits.editor.limitName")}
+        placeholder={onlyCategory?.name ?? t("settings.distractions.limits.editor.limitName")}
+        class="field w-full shrink-0 px-2.5"
+      />
+    {/if}
 
     {#if TOUCH_PICKERS}
       <span class={HEADING_CLASS}>{t("vaultSetup.ownLimits.dailyTime")}</span>
@@ -253,9 +258,10 @@
           <button
             type="button"
             aria-pressed={chosen}
+            disabled={category.id === ownerCategory}
             onclick={() => toggleCategory(category.id)}
             class={[
-              "flex max-w-full items-center gap-2 rounded-full border px-3",
+              "flex max-w-full items-center gap-2 rounded-full border px-3 disabled:cursor-default",
               TOUCH_PICKERS ? "min-h-10 text-sm" : "min-h-8 text-[0.8rem]",
               chosen
                 ? "border-primary bg-primary/10 text-foreground"
@@ -335,7 +341,7 @@
 
   <footer class={["flex shrink-0 flex-wrap justify-end gap-2 px-5", TOUCH_PICKERS ? "pt-3 pb-5" : "pt-3 pb-4"]}>
     {#if saveError}<p class="w-full text-[0.866667rem] text-destructive" role="alert">{saveError}</p>{/if}
-    {#if limit}
+    {#if limit && ownerCategory === null}
       {@const edited = limit}
       <button
         type="button"

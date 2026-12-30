@@ -2,9 +2,9 @@
 
 use super::handles;
 use ganbaru_distractions::config::store::{
-    self, CategoryLimitDraft, HostList, LimitDraft, RuleEdit, RuleTarget,
+    self, CategoryLimitDraft, HostList, LimitDraft, RuleEdit, RuleTarget, SettingsRules,
 };
-use ganbaru_distractions::config::{DistractionsConfig, DistractionsMode, ListedApp};
+use ganbaru_distractions::config::{DistractionsMode, ListedApp};
 use ganbaru_distractions::device_apps::PhoneApp;
 use ganbaru_distractions_services::rule_store::{self, RulesEditOutcome};
 use tauri::{AppHandle, Runtime};
@@ -14,13 +14,16 @@ async fn edit<R: Runtime>(app: &AppHandle<R>, edit: RuleEdit) -> Result<RulesEdi
     rule_store::edit(&crate::vault::access(app)?, handles::try_service(app), edit).await
 }
 
-/// Reads the rules of the active vault.
+/// Reads the rules of the active vault, with the category that each usage limit belongs to.
 #[tauri::command]
 pub async fn distractions_rules_load<R: Runtime>(
     app: AppHandle<R>,
-) -> Result<DistractionsConfig, String> {
+) -> Result<SettingsRules, String> {
     let pool = crate::db::connect_vault(&app).await?;
-    store::read(&pool).await.map_err(|error| error.to_string())
+    store::read(&pool)
+        .await
+        .and_then(|config| SettingsRules::new(&config))
+        .map_err(|error| error.to_string())
 }
 
 /// Switches between blocking listed sites and allowing only listed sites.
@@ -105,7 +108,7 @@ pub async fn distractions_device_apps_list<R: Runtime>(
     Ok(apps.into_iter().map(PhoneApp::from).collect())
 }
 
-/// Removes a custom category, host, app, or usage limit.
+/// Removes a custom category, host, app, or usage limit other than the limit of a category.
 #[tauri::command]
 pub async fn distractions_rules_remove<R: Runtime>(
     app: AppHandle<R>,
@@ -135,7 +138,8 @@ pub async fn distractions_rules_save_custom_category<R: Runtime>(
     .await
 }
 
-/// Creates a usage limit, or replaces the name, budget, and ordered entries of one.
+/// Creates a usage limit, or replaces the name, budget, and ordered entries of one. The
+/// limit of a category keeps its name and its own category.
 #[tauri::command]
 pub async fn distractions_rules_save_usage_limit<R: Runtime>(
     app: AppHandle<R>,

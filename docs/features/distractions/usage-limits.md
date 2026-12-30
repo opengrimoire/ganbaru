@@ -15,7 +15,8 @@ A limit has a stable identity, an optional display name, an enabled state, at le
 - A category counts its websites, phone apps, and computer apps together. It can be built-in or custom.
 - A category limit counts the category even when the category is not blocked during Focus, because the two choices are independent. It leaves out the website and app exceptions.
 - A gaming limit counts the games and not their launcher, such as Steam or Epic Games, because a launcher stays open to download and update games. A user who wants to limit a launcher adds it to the limit as an app or to a custom category. Blocking the gaming category still closes the launchers.
-- A limit that names one category and nothing else takes the name of that category. The welcome tour gives every category one such limit, switched on with 90 minutes a day and seven hours a week. A vault gets these limits once, so a limit that the user changed, switched off, or removed stays that way.
+- A limit that names one category and nothing else takes the name of that category. The welcome tour gives every category one limit of its own, switched on with 90 minutes a day and seven hours a week. A vault gets these limits once, so a limit that the user changed or switched off stays that way.
+- The limit of a category shows the name of its category in the current language. The user can switch it off, change its budgets, and add other sites, apps, and categories. The user cannot rename it, remove it, or take its own category out of it. A limit that the user made stays fully editable and removable.
 - Disabled limits stay visible but never authorize enforcement.
 
 ## Time windows

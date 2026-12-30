@@ -54,6 +54,16 @@ describe("distractions category limits", () => {
       .toEqual(["weekly", "two", "repeat", "gone"]);
   });
 
+  it("binds the limit of a category whatever else it counts, before a limit that only counts the category", () => {
+    const limits = [
+      limit("plain"),
+      limit("owned", { ownerCategory: "gaming", categories: ["gaming", "sports"] }),
+      limit("weekly", { ownerCategory: "custom-1", categories: ["custom-1"], minutesPerDay: null, minutesPerWeek: 300 }),
+    ];
+    expect(boundLimits(limits)).toEqual({ gaming: "owned" });
+    expect(distractionsCategoryLimits(CATEGORIES, limits).groups.map(({ id }) => id)).toEqual(["plain", "weekly"]);
+  });
+
   it("splits and joins a daily time within one day", () => {
     expect(splitDistractionsLimitMinutes(95)).toEqual({ hours: 1, minutes: 35 });
     expect(joinDistractionsLimitMinutes(1, 35)).toBe(95);

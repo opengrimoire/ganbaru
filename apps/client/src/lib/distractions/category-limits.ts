@@ -34,8 +34,8 @@ export interface DistractionsCategoryLimitRow {
 /**
  * Pairs each category with its own daily limit.
  *
- * A limit belongs to a category when it counts that category and nothing else and has a daily time. When several do,
- * the first one is taken.
+ * The limit of a category is its row whatever else it counts, as long as it has a daily time. Without one, a limit
+ * that counts that category and nothing else and has a daily time is the row, and the first one is taken.
  *
  * @param categories - Every category that exists.
  * @param limits - The stored limits.
@@ -47,12 +47,14 @@ export function distractionsCategoryLimits(
 ): { rows: DistractionsCategoryLimitRow[]; groups: DistractionsUsageLimit[] } {
   const rows = categories.map((category) => ({
     category,
-    limit: limits.find((limit) =>
-      limit.minutesPerDay !== null
-      && limit.entries.length === 0
-      && limit.categories.length === 1
-      && limit.categories[0] === category.id
-    ) ?? null,
+    limit: limits.find((limit) => limit.minutesPerDay !== null && limit.ownerCategory === category.id)
+      ?? limits.find((limit) =>
+        limit.minutesPerDay !== null
+        && limit.entries.length === 0
+        && limit.categories.length === 1
+        && limit.categories[0] === category.id
+      )
+      ?? null,
   }));
   const shown = new Set(rows.map((row) => row.limit?.id));
   return { rows, groups: limits.filter((limit) => !shown.has(limit.id)) };

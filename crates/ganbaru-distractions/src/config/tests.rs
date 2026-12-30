@@ -12,7 +12,7 @@ use sqlx::sqlite::SqlitePoolOptions;
 use super::recovery::{restore_recovered_category, restore_recovered_limit};
 use super::store::{
     CategoryLimitDraft, HostList, LimitDraft, LimitEntryDraft, RuleEdit, RuleRefusal, RuleTarget,
-    RulesError, apply, read,
+    RulesError, SettingsRules, apply, read,
 };
 use super::{
     DistractionsConfig, MAX_CATEGORY_NAME_CHARS, MAX_GUARDIAN_USAGE_LIMITS, MAX_HOST_CHARS,
@@ -1271,14 +1271,12 @@ fn category_limits_are_added_once_and_keep_what_the_person_changed() {
         assert!(!again.limits.items[0].enabled);
         assert_eq!(again.limits.items[1].minutes_per_day, Some(15));
 
-        // A limit the person removed comes back only until sync publishes it.
-        apply(
-            &pool,
-            &RuleEdit::Remove(RuleTarget::UsageLimit { id: gaming.clone() }),
-            NOW_MS,
-        )
-        .await
-        .expect("remove a limit");
+        // A limit whose removal sync published does not come back.
+        sqlx::query("DELETE FROM distractions_usage_limits WHERE id = ?")
+            .bind(&gaming)
+            .execute(&pool)
+            .await
+            .expect("remove a limit");
         sqlx::raw_sql(
             "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms) VALUES (zeroblob(16), 'vault', 0)",
         )
@@ -1337,5 +1335,178 @@ fn category_limits_skip_a_category_that_another_limit_counts_alone() {
             .await
             .expect("add a limit without a weekly time");
         assert_eq!(config.limits.items[1].minutes_per_week, None);
+    });
+}
+
+/// What Settings reads as `ownerCategory` of each limit, in stored order.
+fn owner_categories(config: &DistractionsConfig) -> Vec<serde_json::Value> {
+    let rules = serde_json::to_value(SettingsRules::new(config).expect("project the rules"))
+        .expect("encode the rules");
+    rules["limits"]["items"]
+        .as_array()
+        .expect("limits")
+        .iter()
+        .map(|limit| {
+            limit
+                .get("ownerCategory")
+                .expect("the field is always present")
+                .clone()
+        })
+        .collect()
+}
+
+#[test]
+fn settings_see_which_category_a_limit_belongs_to() {
+    block_on(async {
+        let pool = migrated_pool().await;
+        let add = category_limits(&["gaming"], 60);
+        apply(&pool, &add, NOW_MS).await.expect("add the limit");
+        // A limit made by hand can count one category alone and still belong to none.
+        let by_hand = RuleEdit::SaveUsageLimit {
+            id: None,
+            draft: LimitDraft {
+                name: "News".to_string(),
+                minutes_per_day: Some(20),
+                minutes_per_week: None,
+                entries: Vec::new(),
+                categories: vec!["news".to_string()],
+            },
+        };
+        let config = apply(&pool, &by_hand, NOW_MS + 1)
+            .await
+            .expect("save a limit");
+        assert_eq!(owner_categories(&config), [json!("gaming"), json!(null)]);
+
+        // Everything else is the configuration, and the blockers read it without the field.
+        let mut rules = serde_json::to_value(SettingsRules::new(&config).unwrap()).unwrap();
+        for limit in rules["limits"]["items"].as_array_mut().unwrap() {
+            limit.as_object_mut().unwrap().remove("ownerCategory");
+        }
+        assert_eq!(rules, config.to_root_value().unwrap()["distractions"]);
+    });
+}
+
+#[test]
+fn the_limit_of_a_category_cannot_be_removed() {
+    block_on(async {
+        let pool = migrated_pool().await;
+        apply(
+            &pool,
+            &limit("Video", vec![entry("site", "example.com", "")]),
+            NOW_MS,
+        )
+        .await
+        .expect("save a limit");
+        let config = apply(&pool, &category_limits(&["gaming"], 60), NOW_MS + 1)
+            .await
+            .expect("add the limit");
+        assert_eq!(owner_categories(&config), [json!(null), json!("gaming")]);
+        let remove = |position: usize| {
+            RuleEdit::Remove(RuleTarget::UsageLimit {
+                id: config.limits.items[position].id.clone(),
+            })
+        };
+        assert_eq!(
+            refusal(apply(&pool, &remove(1), NOW_MS).await),
+            RuleRefusal::InvalidTarget
+        );
+        let left = apply(&pool, &remove(0), NOW_MS)
+            .await
+            .expect("remove the limit made by hand");
+        assert_eq!(left.limits.items, config.limits.items[1..]);
+    });
+}
+
+#[test]
+fn a_save_keeps_the_name_and_own_category_of_the_limit_of_a_category() {
+    block_on(async {
+        let pool = migrated_pool().await;
+        let config = apply(&pool, &category_limits(&["gaming"], 60), NOW_MS)
+            .await
+            .expect("add the limit");
+        let id = config.limits.items[0].id.clone();
+        let save = |name: &str, entries, categories: &[&str]| RuleEdit::SaveUsageLimit {
+            id: Some(id.clone()),
+            draft: LimitDraft {
+                name: name.to_string(),
+                minutes_per_day: None,
+                minutes_per_week: Some(90),
+                entries,
+                categories: categories.iter().map(ToString::to_string).collect(),
+            },
+        };
+        let edit = save("Renamed", vec![entry("site", "example.com", "")], &["news"]);
+        let config = apply(&pool, &edit, NOW_MS + 1)
+            .await
+            .expect("save the limit");
+        let saved = &config.limits.items[0];
+        assert_eq!(saved.name, "Limit of gaming");
+        assert_eq!(saved.minutes_per_day, None);
+        assert_eq!(saved.minutes_per_week, Some(90));
+        assert_eq!(
+            saved.entries[0].website_host.as_deref(),
+            Some("example.com")
+        );
+        assert_eq!(saved.categories, ["gaming", "news"]);
+        assert_eq!(owner_categories(&config), [json!("gaming")]);
+
+        let config = apply(&pool, &save("", Vec::new(), &[]), NOW_MS + 2)
+            .await
+            .expect("save the limit without a name or a source");
+        let saved = &config.limits.items[0];
+        assert_eq!(saved.name, "Limit of gaming");
+        assert!(saved.entries.is_empty());
+        assert_eq!(saved.categories, ["gaming"]);
+    });
+}
+
+#[test]
+fn a_limit_whose_category_is_gone_is_an_ordinary_one() {
+    block_on(async {
+        let pool = migrated_pool().await;
+        let category = RuleEdit::SaveCustomCategory {
+            id: None,
+            name: "Reading".to_string(),
+            hosts: vec!["example.com".to_string()],
+            apps: Vec::new(),
+        };
+        let config = apply(&pool, &category, NOW_MS)
+            .await
+            .expect("save a category");
+        let category = config.custom_category_stacks[0].id.clone();
+        let config = apply(&pool, &category_limits(&[&category], 60), NOW_MS)
+            .await
+            .expect("add the limit");
+        assert_eq!(owner_categories(&config), [json!(category)]);
+        let id = config.limits.items[0].id.clone();
+        let save = |name: &str, categories: Vec<String>| RuleEdit::SaveUsageLimit {
+            id: Some(id.clone()),
+            draft: LimitDraft {
+                name: name.to_string(),
+                minutes_per_day: Some(30),
+                minutes_per_week: None,
+                entries: Vec::new(),
+                categories,
+            },
+        };
+        apply(&pool, &save("", vec!["news".to_string()]), NOW_MS)
+            .await
+            .expect("count another category too");
+
+        let gone = RuleEdit::Remove(RuleTarget::CustomCategory { id: category });
+        let config = apply(&pool, &gone, NOW_MS)
+            .await
+            .expect("remove the category");
+        assert_eq!(config.limits.items[0].categories, ["news"]);
+        assert_eq!(owner_categories(&config), [json!(null)]);
+        let config = apply(&pool, &save("Articles", vec!["news".to_string()]), NOW_MS)
+            .await
+            .expect("rename the limit");
+        assert_eq!(config.limits.items[0].name, "Articles");
+        let remove = RuleEdit::Remove(RuleTarget::UsageLimit { id: id.clone() });
+        let config = apply(&pool, &remove, NOW_MS)
+            .await
+            .expect("remove the limit");
+        assert!(config.limits.items.is_empty());
     });
 }

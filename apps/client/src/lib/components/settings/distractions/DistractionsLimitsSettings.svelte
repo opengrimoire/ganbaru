@@ -13,6 +13,7 @@
     DISTRACTIONS_SOURCE_COLOR_ORDER,
     distractionsLimitCategories,
     distractionsLimitCategoryOptions,
+    distractionsLimitName,
     distractionsLimitEntryName,
     distractionsUsageServiceSlots,
     distractionsUsageServices,
@@ -120,6 +121,11 @@
   }
 
   const categoryOptions = $derived(distractionsLimitCategoryOptions(distractions.customCategories, (key) => t(key)));
+
+  /** The name that a limit shows: the limit of a category takes the name of its category. */
+  function limitName(limit: DistractionsUsageLimit): string {
+    return distractionsLimitName(limit, categoryOptions);
+  }
 
   function totalPeriod(total: DistractionsLimitTotal): DistractionsLimitPeriod {
     return total.period ?? "day";
@@ -286,7 +292,7 @@
   function pendingTitle(action: PendingLimitAction): string {
     if (action.type === "global-disable") return t("settings.distractions.limits.turnOffTitle");
     const limit = distractions.usageLimits.find((item) => item.id === action.limitId);
-    const name = limit?.name ?? t("settings.distractions.limits.thisLimit");
+    const name = limit ? limitName(limit) : t("settings.distractions.limits.thisLimit");
     return action.type === "disable"
       ? t("settings.distractions.limits.disableTitle", name)
       : t("settings.distractions.limits.deleteTitle", name);
@@ -328,26 +334,27 @@
     <div class="flex flex-col px-1">
       {#each distractions.usageLimits as limit (limit.id)}
         {@const view = limitView(limit)}
+        {@const name = limitName(limit)}
         <article
           class={cn(
             "flex min-w-0 flex-col gap-2 border-b border-border/70 py-4 transition-opacity first:pt-0",
             !limit.enabled && "opacity-50",
           )}
           aria-label={limit.enabled
-            ? limit.name
-            : t("settings.distractions.limits.disabledLabel", limit.name)}
+            ? name
+            : t("settings.distractions.limits.disabledLabel", name)}
         >
           <div class="flex min-w-0 flex-wrap items-center justify-between gap-2">
             <h3 class="min-w-0 flex-1 truncate text-[0.866667rem] text-foreground">
-              {limit.name}
+              {name}
             </h3>
             <div class="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
                 onclick={() => requestLimitEnabledChange(limit, !limit.enabled)}
                 aria-label={limit.enabled
-                  ? t("settings.distractions.shared.disable", limit.name)
-                  : t("settings.distractions.shared.enable", limit.name)}
+                  ? t("settings.distractions.shared.disable", name)
+                  : t("settings.distractions.shared.enable", name)}
                 data-app-tooltip-disabled="true"
                 class="flex h-(--control-height) w-24 shrink-0 items-center justify-center gap-1.5 rounded-md border border-border bg-card px-2 text-[0.8rem] text-foreground transition-colors hover:bg-accent dark:bg-transparent"
               >
@@ -363,21 +370,23 @@
                 type="button"
                 onclick={() => onOpenLimitEditor({ mode: "edit", limitId: limit.id })}
                 disabled={!limit.enabled}
-                aria-label={t("settings.distractions.shared.edit", limit.name)}
+                aria-label={t("settings.distractions.shared.edit", name)}
                 data-app-tooltip-disabled="true"
                 class="flex size-(--control-height) shrink-0 items-center justify-center rounded-md border border-border bg-card text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40 dark:bg-transparent"
               >
                 <Pencil size={13} strokeWidth={2} />
               </button>
-              <button
-                type="button"
-                onclick={() => requestLimitDelete(limit)}
-                aria-label={t("settings.distractions.shared.delete", limit.name)}
-                data-app-tooltip-disabled="true"
-                class="flex size-(--control-height) shrink-0 items-center justify-center rounded-md border border-border bg-card text-foreground transition-colors hover:bg-accent dark:bg-transparent"
-              >
-                <Trash2 size={13} strokeWidth={2} />
-              </button>
+              {#if !limit.ownerCategory}
+                <button
+                  type="button"
+                  onclick={() => requestLimitDelete(limit)}
+                  aria-label={t("settings.distractions.shared.delete", name)}
+                  data-app-tooltip-disabled="true"
+                  class="flex size-(--control-height) shrink-0 items-center justify-center rounded-md border border-border bg-card text-foreground transition-colors hover:bg-accent dark:bg-transparent"
+                >
+                  <Trash2 size={13} strokeWidth={2} />
+                </button>
+              {/if}
             </div>
           </div>
 
@@ -437,16 +446,17 @@
   <DistractionsBrowserConnectionStatus />
 
   <section class="flex flex-col gap-4">
-    <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.distractions.limits.usageLimitConfigurationHeading")}</h2>
+    <div class="flex min-h-(--control-height) items-center justify-between gap-3 px-1">
+      <h2 class="min-w-0 text-[0.866667rem] font-semibold text-foreground">{t("settings.distractions.limits.usageLimitConfigurationHeading")}</h2>
+      <DistractionsStatisticsButton scope="limits" />
+    </div>
     <div class="flex flex-col gap-3">
       <SwitchField
         label={t("settings.distractions.limits.enableUsageLimits")}
         description={t("settings.distractions.limits.enableUsageLimitsDescription")}
         checked={distractions.limitsEnabled}
         onChange={requestGlobalEnabledChange}
-      >
-        {#snippet trailing()}<DistractionsStatisticsButton scope="limits" />{/snippet}
-      </SwitchField>
+      />
     </div>
   </section>
 

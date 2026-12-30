@@ -4,6 +4,7 @@ import {
   DISTRACTIONS_CATEGORY_IDS,
   type DistractionsCategoryId,
   type DistractionsCustomCategory,
+  type DistractionsUsageLimit,
 } from "./rules";
 import { distractionsSourceColor } from "./source-colors";
 
@@ -45,4 +46,20 @@ export function distractionsLimitCategories(
   ids: readonly string[],
 ): DistractionsLimitCategoryOption[] {
   return options.filter((option) => ids.includes(option.id));
+}
+
+/**
+ * Names a usage limit. The limit of a category shows the name of its category, which follows the language and a
+ * rename of the category; any other limit shows its stored name.
+ *
+ * @param limit - The limit to name.
+ * @param options - Every category that exists.
+ * @returns The name to show.
+ */
+export function distractionsLimitName(
+  limit: Pick<DistractionsUsageLimit, "name" | "ownerCategory">,
+  options: readonly DistractionsLimitCategoryOption[],
+): string {
+  if (!limit.ownerCategory) return limit.name;
+  return options.find((option) => option.id === limit.ownerCategory)?.name ?? limit.name;
 }

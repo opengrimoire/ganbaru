@@ -202,6 +202,11 @@ export interface DistractionsUsageLimit {
   entries: DistractionsLimitEntry[];
   /** Built-in and custom categories whose sites and apps all count. */
   categories: string[];
+  /**
+   * The category that the limit belongs to, when it is the limit of a category. Such a limit shows the name of its
+   * category and cannot be renamed, removed, or stop counting that category.
+   */
+  ownerCategory?: string | null;
 }
 
 export interface DistractionsUsageLimitsConfig {
@@ -571,6 +576,7 @@ function parseUsageLimits(value: unknown): DistractionsUsageLimit[] {
       minutesPerWeek: parseOptionalMinutes(row.minutesPerWeek, `${label}.minutesPerWeek`),
       entries: parseLimitEntries(row.entries),
       categories: parseNames(row.categories, `${label}.categories`),
+      ownerCategory: parseOptionalText(row.ownerCategory, `${label}.ownerCategory`),
     };
   });
 }

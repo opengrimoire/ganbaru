@@ -62,7 +62,6 @@
     selectedPage,
     creationFolderId,
     showInactiveProjects,
-    onShowInactiveProjectsChange,
     onProjectSelected,
     onShowHome,
     onOpenExplorer = undefined,
@@ -79,7 +78,6 @@
     selectedPage: NotesPage | null;
     creationFolderId: string | null;
     showInactiveProjects: boolean;
-    onShowInactiveProjectsChange: (value: boolean) => void;
     onProjectSelected: () => void;
     onShowHome: () => void;
     /** Opens the phone explorer panel over an open note. */
@@ -810,7 +808,6 @@
               {showInactiveProjects}
               panelMode={navigatorMode}
               panelMaxHeight={navigatorPanelMaxHeight}
-              onShowInactiveProjectsChange={onShowInactiveProjectsChange}
               onProjectSelected={() => {
                 navigatorOpen = false;
                 onProjectSelected();

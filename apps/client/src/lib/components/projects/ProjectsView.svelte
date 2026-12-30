@@ -417,9 +417,6 @@
           {mobileLayout}
           projectChat={chatIsPlace ? null : projectChat}
           bind:viewControlsTarget={projectViewControlsTarget}
-          onShowInactiveProjectsChange={(value) => {
-            projects.showInactiveProjects = value;
-          }}
           onProjectSelected={handleProjectSelected}
           onToggleToolbarPanel={(panel) => routeUi.toggleToolbarPanel(panel)}
           onCreateTask={selectedEditAccess.tasks ? () => { if (selectedProjectId) routeUi.openTaskDraft(selectedProjectId); } : null}

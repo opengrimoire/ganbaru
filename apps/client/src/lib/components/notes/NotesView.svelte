@@ -773,9 +773,6 @@
       selectedPage={topBarSelectedPage}
       {creationFolderId}
       showInactiveProjects={projects.showInactiveProjects}
-      onShowInactiveProjectsChange={(value) => {
-        projects.showInactiveProjects = value;
-      }}
       onProjectSelected={handleProjectSelected}
       onShowHome={showProjectHome}
       onOpenExplorer={mobileLayout ? () => { mobileExplorerPanelOpen = true; } : undefined}

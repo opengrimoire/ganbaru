@@ -506,7 +506,6 @@
             panelMaxHeight={navigatorPanelMaxHeight}
             boundsSelector=".chat-workspace"
             inProject={onSelectProjectView !== undefined}
-            onShowInactiveProjectsChange={(value) => { projects.showInactiveProjects = value; }}
             onProjectSelected={selectProject}
             onCreateChannel={createChannelInProject}
             onClose={() => { navigatorOpen = false; }}

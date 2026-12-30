@@ -33,7 +33,6 @@
     selectedGroupId = null,
     showInactiveProjects,
     iconStrokeWidth = 1.6,
-    onShowInactiveProjectsChange,
     onProjectSelected,
     panelMode = "groups",
     panelMaxHeight = null,
@@ -46,7 +45,6 @@
     selectedGroupId?: string | null;
     showInactiveProjects: boolean;
     iconStrokeWidth?: number;
-    onShowInactiveProjectsChange: (value: boolean) => void;
     /** Runs once the Projects store shows the picked project, or the project of a picked view. */
     onProjectSelected: () => void;
     panelMode?: ProjectNavigatorPanelMode;
@@ -274,13 +272,10 @@
   {boundsSelector}
   zIndexClass={Z_INDEX_CLASS}
   showInactiveProjects={showInactiveProjects}
-  showInactiveToggle
-  showOrderMenu
   showLifecycleBadges
   showSearch={false}
   showProjectChildren
   activeProjectId={preview?.projectId ?? null}
-  onShowInactiveProjectsChange={onShowInactiveProjectsChange}
   onProjectSelected={selectProjectInNavigator}
   onProjectOpenInNewTab={tabs.canOpenTabs ? openProjectInNewTab : undefined}
   onProjectPreview={showViews}

@@ -210,7 +210,6 @@ describe("NotesWorkspaceHeader", () => {
         selectedPage,
         creationFolderId: folder.id,
         showInactiveProjects: false,
-        onShowInactiveProjectsChange: vi.fn(),
         onProjectSelected: vi.fn(),
         onShowHome,
         onOpenExplorer,

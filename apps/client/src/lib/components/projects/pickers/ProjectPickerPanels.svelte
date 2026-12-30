@@ -3,8 +3,6 @@
   import Plus from "@lucide/svelte/icons/plus";
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
-  import Eye from "@lucide/svelte/icons/eye";
-  import EyeOff from "@lucide/svelte/icons/eye-off";
   import Search from "@lucide/svelte/icons/search";
   import Trash2 from "@lucide/svelte/icons/trash";
   import X from "@lucide/svelte/icons/x";
@@ -58,7 +56,6 @@
   } from "$lib/projects/lists";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
-  import SidebarOrderMenu from "$lib/components/ui/SidebarOrderMenu.svelte";
   import StarredIconBadge from "$lib/components/ui/StarredIconBadge.svelte";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { cn, type MaybePromise } from "$lib/utils";
@@ -97,8 +94,6 @@
     boundsSelector = null,
     zIndexClass = "z-61",
     showInactiveProjects = false,
-    showInactiveToggle = false,
-    showOrderMenu = false,
     showClearProject = false,
     showLifecycleBadges = false,
     closeOnProjectCreate = false,
@@ -109,7 +104,6 @@
     searchPlaceholder = undefined,
     searchResults = undefined,
     searchResultCount = 0,
-    onShowInactiveProjectsChange = undefined,
     onProjectSelected,
     onProjectOpenInNewTab = undefined,
     onProjectCreated = undefined,
@@ -140,9 +134,6 @@
     boundsSelector?: string | null;
     zIndexClass?: string;
     showInactiveProjects?: boolean;
-    showInactiveToggle?: boolean;
-    /** Show the button that picks the order of groups and projects, shared with the Projects sidebar. */
-    showOrderMenu?: boolean;
     showClearProject?: boolean;
     showLifecycleBadges?: boolean;
     closeOnProjectCreate?: boolean;
@@ -157,7 +148,6 @@
     searchResults?: Snippet;
     /** Rows `searchResults` renders, used to size the panel before it is measured. */
     searchResultCount?: number;
-    onShowInactiveProjectsChange?: (value: boolean) => void;
     onProjectSelected: (project: Project) => MaybePromise<void>;
     /** Open a project in a tab of its own on a middle click or Ctrl+click; rows ignore those gestures without it. */
     onProjectOpenInNewTab?: (project: Project, intent: OpenInNewTabIntent) => void;
@@ -1079,7 +1069,7 @@
   )}
   style={panelStyle}
 >
-  <div bind:this={panelHeaderElement} class={mobileLayout ? "border-b border-border/70 p-2" : "px-1.5 pb-0.5 pt-1.5"}>
+  <div bind:this={panelHeaderElement} class={mobileLayout ? "border-b border-border/70 p-2" : "px-1.5 pb-0.5 pt-1.5 has-[>:only-child:empty]:pb-0 has-[>:only-child:empty]:pt-0.5"}>
     {#if mobileLayout}
       <div class="flex min-h-14 items-center gap-1">
         {#if mode === "groups" && activeGroup && !searchActive}
@@ -1130,45 +1120,6 @@
             mobileLayout && "h-12 text-base",
           )}
         />
-      {/if}
-      {#if showOrderMenu || showInactiveToggle}
-        <div class="flex shrink-0 items-center">
-          {#if showOrderMenu}
-            <SidebarOrderMenu
-              order={preferences.projectsSidebarOrder}
-              label={t("projects.navigator.sortGroupsAndProjects")}
-              buttonClass={cn(
-                "flex shrink-0 items-center justify-center text-popover-foreground/60 hover:bg-accent hover:text-accent-foreground",
-                mobileLayout ? "h-12 w-12 rounded-xl" : "h-6 w-6 rounded",
-              )}
-              activeClass="bg-accent text-accent-foreground"
-              iconSize={mobileLayout ? 18 : 13}
-              {iconStrokeWidth}
-              menuZIndexClass="z-90"
-              onSelect={(order) => { if (order) preferences.setProjectsSidebarOrder(order); }}
-            />
-          {/if}
-          {#if showInactiveToggle}
-            <button
-              type="button"
-              class={cn(
-                "flex shrink-0 items-center justify-center text-popover-foreground/60 hover:bg-accent hover:text-accent-foreground",
-                mobileLayout ? "h-12 w-12 rounded-xl" : "h-6 w-6 rounded",
-              )}
-              aria-label={showInactiveProjects ? t("projects.navigator.hideInactive") : t("projects.navigator.showInactive")}
-              title={showInactiveProjects ? t("projects.navigator.hideInactive") : t("projects.navigator.showInactive")}
-              onclick={() => {
-                onShowInactiveProjectsChange?.(!showInactiveProjects);
-              }}
-            >
-              {#if showInactiveProjects}
-                <EyeOff size={mobileLayout ? 18 : 13} strokeWidth={iconStrokeWidth} />
-              {:else}
-                <Eye size={mobileLayout ? 18 : 13} strokeWidth={iconStrokeWidth} />
-              {/if}
-            </button>
-          {/if}
-        </div>
       {/if}
       {#if mobileLayout && searchActive}
         <button

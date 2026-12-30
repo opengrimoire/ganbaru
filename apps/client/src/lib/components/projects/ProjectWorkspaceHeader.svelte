@@ -55,7 +55,6 @@
     taskGroupingActive,
     taskFiltersActive,
     taskCustomizeActive,
-    onShowInactiveProjectsChange,
     onProjectSelected,
     onToggleToolbarPanel,
     onCreateTask,
@@ -73,7 +72,6 @@
     taskGroupingActive: boolean;
     taskFiltersActive: boolean;
     taskCustomizeActive: boolean;
-    onShowInactiveProjectsChange: (value: boolean) => void;
     onProjectSelected: () => void;
     onToggleToolbarPanel: (panel: ProjectToolbarPanel) => void;
     /** Null when the viewer cannot add tasks to the project, which hides the add button. */
@@ -496,7 +494,6 @@
             {showInactiveProjects}
             panelMode={projectNavigatorMode}
             panelMaxHeight={projectNavigatorPanelMaxHeight}
-            onShowInactiveProjectsChange={onShowInactiveProjectsChange}
             onProjectSelected={() => {
               closeProjectNavigator();
               onProjectSelected();

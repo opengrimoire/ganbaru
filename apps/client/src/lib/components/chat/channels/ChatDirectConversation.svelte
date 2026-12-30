@@ -51,7 +51,7 @@
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { composerAttachmentChipNames, projectAttachmentFolderId } from "$lib/chat/composer/composer-attachments";
   import { CHAT_IMAGE_CONTENT_TYPES, CHAT_IMAGE_LIMIT, validateImageFiles } from "$lib/chat/composer/model";
-  import { pastedTextLineCount } from "$lib/chat/composer/paste";
+  import { pastedTextLineCount, type ComposerTextNotice } from "$lib/chat/composer/paste";
   import {
     BLOCKED_DIRECT_MESSAGE_TOOLBAR_ACTIONS,
     DIRECT_MESSAGE_TOOLBAR_ACTIONS,
@@ -108,6 +108,7 @@
   import { useProjects } from "$lib/stores/projects.svelte";
   import { isAppFloatingSurfaceTarget } from "$lib/utils";
   import ChatComposerFrame from "$lib/components/chat/composer/ChatComposerFrame.svelte";
+  import ChatComposerNotice from "$lib/components/chat/composer/ChatComposerNotice.svelte";
   import ChatReferencePickerMenu from "$lib/components/chat/composer/ChatReferencePickerMenu.svelte";
   import ChatScheduledEditBar from "$lib/components/chat/composer/ChatScheduledEditBar.svelte";
   import ChatScheduledMessagesSummary from "$lib/components/chat/composer/ChatScheduledMessagesSummary.svelte";
@@ -236,6 +237,7 @@
   let imageInput = $state<HTMLInputElement | null>(null);
   let destroyed = false;
   let refusal = $state<string | null>(null);
+  let textNotice = $state<ComposerTextNotice | null>(null);
   let editorRoot: HTMLDivElement | undefined = $state();
   let editor: ChatComposerEditor | null = null;
   let feed: HTMLDivElement | undefined = $state();
@@ -1235,8 +1237,20 @@
       {:else if !composerReplaced}
         <ChatScheduledMessagesSummary bind:open={scheduledMessagesOpen} {scheduledMessages} disabled={closed !== null} onMessagesChange={(next) => { scheduledMessages = next; }} onEdit={closed === null ? startScheduledEdit : undefined} onOpen={() => { scheduleMenuOpen = false; }} onError={(message) => { scheduleError = message; }} />
       {/if}
+      {#if closedMessage}
+        <ChatComposerNotice role="status" icon={Lock} message={closedMessage} copy={false} actions={canFinish ? finishAction : undefined} />
+        {#if finish.phase === "failed"}<ChatComposerNotice title={t("collaboration.privateChat.actionFailed")} message={t(`collaboration.share.error.${finish.code}`)} onRetry={finishSetup} retryLabel={t("collaboration.privateChat.retry")} />{/if}
+      {/if}
+      {#if tooLarge}<ChatComposerNotice message={t("chat.organization.messageTooLarge")} copy={false} />{/if}
+      {#if refusal}<ChatComposerNotice role="status" message={refusal} copy={false} onDismiss={() => { refusal = null; }} />{/if}
+      {#if attachError}<ChatComposerNotice message={attachError} copy={false} onDismiss={() => { attachError = null; }} />{/if}
+      {#if primaryFolder.phase === "failed"}<ChatComposerNotice message={primaryFolder.message} onRetry={loadPrimaryFolder} />{/if}
+      {#if send.phase === "failed"}<ChatComposerNotice message={send.message} onRetry={post} />{/if}
+      {#if scheduleError && !composerReplaced}<ChatComposerNotice message={scheduleError} copy={false} onDismiss={() => { scheduleError = null; }} />{/if}
+      {#if textNotice}<ChatComposerNotice {...textNotice} copy={false} onDismiss={() => { textNotice = null; }} />{/if}
       <ChatComposerFrame
         bind:editorRoot
+        bind:textNotice
         editor={() => editor ?? undefined}
         disabled={closed !== null}
         label={placeholder}
@@ -1300,18 +1314,6 @@
         {#snippet actions()}
           <button type="button" class="send-button" data-action={messageEdit ? "save" : "send"} disabled={busy || closed !== null || !hasContent || messageEdit?.phase === "loading"} aria-disabled={tooLarge} aria-busy={busy} aria-label={sendLabel} data-app-tooltip={t("chat.composer.sendTooltip", "Enter")} onclick={submit}>{#if busy}<LoaderCircle size={16} class="animate-spin" />{:else}<ArrowUp size={16} />{/if}</button>
         {/snippet}
-        {#snippet below()}
-          {#if closedMessage}
-            <Notice class="composer-error" role="status" tone="neutral" icon={Lock} message={closedMessage} copy={false} actions={canFinish ? finishAction : undefined} />
-            {#if finish.phase === "failed"}<Notice class="composer-error" title={t("collaboration.privateChat.actionFailed")} message={t(`collaboration.share.error.${finish.code}`)} onRetry={finishSetup} retryLabel={t("collaboration.privateChat.retry")} />{/if}
-          {/if}
-          {#if tooLarge}<Notice class="composer-error" message={t("chat.organization.messageTooLarge")} copy={false} />{/if}
-          {#if refusal}<Notice class="composer-error" role="status" tone="neutral" message={refusal} copy={false} />{/if}
-          {#if attachError}<Notice class="composer-error" message={attachError} copy={false} />{/if}
-          {#if primaryFolder.phase === "failed"}<Notice class="composer-error" message={primaryFolder.message} onRetry={loadPrimaryFolder} />{/if}
-          {#if send.phase === "failed"}<Notice class="composer-error" message={send.message} onRetry={post} />{/if}
-          {#if scheduleError}<Notice class="composer-error" message={scheduleError} copy={false} />{/if}
-        {/snippet}
       </ChatComposerFrame>
     </div>
   </div>
@@ -1330,9 +1332,9 @@
   .feed-canvas > :global(.feed-error) { width:fit-content; max-width:100%; margin-inline:auto; padding:1rem; font-size:calc(0.78rem * var(--type-scale)); }
   /* The dock floats over the feed end like a channel's, and only the composer takes pointer input. */
   .direct-composer-dock { position:absolute; inset:auto 0 0; z-index:1; display:flex; justify-content:center; padding:0.5rem var(--chat-conversation-gutter,1rem) 0.75rem; background:linear-gradient(to bottom,transparent var(--chat-composer-dock-backdrop-top,0px),var(--cal-bg) var(--chat-composer-dock-backdrop-top,0px)); pointer-events:none; }
-  .direct-composer { --composer-button-size:1.9rem; --composer-send-visual-size:2.35rem; --composer-control-size:var(--composer-button-size); width:min(100%,var(--chat-conversation-max-width,60rem)); pointer-events:auto; }
+  .direct-composer { --composer-button-size:1.9rem; --composer-send-visual-size:2.35rem; --composer-control-size:var(--composer-button-size); width:min(100%,var(--chat-conversation-max-width,60rem)); }
+  .direct-composer > :global(*) { pointer-events:auto; }
   .direct-blocked { display:grid; gap:0.25rem; width:min(100%,var(--chat-conversation-max-width,60rem)); padding:0.5rem; font-size:calc(0.75rem * var(--type-scale)); pointer-events:auto; }
-  .direct-composer :global(.composer-error) { padding:0 0.5rem 0.5rem; font-size:calc(0.7rem * var(--type-scale)); }
   .context-chips { display:flex; flex-wrap:wrap; gap:0.3rem; padding:0.65rem 0.5rem 0; }.context-chips button { display:flex; max-width:14rem; align-items:center; gap:0.25rem; border-radius:999px; background:var(--accent); padding:0.22rem 0.45rem; font-size:calc(0.68rem * var(--type-scale)); }.context-chips button span { color:var(--muted-foreground); }.context-chips .chip-label { overflow:hidden; color:inherit; text-overflow:ellipsis; white-space:nowrap; }
   .tool-button { display:grid; width:var(--composer-button-size); height:var(--composer-button-size); place-items:center; border-radius:0.5rem; color:var(--muted-foreground); }.tool-button:hover:not(:disabled),.tool-button.active { background:var(--accent); color:var(--foreground); }.tool-button:disabled,.tool-button[aria-disabled="true"] { opacity:0.45; }
   .send-button { display:grid; width:var(--composer-button-size); height:var(--composer-button-size); flex:0 0 auto; place-items:center; border-radius:999px; background:color-mix(in srgb,var(--primary) 92%,transparent); color:var(--primary-foreground); box-shadow:0 2px 7px color-mix(in srgb,var(--primary) 22%,transparent); }.send-button:disabled,.send-button[aria-disabled="true"] { opacity:0.45; }

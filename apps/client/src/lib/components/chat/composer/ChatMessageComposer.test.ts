@@ -152,6 +152,8 @@ describe("ChatMessageComposer", () => {
     await vi.waitFor(() => {
       expect(document.activeElement).toBe(target?.querySelector(".composer-blocker"));
     });
+    expect(target.querySelector(".composer-blocker")?.textContent).toContain(en.chat.organization.messageTooLarge);
+    expect(target.querySelector("[data-chat-composer-container] .composer-blocker")).toBeNull();
   });
 
   /** A post result for a reply that became an input of active work. */
@@ -545,7 +547,12 @@ describe("ChatMessageComposer", () => {
     imageTool?.click();
 
     await vi.waitFor(() => expect(pick).toHaveBeenCalledOnce());
-    await vi.waitFor(() => expect(root.querySelector(".composer-error")?.textContent).toContain(en.chatErrors.actions.fileAction));
+    await vi.waitFor(() => expect(root.querySelector(".composer-notice")?.textContent).toContain(en.chatErrors.actions.fileAction));
+    expect(root.querySelector("[data-chat-composer-container] .composer-notice")).toBeNull();
+
+    root.querySelector<HTMLButtonElement>(".composer-notice [data-notice-dismiss]")?.click();
+    await tick();
+    expect(root.querySelector(".composer-notice")).toBeNull();
   });
 
   it("summarizes the running work's latest plan above the composer until every step is done", async () => {

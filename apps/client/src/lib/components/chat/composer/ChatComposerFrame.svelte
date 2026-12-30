@@ -10,15 +10,15 @@
   import type { ChatComposerEditor } from "$lib/chat/composer/editor";
   import { sanitizeComposerText } from "$lib/chat/composer/hidden-characters";
   import { clipboardImageFiles, type ContextMeterRead } from "$lib/chat/composer/model";
-  import { MAX_TEXT_SNIPPET_BYTES, classifyPastedText } from "$lib/chat/composer/paste";
+  import { MAX_TEXT_SNIPPET_BYTES, classifyPastedText, type ComposerTextNotice } from "$lib/chat/composer/paste";
   import { revealContenteditableComposerCaret } from "$lib/chat/composer/scroll";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import Notice from "$lib/components/ui/Notice.svelte";
   import ChatFormattingToolbar from "./ChatFormattingToolbar.svelte";
 
   let {
     editorRoot = $bindable(),
+    textNotice = $bindable(null),
     editor,
     hero = false,
     collapsible = false,
@@ -46,10 +46,11 @@
     leading,
     trailing,
     actions,
-    below,
   }: {
     /** The editor host element, bound so the caller can construct the editor on it. */
     editorRoot?: HTMLDivElement;
+    /** What the last pasted or dropped text ran into, bound so the caller can show it with the composer's other notices. */
+    textNotice?: ComposerTextNotice | null;
     /** The editor the caller constructed on `editorRoot`, once it exists. */
     editor: () => ChatComposerEditor | undefined;
     hero?: boolean;
@@ -100,7 +101,7 @@
     onCopy?: (event: ClipboardEvent) => void;
     /** Reports when an input method composition starts and ends. */
     onCompositionChange?: (composing: boolean) => void;
-    /** Content above the editor, such as notices, attachment chips, and panels. */
+    /** Content above the editor inside the box, such as attachment chips and panels. */
     above?: Snippet;
     /** The open token menu, rendered over the editor. */
     menu?: Snippet;
@@ -110,20 +111,14 @@
     trailing?: Snippet;
     /** Send and stop controls after the meter. */
     actions?: Snippet;
-    /** Content below the editor, such as requests and errors. */
-    below?: Snippet;
   } = $props();
 
   const localization = getLocalization();
   const { t } = localization;
   let meterOpen = $state(false);
   let meterElement: HTMLElement | undefined = $state();
-  let removedHiddenCharacters = $state(0);
-  let pasteRefusal = $state<string | null>(null);
   let composing = $state(false);
   let formattingToolbar: ChatFormattingToolbar | undefined = $state();
-  /** The frame's own notices need the full layout, so they keep a collapsible composer open. */
-  const restingCollapsed = $derived(collapsible && collapsed && removedHiddenCharacters === 0 && !pasteRefusal);
 
   function handleKeydown(event: KeyboardEvent): void {
     if (formattingToolbar?.handleEditorKeydown(event)) return;
@@ -163,15 +158,14 @@
    */
   function receiveText(raw: string): void {
     const { text, hiddenCharacters } = sanitizeComposerText(raw);
-    removedHiddenCharacters = hiddenCharacters;
-    pasteRefusal = null;
+    textNotice = hiddenCharacters > 0
+      ? { tone: "warning", role: "status", message: t("chat.composer.paste.hiddenRemoved", hiddenCharacters) }
+      : null;
     if (!text) return;
     const placement = onLargeText ? classifyPastedText(text) : "inline";
     if (placement === "too_large") {
-      pasteRefusal = t(
-        "chat.composer.paste.tooLarge",
-        formatNumber(localization.locale, MAX_TEXT_SNIPPET_BYTES / (1024 * 1024), { style: "unit", unit: "megabyte" }),
-      );
+      const limit = formatNumber(localization.locale, MAX_TEXT_SNIPPET_BYTES / (1024 * 1024), { style: "unit", unit: "megabyte" });
+      textNotice = { tone: "neutral", role: "alert", message: t("chat.composer.paste.tooLarge", limit) };
     } else if (placement === "attachment") {
       onLargeText?.(text);
     } else {
@@ -223,14 +217,8 @@
   }
 </script>
 
-<section class:hero class:collapsible class:collapsed={restingCollapsed} class="chat-composer" data-chat-composer-container role="group" ondragover={(event) => event.preventDefault()} ondrop={handleDrop}>
+<section class:hero class:collapsible class:collapsed={collapsible && collapsed} class="chat-composer" data-chat-composer-container role="group" ondragover={(event) => event.preventDefault()} ondrop={handleDrop}>
   {@render above?.()}
-  {#if removedHiddenCharacters > 0}
-    <Notice class="composer-notice" tone="warning" role="status" message={t("chat.composer.paste.hiddenRemoved", removedHiddenCharacters)} onDismiss={() => { removedHiddenCharacters = 0; }} />
-  {/if}
-  {#if pasteRefusal}
-    <Notice class="composer-notice" message={pasteRefusal} onDismiss={() => { pasteRefusal = null; }} />
-  {/if}
   <div class="editor-shell">
     <!-- Taps on the padding around the editor, which is most of a collapsed row, still reach the editor. -->
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -290,7 +278,6 @@
       </div>
     </div>
   </div>
-  {@render below?.()}
 </section>
 
 <style>
@@ -339,8 +326,6 @@
   .context-tooltip strong { color: var(--muted-foreground); font-size: calc(0.7rem * var(--type-scale)); font-weight: 400; }
   .context-tooltip span { font-size: calc(0.733333rem * var(--type-scale)); }
   .context-tooltip small { max-width: 15rem; color: var(--muted-foreground); font-size: calc(0.633333rem * var(--type-scale)); line-height: calc(0.9rem * var(--type-scale)); }
-  .chat-composer :global(.composer-notice) { margin: 0.75rem 1.25rem 0; font-size: calc(0.733333rem * var(--type-scale)); }
-  .chat-composer :global(.composer-notice-end) { margin: 0 1.25rem 0.75rem; }
   @container chat-composer (max-width: 390px) { .toolbar-left { gap: 0.1rem; } .context-meter { display: none; } }
   @container chat-composer (max-width: 300px) { .composer-editor-frame { padding-inline: 0.8rem; } .composer-toolbar { padding-inline: 0.4rem; } }
   @media (prefers-reduced-motion: reduce) { .chat-composer { scroll-behavior: auto; } .chat-composer.collapsible { --composer-motion: 0ms linear; } .chat-composer.collapsible .toolbar-left > :global(*), .chat-composer.collapsible .toolbar-right > :global(*), .chat-composer.collapsed .toolbar-left > :global(:not(:first-child)), .chat-composer.collapsed .toolbar-right > :global(:not(:last-child)) { transition: none; } }

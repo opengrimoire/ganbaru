@@ -16,6 +16,13 @@ export const MAX_TEXT_SNIPPET_BYTES = attachmentLimits.maxTextSnippetBytes;
 /** Where incoming text goes: into the draft, into a text attachment, or nowhere because it is too large. */
 export type PastedTextPlacement = "inline" | "attachment" | "too_large";
 
+/** What the composer says about text it cleaned or refused. */
+export interface ComposerTextNotice {
+  tone: "neutral" | "warning";
+  role: "alert" | "status";
+  message: string;
+}
+
 const encoder = new TextEncoder();
 
 /**

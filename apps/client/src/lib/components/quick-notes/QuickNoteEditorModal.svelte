@@ -6,7 +6,6 @@
   import Baseline from "@lucide/svelte/icons/baseline";
   import Bold from "@lucide/svelte/icons/bold";
   import CaseSensitive from "@lucide/svelte/icons/case-sensitive";
-  import CornerDownLeft from "@lucide/svelte/icons/corner-down-left";
   import Heading1 from "@lucide/svelte/icons/heading-1";
   import Heading2 from "@lucide/svelte/icons/heading-2";
   import Brush from "@lucide/svelte/icons/brush";
@@ -1604,33 +1603,24 @@
           {/if}
           <div class={mobileLayout ? "mx-auto flex w-full max-w-3xl flex-1 flex-col px-5 pt-2" : "flex flex-1 flex-col pt-4 sm:pt-5"}>
             <div class="flex items-center gap-2">
-              <div class="relative flex min-w-0 flex-1">
-                <input
-                  bind:this={titleInput}
-                  type="text"
-                  value={title}
-                  maxlength={QUICK_NOTE_TITLE_MAX_CHARS}
-                  readonly={readOnly}
-                  class={["peer w-full min-w-0 bg-transparent font-semibold outline-none placeholder:opacity-55", mobileLayout ? "min-h-12 text-xl" : "text-lg", !readOnly && "pr-6"]}
-                  placeholder={t("quickNotes.editor.titlePlaceholder")}
-                  aria-label={t("quickNotes.editor.titlePlaceholder")}
-                  oninput={(event) => updateTitle(event.currentTarget.value)}
-                  onkeydown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      if (bodyHidden) checklistView?.focusFirst();
-                      else editor?.focus();
-                    }
-                  }}
-                />
-                {#if !readOnly}
-                  <!-- The symbol rests at the middle of the line, so it stays still while a short title is typed. An unseen copy of the title pushes it along once the text gets there, up to the room the input keeps at its end. -->
-                  <div class={["pointer-events-none absolute inset-0 hidden items-center gap-2 font-semibold peer-focus:flex", mobileLayout ? "text-xl" : "text-lg"]} aria-hidden="true" data-title-enter-hint>
-                    <span class="invisible min-w-1/2 overflow-hidden whitespace-pre">{title}</span>
-                    <CornerDownLeft class="size-4 shrink-0 opacity-55" strokeWidth={1.5} />
-                  </div>
-                {/if}
-              </div>
+              <input
+                bind:this={titleInput}
+                type="text"
+                value={title}
+                maxlength={QUICK_NOTE_TITLE_MAX_CHARS}
+                readonly={readOnly}
+                class={["min-w-0 flex-1 bg-transparent font-semibold outline-none placeholder:opacity-55", mobileLayout ? "min-h-12 text-xl" : "text-lg"]}
+                placeholder={t("quickNotes.editor.titlePlaceholder")}
+                aria-label={t("quickNotes.editor.titlePlaceholder")}
+                oninput={(event) => updateTitle(event.currentTarget.value)}
+                onkeydown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    if (bodyHidden) checklistView?.focusFirst();
+                    else editor?.focus();
+                  }
+                }}
+              />
               <!-- The pin centers on the title line, and the negative margins keep the button from growing the row and put the glyph on the right margin. -->
               {#if !readOnly && !mobileLayout}{@render pinButton(`${toolbarButton} -my-2 -mr-2 -translate-y-0.75`)}{/if}
             </div>

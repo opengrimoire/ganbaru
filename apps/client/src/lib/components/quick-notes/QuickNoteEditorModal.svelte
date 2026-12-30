@@ -1623,10 +1623,10 @@
                     }
                   }}
                 />
-                {#if title && !readOnly}
-                  <!-- An unseen copy of the title puts the symbol after its last character. A title too long to fit stops it in the room the input keeps at its end. -->
+                {#if !readOnly}
+                  <!-- The symbol rests at the middle of the line, so it stays still while a short title is typed. An unseen copy of the title pushes it along once the text gets there, up to the room the input keeps at its end. -->
                   <div class={["pointer-events-none absolute inset-0 hidden items-center gap-2 font-semibold peer-focus:flex", mobileLayout ? "text-xl" : "text-lg"]} aria-hidden="true" data-title-enter-hint>
-                    <span class="invisible min-w-0 overflow-hidden whitespace-pre">{title}</span>
+                    <span class="invisible min-w-1/2 overflow-hidden whitespace-pre">{title}</span>
                     <CornerDownLeft class="size-4 shrink-0 opacity-55" strokeWidth={1.5} />
                   </div>
                 {/if}

@@ -299,13 +299,13 @@ describe("QuickNoteEditorModal", () => {
     expect(buttonWithLabel("Text formatting").disabled).toBe(true);
   });
 
-  it("marks the end of a written title with the Enter symbol, which leads to the body", () => {
+  it("shows the Enter symbol on the title line before and after typing, and Enter leads to the body", () => {
     mountEditor();
-    const hint = (): Element | null => target.querySelector("[data-title-enter-hint]");
-    typeTitle("Packing list ");
-    expect(hint()?.textContent).toContain("Packing list ");
+    const hint = (): string | null | undefined => target.querySelector("[data-title-enter-hint]")?.textContent?.trim();
     typeTitle("");
-    expect(hint()).toBeNull();
+    expect(hint()).toBe("");
+    typeTitle("Packing list ");
+    expect(hint()).toBe("Packing list");
 
     titleInput().focus();
     titleInput().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));

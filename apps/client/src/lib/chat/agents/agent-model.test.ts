@@ -11,7 +11,7 @@ import type {
 import { en } from "$lib/i18n/messages/en";
 import { es } from "$lib/i18n/messages/es";
 import { translateFromPartialCatalog, type Translate } from "$lib/i18n/translator.svelte";
-import { agentModelState, agentNote, agentsWithoutModel, channelAgentModels } from "./agent-model";
+import { agentModelState, agentNote, agentSetupNote, agentsWithoutModel, channelAgentModels } from "./agent-model";
 
 const NOW = "2026-12-21T12:00:00Z";
 const FAMILY = "google";
@@ -221,6 +221,11 @@ describe("agentNote", () => {
     const unconfigured = agent("Neon 4", "model", { configurationState: "provider_unavailable" });
     expect(agentNote(tEn, unconfigured, withoutModel, true)).toBe("Needs setup");
     expect(agentNote(tEn, unconfigured, withoutModel, false)).toBeNull();
+  });
+
+  it("leaves the missing model to the mark on rows that show only the setup note", () => {
+    expect(agentSetupNote(tEn, argon, true)).toBeNull();
+    expect(agentSetupNote(tEn, agent("Neon 4", "model", { configurationState: "provider_unavailable" }), true)).toBe("Needs setup");
   });
 });
 

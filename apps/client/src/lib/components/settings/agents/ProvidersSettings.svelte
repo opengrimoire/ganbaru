@@ -4,7 +4,6 @@
   import Plus from "@lucide/svelte/icons/plus";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import Search from "@lucide/svelte/icons/search";
-  import CircleQuestionMark from "@lucide/svelte/icons/circle-question-mark";
   import Trash2 from "@lucide/svelte/icons/trash";
   import ArchiveRestore from "@lucide/svelte/icons/archive-restore";
   import Eye from "@lucide/svelte/icons/eye";
@@ -25,6 +24,7 @@
   import { modelCompany, modelCompanyForIdentity, type ModelCompanyIdentity } from "$lib/chat/composer/model-company";
   import { familiesInPickerOrder, providersInPickerOrder } from "$lib/chat/composer/model-picker-model";
   import { shortModelName } from "$lib/chat/models/model-lines";
+  import ChatAgentMarks from "$lib/components/chat/identity/ChatAgentMarks.svelte";
   import ChatModelAvatar from "$lib/components/chat/identity/ChatModelAvatar.svelte";
   import type { Component, ComponentProps } from "svelte";
   import type AcpRegistryDialogComponent from "./AcpRegistryDialog.svelte";
@@ -779,20 +779,8 @@
   <div class="model-row" class:archived={agent.hiddenAt !== null}>
     <ChatModelAvatar familyId={company.iconFamilyId} label={company.name} size={25} />
     <div class="model-identity">
-      <div class="model-title">
-        <span class="model-name">@{name}</span>
-        {#if agent.agentKind === "line"}
-          <span
-            class="latest-mark"
-            role="img"
-            aria-label={t("settings.agents.roster.latest")}
-            data-app-tooltip={t("settings.agents.roster.latest")}
-          ><CircleQuestionMark size={14} strokeWidth={1.8} aria-hidden="true" /></span>
-        {/if}
-      </div>
-      {#if chat.agentsWithoutModel.has(agent.participant.id)}
-        <small class="model-note">{t("chat.organization.modelNotOnAccount")}</small>
-      {/if}
+      <span class="model-name">@{name}</span>
+      <ChatAgentMarks {agent} />
     </div>
     <div class="model-actions">
       <Switch
@@ -932,11 +920,7 @@
   .model-search:focus-within { color:var(--foreground); }
   .model-list { display:grid; }
   .model-row { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:0.65rem; border-bottom:1px solid var(--border); padding:0.62rem 0.25rem; }
-  /* The negative margin lets a note under the name fit in the row without making it taller than its neighbors. */
-  .model-identity { display:grid; min-width:0; margin-block:-0.3rem; }
-  .model-title { display:flex; min-width:0; align-items:center; gap:0.35rem; }
-  .model-note { overflow:hidden; color:var(--muted-foreground); font-size:calc(0.65rem * var(--type-scale)); line-height:0.9rem; text-overflow:ellipsis; white-space:nowrap; }
-  .latest-mark { display:inline-grid; flex:0 0 auto; place-items:center; color:var(--muted-foreground); }
+  .model-identity { display:flex; min-width:0; align-items:center; }
   .model-name { overflow:hidden; color:var(--foreground); font-size:calc(0.8rem * var(--type-scale)); font-weight:550; line-height:1.1rem; text-overflow:ellipsis; white-space:nowrap; }
   .model-actions { display:flex; flex-shrink:0; align-items:center; gap:0.45rem; }
   .models-empty { padding:0.9rem 0.25rem; color:var(--muted-foreground); font-size:calc(0.75rem * var(--type-scale)); }

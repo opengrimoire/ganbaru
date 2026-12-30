@@ -1,0 +1,17 @@
+<script lang="ts">
+  /** Lucide's `bot-x` glyph, drawn here because the installed Lucide version does not include it. */
+  let { size = 24, strokeWidth = 2 }: { size?: number; strokeWidth?: number; "aria-hidden"?: "true" } = $props();
+</script>
+
+<svg
+  width={size}
+  height={size}
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width={strokeWidth}
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  aria-hidden="true"
+  focusable="false"
+><path d="M12 8V4H8" /><path d="M15 13v1.5" /><path d="m18 17 4 4" /><path d="M2 14h2" /><path d="M20 13.5V10a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h8" /><path d="m22 17-4 4" /><path d="M9 13v2" /></svg>

@@ -105,17 +105,26 @@ export function agentsWithoutModel(
 }
 
 /**
- * Why `agent` cannot start work here, as the secondary text beside its name where agents are listed or picked, or
- * `null` when nothing stops it.
+ * The secondary text beside an agent that needs setup on this device, or `null`. Rows that list or add agents show a
+ * missing model as a mark after the name instead, through `ChatAgentMarks`.
  */
+export function agentSetupNote(
+  t: Translate,
+  agent: Pick<ChatAiAgentRead, "configurationState">,
+  localExecution = CHAT_LOCAL_EXECUTION,
+): string | null {
+  return agentNeedsSetupHere(agent.configurationState, localExecution) ? t("chat.organization.needsSetup") : null;
+}
+
+/** Why `agent` cannot start work here, as the text under its name in the `@` menu, or `null` when nothing stops it. */
 export function agentNote(
   t: Translate,
   agent: Pick<ChatAiAgentRead, "participant" | "configurationState">,
   withoutModel: ReadonlySet<ChatParticipantId>,
   localExecution = CHAT_LOCAL_EXECUTION,
 ): string | null {
-  if (agentNeedsSetupHere(agent.configurationState, localExecution)) return t("chat.organization.needsSetup");
-  return withoutModel.has(agent.participant.id) ? t("chat.organization.modelNotOnAccount") : null;
+  return agentSetupNote(t, agent, localExecution)
+    ?? (withoutModel.has(agent.participant.id) ? t("chat.organization.modelNotOnAccount") : null);
 }
 
 /** An agent that lost its model, as the notifications list shows it. */

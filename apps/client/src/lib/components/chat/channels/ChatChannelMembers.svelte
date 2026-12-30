@@ -6,13 +6,14 @@
   import X from "@lucide/svelte/icons/x";
   import * as chatApi from "$lib/api/chat";
   import { CollaborationError, leavePrivateChannel, setChannelAdmin, stopSharingScope, type ChannelPerson } from "$lib/api/collaboration";
-  import { agentNote } from "$lib/chat/agents/agent-model";
+  import { agentSetupNote } from "$lib/chat/agents/agent-model";
   import { agentsInSettingsOrder } from "$lib/chat/agents/agent-order";
   import { summarizeChannelMembers } from "$lib/chat/agents/channel-members";
   import { adminCandidates, channelAdminView, type ChannelPersonRow } from "$lib/chat/channel-admins";
   import { peopleInTierOrder, projectMemberTier, type PersonTier, type TieredPerson } from "$lib/chat/channel-people";
   import type { ChatAiAgentRead, ChatChannelRead } from "$lib/chat/contracts";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
+  import ChatAgentMarks from "$lib/components/chat/identity/ChatAgentMarks.svelte";
   import ChatParticipantAvatar from "$lib/components/chat/identity/ChatParticipantAvatar.svelte";
   import LocalPersonAvatar from "$lib/components/contacts/LocalPersonAvatar.svelte";
   import MemberRoleChip from "$lib/components/contacts/MemberRoleChip.svelte";
@@ -493,7 +494,8 @@
     </div>
   {/snippet}
   {#snippet row(agent)}
-    <MemberRow name={agent.participant.displayName} detail={agentNote(t, agent, chat.agentsWithoutModel)}>
+    <MemberRow name={agent.participant.displayName} detail={agentSetupNote(t, agent)}>
+      {#snippet marks()}<ChatAgentMarks {agent} />{/snippet}
       {#snippet avatar()}<ChatParticipantAvatar participant={agent.participant} {agent} size={AVATAR_SIZE} />{/snippet}
       {#snippet trailing()}
         <button type="button" class="member-icon-button" aria-label={t("chat.organization.removeAgent", agent.participant.displayName)} disabled={busy} onclick={() => void removeAgent(agent)}><X size={14} /></button>

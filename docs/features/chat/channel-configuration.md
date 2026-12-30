@@ -56,7 +56,7 @@ A provider's catalog lists the models that one account can use. A model can be m
 
 A line agent moves to the newest model of its line, so it misses its model only when the whole line is missing. Any other agent keeps its exact model. When the model is missing:
 
-- The agent and its messages stay. "Not available on your account" shows as secondary text beside or under its name in Settings, in channels, and in the `@` menu. The name itself never changes.
+- The agent and its messages stay, and its name never changes. A crossed bot icon follows the name in Settings, in Project settings, in channel member lists, and where agents are added. Its tooltip says "Not available on your account". The `@` menu shows that text under the name.
 - A mention of it starts no work. The composer says why, and the person picks another agent. Ganbaru never swaps the model.
 - One row appears in [Notifications](../notifications.md) when the agent is on and in a channel. A line that the account never offered adds no row, because nothing changed for the person.
 

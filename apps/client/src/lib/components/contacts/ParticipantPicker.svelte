@@ -5,8 +5,9 @@
   import Plus from "@lucide/svelte/icons/plus";
   import UserRoundPlus from "@lucide/svelte/icons/user-round-plus";
   import X from "@lucide/svelte/icons/x";
-  import { agentNote } from "$lib/chat/agents/agent-model";
+  import { agentSetupNote } from "$lib/chat/agents/agent-model";
   import type { ChatAiAgentRead } from "$lib/chat/contracts";
+  import ChatAgentMarks from "$lib/components/chat/identity/ChatAgentMarks.svelte";
   import ChatParticipantAvatar from "$lib/components/chat/identity/ChatParticipantAvatar.svelte";
   import ProjectPickerMobileDialog from "$lib/components/projects/pickers/ProjectPickerMobileDialog.svelte";
   import SharePersonAvatar from "$lib/components/sharing/SharePersonAvatar.svelte";
@@ -17,7 +18,6 @@
   import SearchField from "$lib/components/ui/SearchField.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
-  import { useChat } from "$lib/stores/chat.svelte";
   import { getContacts } from "$lib/stores/contacts.svelte";
   import { cn } from "$lib/utils";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
@@ -108,7 +108,6 @@
 
   let query = $state("");
   const contacts = getContacts();
-  const chat = useChat();
   let selectedAgentIds = $state<ReadonlySet<string>>(new Set());
   let selectedContactKeys = $state<ReadonlySet<string>>(new Set());
   let selectedPersonKeys = $state<ReadonlySet<string>>(new Set());
@@ -284,12 +283,12 @@
         <p class="picker-empty">{t("contacts.picker.noMatches")}</p>
       {/if}
       {#each agentGroup.matching as agent (agent.participant.id)}
-        {@const note = agentNote(t, agent, chat.agentsWithoutModel)}
+        {@const note = agentSetupNote(t, agent)}
         <label class="menu-item cursor-pointer gap-2.5">
           <Checkbox checked={selectedAgentIds.has(agent.participant.id)} onChange={(checked) => setAgentSelected(agent.participant.id, checked)} />
           <ChatParticipantAvatar participant={agent.participant} {agent} size={AVATAR_SIZE} />
           <span class="flex min-w-0 flex-1 flex-col">
-            <span class="truncate" dir="auto">{agent.participant.displayName}</span>
+            <span class="flex min-w-0 items-center"><span class="truncate" dir="auto">{agent.participant.displayName}</span><ChatAgentMarks {agent} /></span>
             {#if note}<span class="truncate text-panel-detail text-muted-foreground">{note}</span>{/if}
           </span>
         </label>

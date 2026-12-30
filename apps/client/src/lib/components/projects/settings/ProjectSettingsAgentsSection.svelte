@@ -13,6 +13,7 @@
     type ProjectRosterAgent,
   } from "$lib/api/project-agents";
   import type { ChatAiAgentRead, ChatParticipantRead } from "$lib/chat/contracts";
+  import ChatAgentMarks from "$lib/components/chat/identity/ChatAgentMarks.svelte";
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
   import type { ParticipantSelection } from "$lib/components/contacts/model";
   import ParticipantPicker from "$lib/components/contacts/ParticipantPicker.svelte";
@@ -24,6 +25,7 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { userErrorMessage } from "$lib/i18n/user-errors";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getChat } from "$lib/stores/chat.svelte";
   import { getProjectPeople } from "$lib/stores/project-people.svelte";
   import { getProjectRoster } from "$lib/stores/project-roster.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
@@ -80,6 +82,7 @@
   const { t } = localization;
   const people = getProjectPeople();
   const projectRoster = getProjectRoster();
+  const chat = getChat();
   let offer = $state.raw<OfferRead>({ phase: "loading", projectId: "" });
   let change = $state.raw<Change>({ phase: "idle" });
   let removal = $state.raw<Removal>({ phase: "idle" });
@@ -255,6 +258,12 @@
     return label?.name ?? t("collaboration.share.unknownPerson");
   }
 
+  /** This person's own agent behind a roster row, which its marks describe; null for another person's agent. */
+  function ownIdentity(agent: ProjectRosterAgent): ChatAiAgentRead | null {
+    if (agent.localAgentId === null) return null;
+    return chat.agentIdentities.find((identity) => identity.participant.id === agent.localAgentId) ?? null;
+  }
+
   function participant(agent: ProjectRosterAgent): ChatParticipantRead {
     return {
       id: agent.localAgentId ?? agent.participantId,
@@ -307,7 +316,9 @@
         {#each roster as agent (agent.participantId)}
           {@const owner = ownerName(agent)}
           {@const name = agentName(agent)}
+          {@const own = ownIdentity(agent)}
           <MemberRow {name} detail={agent.available ? owner : t("projects.settings.agents.unavailable")}>
+            {#snippet marks()}{#if own}<ChatAgentMarks agent={own} />{/if}{/snippet}
             {#snippet avatar()}
               {#if agentAvatar}
                 {@const AgentAvatar = agentAvatar}

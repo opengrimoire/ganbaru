@@ -3,8 +3,8 @@
 use crate::Voice;
 use crate::drops::{Bubble, Drops, Place};
 use crate::dsp::{
-    Arrivals, BLOCK_FRAMES, Biquad, Block, Frame, OnePole, RATE, Random, Wander, from_decibels,
-    pan_gains, smoothing,
+    Arrivals, BLOCK_FRAMES, Biquad, Block, Frame, RATE, Random, Wander, from_decibels, pan_gains,
+    smoothing,
 };
 use crate::field::{DropField, FieldBand, FieldDrops};
 
@@ -40,118 +40,6 @@ impl<const PARTS: usize> Glide<PARTS> {
             level[1] += step[1];
         }
         self.levels
-    }
-}
-
-/// One stretch of a thunder roll.
-#[derive(Clone, Copy)]
-struct Clap {
-    /// Seconds until it is heard.
-    delay: f32,
-    rise: f32,
-    fall: f32,
-    level: f32,
-    gains: Frame,
-}
-
-/// Far thunder: rolls of several claps that arrive one after another and die away slowly.
-pub(crate) struct Thunder {
-    random: Random,
-    next_roll: f32,
-    claps: Vec<Clap>,
-    age: f32,
-    level: Glide<1>,
-    /// Brightness of the current roll, from 0 (far) to 1 (closer).
-    edge: f32,
-    rumble: [[OnePole; 2]; 2],
-    edge_filter: [Biquad; 2],
-    block_edges: [OnePole; 2],
-    flutter: Wander,
-}
-
-impl Thunder {
-    const MEAN_PAUSE: f32 = 26.0;
-
-    pub(crate) fn new(mut random: Random) -> Self {
-        let filters = || [OnePole::low_pass(95.0), OnePole::low_pass(150.0)];
-        Self {
-            next_roll: random.between(3.0, 9.0),
-            claps: Vec::with_capacity(12),
-            age: 0.0,
-            level: Glide::silent(),
-            edge: 0.0,
-            rumble: [filters(), filters()],
-            edge_filter: [Biquad::band_pass(320.0, 0.6), Biquad::band_pass(320.0, 0.6)],
-            block_edges: [OnePole::low_pass(24.0), OnePole::low_pass(24.0)],
-            flutter: Wander::new(random.fork(), 0.10),
-            random,
-        }
-    }
-
-    fn start_roll(&mut self) {
-        self.claps.clear();
-        self.age = 0.0;
-        self.edge = self.random.unit().powi(2);
-        let strength = self.random.between(0.45, 1.0);
-        let center = self.random.noise() * 0.7;
-        let count = 4 + (self.random.unit() * 6.0) as usize;
-        let mut delay = 0.0;
-        for index in 0..count {
-            let fade = 1.0 - 0.6 * index as f32 / count as f32;
-            self.claps.push(Clap {
-                delay,
-                rise: self.random.between(0.05, 0.45) * (1.3 - self.edge),
-                fall: self.random.between(0.7, 2.6),
-                level: strength * fade * self.random.between(0.35, 1.0),
-                gains: pan_gains((center + self.random.noise() * 0.5).clamp(-1.0, 1.0) * 0.7),
-            });
-            delay += self.random.between(0.15, 1.5);
-        }
-    }
-
-    fn roll_levels(&self) -> Frame {
-        let mut levels = [0.0; 2];
-        for clap in &self.claps {
-            let time = self.age - clap.delay;
-            if time <= 0.0 {
-                continue;
-            }
-            let shape = (1.0 - (-time / clap.rise).exp()) * (-time / clap.fall).exp();
-            levels[0] += clap.level * shape * clap.gains[0];
-            levels[1] += clap.level * shape * clap.gains[1];
-        }
-        levels
-    }
-}
-
-impl Voice for Thunder {
-    fn render(&mut self, block: &mut Block, strength: f32) {
-        self.age += BLOCK_SECONDS;
-        self.next_roll -= BLOCK_SECONDS * strength;
-        if self.next_roll <= 0.0 {
-            self.start_roll();
-            self.next_roll = 9.0 + self.random.wait(Self::MEAN_PAUSE).min(70.0);
-        }
-        let flutter = from_decibels(5.0 * self.flutter.advance());
-        let target = self.roll_levels().map(|level| level * flutter * strength);
-        let [before] = self.level.levels;
-        self.level.aim([target]);
-        if target.iter().chain(&before).all(|level| *level < 1e-5) {
-            self.level = Glide::silent();
-            return;
-        }
-        for frame in block {
-            let [level] = self.level.next();
-            let common = self.random.noise();
-            for channel in 0..2 {
-                let noise = 0.8 * common + 0.6 * self.random.noise();
-                let [first, second] = &mut self.rumble[channel];
-                let low = second.low(first.low(noise)) * 9.0;
-                let edge = self.edge_filter[channel].process(noise) * 0.55 * self.edge;
-                let sound = self.block_edges[channel].high(low + edge);
-                frame[channel] += sound * level[channel];
-            }
-        }
     }
 }
 

@@ -39,6 +39,8 @@ The app generates its own layers while they play, so they need no audio files an
 
 Rain is never only noise. Plain noise sounds like frying, because real rain is thousands of separate impacts over a low, steady body. Each rain layer therefore combines a rolled-off body with random drops of different size, pitch, distance, and direction.
 
+Thunder is built from the shape of a lightning channel, because that shape makes the claps and the rolls. Every strike is different, gets duller as it rolls away, and rests in silence before the next one. Strikes stay kilometers away and swell from a murmur, so that thunder never startles a person who works or sleeps.
+
 Users can add their own local audio loops as layers, with a chosen name and icon from the playlist icon picker.
 
 - On desktop, original files stay in place.

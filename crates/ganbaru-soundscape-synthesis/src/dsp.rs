@@ -106,10 +106,14 @@ pub(crate) struct OnePole {
 
 impl OnePole {
     pub(crate) fn low_pass(frequency: f32) -> Self {
-        Self {
-            share: 1.0 - (-TAU * frequency / RATE).exp(),
-            value: 0.0,
-        }
+        let mut filter = Self::default();
+        filter.tune(frequency);
+        filter
+    }
+
+    /// Moves the edge without a jump in the sound.
+    pub(crate) fn tune(&mut self, frequency: f32) {
+        self.share = 1.0 - (-TAU * frequency / RATE).exp();
     }
 
     #[inline]

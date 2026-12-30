@@ -43,6 +43,10 @@ fn band(frames: &[Frame], ear: usize, frequency: f64) -> Vec<f64> {
         .collect()
 }
 
+fn mean(values: &[f64]) -> f64 {
+    values.iter().sum::<f64>() / values.len() as f64
+}
+
 fn power(samples: &[f64]) -> f64 {
     samples.iter().map(|sample| sample * sample).sum::<f64>() / samples.len() as f64
 }
@@ -212,4 +216,90 @@ fn layers_with_other_seeds_do_not_move_together() {
     let first: Vec<f64> = weather(1, 1.0).into_iter().map(f64::from).collect();
     let second: Vec<f64> = weather(2, 1.0).into_iter().map(f64::from).collect();
     assert!(correlation(&first, &second).abs() < 0.4);
+}
+
+/// Power of one ear in steps of 15 ms, through a band around `frequency`.
+fn envelope(frames: &[Frame], frequency: f64) -> Vec<f64> {
+    band(frames, 0, frequency)
+        .chunks_exact(SAMPLE_RATE as usize * 15 / 1_000)
+        .map(power)
+        .collect()
+}
+
+fn decibels(power: f64) -> f64 {
+    10.0 * power.max(1e-15).log10()
+}
+
+#[test]
+fn thunder_rolls_in_claps_instead_of_swelling_like_noise() {
+    let sounding_roughness = |envelope: &[f64]| {
+        let seconds: Vec<&[f64]> = envelope.chunks_exact(66).collect();
+        let loudest = seconds
+            .iter()
+            .map(|second| mean(second))
+            .fold(0.0, f64::max);
+        let roughness: Vec<f64> = seconds
+            .iter()
+            .filter(|second| mean(second) > loudest / 100.0)
+            .map(|second| {
+                let levels: Vec<f64> = second.iter().map(|power| decibels(*power)).collect();
+                let middle = mean(&levels);
+                let spread: Vec<f64> = levels
+                    .iter()
+                    .map(|level| (level - middle).powi(2))
+                    .collect();
+                mean(&spread).sqrt()
+            })
+            .collect();
+        mean(&roughness)
+    };
+    let noise = envelope(&listen(LayerKind::Brown, SEED, 20, 1.0), 500.0);
+    let thunder = envelope(&listen(LayerKind::Thunder, SEED, 90, 1.0), 500.0);
+    let (noise, thunder) = (sounding_roughness(&noise), sounding_roughness(&thunder));
+    assert!(thunder > 1.4 * noise, "{thunder} dB against {noise} dB");
+}
+
+#[test]
+fn thunder_gets_duller_as_it_rolls_away() {
+    // Every strike has its own shape, so the rule shows in the mean of several.
+    let dulling: Vec<f64> = (0..8)
+        .map(|seed| {
+            let frames = listen(LayerKind::Thunder, seed, 18, 1.0);
+            let (lows, highs) = (envelope(&frames, 125.0), envelope(&frames, 1_000.0));
+            let start = lows.iter().position(|power| *power > 1e-8).unwrap();
+            let brightness = |seconds: usize| {
+                let from = start + seconds * 66;
+                let range = from..from + 4 * 66;
+                decibels(mean(&highs[range.clone()])) - decibels(mean(&lows[range]))
+            };
+            brightness(0) - brightness(8)
+        })
+        .collect();
+    assert!(mean(&dulling) > 3.0, "{dulling:?}");
+}
+
+#[test]
+fn thunder_approaches_before_it_is_loud_and_rests_after_it() {
+    // Two thirds of a second before a clap, and the 60 ms in which a sudden sound startles.
+    const BEFORE: usize = 45;
+    const MOMENT: usize = 4;
+    for seed in 0..6 {
+        let levels = envelope(&listen(LayerKind::Thunder, seed, 90, 1.0), 250.0);
+        let moments: Vec<f64> = levels.windows(MOMENT).map(mean).collect();
+        let loudest = moments.iter().copied().fold(0.0, f64::max);
+        for (index, before) in moments.windows(BEFORE).enumerate() {
+            let Some(now) = moments.get(index + BEFORE + MOMENT) else {
+                break;
+            };
+            let rise = decibels(*now) - decibels(before.iter().copied().fold(0.0, f64::max));
+            assert!(
+                *now < loudest / 4.0 || rise < 14.0,
+                "seed {seed}: {rise} dB after {index}"
+            );
+        }
+        let quiet = moments
+            .split(|power| *power > loudest * 1e-4)
+            .map(<[f64]>::len);
+        assert!(quiet.max().unwrap() > 300, "seed {seed}");
+    }
 }

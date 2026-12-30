@@ -12,16 +12,18 @@ mod nature;
 mod noise;
 mod rain;
 mod room;
+mod thunder;
 mod variation;
 
 #[cfg(test)]
 mod tests;
 
 use dsp::{Random, from_decibels, soften_peak};
-use nature::{Stream, Thunder, Waves, Wind};
+use nature::{Stream, Waves, Wind};
 use noise::{Noise, NoiseColor};
 use rain::{DistantRain, Dripping, LeafRain, OpenRain, PuddleRain, RoofRain, WindowRain};
 use serde::{Deserialize, Serialize};
+use thunder::Thunder;
 
 pub use dsp::{BLOCK_FRAMES, Block, Frame, SAMPLE_RATE};
 pub use variation::{HIGHEST_DECIBELS, LOWEST_DECIBELS, Variation, gain};

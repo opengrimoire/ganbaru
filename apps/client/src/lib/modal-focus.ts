@@ -170,10 +170,25 @@ export function captureFocusOrigin(): () => void {
   };
 }
 
-/** Focus a modal, contain Tab navigation, and return focus when it closes. */
+/**
+ * Focus an element for a key press, so its `:focus-visible` highlight shows.
+ *
+ * Focus that a script moves away from an element focused with the pointer, such as a text field a person clicked into,
+ * does not match `:focus-visible` by itself. A browser that ignores the option focuses as usual.
+ */
+export function focusFromKeyboard(element: HTMLElement | null | undefined): void {
+  element?.focus({ focusVisible: true });
+}
+
+/**
+ * Focus a modal, contain Tab navigation, and return focus when it closes.
+ *
+ * `fromKeyboard` shows the focus highlight at once, for a modal that a shortcut opened.
+ */
 export function activateModalFocus(
   container: HTMLElement,
   initialFocus: HTMLElement | null = null,
+  fromKeyboard = false,
 ): () => void {
   const returnFocus = captureFocusReturn();
   const handleKeydown = (event: KeyboardEvent): void => {
@@ -182,7 +197,8 @@ export function activateModalFocus(
   document.addEventListener("keydown", handleKeydown, true);
   queueMicrotask(() => {
     const target = initialFocus ?? visibleFocusableElements(container)[0] ?? container;
-    target.focus();
+    if (fromKeyboard) focusFromKeyboard(target);
+    else target.focus();
   });
 
   return () => {

@@ -1,3 +1,5 @@
+import { focusFromKeyboard } from "$lib/modal-focus";
+
 /** Menu rows a key can move to: every `menuitem` that is not disabled. */
 const MENU_ITEM_SELECTOR = '[role="menuitem"]:not([disabled]):not([aria-disabled="true"])';
 
@@ -46,6 +48,6 @@ export function moveMenuFocus(menu: HTMLElement, key: string): boolean {
   const active = document.activeElement;
   const next = menuFocusIndex(key, items.findIndex((item) => item === active), items.length);
   if (next === null) return false;
-  items[next]?.focus();
+  focusFromKeyboard(items[next]);
   return true;
 }

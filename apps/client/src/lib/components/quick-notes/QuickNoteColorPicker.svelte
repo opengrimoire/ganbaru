@@ -168,7 +168,7 @@
   $effect(() => {
     if (!open || mobileLayout) return;
     const deactivateFocus = palette
-      ? activateModalFocus(palette)
+      ? activateModalFocus(palette, null, returnToOrigin !== null)
       : () => undefined;
     window.addEventListener("keydown", handlePickerKeydown, true);
     return () => {

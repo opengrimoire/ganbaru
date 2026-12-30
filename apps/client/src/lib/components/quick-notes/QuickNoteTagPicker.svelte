@@ -10,7 +10,7 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { userErrorMessage } from "$lib/i18n/user-errors";
   import { formatShortcut } from "$lib/keyboard-shortcuts";
-  import { activateModalFocus, captureFocusOrigin } from "$lib/modal-focus";
+  import { activateModalFocus, captureFocusOrigin, focusFromKeyboard } from "$lib/modal-focus";
   import { menuFocusIndex } from "$lib/utils/menu-keyboard";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import { pickQuickNoteTagColor } from "$lib/quick-notes/tags";
@@ -119,7 +119,8 @@
     open = true;
     await tick();
     place();
-    currentRow()?.focus();
+    if (returnToOrigin) focusFromKeyboard(currentRow());
+    else currentRow()?.focus();
   }
 
   /** Opens the picker for its shortcut; closing it gives the keyboard back to what had it. */
@@ -230,7 +231,7 @@
     if (next === null) return;
     event.preventDefault();
     event.stopPropagation();
-    choices[next]?.focus();
+    focusFromKeyboard(choices[next]);
   }
 
   function handlePickerKeydown(event: KeyboardEvent): void {
@@ -255,7 +256,7 @@
   $effect(() => {
     if (!open || mobileLayout) return;
     const deactivateFocus = picker
-      ? activateModalFocus(picker, untrack(currentRow))
+      ? activateModalFocus(picker, untrack(currentRow), returnToOrigin !== null)
       : () => undefined;
     // An error under the new tag's name changes the height, so a picker above its button stays against it.
     const observer = picker ? new ResizeObserver(place) : null;

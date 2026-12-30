@@ -11,6 +11,7 @@
     swatchGridWidthRem,
     swatchGridFillMaxWidthRem,
   } from "$lib/color/swatch-grid";
+  import { focusFromKeyboard } from "$lib/modal-focus";
   import type { Theme } from "$lib/themes";
   import { cn } from "$lib/utils";
 
@@ -103,7 +104,7 @@
   }
 
   function focusSwatch(index: number): void {
-    grid?.querySelector<HTMLButtonElement>(`[data-color-index="${index}"]`)?.focus();
+    focusFromKeyboard(grid?.querySelector<HTMLButtonElement>(`[data-color-index="${index}"]`));
   }
 
   function handleKeydown(event: KeyboardEvent, index: number): void {

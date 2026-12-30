@@ -1381,6 +1381,7 @@
         onResize={(ratio) => workspaceTabs.resizeSplit(workspaceTabs.activeTabId, ratio)}
         reloads={workspaceTabs.paneReloads}
         keptViewLimit={DESKTOP_KEPT_VIEW_LIMIT}
+        restoring={workspaceTabs.restoring}
         bind:area={splitArea}
       >
         {#snippet content(pane)}

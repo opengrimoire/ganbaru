@@ -664,7 +664,6 @@
               slices={taskQuery.dashboardSlices}
               loading={projects.taskViewLoading}
               onSlicesChange={(nextSlices) => taskQuery.setDashboardSlices(nextSlices)}
-              filtersActive={taskQuery.dataFiltersActive}
               loadError={taskQuery.loadError}
               onRetry={() => taskQuery.retryCurrent(routeUi.selectedTaskIds, routeUi.selectedTaskId)}
               onOpenTask={(task) => routeUi.openTask(task)}

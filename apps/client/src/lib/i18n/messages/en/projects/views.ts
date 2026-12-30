@@ -140,9 +140,6 @@ export const views = {
     leadTimesEmpty: "Completed tasks show how long they took here",
     median: "Median",
     typical: "85%",
-    emptyTitle: "No tasks yet",
-    emptyHint: "Tasks you add to this project show their progress, pace, and deadlines here.",
-    noMatches: "No tasks match the current filters",
     loadFailed: "Could not load the overview.",
   },
   columns: {

@@ -143,9 +143,6 @@ export const views = {
     leadTimesEmpty: "Las tareas completadas muestran aquí cuánto tardaron",
     median: "Mediana",
     typical: "85%",
-    emptyTitle: "Aún no hay tareas",
-    emptyHint: "Las tareas que agregues a este proyecto mostrarán aquí su progreso, ritmo y fechas.",
-    noMatches: "Ninguna tarea coincide con los filtros actuales",
     loadFailed: "No se pudo cargar el resumen.",
   },
   columns: {

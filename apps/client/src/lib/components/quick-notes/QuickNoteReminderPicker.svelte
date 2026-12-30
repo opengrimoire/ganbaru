@@ -308,15 +308,17 @@
     <div class="surface-floating-body shrink-0 pb-0">
       <button type="button" class="menu-item" onclick={() => void showList()}>
         <ChevronLeft class="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-        <span class="min-w-0 flex-1 truncate">{t("quickNotes.reminder.custom")}</span>
+        <span class="min-w-0 flex-1 truncate">{t("quickNotes.reminder.back")}</span>
       </button>
     </div>
     <div use:scrollEdgeFadeAction class="surface-floating-body min-h-0 overflow-y-auto overscroll-contain">
-      <div class="grid grid-cols-[minmax(0,1fr)_6rem] items-start gap-2">
+      <!-- The month arrows sit under the arrow of the return row. -->
+      <div class="grid grid-cols-[minmax(0,1fr)_6rem] items-start gap-2 [&_[data-picker-header]]:px-0.75">
         <MiniDatePicker selectedDate={startDate} minDate={earliestPickableDate(nowMs, timeZone)} small highlightToday={false}
           activeHighlight="primary" onActiveDateChange={(date) => pickDraft({ ...draft, date })} onSelect={pickDate} />
+        <!-- The calendar alone sets the height, so the times fill it whatever number of weeks the month has. -->
         <div bind:this={timeList} role="group" aria-label={t("quickNotes.reminder.time")}
-          class="[&_button]:rounded-floating-item [&_button:focus]:bg-primary! [&_button:focus]:text-primary-foreground!">
+          class="relative self-stretch [--scroll-fade-bottom-size:0.75rem] [--scroll-fade-size:0.75rem] [&_.time-picker-scroll]:absolute [&_.time-picker-scroll]:inset-0 [&_.time-picker-scroll]:max-h-none [&_button]:rounded-floating-item [&_button:focus]:bg-primary! [&_button:focus]:text-primary-foreground!">
           <TimePicker currentTime={draft.time} scrollTime={centeredTime} onSelect={pickTime} />
         </div>
       </div>

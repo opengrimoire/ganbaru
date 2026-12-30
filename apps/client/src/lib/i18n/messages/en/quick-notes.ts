@@ -20,6 +20,7 @@ export const quickNotes = {
     tomorrow: "Tomorrow",
     nextWeek: "Next week",
     custom: "Custom",
+    back: "Return",
     time: "Time",
     save: "Add reminder",
     todayAt: (time: string) => `Today, ${time}`,

@@ -537,7 +537,7 @@
 
 <div bind:this={pickerEl}>
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="mb-1 flex items-center justify-between" onwheel={handleWheel}>
+<div data-picker-header class="mb-1 flex items-center justify-between" onwheel={handleWheel}>
   {#if pickerMode === "days"}
     <button
       onclick={prevMonth}

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import Check from "@lucide/svelte/icons/check";
+  import Palette from "@lucide/svelte/icons/palette";
   import Plus from "@lucide/svelte/icons/plus";
   import Tag from "@lucide/svelte/icons/tag";
   import type { EventColor } from "$lib/calendar/types";
@@ -14,7 +15,7 @@
   import { menuFocusIndex } from "$lib/utils/menu-keyboard";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import { pickQuickNoteTagColor } from "$lib/quick-notes/tags";
-  import { QUICK_NOTE_TAG_NAME_MAX_CHARS, type QuickNoteBackground, type QuickNoteTag } from "$lib/quick-notes/types";
+  import type { QuickNoteBackground, QuickNoteTag } from "$lib/quick-notes/types";
   import type { Theme } from "$lib/themes";
   import { portal } from "$lib/utils/portal";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
@@ -24,6 +25,7 @@
   import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
   import QuickNoteBackgroundGrid from "./QuickNoteBackgroundGrid.svelte";
   import QuickNoteTagCreateDialog from "$lib/components/quick-notes/QuickNoteTagCreateDialog.svelte";
+  import QuickNoteTagNameInput from "./QuickNoteTagNameInput.svelte";
 
   let {
     tagId,
@@ -310,13 +312,24 @@
   </div>
   <div class="surface-floating-body flex shrink-0 flex-col border-t border-border">
     {#if creating}
-      <form onsubmit={(event) => { event.preventDefault(); void submitCreate(); }}>
-        <!-- The row keeps the height and dot position of the rows above, so naming a tag does not reshape the picker. -->
-        <div class="flex min-h-(--panel-row-height) items-center gap-(--menu-item-gap) pl-2">
+      <QuickNoteTagNameInput
+        bind:value={name}
+        bind:input={nameInput}
+        label={t("quickNotes.tag.namePlaceholder")}
+        placeholder={t("quickNotes.tag.namePlaceholder")}
+        error={createError}
+        {busy}
+        colors={newColors}
+        fill
+        onInput={() => { createError = ""; }}
+        onSubmit={() => void submitCreate()}
+        onCancel={cancelCreate}
+      >
+        {#snippet leading()}
           <button
             bind:this={appearanceButton}
             type="button"
-            class="-m-1 flex size-5 shrink-0 items-center justify-center rounded-full hover:bg-accent focus-visible:bg-accent focus-visible:outline-none aria-expanded:bg-accent"
+            class="-ml-1 flex size-5 shrink-0 items-center justify-center rounded-sm hover:bg-current/15 aria-expanded:bg-current/15"
             aria-label={t("quickNotes.tag.appearance")}
             title={t("quickNotes.tag.appearance")}
             aria-haspopup="dialog"
@@ -324,32 +337,12 @@
             disabled={busy}
             onclick={() => void toggleAppearance()}
           >
-            <span class="size-3 rounded-full border border-border" style="background-color: {newColors.bg};" aria-hidden="true"></span>
+            <Palette class="size-3.5" strokeWidth={1.5} aria-hidden="true" />
           </button>
-          <input
-            bind:this={nameInput}
-            bind:value={name}
-            type="text"
-            maxlength={QUICK_NOTE_TAG_NAME_MAX_CHARS}
-            class="field-bare min-w-0 flex-1"
-            placeholder={t("quickNotes.tag.namePlaceholder")}
-            aria-label={t("quickNotes.tag.namePlaceholder")}
-            aria-invalid={createError ? "true" : undefined}
-            disabled={busy}
-            oninput={() => { createError = ""; }}
-          />
-          <button
-            type="submit"
-            class="flex size-7 shrink-0 items-center justify-center rounded-(--floating-item-radius) hover:bg-accent disabled:opacity-50"
-            aria-label={t("quickNotes.tag.create")}
-            title={t("quickNotes.tag.create")}
-            disabled={busy || name.trim() === ""}
-          >
-            <Check class="size-4" strokeWidth={1.5} aria-hidden="true" />
-          </button>
-        </div>
-        {#if createError}<p class="px-2 pt-0.5 text-panel-detail text-destructive" role="alert">{createError}</p>{/if}
-      </form>
+        {/snippet}
+      </QuickNoteTagNameInput>
+      <!-- The name field announces the error itself. -->
+      {#if createError}<p class="px-2 pt-0.5 text-panel-detail text-destructive" aria-hidden="true">{createError}</p>{/if}
     {:else}
       <button bind:this={newTagButton} type="button" class="menu-item" onclick={() => void beginCreate()}>
         <span class="flex size-3 shrink-0 items-center justify-center" aria-hidden="true"><Plus class="size-3.5" strokeWidth={1.5} /></span>

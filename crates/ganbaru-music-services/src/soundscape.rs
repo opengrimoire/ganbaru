@@ -1,6 +1,5 @@
 use std::{
-    fs::File,
-    io::BufReader,
+    hash::{BuildHasher, RandomState},
     path::Path,
     sync::{Mutex, mpsc},
     thread::{self, JoinHandle},
@@ -8,17 +7,17 @@ use std::{
 };
 
 use ganbaru_music_library::soundscapes::MAX_SOUNDSCAPE_LAYERS;
-use rodio::{
-    ChannelCount, Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, SampleRate, Source,
-    mixer::Mixer,
+pub use ganbaru_soundscape_synthesis::LayerKind;
+use layer_sources::{
+    GeneratedSource, StreamingLoopSource, VariationDial, VariedSource, generated_sample_rate,
 };
+use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player, Source, mixer::Mixer};
 use serde::{Deserialize, Serialize};
 
-const OUTPUT_SAMPLE_RATE: u32 = 48_000;
-const OUTPUT_CHANNELS: u16 = 2;
+mod layer_sources;
+
 const RAMP_MILLIS: u64 = 40;
 const RAMP_STEPS: u64 = 8;
-const NOISE_AMPLITUDE: f32 = 0.22;
 /// How long a freshly started soundscape takes to rise from silence, so choosing one does not start abruptly.
 /// Layer changes in a playing mix glide over the same time, so linear fades in and out keep the sum steady.
 const START_FADE: Duration = Duration::from_millis(2_500);
@@ -30,23 +29,18 @@ const ENGINE_REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 /// route change such as plugging in headphones can settle on its new device first.
 const OUTPUT_REOPEN_DELAY: Duration = Duration::from_millis(500);
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum GeneratedNoiseKind {
-    White,
-    Pink,
-    Brown,
-}
-
 /// One preset to play: its first sound, the remaining sounds, and the preset level.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SoundscapeStartRequest {
     pub source_id: String,
-    pub generated_kind: Option<GeneratedNoiseKind>,
+    pub generated_kind: Option<LayerKind>,
     pub local_path: Option<String>,
     /// Share of the preset level this sound plays at, from 0 to 1.
     pub level: f64,
+    /// How much the level varies on its own while it plays, from 0 to 1.
+    #[serde(default)]
+    pub variation: f64,
     #[serde(default)]
     pub extra_sources: Vec<SoundscapeLayer>,
     /// Multiplier of the Music volume setting, from 0 to 2.
@@ -61,10 +55,23 @@ pub struct SoundscapeStartRequest {
 #[serde(rename_all = "camelCase")]
 pub struct SoundscapeLayer {
     pub source_id: String,
-    pub generated_kind: Option<GeneratedNoiseKind>,
+    pub generated_kind: Option<LayerKind>,
     pub local_path: Option<String>,
     /// Share of the preset level this sound plays at, from 0 to 1.
     pub level: f64,
+    /// How much the level varies on its own while it plays, from 0 to 1.
+    #[serde(default)]
+    pub variation: f64,
+}
+
+/// The adjustable part of a playing layer.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SoundscapeLayerLevel {
+    /// Share of the preset level the layer plays at, from 0 to 1.
+    pub level: f64,
+    /// How much the level varies on its own while it plays, from 0 to 1.
+    pub variation: f64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -131,171 +138,6 @@ impl SoundscapeError {
     }
 }
 
-struct NoiseSource {
-    kind: GeneratedNoiseKind,
-    random_state: u64,
-    channel: u16,
-    frame: u64,
-    current_sample: f32,
-    pink_rows: [f32; 7],
-    pink_counter: u32,
-    brown_value: f32,
-    brown_mean: f32,
-}
-
-impl NoiseSource {
-    fn new(kind: GeneratedNoiseKind, seed: u64) -> Self {
-        Self {
-            kind,
-            random_state: seed.max(1),
-            channel: 0,
-            frame: 0,
-            current_sample: 0.0,
-            pink_rows: [0.0; 7],
-            pink_counter: 0,
-            brown_value: 0.0,
-            brown_mean: 0.0,
-        }
-    }
-
-    fn white(&mut self) -> f32 {
-        self.random_state = self
-            .random_state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        let unit = (self.random_state >> 40) as f32 / ((1_u32 << 24) - 1) as f32;
-        unit.mul_add(2.0, -1.0)
-    }
-
-    fn next_mono(&mut self) -> f32 {
-        let white = self.white();
-        let shaped = match self.kind {
-            GeneratedNoiseKind::White => white,
-            GeneratedNoiseKind::Pink => {
-                self.pink_counter = self.pink_counter.wrapping_add(1);
-                let row = self.pink_counter.trailing_zeros().min(6) as usize;
-                self.pink_rows[row] = white;
-                (self.pink_rows.iter().sum::<f32>() + white) / 8.0
-            }
-            GeneratedNoiseKind::Brown => {
-                self.brown_value = (self.brown_value * 0.995 + white * 0.055).clamp(-1.0, 1.0);
-                self.brown_mean = self.brown_mean * 0.9995 + self.brown_value * 0.0005;
-                (self.brown_value - self.brown_mean) * 0.8
-            }
-        };
-        let ramp_frames = u64::from(OUTPUT_SAMPLE_RATE) * RAMP_MILLIS / 1_000;
-        let ramp = (self.frame as f32 / ramp_frames.max(1) as f32).clamp(0.0, 1.0);
-        (shaped * NOISE_AMPLITUDE * ramp).clamp(-NOISE_AMPLITUDE, NOISE_AMPLITUDE)
-    }
-}
-
-impl Iterator for NoiseSource {
-    type Item = f32;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.channel == 0 {
-            self.current_sample = self.next_mono();
-        }
-        let sample = self.current_sample;
-        self.channel += 1;
-        if self.channel == OUTPUT_CHANNELS {
-            self.channel = 0;
-            self.frame = self.frame.saturating_add(1);
-        }
-        Some(sample)
-    }
-}
-
-impl Source for NoiseSource {
-    fn current_span_len(&self) -> Option<usize> {
-        None
-    }
-    fn channels(&self) -> ChannelCount {
-        nonzero_channels(OUTPUT_CHANNELS)
-    }
-    fn sample_rate(&self) -> SampleRate {
-        nonzero_sample_rate(OUTPUT_SAMPLE_RATE)
-    }
-    fn total_duration(&self) -> Option<Duration> {
-        None
-    }
-}
-
-struct StreamingLoopSource {
-    path: String,
-    decoder: Decoder<BufReader<File>>,
-    channels: ChannelCount,
-    sample_rate: SampleRate,
-}
-
-impl StreamingLoopSource {
-    fn open(path: &str) -> Result<Self, SoundscapeError> {
-        let decoder = open_decoder(path)?;
-        let channels = decoder.channels();
-        let sample_rate = decoder.sample_rate();
-        Ok(Self {
-            path: path.to_string(),
-            decoder,
-            channels,
-            sample_rate,
-        })
-    }
-}
-
-impl Iterator for StreamingLoopSource {
-    type Item = f32;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if let Some(sample) = self.decoder.next() {
-            return Some(sample);
-        }
-        self.decoder = open_decoder(&self.path).ok()?;
-        self.decoder.next()
-    }
-}
-
-impl Source for StreamingLoopSource {
-    fn current_span_len(&self) -> Option<usize> {
-        None
-    }
-    fn channels(&self) -> ChannelCount {
-        self.channels
-    }
-    fn sample_rate(&self) -> SampleRate {
-        self.sample_rate
-    }
-    fn total_duration(&self) -> Option<Duration> {
-        None
-    }
-}
-
-fn open_decoder(path: &str) -> Result<Decoder<BufReader<File>>, SoundscapeError> {
-    let path = Path::new(path);
-    require_regular_file(path)?;
-    let file = File::open(path).map_err(|_| SoundscapeError::local_file())?;
-    Decoder::try_from(file).map_err(|_| SoundscapeError::local_file())
-}
-
-/// Refuses anything but a regular file. `stat` comes first so a FIFO or device never blocks the
-/// worker in `open`.
-#[cfg(desktop)]
-fn require_regular_file(path: &Path) -> Result<(), SoundscapeError> {
-    crate::path_authority::path_key(path).map_err(|_| SoundscapeError::local_file())?;
-    crate::path_authority::require_kind(path, crate::path_authority::MusicPathKind::File)
-        .map_err(|_| SoundscapeError::local_file())
-}
-
-/// Refuses anything but a regular file. `stat` comes first so a FIFO or device never blocks the
-/// worker in `open`.
-#[cfg(target_os = "android")]
-fn require_regular_file(path: &Path) -> Result<(), SoundscapeError> {
-    std::fs::metadata(path)
-        .ok()
-        .filter(std::fs::Metadata::is_file)
-        .map(|_| ())
-        .ok_or_else(SoundscapeError::local_file)
-}
-
 /// Tells the engine worker that the output it opened as `generation` was lost, for example when
 /// the audio route changed or the system invalidated the stream.
 #[derive(Clone)]
@@ -319,13 +161,25 @@ impl OutputLossNotice {
     }
 }
 
+/// One layer on the output.
+struct PlayingLayer {
+    source_id: String,
+    player: Player,
+    variation: VariationDial,
+}
+
 struct ActiveOutput {
     sink: MixerDeviceSink,
     /// Generation the engine gave this output, matched against later loss reports.
     generation: u64,
-    players: Vec<Player>,
-    /// Source id of each player, in the same order.
-    ids: Vec<String>,
+    /// The layers in play order.
+    layers: Vec<PlayingLayer>,
+}
+
+impl PlayingLayer {
+    fn volume(&self) -> f32 {
+        self.player.volume()
+    }
 }
 
 impl ActiveOutput {
@@ -338,7 +192,7 @@ impl ActiveOutput {
         let sample_rate = if let Some(path) = request.local_path.as_deref() {
             StreamingLoopSource::open(path)?.sample_rate()
         } else {
-            nonzero_sample_rate(OUTPUT_SAMPLE_RATE)
+            generated_sample_rate()
         };
         let mut sink = DeviceSinkBuilder::from_default_device()
             .map(|builder| {
@@ -350,62 +204,70 @@ impl ActiveOutput {
             .and_then(|builder| builder.open_sink_or_fallback())
             .map_err(|_| SoundscapeError::audio_device())?;
         sink.log_on_drop(false);
-        let layers = request_layers(request);
-        let players = layers
-            .iter()
-            .map(|layer| layer_player(sink.mixer(), layer))
+        let layers = request_layers(request)
+            .into_iter()
+            .map(|layer| playing_layer(sink.mixer(), layer))
             .collect::<Result<Vec<_>, _>>()?;
         check_output_guard(guard)?;
         Ok(Self {
             sink,
             generation: notice.generation,
-            players,
-            ids: layers.into_iter().map(|layer| layer.source_id).collect(),
+            layers,
         })
     }
 
-    /// Moves to the request's layers in place. Layers that keep playing are untouched, new layers start at their
-    /// target and rise through their source fade, and the players of dropped layers are returned so they can fade
-    /// out. Nothing changes when a new layer cannot open.
+    /// Moves to the request's layers in place. Layers that keep playing only take their new variation, new
+    /// layers start at their target and rise through their source fade, and the players of dropped layers are
+    /// returned so they can fade out. Nothing changes when a new layer cannot open.
     fn change_layers(
         &mut self,
         request: &SoundscapeStartRequest,
         targets: &[f32],
     ) -> Result<Vec<Player>, SoundscapeError> {
         let layers = request_layers(request);
-        let ids = layers
+        let plan = {
+            let playing = self.layers.iter().map(|layer| layer.source_id.as_str());
+            let next = layers.iter().map(|layer| layer.source_id.as_str());
+            reuse_plan(&playing.collect::<Vec<_>>(), next)
+        };
+        let amounts = layers
             .iter()
-            .map(|layer| layer.source_id.clone())
+            .map(|layer| layer.variation)
             .collect::<Vec<_>>();
-        let plan = reuse_plan(&self.ids, &ids);
         let mut fresh = Vec::new();
-        for ((layer, reuse), target) in layers.iter().zip(&plan).zip(targets) {
+        for ((layer, reuse), target) in layers.into_iter().zip(&plan).zip(targets) {
             if reuse.is_none() {
-                let player = layer_player(self.sink.mixer(), layer)?;
-                player.set_volume(*target);
-                fresh.push(player);
+                let layer = playing_layer(self.sink.mixer(), layer)?;
+                layer.player.set_volume(*target);
+                fresh.push(layer);
             }
         }
         let mut fresh = fresh.into_iter();
-        let mut previous = std::mem::take(&mut self.players)
+        let mut previous = std::mem::take(&mut self.layers)
             .into_iter()
             .map(Some)
             .collect::<Vec<_>>();
-        for reuse in &plan {
-            let player = match reuse {
+        for (reuse, amount) in plan.iter().zip(amounts) {
+            let layer = match reuse {
                 Some(index) => previous[*index].take(),
                 None => fresh.next(),
             };
-            self.players.extend(player);
+            if let Some(layer) = layer {
+                layer.variation.set(amount);
+                self.layers.push(layer);
+            }
         }
-        self.ids = ids;
-        Ok(previous.into_iter().flatten().collect())
+        Ok(previous
+            .into_iter()
+            .flatten()
+            .map(|layer| layer.player)
+            .collect())
     }
 
     fn stop(self) {
-        ramp_players(&self.players, &vec![0.0; self.players.len()]);
-        for player in &self.players {
-            player.stop();
+        ramp_layers(&self.layers, &vec![0.0; self.layers.len()]);
+        for layer in &self.layers {
+            layer.player.stop();
         }
     }
 }
@@ -413,7 +275,7 @@ impl ActiveOutput {
 /// Layer volumes moving to their targets after the playing mix changed, advanced by the engine worker.
 struct VolumeGlide {
     started: Instant,
-    /// Volume of each playing layer when the glide began, in player order.
+    /// Volume of each playing layer when the glide began, in play order.
     from: Vec<f32>,
     /// Players of dropped layers with the volume they fade out from; they stop when the glide ends.
     retiring: Vec<(Player, f32)>,
@@ -478,7 +340,7 @@ impl EngineCore {
             }
             EngineCommand::SetPresetLevel(level) => self.set_preset_level(level),
             EngineCommand::SetMaster(master) => Ok(self.set_master(master)),
-            EngineCommand::SetLevels(levels) => self.set_levels(levels),
+            EngineCommand::SetLevels(levels) => self.set_levels(&levels),
             EngineCommand::Snapshot => Ok(self.snapshot.clone()),
         }
     }
@@ -542,7 +404,7 @@ impl EngineCore {
                     self.snapshot.status = SoundscapeStatus::Idle;
                     return Err(error);
                 }
-                ramp_players(&output.players, &layer_targets(&request, self.master));
+                ramp_layers(&output.layers, &layer_targets(&request, self.master));
                 self.output = Some(output);
                 self.last_request = Some(request.clone());
                 self.snapshot = SoundscapeSnapshot {
@@ -595,7 +457,7 @@ impl EngineCore {
             .collect();
         self.glide = Some(VolumeGlide {
             started: Instant::now(),
-            from: output.players.iter().map(Player::volume).collect(),
+            from: output.layers.iter().map(PlayingLayer::volume).collect(),
             retiring,
         });
         self.snapshot.source_id = Some(request.source_id.clone());
@@ -612,8 +474,10 @@ impl EngineCore {
         let progress = glide_progress(now.saturating_duration_since(glide.started));
         if let (Some(output), Some(request)) = (self.output.as_ref(), self.last_request.as_ref()) {
             let targets = layer_targets(request, self.master);
-            for ((player, from), target) in output.players.iter().zip(&glide.from).zip(targets) {
-                player.set_volume(ramp_between(*from, target, progress));
+            for ((layer, from), target) in output.layers.iter().zip(&glide.from).zip(targets) {
+                layer
+                    .player
+                    .set_volume(ramp_between(*from, target, progress));
             }
         }
         for (player, from) in &glide.retiring {
@@ -682,9 +546,9 @@ impl EngineCore {
     fn pause(&mut self) -> SoundscapeSnapshot {
         self.finish_glide();
         if let Some(output) = self.output.as_ref() {
-            ramp_players(&output.players, &vec![0.0; output.players.len()]);
-            for player in &output.players {
-                player.pause();
+            ramp_layers(&output.layers, &vec![0.0; output.layers.len()]);
+            for layer in &output.layers {
+                layer.player.pause();
             }
         }
         // A playing soundscape waiting to reopen a lost output pauses without one.
@@ -700,11 +564,11 @@ impl EngineCore {
     ) -> Result<SoundscapeSnapshot, SoundscapeError> {
         check_output_guard(guard)?;
         if let Some(output) = self.output.as_ref() {
-            for player in &output.players {
-                player.play();
+            for layer in &output.layers {
+                layer.player.play();
             }
             if let Some(request) = self.last_request.as_ref() {
-                ramp_players(&output.players, &layer_targets(request, self.master));
+                ramp_layers(&output.layers, &layer_targets(request, self.master));
             }
             self.snapshot.status = SoundscapeStatus::Playing;
             self.snapshot.error_code = None;
@@ -766,10 +630,15 @@ impl EngineCore {
         self.snapshot.clone()
     }
 
-    fn set_levels(&mut self, levels: Vec<f64>) -> Result<SoundscapeSnapshot, SoundscapeError> {
+    fn set_levels(
+        &mut self,
+        levels: &[SoundscapeLayerLevel],
+    ) -> Result<SoundscapeSnapshot, SoundscapeError> {
         if levels.is_empty()
             || levels.len() > MAX_SOUNDSCAPE_LAYERS
-            || levels.iter().any(|level| !valid_sound_level(*level))
+            || levels
+                .iter()
+                .any(|layer| !valid_share(layer.level) || !valid_share(layer.variation))
         {
             return Err(SoundscapeError::validation("Invalid soundscape levels."));
         }
@@ -777,9 +646,16 @@ impl EngineCore {
             if levels.len() != 1 + request.extra_sources.len() {
                 return Err(SoundscapeError::validation("Soundscape selection changed."));
             }
-            request.level = levels[0];
-            for (layer, level) in request.extra_sources.iter_mut().zip(levels.iter().skip(1)) {
-                layer.level = *level;
+            request.level = levels[0].level;
+            request.variation = levels[0].variation;
+            for (layer, chosen) in request.extra_sources.iter_mut().zip(&levels[1..]) {
+                layer.level = chosen.level;
+                layer.variation = chosen.variation;
+            }
+            if let Some(output) = self.output.as_ref() {
+                for (layer, chosen) in output.layers.iter().zip(levels) {
+                    layer.variation.set(chosen.variation);
+                }
             }
         }
         self.apply_levels();
@@ -797,7 +673,7 @@ impl EngineCore {
             return;
         }
         if let (Some(output), Some(request)) = (self.output.as_ref(), self.last_request.as_ref()) {
-            set_player_levels(&output.players, &layer_targets(request, self.master));
+            set_layer_volumes(&output.layers, &layer_targets(request, self.master));
         }
     }
 
@@ -829,7 +705,7 @@ enum EngineCommand {
     SetPresetLevel(f64),
     /// Music volume setting pushed by the Music session; no caller waits for the reply.
     SetMaster(f64),
-    SetLevels(Vec<f64>),
+    SetLevels(Vec<SoundscapeLayerLevel>),
     RecoverGuarded(OutputGuard),
     /// Music paused; pushed by the Music session, which never waits for the reply.
     PauseWithMusic,
@@ -1105,8 +981,11 @@ impl Soundscape {
         self.dispatch(EngineCommand::SetPresetLevel(level))
     }
 
-    /// Sets the level of each sound, in play order.
-    pub fn set_levels(&self, levels: Vec<f64>) -> Result<SoundscapeSnapshot, SoundscapeError> {
+    /// Sets the level and variation of each sound, in play order.
+    pub fn set_levels(
+        &self,
+        levels: Vec<SoundscapeLayerLevel>,
+    ) -> Result<SoundscapeSnapshot, SoundscapeError> {
         self.dispatch(EngineCommand::SetLevels(levels))
     }
 
@@ -1162,9 +1041,9 @@ fn validate_request(request: &SoundscapeStartRequest) -> Result<(), SoundscapeEr
                 "Soundscape sounds need distinct source ids.",
             ));
         }
-        if !valid_sound_level(layer.level) {
+        if !valid_share(layer.level) || !valid_share(layer.variation) {
             return Err(SoundscapeError::validation(
-                "Sound levels must be between zero and one.",
+                "Sound levels and variations must be between zero and one.",
             ));
         }
         match (layer.generated_kind, layer.local_path.as_deref()) {
@@ -1184,8 +1063,8 @@ fn valid_preset_level(level: f64) -> bool {
     level.is_finite() && (0.0..=2.0).contains(&level)
 }
 
-fn valid_sound_level(level: f64) -> bool {
-    level.is_finite() && (0.0..=1.0).contains(&level)
+fn valid_share(share: f64) -> bool {
+    share.is_finite() && (0.0..=1.0).contains(&share)
 }
 
 /// The preset output, Music volume times preset level clamped to full scale, shared evenly by the layers.
@@ -1212,32 +1091,43 @@ fn request_layers(request: &SoundscapeStartRequest) -> Vec<SoundscapeLayer> {
         generated_kind: request.generated_kind,
         local_path: request.local_path.clone(),
         level: request.level,
+        variation: request.variation,
     })
     .chain(request.extra_sources.iter().cloned())
     .collect()
 }
 
-/// A silent player on the mixer whose source rises from silence over the start fade.
-fn layer_player(mixer: &Mixer, layer: &SoundscapeLayer) -> Result<Player, SoundscapeError> {
+/// A silent layer on the mixer whose source rises from silence over the start fade. Every start has
+/// its own seed, so the same rain never falls twice.
+fn playing_layer(mixer: &Mixer, layer: SoundscapeLayer) -> Result<PlayingLayer, SoundscapeError> {
+    let variation = VariationDial::new(layer.variation);
+    let seed = RandomState::new().hash_one(&layer.source_id);
     let player = Player::connect_new(mixer);
     player.set_volume(0.0);
     match (layer.generated_kind, layer.local_path.as_deref()) {
-        (Some(kind), None) => player
-            .append(NoiseSource::new(kind, seed_from_id(&layer.source_id)).fade_in(START_FADE)),
-        (None, Some(path)) => player.append(StreamingLoopSource::open(path)?.fade_in(START_FADE)),
+        (Some(kind), None) => {
+            player.append(GeneratedSource::new(kind, seed, variation.clone()).fade_in(START_FADE))
+        }
+        (None, Some(path)) => player.append(
+            VariedSource::new(StreamingLoopSource::open(path)?, seed, variation.clone())
+                .fade_in(START_FADE),
+        ),
         _ => {
             return Err(SoundscapeError::validation(
                 "Choose a generated noise or local loop source.",
             ));
         }
     }
-    Ok(player)
+    Ok(PlayingLayer {
+        source_id: layer.source_id,
+        player,
+        variation,
+    })
 }
 
 /// For each next layer, the index of the playing layer that continues as it, or `None` when it starts fresh.
-fn reuse_plan(playing: &[String], next: &[String]) -> Vec<Option<usize>> {
-    next.iter()
-        .map(|id| playing.iter().position(|entry| entry == id))
+fn reuse_plan<'a>(playing: &[&str], next: impl Iterator<Item = &'a str>) -> Vec<Option<usize>> {
+    next.map(|id| playing.iter().position(|entry| *entry == id))
         .collect()
 }
 
@@ -1250,17 +1140,17 @@ fn ramp_between(from: f32, to: f32, progress: f32) -> f32 {
     from + (to - from) * progress
 }
 
-fn set_player_levels(players: &[Player], levels: &[f32]) {
-    for (player, level) in players.iter().zip(levels) {
-        player.set_volume(*level);
+fn set_layer_volumes(layers: &[PlayingLayer], volumes: &[f32]) {
+    for (layer, volume) in layers.iter().zip(volumes) {
+        layer.player.set_volume(*volume);
     }
 }
 
-fn ramp_players(players: &[Player], targets: &[f32]) {
-    let starts: Vec<f32> = players.iter().map(Player::volume).collect();
+fn ramp_layers(layers: &[PlayingLayer], targets: &[f32]) {
+    let starts: Vec<f32> = layers.iter().map(PlayingLayer::volume).collect();
     for step in 1..=RAMP_STEPS {
-        for ((player, start), target) in players.iter().zip(&starts).zip(targets) {
-            player.set_volume(ramp_value(*start, *target, step));
+        for ((layer, start), target) in layers.iter().zip(&starts).zip(targets) {
+            layer.player.set_volume(ramp_value(*start, *target, step));
         }
         thread::sleep(Duration::from_millis(RAMP_MILLIS / RAMP_STEPS));
     }
@@ -1270,51 +1160,9 @@ fn ramp_value(from: f32, to: f32, step: u64) -> f32 {
     ramp_between(from, to, step as f32 / RAMP_STEPS as f32)
 }
 
-fn seed_from_id(value: &str) -> u64 {
-    value.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
-    })
-}
-
-fn nonzero_sample_rate(value: u32) -> SampleRate {
-    SampleRate::new(value).expect("sample rate must be greater than zero")
-}
-
-fn nonzero_channels(value: u16) -> ChannelCount {
-    ChannelCount::new(value).expect("channel count must be greater than zero")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(unix)]
-    #[test]
-    fn local_loops_reject_fifos_and_folders_before_opening_them() {
-        let root = std::env::temp_dir().join(format!("soundscape-kind-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        let fifo = root.join("rain.ogg");
-        assert!(
-            std::process::Command::new("mkfifo")
-                .arg(&fifo)
-                .status()
-                .unwrap()
-                .success()
-        );
-        // Opening the FIFO would block this thread forever; a refusal proves `stat` ran first.
-        for path in [
-            fifo.as_path(),
-            root.as_path(),
-            Path::new("relative/rain.ogg"),
-        ] {
-            assert_eq!(
-                open_decoder(path.to_str().unwrap()).err(),
-                Some(SoundscapeError::local_file())
-            );
-        }
-        std::fs::remove_dir_all(&root).unwrap();
-    }
 
     #[test]
     fn dispatch_reports_the_engine_unavailable_when_the_worker_does_not_reply() {
@@ -1330,9 +1178,10 @@ mod tests {
         let mut core = EngineCore::default();
         let request = SoundscapeStartRequest {
             source_id: "generated-white".into(),
-            generated_kind: Some(GeneratedNoiseKind::White),
+            generated_kind: Some(LayerKind::White),
             local_path: None,
             level: 1.0,
+            variation: 0.0,
             extra_sources: Vec::new(),
             preset_level: 0.5,
             keep_playing_layers: false,
@@ -1345,12 +1194,17 @@ mod tests {
         assert!(core.output.is_none());
     }
 
-    fn generated_request(source_id: &str, kind: GeneratedNoiseKind) -> SoundscapeStartRequest {
+    fn levels(level: f64, variation: f64) -> SoundscapeLayerLevel {
+        SoundscapeLayerLevel { level, variation }
+    }
+
+    fn generated_request(source_id: &str, kind: LayerKind) -> SoundscapeStartRequest {
         SoundscapeStartRequest {
             source_id: source_id.into(),
             generated_kind: Some(kind),
             local_path: None,
             level: 1.0,
+            variation: 0.0,
             extra_sources: Vec::new(),
             preset_level: 0.5,
             keep_playing_layers: false,
@@ -1360,7 +1214,7 @@ mod tests {
     #[test]
     fn a_failed_output_open_stops_the_earlier_mix_and_keeps_the_chosen_one_for_recovery() {
         let mut core = EngineCore {
-            last_request: Some(generated_request("brown", GeneratedNoiseKind::Brown)),
+            last_request: Some(generated_request("brown", LayerKind::Brown)),
             snapshot: SoundscapeSnapshot {
                 status: SoundscapeStatus::Playing,
                 source_id: Some("brown".into()),
@@ -1369,7 +1223,7 @@ mod tests {
             master: 1.0,
             ..EngineCore::default()
         };
-        let chosen = generated_request("pink", GeneratedNoiseKind::Pink);
+        let chosen = generated_request("pink", LayerKind::Pink);
         assert!(
             core.replace_output(chosen, None, |_, _| Err(SoundscapeError::backend()))
                 .is_err()
@@ -1529,65 +1383,14 @@ mod tests {
         assert!(!core.paused_by_music);
     }
 
-    fn mono_samples(kind: GeneratedNoiseKind, count: usize) -> Vec<f32> {
-        NoiseSource::new(kind, 42)
-            .step_by(2)
-            .skip(2_000)
-            .take(count)
-            .collect()
-    }
-
-    fn roughness(samples: &[f32]) -> f32 {
-        samples
-            .windows(2)
-            .map(|pair| (pair[1] - pair[0]).abs())
-            .sum::<f32>()
-            / (samples.len() - 1) as f32
-    }
-
-    #[test]
-    fn generated_noise_is_deterministic_bounded_and_ramped() {
-        let first: Vec<_> = NoiseSource::new(GeneratedNoiseKind::White, 7)
-            .take(2_000)
-            .collect();
-        let second: Vec<_> = NoiseSource::new(GeneratedNoiseKind::White, 7)
-            .take(2_000)
-            .collect();
-        assert_eq!(first, second);
-        assert!(first.iter().all(|sample| sample.abs() <= NOISE_AMPLITUDE));
-        assert!(first[0].abs() < 0.001);
-        assert!(first[1_900].abs() > first[0].abs());
-    }
-
-    #[test]
-    fn generated_noise_spectra_have_distinct_roughness() {
-        let white = roughness(&mono_samples(GeneratedNoiseKind::White, 20_000));
-        let pink = roughness(&mono_samples(GeneratedNoiseKind::Pink, 20_000));
-        let brown = roughness(&mono_samples(GeneratedNoiseKind::Brown, 20_000));
-        assert!(white > pink * 1.5, "white={white}, pink={pink}");
-        assert!(pink > brown * 1.5, "pink={pink}, brown={brown}");
-    }
-
-    #[test]
-    fn generated_noise_stays_near_zero_mean() {
-        for kind in [
-            GeneratedNoiseKind::White,
-            GeneratedNoiseKind::Pink,
-            GeneratedNoiseKind::Brown,
-        ] {
-            let samples = mono_samples(kind, 100_000);
-            let mean = samples.iter().sum::<f32>() / samples.len() as f32;
-            assert!(mean.abs() < 0.02, "{kind:?} mean={mean}");
-        }
-    }
-
     #[test]
     fn source_request_requires_exactly_one_source() {
         let request = SoundscapeStartRequest {
             source_id: "rain".into(),
-            generated_kind: Some(GeneratedNoiseKind::White),
+            generated_kind: Some(LayerKind::White),
             local_path: Some("/tmp/rain.wav".into()),
             level: 1.0,
+            variation: 0.0,
             extra_sources: Vec::new(),
             preset_level: 0.5,
             keep_playing_layers: false,
@@ -1599,14 +1402,16 @@ mod tests {
     fn layered_requests_require_distinct_sources_and_share_the_preset_output() {
         let request = SoundscapeStartRequest {
             source_id: "brown".into(),
-            generated_kind: Some(GeneratedNoiseKind::Brown),
+            generated_kind: Some(LayerKind::Brown),
             local_path: None,
             level: 1.0,
+            variation: 0.0,
             extra_sources: vec![SoundscapeLayer {
                 source_id: "pink".into(),
-                generated_kind: Some(GeneratedNoiseKind::Pink),
+                generated_kind: Some(LayerKind::Pink),
                 local_path: None,
                 level: 0.5,
+                variation: 0.0,
             }],
             preset_level: 0.5,
             keep_playing_layers: false,
@@ -1633,9 +1438,10 @@ mod tests {
         let duplicate = SoundscapeStartRequest {
             extra_sources: vec![SoundscapeLayer {
                 source_id: "brown".into(),
-                generated_kind: Some(GeneratedNoiseKind::Pink),
+                generated_kind: Some(LayerKind::Pink),
                 local_path: None,
                 level: 1.0,
+                variation: 0.0,
             }],
             ..request
         };
@@ -1657,7 +1463,49 @@ mod tests {
         core.set_master(1.5);
         assert_eq!(core.master, 1.0);
         assert!(core.set_preset_level(2.5).is_err());
-        assert!(core.set_levels(vec![1.2]).is_err());
+        assert!(core.set_levels(&[levels(1.2, 0.0)]).is_err());
+    }
+
+    #[test]
+    fn a_layer_varies_only_as_much_as_a_share_allows() {
+        let request = SoundscapeStartRequest {
+            variation: 0.5,
+            ..generated_request("rain", LayerKind::RainSteady)
+        };
+        assert!(validate_request(&request).is_ok());
+        for variation in [-0.1, 1.1, f64::NAN] {
+            let invalid = SoundscapeStartRequest {
+                variation,
+                ..request.clone()
+            };
+            assert!(validate_request(&invalid).is_err());
+        }
+        let mut core = EngineCore {
+            last_request: Some(request),
+            ..EngineCore::default()
+        };
+        assert!(core.set_levels(&[levels(0.5, 1.5)]).is_err());
+        assert!(
+            core.set_levels(&[levels(0.5, 0.0), levels(1.0, 0.0)])
+                .is_err()
+        );
+        core.set_levels(&[levels(0.5, 1.0)]).unwrap();
+        let kept = core.last_request.unwrap();
+        assert_eq!((kept.level, kept.variation), (0.5, 1.0));
+    }
+
+    #[test]
+    fn requests_name_every_generated_kind_and_may_leave_out_the_variation() {
+        let request: SoundscapeStartRequest = serde_json::from_str(
+            r#"{"sourceId":"rain","generatedKind":"rain-steady","localPath":null,"level":1,
+                "extraSources":[{"sourceId":"storm","generatedKind":"thunder","localPath":null,
+                    "level":0.4,"variation":0.25}],
+                "presetLevel":1}"#,
+        )
+        .unwrap();
+        assert_eq!(request.generated_kind, Some(LayerKind::RainSteady));
+        assert_eq!(request.variation, 0.0);
+        assert_eq!(request.extra_sources[0].variation, 0.25);
     }
 
     #[test]
@@ -1680,21 +1528,16 @@ mod tests {
 
     #[test]
     fn changing_layers_keeps_the_ones_still_chosen_and_starts_only_new_ones() {
-        let ids = |values: &[&str]| {
-            values
-                .iter()
-                .map(|value| (*value).to_string())
-                .collect::<Vec<_>>()
-        };
+        let plan = |playing: &[&str], next: &[&str]| reuse_plan(playing, next.iter().copied());
         assert_eq!(
-            reuse_plan(&ids(&["brown", "rain"]), &ids(&["brown", "rain", "pink"])),
+            plan(&["brown", "rain"], &["brown", "rain", "pink"]),
             vec![Some(0), Some(1), None]
         );
         assert_eq!(
-            reuse_plan(&ids(&["brown", "rain", "pink"]), &ids(&["pink", "brown"])),
+            plan(&["brown", "rain", "pink"], &["pink", "brown"]),
             vec![Some(2), Some(0)]
         );
-        assert_eq!(reuse_plan(&ids(&["brown"]), &ids(&["white"])), vec![None]);
+        assert_eq!(plan(&["brown"], &["white"]), vec![None]);
     }
 
     #[test]

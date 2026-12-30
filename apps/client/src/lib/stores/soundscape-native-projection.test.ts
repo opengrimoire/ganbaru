@@ -311,7 +311,7 @@ describe("isolated preset preview", () => {
     await store.previewMix({ sounds: [{ soundscapeId: "noise", level: 1 }, { soundscapeId: "rain", level: 0.2 }], level: 0.5 });
     await store.previewMix({ sounds: [{ soundscapeId: "noise", level: 1 }, { soundscapeId: "rain", level: 0.2 }], level: 1.1 });
     expect(api.startSoundscape).toHaveBeenCalledOnce();
-    expect(api.setSoundscapeLevels).toHaveBeenCalledExactlyOnceWith([1, 0.2]);
+    expect(api.setSoundscapeLevels).toHaveBeenCalledExactlyOnceWith([{ level: 1, variation: 0 }, { level: 0.2, variation: 0 }]);
     expect(api.setSoundscapePresetLevel).toHaveBeenCalledExactlyOnceWith(1.1);
   });
 

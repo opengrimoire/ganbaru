@@ -26,6 +26,7 @@ ganbaru-civil-time = { workspace = true }
 ganbaru-music = { workspace = true }
 ganbaru-music-library = { workspace = true }
 ganbaru-pomodoro = { workspace = true }
+ganbaru-soundscape-synthesis = { workspace = true }
 ganbaru-sync = { workspace = true }
 ganbaru-sync-replica = { workspace = true }
 ganbaru-vault = { workspace = true }

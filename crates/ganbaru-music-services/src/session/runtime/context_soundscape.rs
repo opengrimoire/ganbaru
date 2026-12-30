@@ -2,7 +2,7 @@
 
 use super::context::ContextActivation;
 use super::*;
-use crate::soundscape::{GeneratedNoiseKind, SoundscapeLayer, SoundscapeStartRequest};
+use crate::soundscape::{LayerKind, SoundscapeLayer, SoundscapeStartRequest};
 use ganbaru_music_library::soundscapes::MAX_SOUNDSCAPE_LAYERS;
 use std::sync::{Arc, LazyLock, atomic::AtomicBool};
 use std::time::Instant;
@@ -190,6 +190,7 @@ async fn read_preset(
         generated_kind: first.generated_kind,
         local_path: first.local_path,
         level: first.level,
+        variation: first.variation,
         extra_sources: layers.collect(),
         preset_level: ganbaru_music_library::from_thousandths(preset_level_milli),
         keep_playing_layers: false,
@@ -213,23 +214,21 @@ fn with_local_path(
 fn layer(
     (sound, local_path): (AcceptedPresetSound, Option<String>),
 ) -> MusicLibraryResult<SoundscapeLayer> {
-    let generated_kind = match sound.generated_kind.as_deref() {
-        Some("white") => Some(GeneratedNoiseKind::White),
-        Some("pink") => Some(GeneratedNoiseKind::Pink),
-        Some("brown") => Some(GeneratedNoiseKind::Brown),
-        None => None,
-        Some(_) => {
-            return Err(MusicLibraryError::validation(
-                "soundscape.generatedKind",
-                "unknown generated noise",
-            ));
-        }
-    };
+    let generated_kind = sound
+        .generated_kind
+        .as_deref()
+        .map(|name| {
+            LayerKind::from_name(name).ok_or_else(|| {
+                MusicLibraryError::validation("soundscape.generatedKind", "unknown generated sound")
+            })
+        })
+        .transpose()?;
     Ok(SoundscapeLayer {
         source_id: sound.soundscape_id,
         generated_kind,
         local_path,
         level: ganbaru_music_library::from_thousandths(sound.level_milli),
+        variation: 0.0,
     })
 }
 

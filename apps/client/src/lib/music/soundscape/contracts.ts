@@ -117,12 +117,18 @@ export interface MusicSoundscapeSnapshot {
   errorCode: string | null;
 }
 
-export interface MusicSoundscapeStartLayer {
+/** The adjustable part of a playing layer. */
+export interface MusicSoundscapeLayerLevel {
+  /** Share of the preset level, from 0 to 1. */
+  level: number;
+  /** How much the level varies on its own while the layer plays, from 0 to 1. */
+  variation: number;
+}
+
+export interface MusicSoundscapeStartLayer extends MusicSoundscapeLayerLevel {
   sourceId: string;
   generatedKind: MusicGeneratedNoiseKind | null;
   localPath: string | null;
-  /** Share of the preset level, from 0 to 1. */
-  level: number;
 }
 
 export interface MusicSoundscapeStartRequest extends MusicSoundscapeStartLayer {

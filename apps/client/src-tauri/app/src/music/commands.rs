@@ -17,7 +17,9 @@ use ganbaru_music_services::{
         models::*,
         subscriptions::{NoticeSink, SessionFrame, SessionNotice},
     },
-    soundscape::{SoundscapeError, SoundscapeSnapshot, SoundscapeStartRequest},
+    soundscape::{
+        SoundscapeError, SoundscapeLayerLevel, SoundscapeSnapshot, SoundscapeStartRequest,
+    },
 };
 #[cfg(desktop)]
 use tauri::Manager;
@@ -200,11 +202,11 @@ pub(crate) async fn music_soundscape_set_preset_level(
     .await
 }
 
-/// Sets the level of each layer.
+/// Sets the level and the natural variation of each layer while they play.
 #[tauri::command]
 pub(crate) async fn music_soundscape_set_levels(
     app: AppHandle,
-    levels: Vec<f64>,
+    levels: Vec<SoundscapeLayerLevel>,
 ) -> Result<SoundscapeSnapshot, SoundscapeError> {
     run_soundscape(app, move |service| service.soundscape().set_levels(levels)).await
 }

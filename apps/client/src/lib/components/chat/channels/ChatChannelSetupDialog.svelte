@@ -11,9 +11,8 @@
   import type { ChatChannelRead } from "$lib/chat/contracts";
   import type { ChatSidebarSection } from "$lib/chat/channel-sections";
   import { MAX_CHANNEL_NAME_LENGTH, applyChannelNameDraft, channelName, channelNameTaken } from "$lib/chat/channel-name";
-  import { agentLabel } from "$lib/chat/agents/agent-model";
+  import { agentNote } from "$lib/chat/agents/agent-model";
   import { agentsInSettingsOrder } from "$lib/chat/agents/agent-order";
-  import { agentNeedsSetupHere } from "$lib/chat/agents/agent-setup";
   import { peopleInTierOrder, projectMemberTier, type PersonTier, type TieredPerson } from "$lib/chat/channel-people";
   import ChatParticipantAvatar from "$lib/components/chat/identity/ChatParticipantAvatar.svelte";
   import LocalPersonAvatar from "$lib/components/contacts/LocalPersonAvatar.svelte";
@@ -533,7 +532,7 @@
               heading={t("chat.organization.agents")}
               rows={memberAgents}
               key={(agent) => agent.participant.id}
-              rowName={(agent) => agentLabel(t, agent.participant, chat.agentsWithoutModel)}
+              rowName={(agent) => agent.participant.displayName}
               others={(count) => t("chat.organization.otherAgents", count)}
               empty={t("chat.organization.noAgentsInChannel")}
               avatarSize={MEMBER_AVATAR_SIZE}
@@ -542,7 +541,7 @@
                 <button bind:this={addAgentsButton} type="button" class="row-text-action" aria-haspopup="dialog" aria-expanded={picker === "agents"} data-add-agents onclick={() => { picker = "agents"; }}><Bot size={13} />{t("chat.organization.addAgents")}</button>
               {/snippet}
               {#snippet row(agent)}
-                <MemberRow name={agentLabel(t, agent.participant, chat.agentsWithoutModel)} detail={agentNeedsSetupHere(agent.configurationState) ? t("chat.organization.needsSetup") : null}>
+                <MemberRow name={agent.participant.displayName} detail={agentNote(t, agent, chat.agentsWithoutModel)}>
                   {#snippet avatar()}<ChatParticipantAvatar participant={agent.participant} {agent} size={MEMBER_AVATAR_SIZE} />{/snippet}
                   {#snippet trailing()}
                     <button type="button" class="dialog-icon-button" aria-label={t("chat.organization.removeAgent", agent.participant.displayName)} disabled={saving} onclick={() => dropAgent(agent.participant.id)}><X size={14} /></button>

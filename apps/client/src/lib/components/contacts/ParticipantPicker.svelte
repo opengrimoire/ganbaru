@@ -5,8 +5,7 @@
   import Plus from "@lucide/svelte/icons/plus";
   import UserRoundPlus from "@lucide/svelte/icons/user-round-plus";
   import X from "@lucide/svelte/icons/x";
-  import { agentLabel } from "$lib/chat/agents/agent-model";
-  import { agentNeedsSetupHere } from "$lib/chat/agents/agent-setup";
+  import { agentNote } from "$lib/chat/agents/agent-model";
   import type { ChatAiAgentRead } from "$lib/chat/contracts";
   import ChatParticipantAvatar from "$lib/components/chat/identity/ChatParticipantAvatar.svelte";
   import ProjectPickerMobileDialog from "$lib/components/projects/pickers/ProjectPickerMobileDialog.svelte";
@@ -285,13 +284,14 @@
         <p class="picker-empty">{t("contacts.picker.noMatches")}</p>
       {/if}
       {#each agentGroup.matching as agent (agent.participant.id)}
+        {@const note = agentNote(t, agent, chat.agentsWithoutModel)}
         <label class="menu-item cursor-pointer gap-2.5">
           <Checkbox checked={selectedAgentIds.has(agent.participant.id)} onChange={(checked) => setAgentSelected(agent.participant.id, checked)} />
           <ChatParticipantAvatar participant={agent.participant} {agent} size={AVATAR_SIZE} />
-          <span class="min-w-0 flex-1 truncate" dir="auto">{agentLabel(t, agent.participant, chat.agentsWithoutModel)}</span>
-          {#if agentNeedsSetupHere(agent.configurationState)}
-            <span class="max-w-[45%] truncate text-panel-detail text-muted-foreground">{t("chat.organization.needsSetup")}</span>
-          {/if}
+          <span class="flex min-w-0 flex-1 flex-col">
+            <span class="truncate" dir="auto">{agent.participant.displayName}</span>
+            {#if note}<span class="truncate text-panel-detail text-muted-foreground">{note}</span>{/if}
+          </span>
         </label>
       {/each}
     {/if}

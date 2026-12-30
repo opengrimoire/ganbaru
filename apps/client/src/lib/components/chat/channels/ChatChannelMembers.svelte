@@ -6,9 +6,8 @@
   import X from "@lucide/svelte/icons/x";
   import * as chatApi from "$lib/api/chat";
   import { CollaborationError, leavePrivateChannel, setChannelAdmin, stopSharingScope, type ChannelPerson } from "$lib/api/collaboration";
-  import { agentLabel } from "$lib/chat/agents/agent-model";
+  import { agentNote } from "$lib/chat/agents/agent-model";
   import { agentsInSettingsOrder } from "$lib/chat/agents/agent-order";
-  import { agentNeedsSetupHere } from "$lib/chat/agents/agent-setup";
   import { summarizeChannelMembers } from "$lib/chat/agents/channel-members";
   import { adminCandidates, channelAdminView, type ChannelPersonRow } from "$lib/chat/channel-admins";
   import { peopleInTierOrder, projectMemberTier, type PersonTier, type TieredPerson } from "$lib/chat/channel-people";
@@ -482,7 +481,7 @@
   heading={t("chat.organization.agents")}
   rows={memberAgents}
   key={(agent) => agent.participant.id}
-  rowName={(agent) => agentLabel(t, agent.participant, chat.agentsWithoutModel)}
+  rowName={(agent) => agent.participant.displayName}
   others={(count) => t("chat.organization.otherAgents", count)}
   empty={t("chat.organization.noAgentsInChannel")}
   avatarSize={AVATAR_SIZE}
@@ -494,7 +493,7 @@
     </div>
   {/snippet}
   {#snippet row(agent)}
-    <MemberRow name={agentLabel(t, agent.participant, chat.agentsWithoutModel)} detail={agentNeedsSetupHere(agent.configurationState) ? t("chat.organization.needsSetup") : null}>
+    <MemberRow name={agent.participant.displayName} detail={agentNote(t, agent, chat.agentsWithoutModel)}>
       {#snippet avatar()}<ChatParticipantAvatar participant={agent.participant} {agent} size={AVATAR_SIZE} />{/snippet}
       {#snippet trailing()}
         <button type="button" class="member-icon-button" aria-label={t("chat.organization.removeAgent", agent.participant.displayName)} disabled={busy} onclick={() => void removeAgent(agent)}><X size={14} /></button>

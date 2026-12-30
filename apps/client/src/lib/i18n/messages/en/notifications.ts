@@ -20,7 +20,7 @@ export const notifications = {
   noteMentionUnknown: "Someone mentioned you",
   inProject: (place: string, project: string) => `${place} (${project})`,
   withReason: (place: string, reason: string) => `${place}: ${reason}`,
-  agentModel: (name: string) => `${name} is no longer offered`,
+  agentModel: (name: string) => `${name} isn't available on your account`,
   agentModelDetail: "Its channels need another agent",
   syncConflicts: "Devices made different changes",
   lateChanges: (count: number) => (count === 1 ? "1 late change to review" : `${count} late changes to review`),

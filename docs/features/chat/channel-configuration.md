@@ -50,17 +50,19 @@ Every model and agent list uses the same order:
 3. Other models by version, then by size.
 4. Routing entries such as Auto.
 
-### Models that are no longer offered
+### Models the account does not offer
 
-A line agent moves to the newest model of its line. Any other agent keeps its exact model, so its model can leave the provider's catalog. Then:
+A provider's catalog lists the models that one account can use. A model can be missing because the provider retired it, or because the account's plan does not include it. The catalog does not say which, so Ganbaru never calls a model deprecated.
 
-- The agent and its messages stay, and its name shows "(deprecated)" in Settings, in channels, and in the `@` menu.
-- A mention of it starts no work. The message says that the model is gone, and the person picks another agent. Ganbaru never swaps the model.
-- One row appears in [Notifications](../notifications.md) when the agent is on and in a channel.
+A line agent moves to the newest model of its line, so it misses its model only when the whole line is missing. Any other agent keeps its exact model. When the model is missing:
 
-A line agent gets the same treatment only when its whole line is gone. A line that the account's plan never offered is not marked.
+- The agent and its messages stay. "Not available on your account" shows as secondary text beside or under its name in Settings, in channels, and in the `@` menu. The name itself never changes.
+- A mention of it starts no work. The composer says why, and the person picks another agent. Ganbaru never swaps the model.
+- One row appears in [Notifications](../notifications.md) when the agent is on and in a channel. A line that the account never offered adds no row, because nothing changed for the person.
 
-Only a current, complete, and non-empty catalog from a working provider can say that a model is gone. A failed connection, a signed-out account, and a shared catalog that leaves models out say nothing.
+The agent works again when the catalog lists the model again, for example after the person renews a subscription.
+
+Only a current, complete, and non-empty catalog from a working provider can say that a model is missing. A failed connection, a signed-out account, and a shared catalog that leaves models out say nothing.
 
 ### Deferred: extra accounts and ACP agents
 

@@ -301,7 +301,7 @@ export function agentModelKey(agentId: ChatParticipantId): string {
   return fitKey(`agentModel:${agentId}`);
 }
 
-/** Reports the agents of the person's channels whose provider stopped offering their model. */
+/** Reports the agents of the person's channels whose account stopped offering their model. */
 export function agentModelItems(t: Translate, agents: readonly WithdrawnAgent[]): NotificationItem[] {
   return agents.map(({ agentId, name, iconFamilyId }) => {
     const key = agentModelKey(agentId);

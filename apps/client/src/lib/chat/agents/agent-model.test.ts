@@ -11,7 +11,7 @@ import type {
 import { en } from "$lib/i18n/messages/en";
 import { es } from "$lib/i18n/messages/es";
 import { translateFromPartialCatalog, type Translate } from "$lib/i18n/translator.svelte";
-import { agentLabel, agentModelState, agentsWithoutModel, channelAgentModels } from "./agent-model";
+import { agentModelState, agentNote, agentsWithoutModel, channelAgentModels } from "./agent-model";
 
 const NOW = "2026-12-21T12:00:00Z";
 const FAMILY = "google";
@@ -134,13 +134,13 @@ const argonLine = agent("Argon", "line");
 describe("agentModelState", () => {
   it("finds a model that left the catalog and keeps one that is still in it", () => {
     const neon = agent("Neon 4", "model", { modelId: NEON.id });
-    expect(agentModelState(argon, [argon], settings([NEON, HELIUM]))).toBe("gone");
-    expect(agentModelState(neon, [neon], settings([NEON, HELIUM]))).toBe("offered");
+    expect(agentModelState(argon, settings([NEON, HELIUM]))).toBe("missing");
+    expect(agentModelState(neon, settings([NEON, HELIUM]))).toBe("offered");
   });
 
   it("keeps a model the catalog still lists but the account cannot use now", () => {
     const listed = model("gemini-4-argon", "Gemini 4 Argon", "unavailable");
-    expect(agentModelState(argon, [argon], settings([NEON, listed]))).toBe("offered");
+    expect(agentModelState(argon, settings([NEON, listed]))).toBe("offered");
   });
 
   it.each<[string, ReturnType<typeof settings>]>([
@@ -151,42 +151,33 @@ describe("agentModelState", () => {
     ["a provider that is off", settings([NEON], { enabled: false })],
     ["another provider's catalog", settings([NEON], {}, "claude")],
   ])("says nothing from %s", (_, read) => {
-    expect(agentModelState(argon, [argon], read)).toBe("unknown");
+    expect(agentModelState(argon, read)).toBe("unknown");
   });
 
   it("moves a line to its newest model and loses it only when no model of the line is left", () => {
-    const agents = [argon, argonLine];
-    expect(agentModelState(argonLine, agents, settings([NEON, model("gemini-5-argon", "Gemini 5 Argon")]))).toBe("offered");
-    expect(agentModelState(argonLine, agents, settings([NEON]))).toBe("gone");
+    expect(agentModelState(argonLine, settings([NEON, model("gemini-5-argon", "Gemini 5 Argon")]))).toBe("offered");
+    expect(agentModelState(argonLine, settings([NEON]))).toBe("missing");
   });
 
-  it("does not call a line gone that this account's plan may never have offered", () => {
+  it("misses a built-in line the account's plan leaves out", () => {
     const fable = agent("Fable", "line", { providerFamilyId: "claude", localProviderInstanceId: "claude" });
-    const fableModel = agent("Fable 5.2", "model", {
-      providerFamilyId: "claude",
-      localProviderInstanceId: "claude",
-      modelId: "claude-fable-5-2",
-      archivedAt: NOW,
-    });
-    const read = settings([model("claude-sonnet-5-6", "Sonnet 5.6")], {}, "claude");
-    expect(agentModelState(fable, [fable], read)).toBe("offered");
-    expect(agentModelState(fable, [fable, fableModel], read)).toBe("gone");
+    expect(agentModelState(fable, settings([model("claude-sonnet-5-6", "Sonnet 5.6")], {}, "claude"))).toBe("missing");
   });
 
   it("follows the line a person's own agent stores", () => {
     const reviewer = agent("Reviewer", "custom", { modelId: "argon" });
-    expect(agentModelState(reviewer, [reviewer], settings([NEON]))).toBe("gone");
-    expect(agentModelState(reviewer, [reviewer], settings([NEON, model("gemini-4-argon", "Gemini 4 Argon")]))).toBe("offered");
+    expect(agentModelState(reviewer, settings([NEON]))).toBe("missing");
+    expect(agentModelState(reviewer, settings([NEON, model("gemini-4-argon", "Gemini 4 Argon")]))).toBe("offered");
   });
 
   it("never loses a model the provider chooses", () => {
     const managed = agent("Helper", "custom", { providerManagedModel: true });
-    expect(agentModelState(managed, [managed], settings([NEON]))).toBe("offered");
+    expect(agentModelState(managed, settings([NEON]))).toBe("offered");
   });
 
   it("says nothing about another person's agent", () => {
     const published = { ...argon, participant: { ...argon.participant, id: `agent-of:${"a".repeat(32)}:${"0".repeat(32)}` } };
-    expect(agentModelState(published, [published], settings([NEON]))).toBe("unknown");
+    expect(agentModelState(published, settings([NEON]))).toBe("unknown");
   });
 
   it("reads what the desktop shares on a device without the provider, unless models were left out", () => {
@@ -195,28 +186,41 @@ describe("agentModelState", () => {
       localProviderInstanceId: null,
       deviceProviderStatus: { deviceId: "device:desk", available: true, models: [NEON], modelsPartial: false, usageLimits: null, ...parts },
     });
-    const state = (phone: ChatAiAgentRead) => agentModelState(phone, [phone], settings(null, {}, "none"));
-    expect(state(shared({}))).toBe("gone");
+    const state = (phone: ChatAiAgentRead) => agentModelState(phone, settings(null, {}, "none"));
+    expect(state(shared({}))).toBe("missing");
     expect(state(shared({ modelsPartial: true }))).toBe("unknown");
     expect(state(shared({ available: false }))).toBe("unknown");
     expect(state(shared({ models: [] }))).toBe("unknown");
   });
 });
 
-describe("agentLabel", () => {
-  const tEn: Translate = ((key, ...args) => translateFromPartialCatalog(en, key, ...args)) as Translate;
-  const tEs: Translate = ((key, ...args) => translateFromPartialCatalog(es, key, ...args)) as Translate;
-
-  it("adds the suffix only to an agent whose model is gone", () => {
-    const gone = agentsWithoutModel([argon, argonLine, agent("Neon 4", "model", { modelId: NEON.id })], settings([NEON]));
-    expect([...gone]).toEqual([argon.participant.id, argonLine.participant.id]);
-    expect(agentLabel(tEn, argon.participant, gone)).toBe("Argon 4 (deprecated)");
-    expect(agentLabel(tEs, argon.participant, gone)).toBe("Argon 4 (descontinuado)");
-    expect(agentLabel(tEn, argon.participant, new Set())).toBe("Argon 4");
+describe("agentsWithoutModel", () => {
+  it("finds only the agents whose model the account does not offer", () => {
+    const neon = agent("Neon 4", "model", { modelId: NEON.id });
+    expect([...agentsWithoutModel([argon, argonLine, neon], settings([NEON]))])
+      .toEqual([argon.participant.id, argonLine.participant.id]);
   });
 
   it("finds none before the settings load", () => {
     expect(agentsWithoutModel([argon], null).size).toBe(0);
+  });
+});
+
+describe("agentNote", () => {
+  const tEn: Translate = ((key, ...args) => translateFromPartialCatalog(en, key, ...args)) as Translate;
+  const tEs: Translate = ((key, ...args) => translateFromPartialCatalog(es, key, ...args)) as Translate;
+  const withoutModel = new Set([argon.participant.id]);
+
+  it("notes only an agent whose model the account does not offer", () => {
+    expect(agentNote(tEn, argon, withoutModel, true)).toBe("Not available on your account");
+    expect(agentNote(tEs, argon, withoutModel, true)).toBe("No disponible en tu cuenta");
+    expect(agentNote(tEn, argonLine, withoutModel, true)).toBeNull();
+  });
+
+  it("asks for setup only on a device that runs the work itself", () => {
+    const unconfigured = agent("Neon 4", "model", { configurationState: "provider_unavailable" });
+    expect(agentNote(tEn, unconfigured, withoutModel, true)).toBe("Needs setup");
+    expect(agentNote(tEn, unconfigured, withoutModel, false)).toBeNull();
   });
 });
 
@@ -227,6 +231,15 @@ describe("channelAgentModels", () => {
     const read = channelAgentModels([argon, elsewhere, off, agent("Neon", "line")], settings([NEON]));
     expect(read.withdrawn).toEqual([{ agentId: argon.participant.id, name: "Argon 4", iconFamilyId: "google" }]);
     expect(read.undecided).toEqual([]);
+  });
+
+  it("reports a built-in line only when an agent of its models shows that the account offered it", () => {
+    const claude = { providerFamilyId: "claude", localProviderInstanceId: "claude" };
+    const fable = agent("Fable", "line", claude);
+    const fableModel = agent("Fable 5.2", "model", { ...claude, modelId: "claude-fable-5-2", archivedAt: NOW });
+    const read = settings([model("claude-sonnet-5-6", "Sonnet 5.6")], {}, "claude");
+    expect(channelAgentModels([fable], read)).toEqual({ withdrawn: [], undecided: [] });
+    expect(channelAgentModels([fable, fableModel], read).withdrawn.map(({ name }) => name)).toEqual(["Fable"]);
   });
 
   it("keeps apart the agents no catalog can judge", () => {

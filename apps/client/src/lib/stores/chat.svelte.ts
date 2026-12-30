@@ -258,7 +258,7 @@ export class ChatStore {
   /** The channel or direct conversation this pane shows, the one owner of which of them is shown. */
   private selectedTarget = $state.raw<ChatPaneTarget | null>(null);
   agentIdentities = $derived([...this.agents, ...this.archivedAgents]);
-  /** The agents whose provider stopped offering their model, whose names say so where they are listed or picked. */
+  /** The agents whose account does not offer their model, which say so where they are listed or picked. */
   agentsWithoutModel = $derived(agentsWithoutModel(this.agentIdentities, this.settings));
   openReplyThreadId = $state<ChatReplyThreadId | null>(null);
   /**

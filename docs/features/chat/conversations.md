@@ -87,7 +87,7 @@ The rail lists no notifications of its own. Work that waits for the person appea
 
 ### Header, ordering, and archived channels
 
-The header breadcrumb shows the group, project, and channel. Inside a project it also shows the open view. The header project navigator searches channels by name or topic across the listed projects.
+The header breadcrumb shows the group, project, and channel. Inside a project it also shows the open view. The header project navigator leads from a group to its projects, from a project to its views, and from a Chat view to its channels. It has no search field.
 
 In the custom order, channels and personal sections move by drag or by menu. Each project keeps its channel order in the vault config. Section order stays device-local with the sections.
 

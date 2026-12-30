@@ -105,6 +105,7 @@
     showProjectChildren = false,
     activeProjectId = null,
     projectSearch = $bindable(""),
+    showSearch = true,
     searchPlaceholder = undefined,
     searchResults = undefined,
     searchResultCount = 0,
@@ -148,6 +149,8 @@
     showProjectChildren?: boolean;
     activeProjectId?: string | null;
     projectSearch?: string;
+    /** Whether the header holds the search field. Without it the header keeps only its buttons. */
+    showSearch?: boolean;
     /** Placeholder and mobile search title when the search finds something other than projects. */
     searchPlaceholder?: string;
     /** Renders the results of a non-empty search in place of matching projects; the parent reads the bound `projectSearch`. */
@@ -1111,20 +1114,23 @@
       </div>
     {/if}
     <div class={cn(
-      "field flex items-center gap-1.5",
-      mobileLayout ? "min-h-12 rounded-xl pl-3" : "py-0 pl-2 pr-1",
+      "flex items-center gap-1.5",
+      showSearch ? "field" : "justify-end empty:hidden",
+      showSearch && (mobileLayout ? "min-h-12 rounded-xl pl-3" : "py-0 pl-2 pr-1"),
     )}>
-      <Search size={mobileLayout ? 18 : 13} strokeWidth={iconStrokeWidth} class="shrink-0 text-popover-foreground/60" />
-      <input
-        type="search"
-        value={projectSearch}
-        oninput={(event) => updateProjectSearch(event.currentTarget.value)}
-        placeholder={searchPlaceholder ?? t("calendar.eventPanel.searchProjects")}
-        class={cn(
-          "project-picker-search field-bare text-popover-foreground",
-          mobileLayout && "h-12 text-base",
-        )}
-      />
+      {#if showSearch}
+        <Search size={mobileLayout ? 18 : 13} strokeWidth={iconStrokeWidth} class="shrink-0 text-popover-foreground/60" />
+        <input
+          type="search"
+          value={projectSearch}
+          oninput={(event) => updateProjectSearch(event.currentTarget.value)}
+          placeholder={searchPlaceholder ?? t("calendar.eventPanel.searchProjects")}
+          class={cn(
+            "project-picker-search field-bare text-popover-foreground",
+            mobileLayout && "h-12 text-base",
+          )}
+        />
+      {/if}
       {#if showOrderMenu || showInactiveToggle}
         <div class="flex shrink-0 items-center">
           {#if showOrderMenu}

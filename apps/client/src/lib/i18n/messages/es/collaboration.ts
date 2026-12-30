@@ -439,8 +439,6 @@ export const collaboration = {
     openDirect: "Nuevo mensaje directo",
     newMember: "Nuevo miembro",
     directActions: "Acciones del mensaje directo",
-    directSearch: "Buscar mensajes directos",
-    directNoResults: "Ningún mensaje directo coincide con tu búsqueda.",
     directNone: "No hay mensajes directos en este proyecto.",
     notShared: "Comparte el proyecto primero para hablar en privado en él",
     notAddedNames: (count: number, names: string) =>

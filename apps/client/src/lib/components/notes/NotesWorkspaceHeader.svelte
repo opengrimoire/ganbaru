@@ -48,7 +48,7 @@
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import NotesHierarchyPickerPanel from "$lib/components/notes/navigation/NotesHierarchyPickerPanel.svelte";
   import NotesPageIcon from "$lib/components/notes/pages/NotesPageIcon.svelte";
-  import NotesProjectNavigator from "$lib/components/notes/navigation/NotesProjectNavigator.svelte";
+  import ProjectNavigator from "$lib/components/projects/ProjectNavigator.svelte";
   import MobileContextSwitcher from "$lib/components/mobile/MobileContextSwitcher.svelte";
   import { getMobileTopBarLeading } from "$lib/stores/mobile-top-bar.svelte";
 
@@ -804,7 +804,7 @@
               />
             {/if}
           {:else}
-            <NotesProjectNavigator
+            <ProjectNavigator
               {selectedProjectId}
               selectedGroupId={selectedGroup?.id ?? null}
               {showInactiveProjects}
@@ -815,9 +815,9 @@
                 navigatorOpen = false;
                 onProjectSelected();
               }}
-              onPageSelected={() => {
-                navigatorOpen = false;
-              }}
+              boundsSelector=".notes-view-root"
+              inProject={onSelectProjectView !== undefined}
+              onClose={() => { navigatorOpen = false; }}
             />
           {/if}
         </div>

@@ -43,7 +43,7 @@
   import ChatChannelPickerPanel from "$lib/components/chat/channels/ChatChannelPickerPanel.svelte";
   import ChatDirectMessagePickerPanel from "$lib/components/chat/channels/ChatDirectMessagePickerPanel.svelte";
   import ChatNewDirectPicker from "$lib/components/chat/channels/ChatNewDirectPicker.svelte";
-  import ChatProjectNavigator from "$lib/components/chat/channels/ChatProjectNavigator.svelte";
+  import ProjectNavigator from "$lib/components/projects/ProjectNavigator.svelte";
   import { createHoverMenu } from "$lib/utils/menu-aim";
   import { portal } from "$lib/utils/portal";
   import { CHAT_OPEN_MEMBERS_EVENT, readChatOpenMembersDetail } from "$lib/components/chat/channels/members-panel-events";
@@ -247,6 +247,12 @@
   function createChannel(): void {
     navigatorOpen = false;
     paneEvents.dispatchEvent(new Event("ganbaru:chat-new-channel"));
+  }
+
+  /** Starts a channel in a project the navigator just selected, once Chat shows that project. */
+  async function createChannelInProject(projectId: string): Promise<void> {
+    await chat.syncProjectSelection(projectId);
+    createChannel();
   }
 
   function selectDirect(target: ChatDirectConversationTarget): void {
@@ -464,6 +470,7 @@
             orderProjectId={selectedProject?.id ?? null}
             selectedChannelId={selectedChannel?.id ?? null}
             isChannelStarred={(channelId) => chatSidebarOrder.isChannelStarred(channelId)}
+            showSearch={false}
             frameStyle={`width:100%;max-height:${navigatorPanelMaxHeight}px`}
             iconStrokeWidth={identityIconStrokeWidth}
             onChannelSelected={(channel) => selectChannel(channel.id)}
@@ -490,17 +497,18 @@
             />
           {/if}
         {:else}
-          <ChatProjectNavigator
+          <ProjectNavigator
             selectedProjectId={projects.selectedProjectId}
             selectedGroupId={selectedGroup?.id ?? null}
             iconStrokeWidth={identityIconStrokeWidth}
             showInactiveProjects={projects.showInactiveProjects}
             panelMode={navigatorMode}
             panelMaxHeight={navigatorPanelMaxHeight}
+            boundsSelector=".chat-workspace"
+            inProject={onSelectProjectView !== undefined}
             onShowInactiveProjectsChange={(value) => { projects.showInactiveProjects = value; }}
             onProjectSelected={selectProject}
-            onChannelSelected={() => { navigatorOpen = false; }}
-            onCreateChannel={() => { createChannel(); }}
+            onCreateChannel={createChannelInProject}
             onClose={() => { navigatorOpen = false; }}
           />
         {/if}

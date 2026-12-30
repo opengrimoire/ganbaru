@@ -63,6 +63,14 @@ vi.mock("$lib/stores/projects.svelte", () => {
     isProjectStarred: () => false,
     projectById: (id: string | null) => id === project.id ? project : undefined,
     groupById: (id: string | null) => id === group.id ? group : undefined,
+    views: projectViews,
+    contentViewTypes: ["notes", "chat"],
+    activeViewId: null,
+    viewsForProject: (projectId: string) => projectViews.filter((entry) => entry.projectId === projectId),
+    isViewStarred: () => false,
+    selectView: vi.fn(),
+    selectProject: vi.fn(async () => undefined),
+    addView: vi.fn(),
   });
   return { getProjects, useProjects: getProjects, getProjectsStore: getProjects };
 });
@@ -92,6 +100,11 @@ const project = {
   createdAt: "2026-07-26T12:00:00.000Z",
   updatedAt: "2026-07-26T12:00:00.000Z",
 };
+
+const projectViews = [
+  { id: "view-list", projectId: project.id, viewType: "list" as const, orderKey: "a", name: "Study plan", createdAt: "", updatedAt: "" },
+  { id: "view-notes", projectId: project.id, viewType: "notes" as const, orderKey: "b", name: "Notebook", createdAt: "", updatedAt: "" },
+];
 
 const folder: NotesFolder = {
   object: "folder",
@@ -379,7 +392,7 @@ describe("NotesWorkspaceHeader", () => {
     await vi.waitFor(() => expect(header.querySelector("[role='dialog']")).toBeNull());
   });
 
-  it("keeps search in the directly opened project panel while cascading into notes", async () => {
+  it("cascades from the project panel, which has no search, into the project's views", async () => {
     const owner = createProvisionalNotesPage({
       id: page.id, title: "Reading", first_block_id: "body", folder_id: null,
       parent: page.parent, project_id: page.project_id,
@@ -390,14 +403,16 @@ describe("NotesWorkspaceHeader", () => {
       .find((button) => buttonLabel(button) === "Learning");
     expect(projectTrigger).toBeDefined();
     projectTrigger!.dispatchEvent(new Event("pointerenter"));
-    await vi.waitFor(() => expect(header.querySelector('[role="dialog"] input')).not.toBeNull());
+    await vi.waitFor(() => expect(header.querySelector('[role="dialog"]')).not.toBeNull());
     const projectRow = Array.from(header.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'))
       .find((button) => buttonLabel(button) === "Learning");
     expect(projectRow).toBeDefined();
     projectRow!.focus();
-    await vi.waitFor(() => expect(header.querySelector('[role="dialog"] button[aria-label="Reading"]')).not.toBeNull());
-    expect(header.querySelectorAll('[role="dialog"] input')).toHaveLength(1);
-    expect(header.querySelector('.project-picker-panel.fixed input')).toBeNull();
+    await vi.waitFor(() => expect(document.querySelector('[data-project-navigator-views="project-1"]')).not.toBeNull());
+    const viewsPanel = document.querySelector('[data-project-navigator-views="project-1"]');
+    expect(viewsPanel?.textContent).toContain("Study plan");
+    expect(viewsPanel?.querySelector('[data-project-view-id="view-notes"]')?.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(header.querySelectorAll('[role="dialog"] input')).toHaveLength(0);
   });
 
   it("opens saved views when hovering the database breadcrumb and has no creation button", async () => {

@@ -1,3 +1,4 @@
+import { SvelteSet } from "svelte/reactivity";
 import { notesErrorDetail } from "$lib/notes/failure";
 import {
   getNotesDatabaseReference,
@@ -131,15 +132,19 @@ type NotesViewMode = "pages" | "archive" | "trash";
 /** View state one Notes workspace's editors share, kept for the window session when Notes is not shown. */
 export interface NotesWorkspaceUi {
   viewMode: NotesViewMode;
-  /** Whether the desktop Notes explorer is collapsed. */
-  explorerCollapsed: boolean;
+  /** Projects whose desktop Notes explorer is collapsed; `null` names the unscoped workspace. */
+  collapsedExplorerProjects: SvelteSet<string | null>;
   /** Project whose shell the workspace last loaded, or `null` for the unscoped workspace. */
   shellProjectId: string | null;
 }
 
 /** Create the shared view state for a new Notes workspace. */
 export function createNotesWorkspaceUi(): NotesWorkspaceUi {
-  const ui = $state<NotesWorkspaceUi>({ viewMode: "pages", explorerCollapsed: false, shellProjectId: null });
+  const ui = $state<NotesWorkspaceUi>({
+    viewMode: "pages",
+    collapsedExplorerProjects: new SvelteSet(),
+    shellProjectId: null,
+  });
   return ui;
 }
 
@@ -1859,12 +1864,13 @@ export function createNotesEditorStore(
       collaborationController.dispose();
       sessions.delete(facade);
     },
-    /** Whether the desktop Notes explorer of this workspace is collapsed for the window session. */
+    /** Whether the desktop Notes explorer is collapsed in the selected project, which each project keeps for the window session. */
     get explorerCollapsed(): boolean {
-      return ui.explorerCollapsed;
+      return ui.collapsedExplorerProjects.has(projects.selectedProjectId);
     },
     set explorerCollapsed(collapsed: boolean) {
-      ui.explorerCollapsed = collapsed;
+      if (collapsed) ui.collapsedExplorerProjects.add(projects.selectedProjectId);
+      else ui.collapsedExplorerProjects.delete(projects.selectedProjectId);
     },
     /** The one notice above the open page: a paused write queue, a failed reload, or a write refused elsewhere. */
     get editorBanner(): NotesEditorBanner { return editorBanner; },

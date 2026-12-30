@@ -1,3 +1,4 @@
+import { SvelteSet } from "svelte/reactivity";
 import * as chatApi from "$lib/api/chat";
 import * as workingFolderApi from "$lib/api/project-working-folders";
 import type {
@@ -274,7 +275,18 @@ export class ChatStore {
   primaryWorkingFolder = $state<ChatProjectPrimaryWorkingFolderRead | null>(null);
   selectedThreadId = $state<ChatThreadId | null>(null);
   selectedExecutionEnvironmentId = $state<string | null>(null);
-  railOpen = $state(true);
+  /** Projects whose channel rail is closed; `null` names Chat with no selected project. */
+  private readonly closedRailProjects = new SvelteSet<string | null>();
+
+  /** Whether the channel rail is open in the selected project, which each project keeps for the window session. */
+  get railOpen(): boolean {
+    return !this.closedRailProjects.has(this.projects.selectedProjectId);
+  }
+
+  set railOpen(open: boolean) {
+    if (open) this.closedRailProjects.delete(this.projects.selectedProjectId);
+    else this.closedRailProjects.add(this.projects.selectedProjectId);
+  }
 
   /** The owner of the workspace panels shown now: the selected channel, or the reply thread shown on its own. */
   get panelScope(): ChatPanelScope | null {

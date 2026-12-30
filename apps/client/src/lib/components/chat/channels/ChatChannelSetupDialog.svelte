@@ -17,7 +17,7 @@
   import ChatAgentMarks from "$lib/components/chat/identity/ChatAgentMarks.svelte";
   import ChatParticipantAvatar from "$lib/components/chat/identity/ChatParticipantAvatar.svelte";
   import LocalPersonAvatar from "$lib/components/contacts/LocalPersonAvatar.svelte";
-  import type { ParticipantSelection, PickablePeopleRead, PickablePerson } from "$lib/components/contacts/model";
+  import type { ParticipantSelection, PickablePerson } from "$lib/components/contacts/model";
   import ParticipantPicker from "$lib/components/contacts/ParticipantPicker.svelte";
   import { ownRowName } from "$lib/contacts/names";
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
@@ -42,13 +42,15 @@
   import { activeConfirmation } from "$lib/components/ui/confirmation.svelte";
   import SharePersonAvatar from "$lib/components/sharing/SharePersonAvatar.svelte";
   import { createPrivateChannel } from "$lib/api/private-channels";
-  import { privateCandidates, type PrivateSetupReport } from "$lib/chat/private-conversations";
+  import type { PrivateSetupReport } from "$lib/chat/private-conversations";
   import Loading from "$lib/components/ui/Loading.svelte";
   import ChatChannelAgentSettings from "./ChatChannelAgentSettings.svelte";
   import ChatChannelMembers from "./ChatChannelMembers.svelte";
   import ChatChannelPrivacy from "./ChatChannelPrivacy.svelte";
+  import ChatMakeChannelPrivate from "./ChatMakeChannelPrivate.svelte";
   import ChatMemberSection from "./ChatMemberSection.svelte";
   import ChatPrivateChannelOption from "./ChatPrivateChannelOption.svelte";
+  import ChatPrivatePeople from "./ChatPrivatePeople.svelte";
   import { CHAT_OPEN_MEMBERS_EVENT, type ChatOpenMembersDetail } from "./members-panel-events";
 
   /**
@@ -64,6 +66,7 @@
     membersOnly = false,
     initialPicker = null,
     onSaved = () => undefined,
+    onMadePrivate = () => undefined,
     onCancel,
   }: {
     channel?: ChatChannelRead | null;
@@ -74,6 +77,8 @@
     initialPicker?: "agents" | null;
     /** Reports the saved channel, with who a new private channel's setup left out. */
     onSaved?: (channel: ChatChannelRead, sectionId: string | null, setup: PrivateSetupReport | null) => void;
+    /** Reports an existing channel made private while the dialog stays open, with who its setup could not add yet. */
+    onMadePrivate?: (setup: PrivateSetupReport) => void;
     onCancel: () => void;
   } = $props();
 
@@ -105,15 +110,19 @@
   let dialog = $state<HTMLDivElement | null>(null);
   let members = $state<ReturnType<typeof ChatChannelMembers> | null>(null);
   let agentSettings = $state<ReturnType<typeof ChatChannelAgentSettings> | null>(null);
-  /** The channel's details and members, or the agent settings of an existing channel, which stand in for them. */
-  type DialogView = "details" | "agentSettings";
+  let makePrivate = $state<ReturnType<typeof ChatMakeChannelPrivate> | null>(null);
+  /**
+   * The channel's details and members, or what stands in for them for an existing channel: its agent settings, or the
+   * step that makes it private.
+   */
+  type DialogView = "details" | "agentSettings" | "makePrivate";
   /** The view on screen, or the one that loads out of sight while `from` stays, null for a dialog not shown yet. */
   type ViewState = { phase: "opening"; from: DialogView | null; to: DialogView } | { phase: "shown"; view: DialogView };
   let view = $state.raw<ViewState>({ phase: "opening", from: null, to: "details" });
   const shownView = $derived(view.phase === "shown" ? view.view : view.from);
   const agentSettingsShown = $derived(shownView === "agentSettings");
+  const makePrivateShown = $derived(shownView === "makePrivate");
   const agentSettingsMounted = $derived(agentSettingsShown || (view.phase === "opening" && view.to === "agentSettings"));
-  let addPeopleButton = $state<HTMLButtonElement | null>(null);
   let addAgentsButton = $state<HTMLButtonElement | null>(null);
   let nameInput = $state<HTMLInputElement | null>(null);
   /** Bumped to replay the flash on the Name area, which re-creates it so the animation restarts. */
@@ -123,8 +132,8 @@
   let sectionId = $state(untrack(() => initialSectionId ?? ""));
   /** The agents a new channel starts with, as picked. */
   let selectedAgentIds = $state<ReadonlySet<string>>(new Set());
-  /** The picker the People or Agents section of a new channel opened, if any. */
-  let picker = $state<"people" | "agents" | null>(null);
+  /** Whether the Agents section of a new channel opened its picker. */
+  let pickingAgents = $state(false);
   let saving = $state(false);
   let error = $state<string | null>(null);
   let privateChannel = $state(false);
@@ -161,7 +170,7 @@
   });
 
   $effect(() => {
-    if (picker === "agents" && projectId) projectRoster.refresh(projectId);
+    if (pickingAgents && projectId) projectRoster.refresh(projectId);
   });
 
   const readsProjectPeople = $derived(Boolean(projectId) && !openedChannel);
@@ -172,7 +181,6 @@
     if (read?.phase === "loading" && read.previous?.kind === "access") return read.previous.access.members;
     return null;
   });
-  const blockedKeys = $derived(new Set(contacts.blocked.map((contact) => contact.publicKey)));
   const unknownPersonName = $derived(t("chat.organization.unknownPerson"));
 
   $effect(() => {
@@ -180,12 +188,8 @@
     projectPeople.ensure(projectId);
   });
 
-  /** One row of a new channel's People section, ordered by tier and name. */
-  type PeopleRow = TieredPerson & (
-    | { kind: "self" }
-    | { kind: "project"; hue: number }
-    | { kind: "picked"; person: PickablePerson }
-  );
+  /** One row of a new open channel's People section, ordered by tier and name. */
+  type PeopleRow = TieredPerson & ({ kind: "self" } | { kind: "project"; hue: number });
 
   /** The reader's own row: their profile name marked as theirs, or the localized "You" without one. */
   function selfRow(tier: PersonTier): PeopleRow {
@@ -198,12 +202,8 @@
     };
   }
 
-  /** The People section's read: its rows, or why it has none yet. */
+  /** The read of an open channel's People section: its rows, or why it has none yet. */
   const peopleSection = $derived.by((): { phase: "loading" } | { phase: "failed"; retry: () => void } | { phase: "loaded"; rows: PeopleRow[] } => {
-    if (privateChannel) {
-      const picked = privateMembers.map((person): PeopleRow => ({ kind: "picked", person, tier: "member", isSelf: false, personKey: person.personKey, name: person.name }));
-      return { phase: "loaded", rows: peopleInTierOrder([selfRow("administrator"), ...picked], compareNames) };
-    }
     const read = projectMembersRead;
     if (read === null || read.phase === "idle") return { phase: "loaded", rows: [selfRow("owner")] };
     if (read.phase === "failed") return { phase: "failed", retry: () => void projectPeople.reload(projectId) };
@@ -260,32 +260,9 @@
     return () => cancelAnimationFrame(frame);
   });
 
-  /** Who a new private channel may admit, for the people picker. */
-  const pickablePeople = $derived.by((): PickablePeopleRead => {
-    const read = projectMembersRead;
-    if (read?.phase === "failed") return { phase: "failed", retry: () => void projectPeople.reload(projectId) };
-    if (projectMembers === null) return { phase: "loading" };
-    return { phase: "loaded", people: privateCandidates(projectMembers, unknownPersonName, localization.locale, blockedKeys) };
-  });
-  const pickedKeys = $derived(new Set(privateMembers.map((person) => person.personKey)));
-
-  /** Why Add people cannot open the picker, null when it can: only a new private channel picks its people. */
-  const addPeopleBlock = $derived(privateChannel ? null : t("chat.organization.everyoneInChannel"));
-
   function tierLabel(tier: PersonTier): string | null {
     if (tier === "owner") return t("contacts.role.owner");
     return tier === "administrator" ? t("contacts.role.administrator") : null;
-  }
-
-  function addPeople({ people }: ParticipantSelection): void {
-    const known = new Set(privateMembers.map((person) => person.personKey));
-    const added = people.filter((person) => !known.has(person.personKey));
-    privateMembers = [...privateMembers, ...added];
-    picker = null;
-  }
-
-  function dropPerson(personKey: string): void {
-    privateMembers = privateMembers.filter((person) => person.personKey !== personKey);
   }
 
   /**
@@ -302,7 +279,7 @@
 
   function addAgents({ agents }: ParticipantSelection): void {
     selectedAgentIds = new Set([...selectedAgentIds, ...agents.map((agent) => agent.participant.id)]);
-    picker = null;
+    pickingAgents = false;
   }
 
   /**
@@ -388,7 +365,7 @@
 
   function handleKeydown(event: KeyboardEvent): void {
     if (activeConfirmation() !== null) return;
-    if (!agentSettingsShown && members?.handleKeydown(event)) return;
+    if (!agentSettingsShown && !makePrivateShown && members?.handleKeydown(event)) return;
     if (event.key === "Tab" && dialog) {
       trapModalTabKey(dialog, event);
       return;
@@ -402,13 +379,29 @@
     if (view.phase === "shown") view = { phase: "opening", from: view.view, to: "agentSettings" };
   }
 
+  function openMakePrivate(): void {
+    if (view.phase === "shown") view = { phase: "shown", view: "makePrivate" };
+  }
+
+  function finishMakePrivate(setup: PrivateSetupReport): void {
+    showDetails();
+    onMadePrivate(setup);
+  }
+
+  function submitForm(): void {
+    if (makePrivateShown) void makePrivate?.submit();
+    else if (!membersOnly && !agentSettingsShown) void save();
+  }
+
   function showDetails(): void {
     view = { phase: "shown", view: "details" };
   }
 
-  /** Leaves the agent settings for the rest of the dialog, else closes it. */
+  /** Leaves the agent settings or the step that makes the channel private for the rest of the dialog, else closes it. */
   function goBack(): void {
-    if (agentSettingsMounted) showDetails();
+    if (makePrivateShown) {
+      if (!saving) showDetails();
+    } else if (agentSettingsMounted) showDetails();
     else dismiss();
   }
 
@@ -440,14 +433,10 @@
   <MemberRow name={entry.name}>
     {#snippet avatar()}
       {#if entry.kind === "self"}<LocalPersonAvatar size={MEMBER_AVATAR_SIZE} />
-      {:else if entry.kind === "project"}<SharePersonAvatar personKey={entry.personKey} name={entry.name} hue={entry.hue} size={MEMBER_AVATAR_SIZE} />
-      {:else}<SharePersonAvatar personKey={entry.personKey} name={entry.name} hue={entry.person.hue} size={MEMBER_AVATAR_SIZE} />{/if}
+      {:else}<SharePersonAvatar personKey={entry.personKey} name={entry.name} hue={entry.hue} size={MEMBER_AVATAR_SIZE} />{/if}
     {/snippet}
     {#snippet trailing()}
       {#if roleLabel}<MemberRoleChip label={roleLabel} />{/if}
-      {#if entry.kind === "picked"}
-        <button type="button" class="dialog-icon-button" aria-label={t("chat.organization.removePerson", entry.name)} disabled={saving || createdChannel !== null} onclick={() => dropPerson(entry.personKey)}><X size={14} /></button>
-      {/if}
     {/snippet}
   </MemberRow>
 {/snippet}
@@ -468,16 +457,19 @@
     data-chat-members-panel={membersOnly ? "" : undefined}
     onclick={(event) => event.stopPropagation()}
   >
-  <form class="contents" onsubmit={(event) => { event.preventDefault(); if (!membersOnly && !agentSettingsShown) void save(); }}>
+  <form class="contents" onsubmit={(event) => { event.preventDefault(); submitForm(); }}>
     <header class={cn("flex items-center justify-between gap-3 px-5 pt-4", !membersOnly && "pb-1")}>
       <div class="flex min-w-0 items-center gap-1">
-        {#if agentSettingsShown}<button type="button" class="dialog-icon-button -ml-1.5" aria-label={t("common.back")} onclick={showDetails}><ArrowLeft size={16} /></button>{/if}
-        <h2 id="channel-dialog-title" class="truncate text-[1rem] font-semibold">{agentSettingsShown ? t("chat.agentAccess.title") : currentChannel ? `#${currentChannel.name}` : t("chat.channels.createTitle")}</h2>
+        {#if agentSettingsShown || makePrivateShown}<button type="button" class="dialog-icon-button -ml-1.5" aria-label={t("common.back")} disabled={saving} onclick={showDetails}><ArrowLeft size={16} /></button>{/if}
+        <h2 id="channel-dialog-title" class="truncate text-[1rem] font-semibold">{agentSettingsShown ? t("chat.agentAccess.title") : makePrivateShown && currentChannel ? t("collaboration.privateChat.makePrivateTitle", currentChannel.name) : currentChannel ? `#${currentChannel.name}` : t("chat.channels.createTitle")}</h2>
       </div>
       <button type="button" class="dialog-icon-button" aria-label={t("common.close")} disabled={saving} onclick={dismiss}><X size={16} /></button>
     </header>
 
-    <div class={cn("dialog-body flex min-h-0 flex-col gap-4 overflow-y-auto px-5 text-panel", membersOnly || agentSettingsShown ? "pt-1 pb-5" : "py-3")}>
+    {#if currentChannel && makePrivateShown}
+      <ChatMakeChannelPrivate bind:this={makePrivate} channel={currentChannel} bind:running={saving} onCancel={showDetails} onDone={finishMakePrivate} />
+    {/if}
+    <div class={cn("dialog-body flex min-h-0 flex-col gap-4 overflow-y-auto px-5 text-panel", membersOnly || agentSettingsShown ? "pt-1 pb-5" : "py-3", makePrivateShown && "hidden")}>
       {#if currentChannel && agentSettingsMounted}
         <div class={agentSettingsShown ? "contents" : "hidden"}><ChatChannelAgentSettings bind:this={agentSettings} channel={currentChannel} /></div>
       {/if}
@@ -502,33 +494,31 @@
           {/if}
         {/if}
         {#if currentChannel}
-          {#if !membersOnly}<ChatChannelPrivacy channel={currentChannel} />{/if}
+          {#if !membersOnly}<ChatChannelPrivacy channel={currentChannel} access={members?.access() ?? null} onMakePrivate={openMakePrivate} />{/if}
           <ChatChannelMembers bind:this={members} channel={currentChannel} onOpenAgentSettings={openAgentSettings} onNewAgent={setUpProvider} onClose={onCancel} />
         {:else}
           {#if projectId}
             <ChatPrivateChannelOption {projectId} bind:enabled={privateChannel} bind:viaEnrolledDesktop={privateViaEnrolledDesktop} disabled={saving || createdChannel !== null} />
           {/if}
 
-          <ChatMemberSection
-            heading={t("chat.organization.people")}
-            rows={peopleSection.phase === "loaded" ? peopleSection.rows : []}
-            key={(row) => `${row.kind}:${row.personKey}`}
-            rowName={(row) => row.name}
-            others={(count) => t("chat.organization.otherMembers", count)}
-            avatarSize={MEMBER_AVATAR_SIZE}
-            status={peopleSection.phase === "loaded" ? null : peopleStatus}
-          >
-            {#snippet action()}
-              {#if addPeopleBlock === null}
-                <button bind:this={addPeopleButton} type="button" class="row-text-action" aria-haspopup="dialog" aria-expanded={picker === "people"} disabled={saving || createdChannel !== null} data-add-people onclick={() => { picker = "people"; }}><UserRoundPlus size={13} />{t("chat.organization.addPeople")}</button>
-              {:else}
-                <UnavailableAction class="row-text-action" reason={addPeopleBlock} data-add-people><UserRoundPlus size={13} />{t("chat.organization.addPeople")}</UnavailableAction>
-              {/if}
-            {/snippet}
-            {#snippet row(entry)}
-              {@render personRow(entry)}
-            {/snippet}
-          </ChatMemberSection>
+          {#if privateChannel}
+            <ChatPrivatePeople {projectId} bind:people={privateMembers} disabled={saving || createdChannel !== null} maxPeople={startsElsewhere ? MAX_PRIVATE_START_MEMBERS : null} />
+          {:else}
+            <ChatMemberSection
+              heading={t("chat.organization.people")}
+              rows={peopleSection.phase === "loaded" ? peopleSection.rows : []}
+              key={(row) => `${row.kind}:${row.personKey}`}
+              rowName={(row) => row.name}
+              others={(count) => t("chat.organization.otherMembers", count)}
+              avatarSize={MEMBER_AVATAR_SIZE}
+              status={peopleSection.phase === "loaded" ? null : peopleStatus}
+              row={personRow}
+            >
+              {#snippet action()}
+                <UnavailableAction class="row-text-action" reason={t("chat.organization.everyoneInChannel")} data-add-people><UserRoundPlus size={13} />{t("chat.organization.addPeople")}</UnavailableAction>
+              {/snippet}
+            </ChatMemberSection>
+          {/if}
 
           {#if !startsElsewhere}
             <ChatMemberSection
@@ -541,7 +531,7 @@
               avatarSize={MEMBER_AVATAR_SIZE}
             >
               {#snippet action()}
-                <button bind:this={addAgentsButton} type="button" class="row-text-action" aria-haspopup="dialog" aria-expanded={picker === "agents"} data-add-agents onclick={() => { picker = "agents"; }}><Bot size={13} />{t("chat.organization.addAgents")}</button>
+                <button bind:this={addAgentsButton} type="button" class="row-text-action" aria-haspopup="dialog" aria-expanded={pickingAgents} data-add-agents onclick={() => { pickingAgents = true; }}><Bot size={13} />{t("chat.organization.addAgents")}</button>
               {/snippet}
               {#snippet row(agent)}
                 <MemberRow name={agent.participant.displayName} detail={agentSetupNote(t, agent)}>
@@ -560,7 +550,7 @@
       </div>
     </div>
 
-    {#if !membersOnly && !agentSettingsShown}
+    {#if !membersOnly && !agentSettingsShown && !makePrivateShown}
       <footer class="flex justify-end gap-2 px-5 pt-2 pb-4">
         <button type="button" class="chat-secondary-button" disabled={saving} onclick={dismiss}>{t("common.cancel")}</button>
         <button type="submit" class="chat-primary-button" disabled={saving}>{#if saving}<LoaderCircle size={14} class="animate-spin" />{/if}{currentChannel ? t("common.save") : t("chat.channels.create")}</button>
@@ -570,18 +560,7 @@
   </div>
 </div>
 
-{#if picker === "people"}
-  <ParticipantPicker
-    anchor={addPeopleButton}
-    title={t("chat.organization.addPeople")}
-    people={pickablePeople}
-    memberPersonKeys={pickedKeys}
-    includeContacts={false}
-    maxSelected={startsElsewhere ? Math.max(0, MAX_PRIVATE_START_MEMBERS - privateMembers.length) : null}
-    onConfirm={addPeople}
-    onClose={() => { picker = null; }}
-  />
-{:else if picker === "agents"}
+{#if pickingAgents}
   <ParticipantPicker
     anchor={addAgentsButton}
     title={t("chat.organization.addAgents")}
@@ -590,7 +569,7 @@
     includeContacts={false}
     includeAgents
     onConfirm={addAgents}
-    onClose={() => { picker = null; }}
+    onClose={() => { pickingAgents = false; }}
     onNewAgent={setUpProvider}
   />
 {/if}

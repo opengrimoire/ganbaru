@@ -19,6 +19,8 @@
 //! until the setup settles, and discarding a held conversation deletes its rows and releases
 //! the hold before anything of it sealed.
 //!
+//! An open channel is made private in place, see [`convert`], which needs the project's owner.
+//!
 //! A phone founds nothing itself: it records a start that one of the person's desktops founds,
 //! see [`starts`]. Finishing and discarding a held setup run on the desktop that holds it.
 #![cfg_attr(mobile, allow(dead_code, unused_imports))]
@@ -26,6 +28,8 @@
 use crate::{Collaboration, SyncServices};
 use std::collections::HashSet;
 
+#[cfg(desktop)]
+pub mod convert;
 mod retries;
 pub mod starts;
 use retries::RetryOutcome;
@@ -47,7 +51,7 @@ use ganbaru_chat_services::private_standing::{
 };
 use ganbaru_collaboration::{
     ChildSpaces, Member, MemberStatus, PrivateAdmission, PrivateConversationKind, ScopeState,
-    ShareableScopes, members_of_space, plan_private_members, space_of_scope,
+    ShareableScopes, members_of_space, owner_of_space, plan_private_members, space_of_scope,
 };
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync::Engine;
@@ -87,7 +91,8 @@ pub struct PrivateConversationView {
     /// The channel name, `None` for a direct conversation.
     name: Option<String>,
     state: PrivateStateView,
-    /// Whether the reader created it, so only they finish or discard its setup.
+    /// Whether the reader sets it up, so only they finish or discard its setup: they created it,
+    /// or made it private.
     created_by_self: bool,
     /// The people it admits or waits to admit besides the reader.
     people: Vec<PrivatePersonView>,
@@ -317,7 +322,7 @@ pub(super) async fn private_conversations(
             partner_left: channel_id.is_none()
                 && parent.is_some()
                 && standing.partner_left(&members),
-            created_by_self: ganbaru_sync_contracts::key_commits_to(root.key.as_str(), &local_id),
+            created_by_self: sets_up(pool, &root, own).await?,
             conversation_id,
             channel_id,
             name,
@@ -927,7 +932,7 @@ pub(super) async fn discard_private_conversation(
 }
 
 /// The root of the private conversation `request` names, refused unless it belongs to the
-/// project and its root id commits to `own`.
+/// project and `own` sets it up, see [`sets_up`].
 async fn own_private_root(
     pool: &SqlitePool,
     request: &PrivateConversationRequest,
@@ -952,12 +957,36 @@ async fn own_private_root(
     })?;
     let channel_id: Option<String> = row.get("channel_id");
     let root = conversation_root(&request.conversation_id, channel_id.as_deref())?;
-    if !ganbaru_sync_contracts::key_commits_to(root.key.as_str(), &own.contact_id()) {
+    if !sets_up(pool, &root, own).await? {
         return Err(CollaborationError::NotPermitted(
             "only the person who created a private conversation sets it up".to_string(),
         ));
     }
     Ok(root)
+}
+
+/// Whether `own` sets up the private conversation rooted at `root`: the owner its space records,
+/// who founded it, or the creator its root id commits to while this device holds no such space. A
+/// channel made private later is set up by the person who did that, whoever created it.
+async fn sets_up(
+    pool: &SqlitePool,
+    root: &ScopeRoot,
+    own: &PersonPublicKey,
+) -> Result<bool, CollaborationError> {
+    let unread = |error: ganbaru_collaboration::SpaceReadError| {
+        CollaborationError::Failed(error.to_string())
+    };
+    let owner = match space_of_scope(pool, root.kind, root.key.as_str())
+        .await
+        .map_err(unread)?
+    {
+        Some(found) => owner_of_space(pool, &found.space).await.map_err(unread)?,
+        None => None,
+    };
+    Ok(match owner {
+        Some(owner) => owner == *own,
+        None => ganbaru_sync_contracts::key_commits_to(root.key.as_str(), &own.contact_id()),
+    })
 }
 
 /// The project's shared space when `own` can start a private conversation of `kind` in it
@@ -1075,18 +1104,7 @@ async fn insert_held(
     insert_conversation_rows(&mut transaction, rows, details)
         .await
         .map_err(chat_refusal)?;
-    for person in waiting {
-        sqlx::query(
-            "INSERT INTO collaboration_private_admissions (conversation_id, person_key, created_at_ms)
-             VALUES (?, ?, ?)",
-        )
-        .bind(&rows.conversation_id)
-        .bind(person.to_text())
-        .bind(now_ms)
-        .execute(&mut *transaction)
-        .await
-        .map_err(|error| failed("keep the people to admit", error))?;
-    }
+    insert_waiting(&mut transaction, &rows.conversation_id, waiting, now_ms).await?;
     Engine::vault()
         .hold_root(&mut transaction, &root, u64::try_from(now_ms).unwrap_or(0))
         .await
@@ -1095,6 +1113,28 @@ async fn insert_held(
         .commit()
         .await
         .map_err(|error| failed("commit the private rows", error))
+}
+
+/// Keeps `people` as waiting to be admitted to `conversation_id`.
+async fn insert_waiting(
+    connection: &mut sqlx::SqliteConnection,
+    conversation_id: &str,
+    people: &[PersonPublicKey],
+    now_ms: i64,
+) -> Result<(), CollaborationError> {
+    for person in people {
+        sqlx::query(
+            "INSERT INTO collaboration_private_admissions (conversation_id, person_key, created_at_ms)
+             VALUES (?, ?, ?)",
+        )
+        .bind(conversation_id)
+        .bind(person.to_text())
+        .bind(now_ms)
+        .execute(&mut *connection)
+        .await
+        .map_err(|error| failed("keep the people to admit", error))?;
+    }
+    Ok(())
 }
 
 /// Founds `root` as a restricted child of `parent` when it is still held, then admits each

@@ -3,13 +3,16 @@
 //! only canonical bytes.
 
 use super::checkpoint_grant::grant_for;
-use super::child_enroll::{grant as child_grant, request as child_request};
+use super::child_enroll::{
+    grant as child_grant, refusal as child_refusal, request as child_request,
+};
 use super::fixtures::{DAY, NOW, World, card, person};
 use crate::acceptance::SignedAcceptance;
 use crate::checkpoint_grant::{CheckpointGrant, checkpoint_grant_message, read_checkpoint_grant};
 use crate::child_enroll::{
-    ChildCheckpointGrant, ChildEnrollRequest, child_checkpoint_grant_message,
-    child_enroll_request_message, read_child_checkpoint_grant, read_child_enroll_request,
+    ChildCheckpointGrant, ChildEnrollRefusal, ChildEnrollRequest, child_checkpoint_grant_message,
+    child_enroll_refusal_message, child_enroll_request_message, read_child_checkpoint_grant,
+    read_child_enroll_refusal, read_child_enroll_request,
 };
 use crate::code::{
     CODE_TEXT_PREFIX, CodeBook, CodeRefusal, CodeRefusalReason, InvitationCode, Redemption,
@@ -203,6 +206,20 @@ fn child_enrollment_bodies_and_their_readers_refuse_malformed_bodies() {
         "read_child_checkpoint_grant",
         &message,
         0x5b,
+        &read,
+        &reencode,
+    );
+
+    let refusal = child_refusal(&world);
+    let reencode = |bytes: &[u8]| ChildEnrollRefusal::decode(bytes).ok().map(|v| v.encode());
+    assert_body_refused("child enroll refusal", &refusal.encode(), 0x5c, &reencode);
+    let message = child_enroll_refusal_message(&refusal, world.owner.public_key(), NOW).unwrap();
+    let read =
+        |message: &MailboxMessage, now| read_child_enroll_refusal(message, &device, now).is_ok();
+    assert_reader_refused(
+        "read_child_enroll_refusal",
+        &message,
+        0x5d,
         &read,
         &reencode,
     );

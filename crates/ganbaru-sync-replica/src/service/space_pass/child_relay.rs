@@ -14,7 +14,7 @@ use crate::service::relay_pass::relay_target;
 use crate::service::{ProposalOrigin, RuntimeState, Session, acquire, blocking};
 use ganbaru_collaboration::ChildEnrollRequest;
 use ganbaru_sync::{Engine, SpaceContext};
-use ganbaru_sync_contracts::{Entry, SpaceId, SpaceKind};
+use ganbaru_sync_contracts::{Entry, ProposalRejection, SpaceId, SpaceKind};
 use ganbaru_sync_network::pairing::PairingManager;
 
 /// What the anchor checks a relay step against in this pass.
@@ -29,7 +29,8 @@ pub(super) struct Serving<'a> {
 
 impl Spaces {
     /// Answers every relay child enrollment step `runtime` holds. A step that fails to read is
-    /// answered with the failure, and every refusal answers nothing to the requester.
+    /// answered with the failure, and only a request of a person the child does not list is
+    /// refused with an answer to the requester.
     pub(super) async fn serve_child_relay<H: SyncHost>(
         &self,
         personal: &Session<'_, H>,
@@ -154,6 +155,9 @@ async fn admit<H: SyncHost>(
     .await?;
     let proposal = match admitted {
         ChildEnrollment::Answered(Ok(_)) => None,
+        ChildEnrollment::Answered(Err(ProposalRejection::NotListed)) => {
+            return Ok(ChildAdmission::NotListed);
+        }
         ChildEnrollment::Answered(Err(_)) => return Ok(ChildAdmission::Refused),
         ChildEnrollment::Sequence(proposal) => Some(proposal),
     };

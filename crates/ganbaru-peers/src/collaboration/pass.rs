@@ -9,8 +9,8 @@
 //! [`MailboxInbox::admit`], and every route checks the body against the stores again: contact
 //! requests under the LAN rules, invitations against the sender's standing, acceptances against
 //! the ledger, and checkpoint grants against the open joins in the sync service. Child
-//! enrollment requests pass the sync service's child enrollment gate on the anchor, and child
-//! checkpoint grants are checked against the children the device asked for.
+//! enrollment requests pass the sync service's child enrollment gate on the anchor, and its
+//! answers to them are checked against the children the device asked for.
 
 use super::mailbox::{self as mailbox_store, PersonMailbox};
 use crate::contacts::collaboration as records_store;
@@ -19,13 +19,13 @@ use crate::contacts::mailbox::{
     receive_mailbox_request, receive_mailbox_response,
 };
 use chrono::{DateTime, Utc};
-#[cfg(desktop)]
-use ganbaru_collaboration::child_checkpoint_grant_message;
 use ganbaru_collaboration::{
     CollaborationRecords, ContactAddress, JoinStatus, Receipt, SenderStanding, ShareableScopes,
     SignedAcceptance, acceptance_message, checkpoint_grant_message, child_enroll_request_message,
     mailbox_body_is_newer, read_acceptance, read_child_enroll_request,
 };
+#[cfg(desktop)]
+use ganbaru_collaboration::{child_checkpoint_grant_message, child_enroll_refusal_message};
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, TrustKind};
 use ganbaru_people::identity::LocalIdentity;
 use ganbaru_people::store::{self, ContactState, RequestDirection, TrustGrant};
@@ -39,7 +39,7 @@ use ganbaru_sync_replica::relay::mailbox::{
 };
 use ganbaru_sync_replica::relay::{RelayError, RelayHold, RelayProblem, RelayTarget};
 #[cfg(desktop)]
-use ganbaru_sync_replica::service::{ProposalOrigin, anchors_parent_member};
+use ganbaru_sync_replica::service::{ChildEnrollAnswer, ProposalOrigin, anchors_parent_member};
 use ganbaru_sync_replica::service::{RELAY_LOOPBACK, SyncRuntime, resends};
 use sqlx::SqlitePool;
 use std::collections::HashSet;
@@ -442,6 +442,13 @@ pub(super) async fn route(
             context.runtime.sync_now();
             Ok(false)
         }
+        MailboxMessageKind::ChildEnrollRefusal => {
+            context
+                .runtime
+                .deliver_child_enroll_refusal(message.clone())?;
+            context.runtime.sync_now();
+            Ok(false)
+        }
         MailboxMessageKind::EnrollmentRequest | MailboxMessageKind::ApprovalNotice => Ok(false),
     }
 }
@@ -468,8 +475,8 @@ async fn send_child_enroll_requests(context: &PassContext<'_>) {
 /// live member device of the parent it names, in a parent this device anchors, is dropped
 /// before it reaches the sync service. The rest are served as one batch, so one pass of the
 /// sync service answers each step for all of them, and only a request that passes the gate a
-/// request over the LAN meets gets a grant back. A refusal answers nothing, as a refused LAN
-/// request reveals nothing more than its rejection.
+/// request over the LAN meets gets a grant back. A member of the parent whom the child does not
+/// list is told so, as over the LAN, and every other refusal answers nothing.
 #[cfg(desktop)]
 pub(super) async fn serve_child_requests(context: &PassContext<'_>, kept: ChildRequests) {
     let mut senders = Vec::with_capacity(kept.requests.len());
@@ -492,8 +499,8 @@ pub(super) async fn serve_child_requests(context: &PassContext<'_>, kept: ChildR
         .serve_child_enrollments(requests, CHECKPOINT_UPLOAD_WAIT)
         .await;
     for (sender, served) in senders.iter().zip(served) {
-        let grant = match served {
-            Ok(Some(grant)) => grant,
+        let answer = match served {
+            Ok(Some(answer)) => answer,
             Ok(None) => continue,
             Err(error) => {
                 eprintln!("collaboration: serve a child enrollment: {error}");
@@ -501,12 +508,21 @@ pub(super) async fn serve_child_requests(context: &PassContext<'_>, kept: ChildR
             }
         };
         let now_ms = Utc::now().timestamp_millis();
-        let sent = match child_checkpoint_grant_message(&grant, context.key.public_key(), now_ms) {
-            Ok(answer) => deposit_for_contact(context.pool, context.key, sender, &answer).await,
+        let own_key = context.key.public_key();
+        let message = match &answer {
+            ChildEnrollAnswer::Grant(grant) => {
+                child_checkpoint_grant_message(grant, own_key, now_ms)
+            }
+            ChildEnrollAnswer::NotListed(refusal) => {
+                child_enroll_refusal_message(refusal, own_key, now_ms)
+            }
+        };
+        let sent = match message {
+            Ok(message) => deposit_for_contact(context.pool, context.key, sender, &message).await,
             Err(error) => Err(error.to_string()),
         };
         if let Err(error) = sent {
-            eprintln!("collaboration: send a child checkpoint grant: {error}");
+            eprintln!("collaboration: answer a child enrollment request: {error}");
         }
     }
 }

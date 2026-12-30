@@ -136,6 +136,23 @@ Only a writer of a sharer's device supersedes a base, and only with a Create of 
 
 Stopping sharing removes the other people and leaves every row, restated or not, in the space.
 
+### Kept base
+
+An open channel of a shared project becomes private through an `Explicit` child bind of its existing root. The founder cannot restate this channel, because other people created most of its rows. Its people do not need a restatement either, because everyone in the child is a member of the parent and holds the parent's log. So such a bind keeps its base instead.
+
+A bind keeps its base when it moves a channel or conversation that already lives in the parent, the parent is a shared space, and the child is restricted. Each replica records the outcome in `sync_binds.base` when the bind settles:
+
+- **Restated.** The founder's baseline covers the rows, as above.
+- **Kept.** The parent's operations up to the cutoffs count as creations in the child. Each row keeps its versions, its creator, and its author. Nothing is restated and no row is excluded.
+- **Dropped.** The device held the rows as kept and removed them, because the child does not list its person.
+
+These rules hold for a kept child:
+
+- **Dropping.** A device drops the rows only when the child's anchor answers that the child does not list its person. No answer, or an answer that the child is still catching up, keeps them. A drop removes the rows and their merge state, and no operation of the parent brings them back. The parent's log stays, so the device keeps the signed operations it already had.
+- **Restoring.** When the person is admitted later, the import of the child's checkpoint first rebuilds the rows from the parent's log up to the cutoffs, and then applies the child's operations.
+- **Checkpoint.** An import waits while the bind is pending in the parent's log, and while the device has unsealed edits of the moved rows.
+- **Later parent members.** A person who joins the parent afterwards receives the parent's log, with the operations from before the bind. Their device drops the rows of the channel in the same way.
+
 ### Worked example
 
 A vault holds project P with tasks T1 and T2 in the personal space. Device A is the anchor and device B is offline.

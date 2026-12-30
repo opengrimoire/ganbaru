@@ -262,6 +262,9 @@ pub enum MailboxMessageKind {
     /// The inviter's answer to a redemption of a code it revoked. Its body format belongs to
     /// the collaboration crate.
     CodeRefusal,
+    /// The anchor's answer to a child enrollment request of a person the child does not list.
+    /// Its body format belongs to the collaboration crate.
+    ChildEnrollRefusal,
 }
 
 /// Wire numbers of mailbox kinds that were removed. A retired number is never assigned again,
@@ -286,6 +289,7 @@ impl MailboxMessageKind {
             Self::ChildEnrollRequest => 11,
             Self::ChildCheckpointGrant => 12,
             Self::CodeRefusal => 13,
+            Self::ChildEnrollRefusal => 14,
         }
     }
 
@@ -305,6 +309,7 @@ impl MailboxMessageKind {
             11 => Some(Self::ChildEnrollRequest),
             12 => Some(Self::ChildCheckpointGrant),
             13 => Some(Self::CodeRefusal),
+            14 => Some(Self::ChildEnrollRefusal),
             _ => None,
         }
     }
@@ -325,6 +330,7 @@ impl MailboxMessageKind {
                 | Self::ChildEnrollRequest
                 | Self::ChildCheckpointGrant
                 | Self::CodeRefusal
+                | Self::ChildEnrollRefusal
         )
     }
 }

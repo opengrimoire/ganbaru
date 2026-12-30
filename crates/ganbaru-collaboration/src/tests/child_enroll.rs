@@ -1,10 +1,12 @@
-//! The child enrollment request and child checkpoint grant bodies and their mailbox carriage.
+//! The child enrollment request, child checkpoint grant, and child enrollment refusal bodies and
+//! their mailbox carriage.
 
 use super::fixtures::{DAY, Device, NOW, World, person};
 use crate::child_enroll::{
-    CHILD_CHECKPOINT_GRANT_BYTES, ChildCheckpointGrant, ChildEnrollRequest,
-    MAX_CHILD_ENROLL_REQUEST_BYTES, child_checkpoint_grant_message, child_enroll_request_message,
-    read_child_checkpoint_grant, read_child_enroll_request,
+    CHILD_CHECKPOINT_GRANT_BYTES, CHILD_ENROLL_REFUSAL_BYTES, ChildCheckpointGrant,
+    ChildEnrollRefusal, ChildEnrollRequest, MAX_CHILD_ENROLL_REQUEST_BYTES,
+    child_checkpoint_grant_message, child_enroll_refusal_message, child_enroll_request_message,
+    read_child_checkpoint_grant, read_child_enroll_refusal, read_child_enroll_request,
 };
 use crate::error::CollaborationError;
 use ganbaru_sync_contracts::mailbox::{MAX_MAILBOX_BODY_BYTES, MailboxError, MailboxMessageKind};
@@ -54,6 +56,15 @@ pub(super) fn grant(world: &World) -> ChildCheckpointGrant {
         secret: [2; 32],
         digest: [3; 32],
         size: 4096,
+    }
+}
+
+/// A child enrollment refusal for the guest device.
+pub(super) fn refusal(world: &World) -> ChildEnrollRefusal {
+    ChildEnrollRefusal {
+        parent: parent(),
+        child: world.charter.charter.space,
+        device_key: world.guest_device.key.public_key(),
     }
 }
 
@@ -248,6 +259,72 @@ fn a_grant_for_another_device_or_of_another_kind_is_refused() {
     );
     assert_eq!(
         read_child_checkpoint_grant(&message, &device, message.expires_at_ms + DAY).err(),
+        Some(CollaborationError::Mailbox(MailboxError::Expired))
+    );
+}
+
+#[test]
+fn a_refusal_round_trips_and_refuses_another_length_version_or_a_looped_child() {
+    let world = World::new();
+    let refusal = refusal(&world);
+    let bytes = refusal.encode();
+    assert_eq!(bytes.len(), CHILD_ENROLL_REFUSAL_BYTES);
+    assert_eq!(ChildEnrollRefusal::decode(&bytes).unwrap(), refusal);
+    assert_eq!(
+        ChildEnrollRefusal::decode(&bytes[..bytes.len() - 1]),
+        Err(CodecError::Bounds("child enrollment refusal").into())
+    );
+    let mut padded = bytes.clone();
+    padded.push(0);
+    assert_eq!(
+        ChildEnrollRefusal::decode(&padded),
+        Err(CodecError::Bounds("child enrollment refusal").into())
+    );
+    let mut versioned = bytes;
+    versioned[0] = 2;
+    assert_eq!(
+        ChildEnrollRefusal::decode(&versioned),
+        Err(CollaborationError::Version)
+    );
+    let mut looped = refusal;
+    looped.child = looped.parent;
+    assert_eq!(
+        ChildEnrollRefusal::decode(&looped.encode()),
+        Err(CollaborationError::WrongSpace)
+    );
+    assert_eq!(
+        child_enroll_refusal_message(&looped, world.owner.public_key(), NOW).err(),
+        Some(CollaborationError::WrongSpace)
+    );
+}
+
+#[test]
+fn a_refusal_for_another_device_of_another_kind_or_past_its_time_is_refused() {
+    let world = World::new();
+    let refusal = refusal(&world);
+    let message = child_enroll_refusal_message(&refusal, world.owner.public_key(), NOW).unwrap();
+    assert_eq!(message.kind, MailboxMessageKind::ChildEnrollRefusal);
+    assert_eq!(message.sender, world.owner.public_key());
+    let device = world.guest_device.key.public_key();
+    assert_eq!(
+        read_child_enroll_refusal(&message, &device, NOW).unwrap(),
+        refusal
+    );
+    let other_device = DeviceKeyPair::generate().unwrap().1.public_key();
+    assert_eq!(
+        read_child_enroll_refusal(&message, &other_device, NOW).err(),
+        Some(CollaborationError::WrongEntry)
+    );
+    let mut mislabeled = message.clone();
+    mislabeled.kind = MailboxMessageKind::ChildCheckpointGrant;
+    assert_eq!(
+        read_child_enroll_refusal(&mislabeled, &device, NOW).err(),
+        Some(CollaborationError::Mailbox(MailboxError::UnsupportedKind(
+            MailboxMessageKind::ChildCheckpointGrant
+        )))
+    );
+    assert_eq!(
+        read_child_enroll_refusal(&message, &device, message.expires_at_ms + DAY).err(),
         Some(CollaborationError::Mailbox(MailboxError::Expired))
     );
 }

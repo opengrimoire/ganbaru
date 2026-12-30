@@ -23,6 +23,7 @@ const PRIVATE_ACCESS: ScopeAccess = {
   childSpacesOpen: true,
   invitationsReady: true,
   shareBlock: null,
+  privateBlock: null,
   earlierShares: [],
   channelFrozen: false,
 };

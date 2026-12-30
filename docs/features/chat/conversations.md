@@ -37,6 +37,21 @@ A private channel has one or more admins, its founder first:
 - The last admin names another admin before leaving the channel or the project. With nobody else in the channel, they name a project member as admin or delete the channel. Deleting stops sharing the channel and archives it.
 - A channel left with no admin says in its dialog that nobody can be added or removed.
 
+### Making a channel private
+
+The project's owner makes an open channel private from its edit dialog, on the desktop that hosts the project. Everyone else sees the switch turned off, with the reason.
+
+- The owner chooses which project members stay. Each joins at no more than Can comment.
+- The people who stay keep the channel with all its messages.
+- The app removes the channel from the devices of everyone else, once each reaches the channel's desktop or relay. New messages never reach them.
+- Their devices still hold the earlier messages in the project's log. The dialog says so before anything changes.
+- As in every private channel, nobody can be added afterwards.
+- An agent that people could ask in the project must be shared again in the channel.
+- `#general` always stays open. Reason: a device without it creates its own empty copy.
+- A channel already shared with someone outside the project, or one that holds a row its creator does not sign for, cannot become private.
+
+### Direct messages
+
 Direct messages have no admins. A direct message is with exactly one other member. Opening it again from either side reaches the same conversation.
 
 ### Unfinished setup

@@ -914,9 +914,16 @@ async fn a_member_who_manages_the_parent_but_does_not_own_it_founds_no_child() {
         let pool = pool.clone();
         let folder = folder.clone();
         async move {
-            founding(&pool, &folder, &person(seed), ChildSpaces::released(), NOW)
-                .await
-                .unwrap()
+            founding(
+                &pool,
+                &folder,
+                &person(seed),
+                SpaceMembership::Inherit,
+                ChildSpaces::released(),
+                NOW,
+            )
+            .await
+            .unwrap()
         }
     };
 
@@ -970,9 +977,16 @@ async fn the_owner_founds_no_child_of_a_parent_another_device_anchors() {
         kind: ScopeKind::NotesFolder,
         key: ganbaru_sync_contracts::RowKey::new("f1").unwrap(),
     };
-    let found = founding(&pool, &folder, &person(1), ChildSpaces::released(), NOW)
-        .await
-        .unwrap();
+    let found = founding(
+        &pool,
+        &folder,
+        &person(1),
+        SpaceMembership::Inherit,
+        ChildSpaces::released(),
+        NOW,
+    )
+    .await
+    .unwrap();
     assert_eq!(found.err(), Some(ShareBlock::ParentAnchoredElsewhere));
 }
 
@@ -990,9 +1004,16 @@ async fn a_personal_conversation_founds_no_space_of_its_own() {
     let found = |root: ganbaru_sync_contracts::ScopeRoot| {
         let pool = pool.clone();
         async move {
-            founding(&pool, &root, &person(1), ChildSpaces::released(), NOW)
-                .await
-                .unwrap()
+            founding(
+                &pool,
+                &root,
+                &person(1),
+                SpaceMembership::Inherit,
+                ChildSpaces::released(),
+                NOW,
+            )
+            .await
+            .unwrap()
         }
     };
 

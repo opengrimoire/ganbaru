@@ -263,6 +263,22 @@ fn resolve(
     }
 }
 
+/// The person who owns `space` as its log records it, or `None` for a space this vault holds no
+/// people of.
+pub async fn owner_of_space(
+    pool: &SqlitePool,
+    space: &SpaceId,
+) -> Result<Option<PersonPublicKey>, SpaceReadError> {
+    let key: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT person_key FROM sync_people WHERE space_id = ? AND is_owner = 1",
+    )
+    .bind(space.as_bytes().as_slice())
+    .fetch_optional(pool)
+    .await?;
+    key.map(|key| PersonPublicKey::from_slice(&key).map_err(|_| SpaceReadError::Malformed))
+        .transpose()
+}
+
 /// Every person recorded in `space` with their access at `now_ms`, owner first and then by key.
 pub async fn members_of_space(
     pool: &SqlitePool,

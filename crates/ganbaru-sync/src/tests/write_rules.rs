@@ -1105,7 +1105,7 @@ pub(super) fn conversation_sql() -> String {
 }
 
 /// SQL adding participant `id` of `kind` when it is missing.
-fn participant_sql(id: &str, kind: &str) -> String {
+pub(super) fn participant_sql(id: &str, kind: &str) -> String {
     format!(
         "INSERT OR IGNORE INTO chat_participants
             (id, participant_kind, display_name, created_at, updated_at)

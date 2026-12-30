@@ -1365,10 +1365,9 @@ fn owned_rows_name_participants(
     })
 }
 
-/// Whether a field names the person with contact id `person_id`, or with `on_behalf` an agent
-/// that person published, see [`speaks_for`].
 /// The person behind the writer of the winning version of the first group fixed at creation of
-/// row `key` of `table` in `space`, among the versions `seen` covers.
+/// row `key` of `table` in `space`, among the versions `seen` covers. The writer of a kept base
+/// row writes in the parent, whose log names its person, see [`crate::bind::kept_base`].
 async fn creating_person(
     engine: &Engine,
     conn: &mut SqliteConnection,
@@ -1396,14 +1395,24 @@ async fn creating_person(
     .map(|version| version.writer) else {
         return Ok(None);
     };
-    let Some(writer) = crate::log::writer(conn, space, writer).await? else {
+    let mut log = space;
+    let mut row = crate::log::writer(conn, log, writer).await?;
+    if row.is_none()
+        && let Some(parent) = crate::bind::keeping_parent(conn, space).await?
+    {
+        log = parent;
+        row = crate::log::writer(conn, log, writer).await?;
+    }
+    let Some(row) = row else {
         return Ok(None);
     };
-    Ok(device_person(conn, space, &writer.device_id)
+    Ok(device_person(conn, log, &row.device_id)
         .await?
         .map(|person| person.id))
 }
 
+/// Whether a field names the person with contact id `person_id`, or with `on_behalf` an agent
+/// that person published, see [`speaks_for`].
 fn names(field: &Field, person_id: &str, on_behalf: bool) -> bool {
     matches!(field, Field::Text(text) if speaks_for(text, person_id, on_behalf))
 }

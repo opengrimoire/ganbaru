@@ -19,7 +19,7 @@ use ganbaru_collaboration::{
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync::Engine;
 use ganbaru_sync::manifest::vault::chat::MESSAGES_TABLE;
-use ganbaru_sync::scope::{Home, Resolver};
+use ganbaru_sync::scope::{Home, Resolver, shared_ancestors};
 use ganbaru_sync_contracts::SpaceId;
 use ganbaru_sync_contracts::chat_agents::{is_person_participant_key, published_agent_owner};
 use sqlx::{Row, SqliteConnection, SqlitePool};
@@ -39,6 +39,8 @@ pub(crate) struct SharedAuthors {
     people: Option<PeopleSources>,
     /// The listed people of each space read so far, with their standing.
     spaces: HashMap<SpaceId, Vec<(PersonPublicKey, MemberStatus)>>,
+    /// The shared spaces each space read so far descends from, for those that needed them.
+    ancestors: HashMap<SpaceId, Vec<SpaceId>>,
     /// The full names listed people share in each space read so far, for those who share one.
     full_names: HashMap<(SpaceId, PersonPublicKey), String>,
     /// The published agents read so far, keyed by space and agent id.
@@ -294,7 +296,9 @@ impl SharedAuthors {
         })
     }
 
-    /// What this device knows about the person `person_id` while viewing `space`.
+    /// What this device knows about the person `person_id` while viewing `space`. A person the
+    /// space does not list, such as one left out of a channel made private after they wrote in it,
+    /// keeps the name that a space above it lists them with, and stands as someone who left.
     async fn person(
         &mut self,
         pool: &SqlitePool,
@@ -302,15 +306,20 @@ impl SharedAuthors {
         person_id: &str,
     ) -> ChatResult<KnownPerson> {
         self.load_space(pool, space).await?;
+        let listed = self.listed(space, person_id);
+        let mut known_above = None;
+        if listed.is_none() {
+            for ancestor in self.ancestors(pool, space).await? {
+                self.load_space(pool, ancestor).await?;
+                known_above = self.listed(ancestor, person_id).map(|(key, _)| key);
+                if known_above.is_some() {
+                    break;
+                }
+            }
+        }
         let own = self.own.flatten();
-        let listed = self.spaces.get(&space).and_then(|members| {
-            members
-                .iter()
-                .find(|(key, _)| key.contact_id() == person_id)
-                .copied()
-        });
         let people = self.people.as_ref();
-        let key = listed.map(|(key, _)| key).or_else(|| {
+        let key = listed.map(|(key, _)| key).or(known_above).or_else(|| {
             let own = own.filter(|key| key.contact_id() == person_id);
             let contact = || {
                 people?
@@ -352,6 +361,29 @@ impl SharedAuthors {
             is_self,
             standing: standing_of(listed.map(|(_, status)| status)),
         })
+    }
+
+    /// The person `person_id` as `space`, already read, lists them.
+    fn listed(&self, space: SpaceId, person_id: &str) -> Option<(PersonPublicKey, MemberStatus)> {
+        self.spaces
+            .get(&space)?
+            .iter()
+            .find(|(key, _)| key.contact_id() == person_id)
+            .copied()
+    }
+
+    /// The shared spaces `space` descends from, nearest first, read once. Everyone who reads
+    /// `space` reads their directories too.
+    async fn ancestors(&mut self, pool: &SqlitePool, space: SpaceId) -> ChatResult<Vec<SpaceId>> {
+        if let Some(ancestors) = self.ancestors.get(&space) {
+            return Ok(ancestors.clone());
+        }
+        let mut conn = pool.acquire().await.map_err(read_error)?;
+        let ancestors = shared_ancestors(&mut conn, space)
+            .await
+            .map_err(read_error)?;
+        self.ancestors.insert(space, ancestors.clone());
+        Ok(ancestors)
     }
 
     /// Reads the local person's key once.
@@ -427,9 +459,28 @@ impl SharedAuthors {
         Ok(())
     }
 
-    /// The name and hue `agent_id` is published under in `space`, among the agents its owner
-    /// publishes within the cap.
+    /// The name and hue `agent_id` is published under in `space`, or else in the nearest space
+    /// above it that lists the agent.
     async fn agent(
+        &mut self,
+        pool: &SqlitePool,
+        space: SpaceId,
+        agent_id: &str,
+    ) -> ChatResult<Option<PublishedAgentLook>> {
+        if let Some(agent) = self.agent_in(pool, space, agent_id).await? {
+            return Ok(Some(agent));
+        }
+        for ancestor in self.ancestors(pool, space).await? {
+            if let Some(agent) = self.agent_in(pool, ancestor, agent_id).await? {
+                return Ok(Some(agent));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The name and hue `agent_id` is published under in `space` itself, among the agents its
+    /// owner publishes within the cap.
+    async fn agent_in(
         &mut self,
         pool: &SqlitePool,
         space: SpaceId,
@@ -495,6 +546,8 @@ fn read_error<E: std::fmt::Display>(error: E) -> ChatError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ganbaru_contacts::PersonKeyPair;
+    use ganbaru_sync_contracts::chat_agents::published_agent_key;
 
     #[test]
     fn standing_counts_only_live_access_as_member() {
@@ -515,6 +568,81 @@ mod tests {
             ChatSharedAuthorStanding::Left
         );
         assert_eq!(standing_of(None), ChatSharedAuthorStanding::Left);
+    }
+
+    /// Someone left out of a channel made private keeps, on what they and their agents wrote
+    /// there, the names the project lists them with, and never counts as in the channel.
+    #[tokio::test]
+    async fn an_author_the_space_does_not_list_keeps_the_name_a_space_above_it_lists() {
+        let pool = ganbaru_db::test_support::migrated_memory_pool().await;
+        let project = SpaceId::from_bytes([1; 16]);
+        let channel = SpaceId::from_bytes([2; 16]);
+        let left_out = PersonKeyPair::from_seed(&[7; 32]).unwrap().public_key();
+        let person_id = left_out.contact_id();
+        let agent_id = published_agent_key(&person_id, "agent-reviewer").unwrap();
+        let personal = SpaceId::from_bytes([9; 16]);
+        for (space, parent) in [(project, personal), (channel, project)] {
+            sqlx::query(
+                "INSERT INTO sync_spaces
+                    (space_id, vault_id, kind, parent_space_id, membership, created_at_ms,
+                     anchor_device_id, local_device_id)
+                 VALUES (?, ?, 'shared', ?, 'explicit', 0, 'anchor.desktop', 'anchor.desktop')",
+            )
+            .bind(space.as_bytes().as_slice())
+            .bind(space.to_hex())
+            .bind(parent.as_bytes().as_slice())
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO sync_people
+                (space_id, person_key, is_owner, direct_capabilities, admitted_revision)
+             VALUES (?, ?, 0, 1, 0)",
+        )
+        .bind(project.as_bytes().as_slice())
+        .bind(left_out.as_bytes().as_slice())
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO collaboration_space_members (space_id, person_id, name, hue, sync_key)
+             VALUES (?, ?, 'Carol', 120, 'member:carol')",
+        )
+        .bind(project.to_hex())
+        .bind(&person_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO collaboration_space_agents
+                (space_id, person_id, agent_id, name, hue, provider_label, sync_key)
+             VALUES (?, ?, ?, 'Reviewer', 200, 'Codex', 'agent:reviewer')",
+        )
+        .bind(project.to_hex())
+        .bind(&person_id)
+        .bind(&agent_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let mut authors = SharedAuthors::default();
+        authors.ancestors.insert(channel, vec![project]);
+        let person = authors
+            .describe(&pool, channel, person_id.clone())
+            .await
+            .unwrap();
+        assert_eq!(person.display_name.as_deref(), Some("Carol"));
+        assert_eq!(person.standing, ChatSharedAuthorStanding::Left);
+        let agent = authors.describe(&pool, channel, agent_id).await.unwrap();
+        assert_eq!(agent.display_name.as_deref(), Some("Reviewer"));
+        assert_eq!(agent.owner_name.as_deref(), Some("Carol"));
+        assert_eq!(agent.standing, ChatSharedAuthorStanding::Left);
+
+        let mut apart = SharedAuthors::default();
+        apart.ancestors.insert(channel, Vec::new());
+        let unnamed = apart.describe(&pool, channel, person_id).await.unwrap();
+        assert_eq!(unnamed.display_name, None);
     }
 
     #[tokio::test]

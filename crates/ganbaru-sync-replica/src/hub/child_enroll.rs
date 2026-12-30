@@ -17,9 +17,11 @@
 //!   parent holds for it, and the parent lists that device under the certified person
 //!   ([`ProposalRejection::NotOwnDevice`]).
 //! - The person is a member of the parent ([`ProposalRejection::NotParentMember`]).
-//! - The person is a member of the child: a child with its own member list refuses anyone it
-//!   does not list ([`ProposalRejection::NotListed`]), and an inheriting child waits for the
-//!   anchor to mirror the parent ([`ProposalRejection::CatchingUp`]).
+//! - The person is a member of the child. A child with its own member list refuses anyone it
+//!   does not list ([`ProposalRejection::NotListed`]), which the requester takes as the anchor
+//!   leaving its person out. A person this anchor still means to admit waits instead, as does
+//!   everyone until the anchor mirrors the parent into an inheriting child
+//!   ([`ProposalRejection::CatchingUp`]).
 //!
 //! A device the child already enrolls with the certified facts is answered with its enrolling
 //! revision, so a replayed request changes nothing. What passes goes to the anchor's sequencer,
@@ -33,6 +35,7 @@
 //! [`ControlMessage::SyncChildEnroll`]: ganbaru_sync_network::protocol::ControlMessage::SyncChildEnroll
 //! [`ControlMessage::SyncAdoptedChildren`]: ganbaru_sync_network::protocol::ControlMessage::SyncAdoptedChildren
 
+use ganbaru_collaboration::admission_waits;
 use ganbaru_sync::{AuthorizationView, Engine, SpaceContext, local};
 use ganbaru_sync_contracts::ids;
 use ganbaru_sync_contracts::{
@@ -138,9 +141,16 @@ pub(crate) async fn admit(
         .map_err(read)?
         .is_some_and(|access| access.member);
     if !child_member {
-        return answered(match target.membership {
-            SpaceMembership::Explicit => ProposalRejection::NotListed,
-            SpaceMembership::Inherit => ProposalRejection::CatchingUp,
+        let listed_soon = match target.membership {
+            SpaceMembership::Explicit => admission_waits(conn, &child, &certificate.person_key)
+                .await
+                .map_err(|error| format!("read the people waiting for a private space: {error}"))?,
+            SpaceMembership::Inherit => true,
+        };
+        return answered(if listed_soon {
+            ProposalRejection::CatchingUp
+        } else {
+            ProposalRejection::NotListed
         });
     }
     Ok(ChildEnrollment::Sequence(Box::new(proposal)))

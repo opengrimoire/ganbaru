@@ -365,6 +365,10 @@ pub struct ScopeAccessView {
     /// interface says so before asking for a person, a level, or an invite. `None` when the
     /// share can start here, and for a pending or shared scope.
     share_block: Option<ShareBlock>,
+    /// Why this build or device cannot make the scope private to some of its project's people,
+    /// for a chat channel the whole project reads only. `None` when that can start here, and
+    /// for anything else.
+    private_block: Option<ShareBlock>,
     members: Vec<ScopeMemberView>,
     invitations: Vec<ScopeInvitationView>,
     /// For a shared project read by its owner, the shares made earlier inside it with what the
@@ -566,12 +570,26 @@ pub(super) async fn access_view(
         Some(ScopeState::Active) => "shared",
     };
     if sharing != "shared" {
-        let share_block = if closed {
-            Some(ShareBlock::NotShareable)
-        } else if sharing == "private" {
-            share_block(pool, scope, caller, scopes, child_spaces, now_ms).await?
-        } else {
-            None
+        let block = async |membership| match sharing {
+            _ if closed => Ok(Some(ShareBlock::NotShareable)),
+            "private" => {
+                share_block(
+                    pool,
+                    scope,
+                    caller,
+                    membership,
+                    scopes,
+                    child_spaces,
+                    now_ms,
+                )
+                .await
+            }
+            _ => Ok(None),
+        };
+        let share_block = block(SpaceMembership::Inherit).await?;
+        let private_block = match scope.kind {
+            ScopeKind::ChatChannel => block(SpaceMembership::Explicit).await?,
+            _ => None,
         };
         return Ok(ScopeAccessView {
             sharing,
@@ -582,6 +600,7 @@ pub(super) async fn access_view(
             anchored_here: false,
             child_spaces_open: child_spaces.is_open(),
             share_block,
+            private_block,
             members: Vec::new(),
             invitations: Vec::new(),
             earlier_shares: Vec::new(),
@@ -672,6 +691,7 @@ pub(super) async fn access_view(
         anchored_here: tree.anchored_here,
         child_spaces_open: child_spaces.is_open(),
         share_block: None,
+        private_block: None,
         members,
         invitations,
         earlier_shares,
@@ -1245,7 +1265,8 @@ pub(super) async fn share(
     child_spaces: ChildSpaces,
 ) -> Result<ShareOutcomeView, CollaborationError> {
     let root = unshared_root(pool, target, scopes).await?;
-    match founding(pool, &root, caller, child_spaces, now_ms()).await? {
+    let membership = SpaceMembership::Inherit;
+    match founding(pool, &root, caller, membership, child_spaces, now_ms()).await? {
         Err(block) => Err(block.refusal()),
         Ok(None) => {
             let project = (target.kind == ScopeKind::Project).then_some(target.root_key.as_str());
@@ -1285,15 +1306,7 @@ pub(super) async fn share(
             })
         }
         Ok(Some(parent)) => {
-            found_child(
-                pool,
-                runtime,
-                root,
-                &parent,
-                SpaceMembership::Inherit,
-                child_spaces,
-            )
-            .await?;
+            found_child(pool, runtime, root, &parent, membership, child_spaces).await?;
             let _ = await_bound(pool, target).await?;
             Ok(ShareOutcomeView::default())
         }
@@ -1599,13 +1612,14 @@ pub(super) async fn adopt_earlier_share(
         .ok_or_else(|| CollaborationError::Failed("the earlier share left the project".to_string()))
 }
 
-/// Why the private scope `target` cannot be shared from this build and device, checked in the
-/// order the share command meets them: a kind the build does not open, a phone, and then the
+/// Why the private scope `target` cannot be shared with `membership` from this build and device,
+/// checked in the order the share command meets them: a kind the build does not open, a phone, and then the
 /// founding checks of [`founding`]. `None` when the share can start here.
 async fn share_block(
     pool: &SqlitePool,
     target: &ScopeTarget,
     caller: &PersonPublicKey,
+    membership: SpaceMembership,
     scopes: &ShareableScopes,
     child_spaces: ChildSpaces,
     now_ms: i64,
@@ -1617,9 +1631,11 @@ async fn share_block(
         return Ok(Some(ShareBlock::DesktopOnly));
     }
     let root = target.root()?;
-    Ok(founding(pool, &root, caller, child_spaces, now_ms)
-        .await?
-        .err())
+    Ok(
+        founding(pool, &root, caller, membership, child_spaces, now_ms)
+            .await?
+            .err(),
+    )
 }
 
 /// Where an unshared `root` would be founded: `Ok(None)` for a top-level space when it lives in
@@ -1629,13 +1645,14 @@ async fn share_block(
 /// there, and this device anchoring the parent; the replica also refuses a founder other than the
 /// parent's owner (`crates/ganbaru-sync-replica/src/service/space_pass/founding.rs`,
 /// `bind_log`). A conversation outside a shared space is not shareable. A parent that is closed
-/// shares nothing new, and a scope holding rows other people created stays in its parent, see
-/// [`holds_others_rows`]. Each failed check is the
-/// [`ShareBlock`] the access view reports and the share command refuses with.
-async fn founding(
+/// shares nothing new. A scope holding rows other people created stays in its parent, unless
+/// founding it with `membership` keeps those rows, see [`holds_others_rows`]. Each failed check
+/// is the [`ShareBlock`] the access view reports and the share command refuses with.
+pub(super) async fn founding(
     pool: &SqlitePool,
     root: &ScopeRoot,
     caller: &PersonPublicKey,
+    membership: SpaceMembership,
     child_spaces: ChildSpaces,
     now_ms: i64,
 ) -> Result<Result<Option<SharedParent>, ShareBlock>, CollaborationError> {
@@ -1653,7 +1670,7 @@ async fn founding(
     if let Some(block) = parent_block(pool, &parent, caller, child_spaces, now_ms).await? {
         return Ok(Err(block));
     }
-    if holds_others_rows(pool, &parent.space, root, caller).await? {
+    if holds_others_rows(pool, &parent.space, root, membership, caller).await? {
         return Ok(Err(ShareBlock::HoldsOthersRows));
     }
     Ok(Ok(Some(parent)))
@@ -1712,26 +1729,36 @@ pub(super) async fn member_block(
     Ok(None)
 }
 
-/// Whether a share of `root` out of the shared space `parent` by `caller` would move a row its
-/// baseline could not restate: a row another person or an agent created, or one naming such a
-/// row. Restating those rows under a new space's log is not built, so the share is refused
-/// instead of leaving them behind in the parent.
+/// Whether a share of `root` out of the shared space `parent` with `membership` by `caller`
+/// would move a row its baseline could not restate: a row another person or an agent created, or
+/// one naming such a row. Restating those rows under a new space's log is not built, so the share
+/// is refused instead of leaving them behind in the parent. A chat channel made private restates
+/// nothing: its people hold the parent's log, which keeps the rows.
 async fn holds_others_rows(
     pool: &SqlitePool,
     parent: &SpaceId,
     root: &ScopeRoot,
+    membership: SpaceMembership,
     caller: &PersonPublicKey,
 ) -> Result<bool, CollaborationError> {
     let mut conn = pool
         .acquire()
         .await
         .map_err(|error| CollaborationError::Failed(format!("acquire a connection: {error}")))?;
-    let rows = Engine::vault()
+    let unread =
+        |error| CollaborationError::Failed(format!("read the rows the share would move: {error}"));
+    let engine = Engine::vault();
+    if engine
+        .share_keeps_rows(&mut conn, *parent, root, membership)
+        .await
+        .map_err(unread)?
+    {
+        return Ok(false);
+    }
+    let rows = engine
         .unrestatable_rows(&mut conn, *parent, root, caller)
         .await
-        .map_err(|error| {
-            CollaborationError::Failed(format!("read the rows the share would move: {error}"))
-        })?;
+        .map_err(unread)?;
     Ok(!rows.is_empty())
 }
 
@@ -1739,7 +1766,7 @@ async fn holds_others_rows(
 /// [`NotShareable`], and a scope that already belongs to a space is refused.
 ///
 /// [`NotShareable`]: CollaborationError::NotShareable
-async fn unshared_root(
+pub(super) async fn unshared_root(
     pool: &SqlitePool,
     target: &ScopeTarget,
     scopes: &ShareableScopes,
@@ -1810,7 +1837,10 @@ pub(super) async fn found_child(
 /// [`BIND_WAIT`] is left to finish on its own, and its access view says so. Returns whether the
 /// scope is bound.
 #[cfg(desktop)]
-async fn await_bound(pool: &SqlitePool, target: &ScopeTarget) -> Result<bool, CollaborationError> {
+pub(super) async fn await_bound(
+    pool: &SqlitePool,
+    target: &ScopeTarget,
+) -> Result<bool, CollaborationError> {
     let deadline = tokio::time::Instant::now() + BIND_WAIT;
     loop {
         let pending = space_of_scope(pool, target.kind, &target.root_key)
@@ -1899,7 +1929,9 @@ pub struct ScopeRestrictedRequest {
 /// is, a child space in the other mode is [`MembershipFixed`], and a top-level shared space or
 /// a scope in no shared space is [`NotChildSpace`]. A scope inside a shared space that is not
 /// yet a space of its own is founded as a child with the requested membership when
-/// `child_spaces` is open, and is [`ChildSpacesClosed`] otherwise.
+/// `child_spaces` is open, and is [`ChildSpacesClosed`] otherwise. An open chat channel is not
+/// restricted here: that needs the people who stay, see
+/// [`super::private_chat::convert`].
 ///
 /// [`MembershipFixed`]: CollaborationError::MembershipFixed
 /// [`NotChildSpace`]: CollaborationError::NotChildSpace
@@ -1945,8 +1977,13 @@ pub(super) async fn set_restricted(
             "a space inside a shared space keeps the membership it was founded with".to_string(),
         ));
     }
+    if restricted && target.kind == ScopeKind::ChatChannel {
+        return Err(CollaborationError::Refused(
+            "a channel is made private with the people who stay in it".to_string(),
+        ));
+    }
     let root = unshared_root(pool, target, scopes).await?;
-    match founding(pool, &root, caller, child_spaces, now_ms()).await? {
+    match founding(pool, &root, caller, wanted, child_spaces, now_ms()).await? {
         Err(block) => Err(block.refusal()),
         Ok(None) => Err(CollaborationError::NotChildSpace(
             "the scope does not live in a shared space".to_string(),

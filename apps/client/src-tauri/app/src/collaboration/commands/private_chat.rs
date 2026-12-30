@@ -16,6 +16,8 @@ use ganbaru_peers::collaboration::private_chat::PrivateConversationsRequest;
 use ganbaru_peers::collaboration::private_chat::PrivateConversationsView;
 #[cfg(desktop)]
 use ganbaru_peers::collaboration::private_chat::PrivateSettled;
+#[cfg(desktop)]
+use ganbaru_peers::collaboration::private_chat::convert::ChannelPrivacyRequest;
 use tauri::State;
 
 /// The private conversations of a project, with whether this device can start one.
@@ -36,6 +38,19 @@ pub async fn collaboration_create_private_channel(
     request: PrivateChannelRequest,
 ) -> Result<PrivateChannelCreated, CollaborationError> {
     ganbaru_peers::collaboration::private_chat::collaboration_create_private_channel(
+        &peers, request,
+    )
+    .await
+}
+
+/// Makes an open channel of a shared project private to the people the request keeps.
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn collaboration_make_channel_private(
+    peers: State<'_, Collaboration>,
+    request: ChannelPrivacyRequest,
+) -> Result<PrivateSettled, CollaborationError> {
+    ganbaru_peers::collaboration::private_chat::convert::collaboration_make_channel_private(
         &peers, request,
     )
     .await

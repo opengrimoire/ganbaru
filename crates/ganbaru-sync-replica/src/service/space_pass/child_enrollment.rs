@@ -29,9 +29,10 @@
 //! Nothing here is stored: each pass reads the parent's binds and the child's join state
 //! again, so a step cut short resumes from what the vault holds. A replayed enrollment is
 //! answered with the revision that already enrolls the device. A child the anchor cannot be
-//! asked for yet, or that failed, waits briefly. A child whose own member list does not name the
-//! person yet waits briefly too and is asked for at least every ten minutes, since private
-//! conversations admit their people right after their bind; any other refusal waits longer.
+//! asked for yet, or that failed, waits briefly, as does one whose anchor is still to admit the
+//! person. A child whose own member list leaves the person out is asked for at least every ten
+//! minutes, since its admins can add the person later. Rows of it that the device still holds from
+//! when the whole parent had the child are removed at that answer. Any other refusal waits longer.
 //! Each wait doubles with every attempt in a row that does not succeed, up to a bound. A child
 //! the person was removed from or left is never asked for again, while a refused or lapsed
 //! invitation to a child changes nothing here, since the parent's log gives the access.
@@ -93,9 +94,8 @@ const NOT_LINKED: &str = "child_not_linked";
 /// The longest wait a child grows to; each further attempt that does not succeed doubles the
 /// wait up to it.
 const MAX_BACKOFF: Duration = Duration::from_secs(6 * 60 * 60);
-/// The longest wait of a child whose own member list does not name this person. A private
-/// conversation admits its people just after its bind reaches the parent's members, and its
-/// owner can add a person later, so the anchor is asked again at least this often.
+/// The longest wait of a child whose own member list does not name this person. Its admins can
+/// add a person later, so the anchor is asked again at least this often.
 const NOT_LISTED_MAX_BACKOFF: Duration = Duration::from_secs(10 * 60);
 
 /// Why a child is not enrolled on this pass, which sets how long it waits.
@@ -103,7 +103,8 @@ const NOT_LISTED_MAX_BACKOFF: Duration = Duration::from_secs(10 * 60);
 enum Held {
     /// The anchor is out of reach, catching up, or not the anchor, or a step failed.
     Waiting,
-    /// The child's own member list does not name this person, or not yet.
+    /// The child's own member list does not name this person, and its anchor waits to admit
+    /// someone else at most, so this device keeps nothing of the child.
     NotListed,
     /// The anchor refused, the parent let this device go, or no person key is held here.
     Refused,
@@ -410,6 +411,17 @@ async fn enroll_children<H: SyncHost>(
                         };
                     if let Some(anchor) = &relay_anchor {
                         senders.insert(*anchor);
+                        // The wait set when the request left stands, since a request costs both
+                        // mailboxes a message.
+                        if refused_over_relay(runtime, &own, anchor, parent.space, child.space)? {
+                            if let Err(error) = drop_unlisted(personal, child.space).await {
+                                eprintln!(
+                                    "sync: enroll in child space {}: {error}",
+                                    child.space.to_hex()
+                                );
+                            }
+                            continue;
+                        }
                     }
                     let now = Instant::now();
                     if backoff.waits(child.space, now) && !runtime.holds_child_grant(child.space) {
@@ -441,7 +453,11 @@ async fn enroll_children<H: SyncHost>(
                         }
                         Ok(Err(held)) => {
                             backoff.hold(child.space, now, held);
-                            Ok(false)
+                            match held {
+                                Held::NotListed => drop_unlisted(personal, child.space).await,
+                                Held::Waiting | Held::Refused => Ok(()),
+                            }
+                            .map(|()| false)
                         }
                         Err(error) => {
                             backoff.hold(child.space, now, Held::of_failure(&error));
@@ -524,6 +540,21 @@ async fn relay_anchor<H: SyncHost>(
         .device_person(&mut conn, parent, anchor)
         .await
         .map_err(|error| format!("read sync authorization: {error}"))
+}
+
+/// Whether `anchor` answered this device over the relay that `child` of `parent` does not list
+/// its person. A grant that waits for the child wins over the refusal, which is read either way.
+fn refused_over_relay(
+    runtime: &RuntimeState,
+    own: &OwnDevice,
+    anchor: &PersonPublicKey,
+    parent: SpaceId,
+    child: SpaceId,
+) -> Result<bool, String> {
+    let now = i64::try_from(now_ms()?).map_err(|_| "the clock is out of range".to_string())?;
+    let device_key = own.keys.device_key().public_key();
+    let refused = runtime.take_child_refusal(anchor, parent, child, &device_key, now);
+    Ok(refused && !runtime.holds_child_grant(child))
 }
 
 /// The child space one enrollment asks for, with the charter digest its bind names and the
@@ -850,6 +881,40 @@ async fn purge_removed<H: SyncHost>(
         ctx.space.to_hex()
     );
     Ok(true)
+}
+
+/// Removes the rows this device still holds of `child` from the time it was open to the whole
+/// parent, once the anchor answered that the child does not list this person: a channel made
+/// private without them. The parent's log keeps the operations, so an admission later brings the
+/// rows back.
+async fn drop_unlisted<H: SyncHost>(
+    personal: &Session<'_, H>,
+    child: SpaceId,
+) -> Result<(), String> {
+    let mut conn = acquire(&personal.pool).await?;
+    let dropped = personal
+        .engine
+        .drop_kept_base(&mut conn, child)
+        .await
+        .map_err(|error| format!("drop a child that does not list this person: {error}"))?;
+    drop(conn);
+    match dropped {
+        None => Ok(()),
+        Some(Ok(report)) => {
+            let mut changes = DomainChanges::default();
+            changes.tables.extend(report.tables);
+            personal.report_changes(changes).await;
+            eprintln!(
+                "sync: dropped the rows of child space {}, which does not list this person",
+                child.to_hex()
+            );
+            Ok(())
+        }
+        Some(Err(refusal)) => Err(format!(
+            "drop a child that does not list this person: {}",
+            purge_refusal_message(refusal)
+        )),
+    }
 }
 
 /// Confirms the join of the imported child `ctx` while it is joining: exchanges records with

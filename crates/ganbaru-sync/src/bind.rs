@@ -24,6 +24,10 @@
 //! which its revision and context prove, is held as invalid. Row changes past a cutoff of a
 //! pending bind wait until the bind settles, see [`Gate`], and operations of a bound space wait
 //! until a bind into it has applied, see [`waits`].
+//!
+//! The re-homed rows reach later members of the bound space in one of two ways. The space's
+//! baseline restates them in its own log, or, for a channel made private, each member keeps them
+//! from the log they left, which every device of the bound space holds, see [`kept_base`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,6 +38,13 @@ use ganbaru_sync_contracts::{
     TableId, VersionVector, WriterId, key_commits_to, key_creator_tag,
 };
 use sqlx::SqliteConnection;
+
+mod base;
+
+pub(crate) use base::{
+    Restored, has_pending_bind, keeping_parent, kept_base, mark_dropped, restore_dropped,
+    uncharted_kept,
+};
 
 use crate::authorization::{AuthState, BindFounder, load_charter};
 use crate::error::{SyncError, SyncResult, corrupt};
@@ -452,8 +463,10 @@ pub(crate) async fn write_binds(
         let inserted = sqlx::query(
             "INSERT OR IGNORE INTO sync_binds
                 (space_id, revision, child_space_id, scope_kind, root_key, charter_digest,
-                 founder_person_key, founder_device_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                 founder_person_key, founder_device_id, base)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, CASE WHEN ?9 AND EXISTS (
+                    SELECT 1 FROM sync_spaces s WHERE s.space_id = ?1 AND s.kind = 'shared'
+                ) THEN 'kept' ELSE 'restated' END",
         )
         .bind(space.as_bytes().as_slice())
         .bind(seq_i64(*revision)?)
@@ -471,6 +484,7 @@ pub(crate) async fn write_binds(
                 .as_ref()
                 .map(|founder| founder.device_id.as_str()),
         )
+        .bind(base::keeps_base(bind))
         .execute(&mut *conn)
         .await?
         .rows_affected();
@@ -651,6 +665,8 @@ pub(crate) struct Bound {
     /// Whether it applied as the bind of a fresh root, which did not live in the log's space at
     /// its cutoffs.
     pub(crate) fresh: bool,
+    /// Whether it applied and this device removed the rows it moved, see [`mark_dropped`].
+    pub(crate) dropped: bool,
     /// Whether it holds the root's pending scope.
     pub(crate) holds_scope: bool,
     /// The member who founded a member child space, with the device that anchors it.
@@ -684,11 +700,12 @@ pub(crate) async fn binds(conn: &mut SqliteConnection, space: SpaceId) -> SyncRe
         String,
         bool,
         bool,
+        bool,
         Option<Vec<u8>>,
         Option<String>,
     )> = sqlx::query_as(
         "SELECT b.revision, b.child_space_id, b.scope_kind, b.root_key, b.charter_digest,
-                b.outcome, b.fresh = 1, EXISTS (
+                b.outcome, b.fresh = 1, b.base = 'dropped', EXISTS (
                     SELECT 1 FROM sync_scopes c
                     WHERE c.scope_kind = b.scope_kind AND c.root_key = b.root_key
                         AND c.space_id = b.child_space_id AND c.state = 'pending'
@@ -699,7 +716,20 @@ pub(crate) async fn binds(conn: &mut SqliteConnection, space: SpaceId) -> SyncRe
     .fetch_all(&mut *conn)
     .await?;
     let mut binds = Vec::with_capacity(rows.len());
-    for (revision, child, kind, key, digest, outcome, fresh, holds_scope, person, device) in rows {
+    for (
+        revision,
+        child,
+        kind,
+        key,
+        digest,
+        outcome,
+        fresh,
+        dropped,
+        holds_scope,
+        person,
+        device,
+    ) in rows
+    {
         let cutoffs: Vec<(Vec<u8>, i64)> = sqlx::query_as(
             "SELECT writer_id, seq FROM sync_bind_cutoffs WHERE space_id = ? AND revision = ?",
         )
@@ -727,6 +757,7 @@ pub(crate) async fn binds(conn: &mut SqliteConnection, space: SpaceId) -> SyncRe
             cutoffs,
             outcome: Outcome::parse(&outcome)?,
             fresh,
+            dropped,
             holds_scope,
             founder: stored_founder(person, device)?,
         });
@@ -853,6 +884,13 @@ pub(crate) async fn classify<'a>(
                 && !exclusion::created_late(conn, op.space, change.table, key.1).await?;
         }
         match bound {
+            // This device removed the rows the bind moved, so an operation it applies again
+            // brings none of them back into the log's space.
+            Some(bound)
+                if bound.dropped && recorded.is_none() && op.seq <= bound.cutoff(op.writer) =>
+            {
+                classes.skipped.insert(key);
+            }
             Some(bound) if op.seq <= bound.cutoff(op.writer) => {
                 classes.based.insert(key);
             }
@@ -886,7 +924,11 @@ pub(crate) async fn classify<'a>(
             Some(_) => {
                 classes.skipped.insert(key);
             }
-            None if unknown && binds.values().any(|bound| op.seq > bound.cutoff(op.writer)) => {
+            None if unknown
+                && binds
+                    .values()
+                    .any(|bound| bound.dropped || op.seq > bound.cutoff(op.writer)) =>
+            {
                 classes.skipped.insert(key);
             }
             None => {}
@@ -1013,13 +1055,19 @@ async fn settle_one(
     } else {
         Outcome::Void
     };
-    sqlx::query("UPDATE sync_binds SET outcome = ?, fresh = ? WHERE space_id = ? AND revision = ?")
-        .bind(outcome.as_str())
-        .bind(valid && fresh)
-        .bind(ctx.space.as_bytes().as_slice())
-        .bind(seq_i64(bound.revision)?)
-        .execute(&mut *conn)
-        .await?;
+    // A fresh root moved nothing out of the log's space, so nothing of its rows is kept there.
+    sqlx::query(
+        "UPDATE sync_binds SET outcome = ?1, fresh = ?2,
+            base = CASE WHEN ?3 THEN base ELSE 'restated' END
+         WHERE space_id = ?4 AND revision = ?5",
+    )
+    .bind(outcome.as_str())
+    .bind(valid && fresh)
+    .bind(valid && !fresh)
+    .bind(ctx.space.as_bytes().as_slice())
+    .bind(seq_i64(bound.revision)?)
+    .execute(&mut *conn)
+    .await?;
     if valid {
         rehome(engine, conn, ctx, batch, bound).await?;
         // The scope is active now, so the rows the device held back resolve into the bound

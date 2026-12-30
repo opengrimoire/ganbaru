@@ -42,9 +42,9 @@ pub use anchor::{AuthorityAction, AuthorityAnswer, ForceRequest, LateDecision};
 use anchor::{AuthorityRequest, ForwardRequest};
 #[cfg(desktop)]
 pub use checkpoint_upload::CheckpointUploadOutcome;
-pub use child_relay::OutgoingChildEnroll;
 #[cfg(desktop)]
 pub use child_relay::anchors_parent_member;
+pub use child_relay::{ChildEnrollAnswer, OutgoingChildEnroll};
 pub use host::{SYNC_DIRECTORY, SyncHost};
 #[cfg(desktop)]
 pub use hubs::{log_admission_source, quarantined_devices, server_hub, sync_hub};
@@ -251,8 +251,10 @@ pub struct RuntimeState {
     child_enroll_outbox: Mutex<Vec<OutgoingChildEnroll>>,
     /// Opened child checkpoint grant messages waiting for the child enrollment pass.
     child_grants: Mutex<Vec<ganbaru_sync_contracts::mailbox::MailboxMessage>>,
+    /// Opened child enrollment refusals waiting for the child enrollment pass.
+    child_refusals: Mutex<Vec<ganbaru_sync_contracts::mailbox::MailboxMessage>>,
     /// The anchoring people the last child enrollment pass asked over the relay: the only
-    /// senders whose child checkpoint grants are kept.
+    /// senders whose child checkpoint grants and refusals are kept.
     child_grant_senders: Mutex<BTreeSet<ganbaru_contacts::PersonPublicKey>>,
     /// Relay child enrollment steps waiting for the space pass.
     #[cfg(desktop)]
@@ -324,6 +326,7 @@ impl Default for RuntimeState {
             grant_inviters: Mutex::default(),
             child_enroll_outbox: Mutex::default(),
             child_grants: Mutex::default(),
+            child_refusals: Mutex::default(),
             child_grant_senders: Mutex::default(),
             #[cfg(desktop)]
             child_relay: Mutex::default(),

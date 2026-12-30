@@ -4,6 +4,7 @@
 //! removes the versions its operation's causal context covers, so the remaining versions of a
 //! group are mutually concurrent and the winner is a pure function of them.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -100,6 +101,11 @@ pub(crate) struct Batch {
     /// another space, a bind, or a row they name. The call leaves their domain rows unwritten,
     /// so the edits survive until they seal.
     pub(crate) held_local: BTreeSet<(TableId, String)>,
+    /// How far the kept base of `space` reaches in the log that carries it, see
+    /// [`crate::bind::kept_base`]: empty without one, `None` until an operation of the batch asks.
+    /// A bind into the space settles in a call for its parent, so it is fixed while the batch
+    /// lives.
+    base: Option<VersionVector>,
     /// Writers known to write in `space`. Writers are never removed from a space, so only
     /// membership is remembered.
     members: BTreeSet<WriterId>,
@@ -116,7 +122,29 @@ impl Batch {
             republish: BTreeMap::new(),
             released: BTreeMap::new(),
             held_local: BTreeSet::new(),
+            base: None,
             members: BTreeSet::new(),
+        })
+    }
+
+    /// What an operation of the space sealed against `context` follows: its context, which names
+    /// writers of the space, and the kept base of the space.
+    pub(crate) async fn followed<'a>(
+        &mut self,
+        conn: &mut SqliteConnection,
+        context: &'a VersionVector,
+    ) -> SyncResult<Cow<'a, VersionVector>> {
+        if self.base.is_none() {
+            self.base = Some(crate::bind::kept_base(conn, self.space).await?);
+        }
+        let base = self.base.as_ref().filter(|base| !base.is_empty());
+        Ok(match base {
+            None => Cow::Borrowed(context),
+            Some(base) => {
+                let mut followed = context.clone();
+                followed.merge(base);
+                Cow::Owned(followed)
+            }
         })
     }
 

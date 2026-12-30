@@ -3,7 +3,7 @@
 //! desktop anchors the child, Alice's anchor only sequences the bind in the project's log, and
 //! neither Alice nor Carol, another member, receives anything of it unless Bob lists them.
 
-use super::super::relay::through_mailboxes;
+use super::super::relay::{grants, through_mailboxes};
 use super::*;
 use crate::service::OutgoingChildEnroll;
 
@@ -206,7 +206,7 @@ async fn bob_admits(
         "Bob's collaboration pass lets the request through"
     );
     let grant = through_mailboxes(bob, person, &asked.request).await;
-    assert!(grant.is_some(), "a listed member gets a grant");
+    assert!(grants(grant.as_ref()), "a listed member gets a grant");
     let channels = i64::from(rows.held == Held::Channel);
     settle_until(
         bob,

@@ -7,11 +7,12 @@
 
 use super::*;
 use crate::quarantine::Quarantine;
-use crate::service::OutgoingChildEnroll;
+use crate::service::{ChildEnrollAnswer, OutgoingChildEnroll};
 use ganbaru_collaboration::{
-    ChildCheckpointGrant, ChildEnrollRequest, child_checkpoint_grant_message,
+    ChildEnrollRequest, child_checkpoint_grant_message, child_enroll_refusal_message,
     child_enroll_request_message, read_child_enroll_request,
 };
+use ganbaru_sync_contracts::mailbox::MailboxMessageKind;
 
 /// How many passes of Alice's device serve one relay request: the gate, the sequencer, and the
 /// upload each wait for a pass.
@@ -76,7 +77,7 @@ pub(super) async fn bob_asks(alice: &Person, bob: &Person, child: SpaceId) -> Ou
 pub(super) async fn alice_serves(
     alice: &Person,
     request: ChildEnrollRequest,
-) -> Option<ChildCheckpointGrant> {
+) -> Option<ChildEnrollAnswer> {
     let (served, ()) = tokio::join!(
         alice
             .device
@@ -96,34 +97,51 @@ pub(super) async fn alice_serves(
 }
 
 /// Carries `request` from Bob's mailbox key to Alice's mailbox and back as the collaboration
-/// passes do: Alice opens it, her sync service serves it, and a grant reaches Bob's mailbox and
-/// his sync service. Returns the grant Alice sent, `None` when she sent nothing.
+/// passes do: Alice opens it, her sync service serves it, and her answer reaches Bob's mailbox
+/// and his sync service. Returns the answer Alice sent, `None` when she sent nothing.
 pub(super) async fn through_mailboxes(
     alice: &mut Person,
     bob: &mut Person,
     request: &ChildEnrollRequest,
-) -> Option<ChildCheckpointGrant> {
+) -> Option<ChildEnrollAnswer> {
     let message = child_enroll_request_message(request, now_ms()).expect("request message");
     alice.mailbox.deliver(&bob.key(), &message).await;
-    let mut granted = None;
+    let mut answered = None;
     for delivered in alice.mailbox.collect().await {
         let Ok(opened) = read_child_enroll_request(&delivered, now_ms()) else {
             continue;
         };
-        if let Some(grant) = alice_serves(alice, opened).await {
-            let answer = child_checkpoint_grant_message(&grant, alice.key().public_key(), now_ms())
-                .expect("grant message");
-            bob.mailbox.deliver(&alice.key(), &answer).await;
-            granted = Some(grant);
+        if let Some(answer) = alice_serves(alice, opened).await {
+            let sender = alice.key().public_key();
+            let message = match &answer {
+                ChildEnrollAnswer::Grant(grant) => {
+                    child_checkpoint_grant_message(grant, sender, now_ms())
+                }
+                ChildEnrollAnswer::NotListed(refusal) => {
+                    child_enroll_refusal_message(refusal, sender, now_ms())
+                }
+            }
+            .expect("answer message");
+            bob.mailbox.deliver(&alice.key(), &message).await;
+            answered = Some(answer);
         }
     }
+    let runtime = &bob.device.runtime;
     for delivered in bob.mailbox.collect().await {
-        bob.device
-            .runtime
-            .deliver_child_checkpoint_grant(delivered)
-            .expect("deliver the grant");
+        match delivered.kind {
+            MailboxMessageKind::ChildEnrollRefusal => {
+                runtime.deliver_child_enroll_refusal(delivered)
+            }
+            _ => runtime.deliver_child_checkpoint_grant(delivered),
+        }
+        .expect("deliver the answer");
     }
-    granted
+    answered
+}
+
+/// Whether `answer` grants the child's checkpoint.
+pub(super) fn grants(answer: Option<&ChildEnrollAnswer>) -> bool {
+    matches!(answer, Some(ChildEnrollAnswer::Grant(_)))
 }
 
 /// Bob enrolls in an inheriting child through the relay alone and imports its content, a fetch
@@ -145,7 +163,7 @@ fn a_parent_member_enrolls_in_a_child_through_the_relay_and_resumes_a_cut_grant(
             .expect("cut lock")
             .insert(child);
         let grant = through_mailboxes(&mut inviter.alice, &mut bob, &first.request).await;
-        assert!(grant.is_some(), "a parent member gets a grant");
+        assert!(grants(grant.as_ref()), "a parent member gets a grant");
         assert!(child_enrolls(&inviter.alice, child, bob.id()).await);
         bob.device.pass().await;
         assert!(!holds(&bob, child).await, "the cut left no import");
@@ -163,7 +181,10 @@ fn a_parent_member_enrolls_in_a_child_through_the_relay_and_resumes_a_cut_grant(
                 > first.request.proposal.proposal.created_at_ms
         );
         let regrant = through_mailboxes(&mut inviter.alice, &mut bob, &again.request).await;
-        assert!(regrant.is_some(), "a resumed enrollment gets a new grant");
+        assert!(
+            grants(regrant.as_ref()),
+            "a resumed enrollment gets a new grant"
+        );
         bob.device.pass().await;
         assert!(holds(&bob, child).await, "the relay checkpoint is imported");
         assert!(
@@ -193,8 +214,8 @@ fn a_parent_member_enrolls_in_a_child_through_the_relay_and_resumes_a_cut_grant(
     });
 }
 
-/// A child with its own member list gives Bob nothing over the relay while it does not list
-/// him, and enrolls his device once Alice lists him.
+/// A child with its own member list tells Bob over the relay only that it does not list him, and
+/// enrolls his device once Alice lists him.
 #[test]
 fn a_restricted_child_grants_over_the_relay_only_a_listed_member() {
     block_on(|| async {
@@ -207,7 +228,13 @@ fn a_restricted_child_grants_over_the_relay_only_a_listed_member() {
 
         let unlisted = bob_asks(&inviter.alice, &bob, child).await;
         let refused = through_mailboxes(&mut inviter.alice, &mut bob, &unlisted.request).await;
-        assert!(refused.is_none(), "an unlisted member gets no grant");
+        let Some(ChildEnrollAnswer::NotListed(refusal)) = refused else {
+            panic!("an unlisted member is told so: {refused:?}");
+        };
+        assert_eq!(
+            (refusal.parent, refusal.child, refusal.device_key),
+            (inviter.space(), child, bob.device_key().public_key())
+        );
         for _ in 0..2 {
             bob.device.pass().await;
         }
@@ -219,7 +246,7 @@ fn a_restricted_child_grants_over_the_relay_only_a_listed_member() {
         admit_bob(&inviter.alice, &bob, target, editing).await;
         let listed = bob_asks(&inviter.alice, &bob, child).await;
         let grant = through_mailboxes(&mut inviter.alice, &mut bob, &listed.request).await;
-        assert!(grant.is_some(), "a listed member gets a grant");
+        assert!(grants(grant.as_ref()), "a listed member gets a grant");
         bob.device.pass().await;
         assert!(holds(&bob, child).await);
         assert_eq!(bob.device.count("notes_pages", "page-private").await, 1);
@@ -303,12 +330,8 @@ fn the_anchor_spaces_relay_child_requests_by_its_own_clock() {
             .set_child_request_spacing(std::time::Duration::from_secs(60));
         let first = enrollment(&bob, &bob.device, &person, &device, target);
         let later = shifted(&first, &device, 120_000);
-        assert!(
-            through_mailboxes(&mut inviter.alice, &mut bob, &request(first))
-                .await
-                .is_some(),
-            "the first request is served"
-        );
+        let served = through_mailboxes(&mut inviter.alice, &mut bob, &request(first)).await;
+        assert!(grants(served.as_ref()), "the first request is served");
         assert!(
             through_mailboxes(&mut inviter.alice, &mut bob, &request(later))
                 .await

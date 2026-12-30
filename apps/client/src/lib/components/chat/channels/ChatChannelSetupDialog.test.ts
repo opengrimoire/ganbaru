@@ -2,7 +2,7 @@
 
 import { flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PrivateConversations, ScopeAccess, ScopeMember } from "$lib/api/collaboration";
+import { CollaborationError, type PrivateConversations, type PrivateSettled, type ScopeAccess, type ScopeMember } from "$lib/api/collaboration";
 import type { ChatChannelRead } from "$lib/chat/contracts";
 import type { PrivateSetupReport } from "$lib/chat/private-conversations";
 import { getPreferences } from "$lib/stores/preferences.svelte";
@@ -27,9 +27,11 @@ const people = vi.hoisted(() => ({
 vi.mock("$lib/stores/project-people.svelte", () => ({ getProjectPeople: () => people }));
 
 const loadScopeAccess = vi.hoisted(() => vi.fn<(scope: unknown) => Promise<ScopeAccess>>());
+const makeChannelPrivate = vi.hoisted(() => vi.fn<(projectId: string, channelId: string, memberKeys: readonly string[]) => Promise<PrivateSettled>>());
 vi.mock("$lib/api/collaboration", async (importOriginal) => ({
   ...(await importOriginal<typeof import("$lib/api/collaboration")>()),
   loadScopeAccess,
+  makeChannelPrivate,
 }));
 vi.mock("$lib/stores/invitations.svelte", () => ({
   getInvitations: () => ({ data: null, start: () => undefined }),
@@ -116,6 +118,7 @@ const privateAccess: ScopeAccess = {
   childSpacesOpen: true,
   invitationsReady: true,
   shareBlock: null,
+  privateBlock: null,
   earlierShares: [],
   channelFrozen: false,
 };
@@ -137,6 +140,7 @@ describe("ChatChannelSetupDialog", () => {
     people.ensure.mockReset();
     people.reload.mockReset().mockResolvedValue(true);
     loadScopeAccess.mockReset().mockResolvedValue(privateAccess);
+    makeChannelPrivate.mockReset();
     privateReads.read.mockReset().mockReturnValue({ phase: "loaded", view: { ...openView, projectShared: false } });
     privateReads.ensure.mockReset();
     privateReads.reload.mockReset();
@@ -390,7 +394,7 @@ describe("ChatChannelSetupDialog", () => {
     const toggle = row?.querySelector<HTMLButtonElement>('[role="switch"]');
     expect(toggle?.getAttribute("aria-checked")).toBe("true");
     expect(toggle?.disabled).toBe(true);
-    expect(row?.textContent).toContain("This is set when the channel is created");
+    expect(row?.textContent).toContain("A private channel can't be opened to the whole project");
   });
 
   it("keeps #general open and says so", async () => {
@@ -403,6 +407,108 @@ describe("ChatChannelSetupDialog", () => {
   it("asks to share the project first in the channel of a project nobody shares", async () => {
     const host = await mountDialog(created);
     expect(host.querySelector("[data-channel-private]")?.textContent).toContain("Share the project first to talk privately in it");
+  });
+
+  it("keeps the switch of a shared project's channel off with the reason it can't be made private from here", async () => {
+    privateReads.read.mockReturnValue({ phase: "loaded", view: openView });
+    loadScopeAccess.mockResolvedValue({ ...privateAccess, privateBlock: "not_parent_owner" });
+    const host = await mountDialog(created);
+    await vi.waitFor(() => expect(host.querySelector("[data-channel-private]")?.textContent).toContain("Only the project owner can make this channel private"));
+    expect(privateSwitch(host).disabled).toBe(true);
+  });
+
+  function privateSwitch(host: HTMLElement): HTMLButtonElement {
+    const found = host.querySelector<HTMLButtonElement>('[data-channel-private] [role="switch"]');
+    if (!found) throw new Error("The dialog shows the private switch");
+    return found;
+  }
+
+  function dialogTitle(host: HTMLElement): string | null | undefined {
+    return host.querySelector("#channel-dialog-title")?.textContent;
+  }
+
+  /** Opens the step that makes the `design` channel of a shared project private, with Ana and Bea in the project. */
+  async function mountMakePrivate(reports: { onMadePrivate?: (setup: PrivateSetupReport) => void; onCancel?: () => void } = {}): Promise<HTMLElement> {
+    privateReads.read.mockReturnValue({ phase: "loaded", view: openView });
+    people.read.mockReturnValue(loadedMembers([member("Me", { isSelf: true, source: "owner", level: "owner" }), member("Bea"), member("Ana")]));
+    target = document.createElement("div");
+    document.body.append(target);
+    component = mount(ChatChannelSetupDialog, { target, props: { channel: created, sections: [], onSaved: () => undefined, onCancel: () => undefined, ...reports } });
+    const host = target;
+    await vi.waitFor(() => expect(privateSwitch(host).disabled).toBe(false));
+    typeName(host, "design-review");
+    privateSwitch(host).click();
+    await settle();
+    expect(dialogTitle(host)).toBe("Make #design private");
+    return host;
+  }
+
+  function step(host: HTMLElement): HTMLElement {
+    const found = host.querySelector<HTMLElement>("[data-make-private-step]");
+    if (!found) throw new Error("The dialog shows the step that makes the channel private");
+    return found;
+  }
+
+  async function keepBea(host: HTMLElement): Promise<void> {
+    step(host).querySelector<HTMLButtonElement>("[data-add-people]")?.click();
+    flushSync();
+    document.querySelector<HTMLElement>('[data-picker-person="key:Bea"] input')?.click();
+    flushSync();
+    [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.trim() === "Add 1")?.click();
+    await settle();
+  }
+
+  it("asks who stays before it makes a channel private, and changes nothing when the reader goes back", async () => {
+    const host = await mountMakePrivate();
+    expect(rowNames(step(host))).toEqual(["You"]);
+    expect(step(host).textContent).toContain("their devices keep the messages they already received");
+    expect(step(host).textContent).toContain("Nobody can be added after the channel is private");
+
+    host.querySelector<HTMLButtonElement>('[aria-label="Back"]')?.click();
+    flushSync();
+    expect(dialogTitle(host)).not.toBe("Make #design private");
+    expect(privateSwitch(host).getAttribute("aria-checked")).toBe("false");
+    expect(host.querySelector<HTMLInputElement>("input[aria-required]")?.value).toBe("design-review");
+    expect(makeChannelPrivate).not.toHaveBeenCalled();
+  });
+
+  it("makes the channel private with the people who stay, and stays open until the change ends", async () => {
+    let finish: (settled: PrivateSettled) => void = () => undefined;
+    makeChannelPrivate.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    chat.channelAgentsChanged.mockResolvedValue(undefined);
+    const onMadePrivate = vi.fn<(setup: PrivateSetupReport) => void>();
+    const onCancel = vi.fn<() => void>();
+    const host = await mountMakePrivate({ onMadePrivate, onCancel });
+    await keepBea(host);
+    expect(rowNames(step(host))).toEqual(["You", "Bea"]);
+
+    host.querySelector<HTMLButtonElement>("[data-make-private]")?.click();
+    flushSync();
+    expect(makeChannelPrivate).toHaveBeenCalledExactlyOnceWith("project:alpha", "channel:design", ["key:Bea"]);
+    expect(chat.createChannel).not.toHaveBeenCalled();
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="Back"]')?.disabled).toBe(true);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    flushSync();
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(dialogTitle(host)).toBe("Make #design private");
+
+    const notAdded: PrivateSettled["notAdded"] = [{ personKey: "key:Bea", reason: "founding" }];
+    finish({ conversationId: created.conversationId, state: "pending", notAdded, stopped: null });
+    await vi.waitFor(() => expect(onMadePrivate).toHaveBeenCalledExactlyOnceWith({ conversationId: created.conversationId, notAdded, stopped: null }));
+    expect(chat.channelAgentsChanged).toHaveBeenCalledWith("channel:design");
+    flushSync();
+    expect(dialogTitle(host)).not.toBe("Make #design private");
+  });
+
+  it("keeps the step open with the reason when the channel can't be made private", async () => {
+    makeChannelPrivate.mockRejectedValue(new CollaborationError("not_permitted", "refused"));
+    const onMadePrivate = vi.fn<(setup: PrivateSetupReport) => void>();
+    const host = await mountMakePrivate({ onMadePrivate });
+    host.querySelector<HTMLButtonElement>("[data-make-private]")?.click();
+    await vi.waitFor(() => expect(step(host).querySelector('[role="alert"]')).not.toBeNull());
+    expect(dialogTitle(host)).toBe("Make #design private");
+    expect(host.querySelector<HTMLButtonElement>("[data-make-private]")?.disabled).toBe(false);
+    expect(onMadePrivate).not.toHaveBeenCalled();
   });
 
   it("leaves the private row out of the members view", async () => {

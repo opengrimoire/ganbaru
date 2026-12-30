@@ -992,10 +992,14 @@ async fn apply_one(
     match &operation.content {
         Content::Genesis(_) | Content::Acknowledgement => Ok(Outcome::Applied),
         Content::Changes(changes) => {
+            // Containment and the write rules judge against everything the operation follows.
+            // Merging and readiness keep its own context, which names every version it covers of
+            // the space's writers; a base version is covered by any of them.
+            let followed = batch.followed(conn, context).await?;
             let op = containment::Operation {
                 space: ctx.space,
                 writer: candidate.writer,
-                context,
+                context: &followed,
                 changes,
             };
             let position = (candidate.seq, operation.header.authorization_revision);
@@ -1042,7 +1046,7 @@ async fn apply_one(
             let seen = Seen::Operation {
                 writer: candidate.writer,
                 seq: candidate.seq,
-                context,
+                context: &followed,
             };
             let bound = |change: &Change| {
                 !unknown

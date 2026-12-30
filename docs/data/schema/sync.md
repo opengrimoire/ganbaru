@@ -15,7 +15,7 @@ The tables fall into five groups. "Derived" means the engine rebuilds the table 
 | `sync_capture` | Local changes not yet sealed, one row per changed domain row. A [deletion hold](../../algorithms/sync/README.md#deletion-holds) keeps a delete and its cascade unsealed until it ends. |
 | `sync_seeded_tables` | Replicated tables whose existing rows capture has already seeded. |
 | `sync_scopes` | The only record of which row roots a shared space, at most one per space. A scope is pending until an authorization revision binds it. |
-| `sync_binds`, `sync_bind_cutoffs` | Derived. The bind entries of each space's selected chain. A bind applies once its scope is active at that revision. |
+| `sync_binds`, `sync_bind_cutoffs` | Derived. The bind entries of each space's selected chain. A bind applies once its scope is active at that revision. `base` records whether the child [restates, keeps, or dropped](../../algorithms/sync/spaces.md#kept-base) the rows it moved. |
 | `sync_held_roots` | Local. Scope roots that the device keeps out of every seal until a bind applies them or the person releases them. Snapshot copies and Reset sync state keep it. |
 
 ### Writers and operations

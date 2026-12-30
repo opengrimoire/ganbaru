@@ -42,6 +42,7 @@ function access(members: ScopeMember[]): ScopeAccess {
     invitationsReady: true,
     isChild: false,
     shareBlock: null,
+    privateBlock: null,
     earlierShares: [],
     channelFrozen: false,
   };

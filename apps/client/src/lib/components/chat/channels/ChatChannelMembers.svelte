@@ -5,7 +5,7 @@
   import UserRoundPlus from "@lucide/svelte/icons/user-round-plus";
   import X from "@lucide/svelte/icons/x";
   import * as chatApi from "$lib/api/chat";
-  import { CollaborationError, leavePrivateChannel, setChannelAdmin, stopSharingScope, type ChannelPerson } from "$lib/api/collaboration";
+  import { CollaborationError, leavePrivateChannel, setChannelAdmin, stopSharingScope, type ChannelPerson, type ScopeAccess } from "$lib/api/collaboration";
   import { agentSetupNote } from "$lib/chat/agents/agent-model";
   import { agentsInSettingsOrder } from "$lib/chat/agents/agent-order";
   import { summarizeChannelMembers } from "$lib/chat/agents/channel-members";
@@ -167,6 +167,11 @@
     if (share.codesState?.list.kind === "loading") return false;
     if (peopleSection.phase === "loading" || projectRead?.phase === "idle") return false;
     return share.deliverySettled(syncAuthority.settled);
+  }
+
+  /** The channel's own access, null until it is read. */
+  export function access(): ScopeAccess | null {
+    return share.access;
   }
 
   /** Opens the agent picker, for a dialog restored after a detour through Settings. */

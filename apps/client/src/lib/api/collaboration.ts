@@ -592,6 +592,8 @@ export interface ScopeAccess {
   invitationsReady: boolean;
   /** Why a private scope cannot be shared from here, so the dialog says so up front; null when it can, and for a pending or shared scope. */
   shareBlock: ShareBlock | null;
+  /** Why a chat channel the whole project reads cannot be made private from here; null when it can, and for anything else. */
+  privateBlock: ShareBlock | null;
   /** For a shared project read by its owner, the items shared on their own earlier inside it and what the project share did to each as the space logs now say, so a pending or refused join shows. Empty otherwise, and absent from a response that predates the field. */
   earlierShares: EarlierShare[];
   /** How the changes of a shared scope travel; absent for a private or pending one. */
@@ -798,6 +800,7 @@ export function parseScopeAccess(value: unknown): ScopeAccess {
     childSpacesOpen: record.childSpacesOpen === undefined ? false : readBoolean(record.childSpacesOpen, "scope access.childSpacesOpen"),
     invitationsReady: record.invitationsReady === undefined ? true : readBoolean(record.invitationsReady, "scope access.invitationsReady"),
     shareBlock: readNullable(record.shareBlock, "scope access.shareBlock", (item, label) => readEnum(item, SHARE_BLOCKS, label)),
+    privateBlock: readNullable(record.privateBlock, "scope access.privateBlock", (item, label) => readEnum(item, SHARE_BLOCKS, label)),
     earlierShares: record.earlierShares === undefined ? [] : parseEarlierShares(record.earlierShares, "scope access.earlierShares"),
     ...(record.delivery == null ? {} : { delivery: readScopeDelivery(record.delivery, "scope access.delivery") }),
     channelFrozen: readBoolean(record.channelFrozen, "scope access.channelFrozen"),
@@ -1554,6 +1557,15 @@ export function listPrivateConversations(projectId: string): Promise<PrivateConv
   return invokeCollaboration("collaboration_private_conversations", parsePrivateConversations, { request: { projectId } });
 }
 
+/**
+ * Makes an open channel of a shared project private to the project members `memberKeys` lists and the person. Only the
+ * project's owner can, on the desktop that shared the project; people it can't admit yet come back in `notAdded`.
+ */
+export function makeChannelPrivate(projectId: string, channelId: string, memberKeys: readonly string[]): Promise<PrivateSettled> {
+  return invokeCollaborationChange("collaboration_make_channel_private", parsePrivateSettled, {
+    request: { projectId, channelId, memberKeys: [...memberKeys] },
+  });
+}
 
 /** Opens the direct conversation with one project member, creating it when neither person has, and retries an admission that did not go through. */
 export function openDirectConversation(projectId: string, personKey: string): Promise<PrivateSettled> {

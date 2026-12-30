@@ -72,6 +72,8 @@ desktop_only!(
     collaboration_stop_sharing,
     /// Creating a private channel, which founds a child space and signs admissions.
     collaboration_create_private_channel,
+    /// Making an open channel private, which founds a child space and signs admissions.
+    collaboration_make_channel_private,
     /// Making a person of a private channel an admin or taking admin away.
     collaboration_set_channel_admin,
     /// Leaving a private channel, which may name its next admin.

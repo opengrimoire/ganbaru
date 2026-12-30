@@ -18,6 +18,8 @@ use ganbaru_sync_replica::service::SyncRuntime;
 use ganbaru_vault::process_managers::ProcessManagers;
 use ganbaru_vault::test_support::TestDirectory;
 
+mod convert;
+
 /// Passes after which the anchor has refused, and the outbox dropped, an admission signed by
 /// a device no log enrolls.
 const REFUSAL_PASSES: usize = 3;

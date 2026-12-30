@@ -1,5 +1,6 @@
 [workspace]
 resolver = "3"
+exclude = ["third-party/tinyasr"]
 members = [
   "apps/client/src-tauri",
   "apps/client/src-tauri/app",
@@ -13,6 +14,7 @@ members = [
   "crates/ganbaru-civil-time",
   "crates/ganbaru-collaboration",
   "crates/ganbaru-db",
+  "crates/ganbaru-dictation",
   "crates/ganbaru-distractions",
   "crates/ganbaru-distractions-authority",
   "crates/ganbaru-sync-network",
@@ -89,6 +91,8 @@ ganbaru-chat-services = { path = "crates/ganbaru-chat-services" }
 ganbaru-chat-providers = { path = "crates/ganbaru-chat-providers" }
 ganbaru-civil-time = { path = "crates/ganbaru-civil-time" }
 ganbaru-db = { path = "crates/ganbaru-db" }
+# The default `engine` feature links the recognizer, which only the helper and Android do.
+ganbaru-dictation = { path = "crates/ganbaru-dictation", default-features = false }
 ganbaru-distractions = { path = "crates/ganbaru-distractions" }
 ganbaru-distractions-authority = { path = "crates/ganbaru-distractions-authority" }
 ganbaru-sync-network = { path = "crates/ganbaru-sync-network" }
@@ -220,6 +224,8 @@ tauri-plugin-opener = "2.7.2"
 tauri-plugin-notification = "2.7.0"
 tauri-plugin-single-instance = "2.5.4"
 tauri-plugin-updater = { version = "2.14.0", default-features = false, features = ["rustls-tls"] }
+# The offline speech recognizer of Telegram, copied from a reviewed commit (third-party/README.md).
+tinyasr = { path = "third-party/tinyasr" }
 tokio = { version = "1.48", default-features = false, features = ["fs", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring"] }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
@@ -280,6 +286,12 @@ opt-level = 3
 # A generated layer computes 48,000 frames each second, which is too slow for real time when unoptimized.
 [profile.dev.package.ganbaru-soundscape-synthesis]
 opt-level = 3
+
+# Live speech recognition cannot keep up with a speaking person when unoptimized.
+[profile.dev.package.tinyasr]
+opt-level = 3
+overflow-checks = false
+debug-assertions = false
 
 # Sync tests sign, hash, and seal every record and bind every statement through these crates.
 [profile.dev.package.ring]

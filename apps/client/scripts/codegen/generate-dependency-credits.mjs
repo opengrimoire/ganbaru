@@ -41,6 +41,7 @@ const crateAuthors = new Map([
   ["rodio", ["The Rodio Project Contributors"]],
   ["rustls", ["Joseph Birr-Pixton"]],
   ["serde_json", ["Erick Tryzelaar", "David Tolnay"]],
+  ["tinyasr", ["Telegram"]],
   ["tokio-rustls", ["quininer kel"]],
   ["webkit2gtk", ["Antoni Boucher", "The Gtk-rs Project Developers", ...TAURI_AUTHORS]],
   ["webview2-com", ["Bill Avery"]],

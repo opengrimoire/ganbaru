@@ -3,7 +3,8 @@
 //! A [`SandboxPolicy`] names the paths a process may read, execute, and write, and the network
 //! access it keeps. The `ganbaru-sandbox` helper binary applies a policy to itself and then
 //! executes the confined program, so the restriction holds for that program and for every
-//! process it starts. Ganbaru never applies a policy to its own process.
+//! process it starts. The `ganbaru-dictation` helper applies a policy to itself the same way.
+//! The app never applies a policy to its own process.
 //!
 //! Enforcement uses Landlock for the filesystem and TCP and seccomp for the other socket
 //! families, and exists only on Linux. It fails closed: when the kernel cannot enforce every part
@@ -121,9 +122,10 @@ impl std::error::Error for SandboxError {}
 
 /// Applies `policy` to the calling process and every process it starts later.
 ///
-/// The restriction cannot be lifted. Only the helper binary calls this, right before it
-/// executes the confined program; it returns an error, and restricts nothing it can avoid, when
-/// any part of the policy cannot be enforced.
+/// The restriction cannot be lifted, so only helper binaries call this: `ganbaru-sandbox` right
+/// before it executes the confined program, and `ganbaru-dictation` before it hears any audio. It
+/// returns an error, and restricts nothing it can avoid, when any part of the policy cannot be
+/// enforced.
 pub fn enforce(policy: &SandboxPolicy) -> Result<(), SandboxError> {
     policy.validate()?;
     #[cfg(target_os = "linux")]

@@ -6,9 +6,9 @@ Unsafe Rust is an exception in Ganbaru. It is allowed only at a reviewed native,
 
 This page covers tracked, repository-owned Rust: libraries, binaries, platform-gated modules, tests, examples, build scripts, and tracked generated Rust. It includes unsafe blocks and functions, unsafe traits and implementations, external blocks, unsafe attributes, assembly, raw-pointer operations, and unsafe code that repository macros emit.
 
-[Dependency audits](dependency-audits.md) records dependency-owned unsafe code, RustSec findings, and audit exceptions. A clean dependency audit does not prove first-party unsafe code sound, and the reverse is also true.
+[Dependency audits](dependency-audits.md) records dependency-owned unsafe code, RustSec findings, and audit exceptions. The copied crates under `third-party/` count as dependencies. A clean dependency audit does not prove first-party unsafe code sound, and the reverse is also true.
 
-These have no first-party unsafe code: build scripts, examples, tracked generated Rust, `ganbaru-native-messaging`, `ganbaru-sync-firewall`, `ganbaru-package-update`, and `ganbaru-sandbox`. There are no unsafe traits or implementations, no inline assembly, and no macros that emit unsafe code. The only unsafe attributes are the `export_name` attributes on the Android JNI callbacks and the background sync entry below.
+These have no first-party unsafe code: build scripts, examples, tracked generated Rust, `ganbaru-native-messaging`, `ganbaru-sync-firewall`, `ganbaru-package-update`, `ganbaru-sandbox`, and `ganbaru-dictation`. There are no unsafe traits or implementations, no inline assembly, and no macros that emit unsafe code. The only unsafe attributes are the `export_name` attributes on the Android JNI callbacks and the background sync entry below.
 
 ## Policy
 
@@ -306,7 +306,7 @@ Temporary, backup, and recovery names carry a 256-bit token from the safe system
 
 Linux-host tests and Android ARM64 checks cover much of the inventory. Windows and macOS boundaries still need compilation and native tests on correctly provisioned hosts. The WebView2 page request bridge was type-checked and linted for the Windows target against the locked `webview2-com` bindings, outside the app crate. Its runtime acceptance is pending. Linux-host tests do not replace runtime acceptance on the owning platforms for capture, keyboard hooks, system media, power, window lifecycle, and process exit. Neither `pnpm -w run validate` nor `validate:full` replaces manual unsafe review.
 
-Pull request CI runs clippy with denied warnings on a Windows runner. It covers every target of the crates that own Windows boundaries: `ganbaru`, `ganbaru-tauri-app`, `ganbaru-chat`, `ganbaru-chat-providers`, and `ganbaru-native-messaging`. No CI job compiles the macOS boundaries: IOKit power assertions, macOS window presentation, and macOS foreground inspection. macOS is future platform work. Compile and lint those modules on a macOS host before any change to them merges. A macOS check job belongs with macOS platform delivery.
+Pull request CI runs clippy with denied warnings on a Windows runner. It covers every target of the crates that own Windows boundaries: `ganbaru`, `ganbaru-tauri-app`, `ganbaru-chat`, `ganbaru-chat-providers`, `ganbaru-native-messaging`, and `ganbaru-dictation`. No CI job compiles the macOS boundaries: IOKit power assertions, macOS window presentation, and macOS foreground inspection. macOS is future platform work. Compile and lint those modules on a macOS host before any change to them merges. A macOS check job belongs with macOS platform delivery.
 
 ## Change discipline
 

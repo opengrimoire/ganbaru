@@ -4,6 +4,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { appImageSystemLicenseFiles } from "./appimage-system-licenses.mjs";
+import { SPEECH_MODELS } from "../speech-models/speech-models.mjs";
 import { packageRepoPublicKey, updaterPublicKey } from "./release-public-keys.mjs";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -35,9 +36,15 @@ const NATIVE_HOST_BUNDLE_SOURCE =
   "../../../target/release/ganbaru-native-messaging";
 const NATIVE_HOST_INSTALL_PATH =
   "/usr/lib/ganbaru/ganbaru-native-messaging";
+const DICTATION_HELPER_BUNDLE_SOURCE = "../../../target/release/ganbaru-dictation";
+const DICTATION_HELPER_INSTALL_PATH = "/usr/lib/ganbaru/ganbaru-dictation";
+const SPEECH_MODEL_BUNDLE_FOLDER = "../../../crates/ganbaru-dictation/models";
+const SPEECH_MODEL_INSTALL_FOLDER = "/usr/lib/ganbaru/dictation";
 // The subfolder keeps the resource copy of a Windows build from landing on its own source in target/release.
 const WINDOWS_NATIVE_HOST_RESOURCE_PATH =
   "native-host/ganbaru-native-messaging.exe";
+// The dictation helper and its models share one folder beside the app.
+const WINDOWS_DICTATION_RESOURCE_FOLDER = "dictation";
 const GITHUB_REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 
 /**
@@ -64,6 +71,28 @@ function updaterEndpoint() {
   return `https://github.com/${repository}/releases/latest/download/latest.json`;
 }
 
+/** The dictation helper and its models in Linux packages, as bundle sources keyed by install path. */
+const linuxDictationFiles = {
+  [DICTATION_HELPER_INSTALL_PATH]: DICTATION_HELPER_BUNDLE_SOURCE,
+  ...Object.fromEntries(
+    SPEECH_MODELS.map(({ file }) => [
+      `${SPEECH_MODEL_INSTALL_FOLDER}/${file}`,
+      `${SPEECH_MODEL_BUNDLE_FOLDER}/${file}`,
+    ]),
+  ),
+};
+
+/** The same files as Windows resources, as resource paths keyed by bundle source. */
+const windowsDictationResources = {
+  [`${DICTATION_HELPER_BUNDLE_SOURCE}.exe`]: `${WINDOWS_DICTATION_RESOURCE_FOLDER}/ganbaru-dictation.exe`,
+  ...Object.fromEntries(
+    SPEECH_MODELS.map(({ file }) => [
+      `${SPEECH_MODEL_BUNDLE_FOLDER}/${file}`,
+      `${WINDOWS_DICTATION_RESOURCE_FOLDER}/${file}`,
+    ]),
+  ),
+};
+
 // The bundled package repository key is the committed file itself; reading it validates the format and any
 // configured copy before the bundle refers to it.
 packageRepoPublicKey();
@@ -75,6 +104,7 @@ const config = {
     ...(process.platform === "win32" && {
       resources: {
         [`${NATIVE_HOST_BUNDLE_SOURCE}.exe`]: WINDOWS_NATIVE_HOST_RESOURCE_PATH,
+        ...windowsDictationResources,
       },
     }),
     linux: {
@@ -82,6 +112,7 @@ const config = {
         files: {
           ...(process.platform === "linux" && appImageSystemLicenseFiles()),
           [NATIVE_HOST_INSTALL_PATH]: NATIVE_HOST_BUNDLE_SOURCE,
+          ...linuxDictationFiles,
         },
       },
       deb: {
@@ -92,6 +123,7 @@ const config = {
           [SANDBOX_HELPER_INSTALL_PATH]: SANDBOX_HELPER_BUNDLE_SOURCE,
           [PACKAGE_UPDATE_HELPER_INSTALL_PATH]: PACKAGE_UPDATE_HELPER_BUNDLE_SOURCE,
           [NATIVE_HOST_INSTALL_PATH]: NATIVE_HOST_BUNDLE_SOURCE,
+          ...linuxDictationFiles,
         },
         postInstallScript: "packaging/deb/postinst",
         preRemoveScript: "packaging/deb/prerm",
@@ -105,6 +137,7 @@ const config = {
           [SANDBOX_HELPER_INSTALL_PATH]: SANDBOX_HELPER_BUNDLE_SOURCE,
           [PACKAGE_UPDATE_HELPER_INSTALL_PATH]: PACKAGE_UPDATE_HELPER_BUNDLE_SOURCE,
           [NATIVE_HOST_INSTALL_PATH]: NATIVE_HOST_BUNDLE_SOURCE,
+          ...linuxDictationFiles,
         },
         postInstallScript: "packaging/rpm/postinstall.sh",
         preRemoveScript: "packaging/rpm/preremove.sh",

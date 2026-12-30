@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { authorNames, npmManifestAuthors, npmPackageDirectories, repositoryDirectory } from "../codegen/dependency-manifests.mjs";
+import { authorNames, npmManifestAuthors, npmPackageDirectories, repositoryDirectory, vendoredDirectory } from "../codegen/dependency-manifests.mjs";
 
 /**
  * A package whose code reaches users, with the authors its manifest names, if any.
@@ -36,6 +36,11 @@ const NPM_TOOLS = new Set([
   "vitest",
 ]);
 
+/** Whether a package is third-party source that the repository keeps a copy of. */
+function isVendored(entry) {
+  return !path.relative(vendoredDirectory, entry.manifest_path).startsWith("..");
+}
+
 /** Reads the crates that one target compiles into a binary. The dependencies of a procedural macro only run in the compiler. */
 async function readTargetCrates(target) {
   const { stdout } = await promisify(execFile)(
@@ -57,7 +62,7 @@ async function readTargetCrates(target) {
       if (dependency.dep_kinds.some((entry) => entry.kind === null)) pending.push(dependency.pkg);
     }
   }
-  return [...reached].map((id) => packages.get(id)).filter((entry) => entry.source);
+  return [...reached].map((id) => packages.get(id)).filter((entry) => entry.source || isVendored(entry));
 }
 
 /** @returns {Promise<ShippedPackage[]>} */

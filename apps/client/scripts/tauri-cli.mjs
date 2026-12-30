@@ -17,6 +17,8 @@ const ANDROID_JAVA_MAJOR = 21;
 const FIREWALL_HELPER_PACKAGE = "ganbaru-sync-firewall";
 const SANDBOX_HELPER_PACKAGE = "ganbaru-sandbox";
 const NATIVE_HOST_PACKAGE = "ganbaru-native-messaging";
+const DICTATION_HELPER_PACKAGE = "ganbaru-dictation";
+const SPEECH_MODELS_SCRIPT = path.join(SCRIPT_DIR, "speech-models", "ensure-speech-models.mjs");
 
 /**
  * Finds the boundary between Tauri CLI options and application arguments.
@@ -209,6 +211,35 @@ function buildDevelopmentHelper(args, environment, packageName, fallback, everyP
   }
 }
 
+/**
+ * Checks whether the command produces an application that bundles or reads the speech models.
+ *
+ * @param {string[]} args CLI arguments.
+ * @returns {boolean} Whether the models must be in place.
+ */
+function usesSpeechModels(args) {
+  const command = args[0] === "android" ? args[1] : args[0];
+  return command === "dev" || command === "build";
+}
+
+/**
+ * Downloads the speech models that are missing. A development run only warns, since the app then
+ * keeps working without dictation; a build stops, so no release lacks it.
+ *
+ * @param {string[]} args CLI arguments.
+ */
+function ensureSpeechModels(args) {
+  if (!usesSpeechModels(args)) return;
+  const result = spawnSync(process.execPath, [SPEECH_MODELS_SCRIPT], { stdio: "inherit" });
+  if (!result.error && result.status === 0) return;
+  if (isDevelopmentCommand(args)) {
+    console.warn("The speech models were not downloaded; dictation is unavailable.");
+    return;
+  }
+  console.error("The speech models were not downloaded.");
+  process.exit(1);
+}
+
 const args = process.argv.slice(2);
 let childEnv;
 try {
@@ -224,6 +255,9 @@ buildDevelopmentHelper(args, childEnv, FIREWALL_HELPER_PACKAGE, "phone pairing a
 buildDevelopmentHelper(args, childEnv, SANDBOX_HELPER_PACKAGE, "Chat agents that need it are refused folder and command access");
 // The app registers this host with the installed browsers when the extension is set up.
 buildDevelopmentHelper(args, childEnv, NATIVE_HOST_PACKAGE, "the browser extension cannot be set up from the app", true);
+// Dictation runs in this helper, with the models that builds bundle.
+ensureSpeechModels(args);
+buildDevelopmentHelper(args, childEnv, DICTATION_HELPER_PACKAGE, "dictation is unavailable", true);
 
 const child = spawn(process.execPath, [TAURI_CLI_ENTRY, ...withDevConfig(args)], {
   cwd: CLIENT_ROOT,

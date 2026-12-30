@@ -2013,6 +2013,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ganbaru-dictation"
+version = "0.1.0"
+dependencies = [
+ "ganbaru-sandbox",
+ "serde",
+ "serde_json",
+ "tinyasr",
+]
+
+[[package]]
 name = "ganbaru-distractions"
 version = "0.1.0"
 dependencies = [
@@ -7205,6 +7215,10 @@ dependencies = [
  "num-conv",
  "time-core",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
 
 [[package]]
 name = "tinystr"

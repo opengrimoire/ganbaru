@@ -60,6 +60,7 @@ export const RUST_DEPENDENCY_CREDITS: readonly DependencyCredit[] = [
   { name: "tauri-plugin-opener", authors: ["Tauri Programme within The Commons Conservancy"], license: "Apache-2.0 OR MIT" },
   { name: "tauri-plugin-single-instance", authors: ["Tauri Programme within The Commons Conservancy"], license: "Apache-2.0 OR MIT" },
   { name: "tauri-plugin-updater", authors: ["Tauri Programme within The Commons Conservancy"], license: "Apache-2.0 OR MIT" },
+  { name: "tinyasr", authors: ["Telegram"], license: "Apache-2.0" },
   { name: "tokio", authors: ["Tokio Contributors"], license: "MIT" },
   { name: "tokio-rustls", authors: ["quininer kel"], license: "MIT OR Apache-2.0" },
   { name: "tracing", authors: ["Eliza Weisman", "Tokio Contributors"], license: "MIT" },

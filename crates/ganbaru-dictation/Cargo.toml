@@ -1,0 +1,32 @@
+[package]
+name = "ganbaru-dictation"
+version = "0.1.0"
+description = "Ganbaru offline speech to text: the recognizer, its confined helper process, and the handle that feeds it"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["engine"]
+# Links the recognizer. Desktop apps leave it out and run the helper binary instead.
+engine = ["dep:tinyasr"]
+
+[lib]
+doctest = false
+
+[[bin]]
+name = "ganbaru-dictation"
+path = "src/main.rs"
+required-features = ["engine"]
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+tinyasr = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ganbaru-sandbox = { workspace = true }

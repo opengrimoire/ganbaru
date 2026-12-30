@@ -156,6 +156,19 @@ Desktop Music controls the [music tabs](../../features/distractions/browser.md#m
 - Every message has a closed type, a protocol version at the start of the connection, and a size limit. The extension and the app both validate it.
 - Messages carry only playback commands, playback state, and playlist entries. They cannot reach the vault, files, or other commands.
 
+## Dictation helper
+
+Speech recognition runs a third-party recognizer over audio of the microphone or of a stored recording. The recognizer has its own unsafe code, so on desktop it stays out of the app process.
+
+- The app starts one `ganbaru-dictation` process for each dictation and ends it with the dictation. On Linux and macOS it starts with an empty environment.
+- The app sends audio through standard input and reads recognized words from standard output. Both directions have a closed message format with size limits.
+- On Linux the helper confines itself with Landlock and seccomp before it reads any audio. It keeps read access to its model folder and has no network, no other files, and no write access. An older kernel cannot confine it. Dictation still works there, and the app logs it.
+- On Windows the helper is a separate process without a sandbox.
+- Android cannot ship a second program, so the recognizer runs on a thread of the app there.
+- Audio and text never leave the device, and the helper stores nothing.
+
+Builds bundle the models and check them against pinned digests ([Vendored source and models](supply-chain.md#vendored-source-and-models)). The app never downloads a model.
+
 ## Privileged Linux helpers
 
 Linux packages install two root-run helpers under `/usr/lib/ganbaru/`: `ganbaru-sync-firewall` for LAN sync firewall rules (see [Linux firewall authorization](../sync/enrollment.md#linux-firewall-authorization)) and `ganbaru-package-update` for in-app package updates.

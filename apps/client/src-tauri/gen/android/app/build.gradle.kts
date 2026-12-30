@@ -93,6 +93,11 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    // The speech models of dictation. The app reads them in place from the APK, so they stay uncompressed.
+    sourceSets.getByName("main").assets.srcDir("../../../../../../crates/ganbaru-dictation/models")
+    androidResources {
+        noCompress += listOf("tzf", "onnx")
+    }
 }
 
 kotlin {

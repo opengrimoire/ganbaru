@@ -592,15 +592,14 @@ const MIND_KNOT_END = mindTangle.length + UNWIND_SWELL_STEPS / 2;
 const thoughtKnot = smoothLineSpan(mindThread, 0, MIND_KNOT_END);
 
 /**
- * Thin lines from their point `start` to their end, each in `pieces` of even length whose tones run
- * from `from` to `to`, so the lines fade together as they go.
+ * The rest of that thread, circling the person behind the head, in `pieces` of even length
+ * whose tones run from `from` to `to` so the thread fades as it moves out.
  */
-function fadingLines(lines: readonly (readonly Point[])[], start: number, pieces: number, from: number, to: number): QuickNoteBackgroundShape[] {
+function thoughtTrail(pieces: number, from: number, to: number): QuickNoteBackgroundShape[] {
+  const start = MIND_KNOT_END + 1;
+  const count = mindThread.length - 1 - start;
   return Array.from({ length: pieces }, (_, piece) => ({
-    d: lines.map((points) => {
-      const count = points.length - 1 - start;
-      return smoothLineSpan(points, start + Math.round((count * piece) / pieces), start - 1 + Math.round((count * (piece + 1)) / pieces));
-    }).join(""),
+    d: smoothLineSpan(mindThread, start + Math.round((count * piece) / pieces), start - 1 + Math.round((count * (piece + 1)) / pieces)),
     tone: from + ((to - from) * piece) / (pieces - 1),
     stroke: 2.4,
   }));
@@ -608,80 +607,55 @@ function fadingLines(lines: readonly (readonly Point[])[], start: number, pieces
 
 const tubes = [testTube(160, 178, 242, 206), testTube(182, 178, 242, 218), testTube(204, 178, 242, 196)];
 
-/** Where the tip of the brush in the art scene touches, how far the brush leans in degrees, and its size. */
-const ART_TIP: Point = [256, 280];
-const ART_BRUSH_LEAN = 44;
-const ART_BRUSH_SCALE = 0.86;
+/** The edges of the canvas in the art scene, whose painting continues the landscape around it. */
+const CANVAS = { left: 204, top: 106, right: 344, bottom: 208 } as const;
 
-/** The paint stroke of the art scene: the middle it sweeps clockwise around, how far it goes in radians, how much it bulges on the way, and how many points it takes. */
-const ART_MIDDLE: Point = [226, 180];
-const ART_SWEEP = 4.05;
-const ART_BULGE = 6;
-const ART_STEPS = 48;
+/** How many points a painted hill takes per curve of its top edge. */
+const PAINTED_CURVE_STEPS = 12;
 
-/** The width of the paint stroke at the tip of the brush and where it is widest. */
-const ART_TIP_WIDTH = 3;
-const ART_FULL_WIDTH = 72;
+/** The hills of the art scene, seen both around the canvas and on it. */
+const farHill = { heights: [196, 182, 200, 188], step: 120, inside: [[20, 196], [100, 176], [180, 190], [262, 146], [330, 172], [450, 158]] } as const;
+const nearHill = { heights: [222, 212, 226, 214], step: 130, inside: [[40, 220], [130, 208], [220, 196], [300, 180], [370, 206], [460, 196]] } as const;
 
-/** How many points the curl of a paint streak takes per turn, and the radius it closes to. */
-const ART_CURL_STEPS = 18;
-const ART_CURL_END = 4;
-
-/** One streak of the paint stroke in the art scene. */
-interface PaintStreak {
-  /** Its place across the stroke, from -1 at the inner edge to 1 at the outer edge. */
-  side: number;
-  /** The share of the sweep after which it leaves the stroke and curls inward. */
-  release: number;
-  /** The radius its curl starts with and how many turns the curl makes. */
-  curl: number;
-  turns: number;
-}
-
-/** The streaks of the paint stroke in the art scene, from its inner edge outward. */
-const ART_STREAKS: readonly PaintStreak[] = [
-  { side: -0.9, release: 0.36, curl: 22, turns: 1.4 },
-  { side: -0.45, release: 0.5, curl: 28, turns: 1.45 },
-  { side: 0, release: 0.64, curl: 32, turns: 1.5 },
-  { side: 0.45, release: 0.8, curl: 34, turns: 1.5 },
-  { side: 0.9, release: 0.97, curl: 38, turns: 1.55 },
-];
-
-/** The width of the paint stroke at a share of its sweep. */
-function paintWidth(way: number): number {
-  return ART_TIP_WIDTH + (ART_FULL_WIDTH - ART_TIP_WIDTH) * Math.sin(Math.min(1, way * 1.3) * Math.PI / 2) ** 1.15;
-}
-
-/** A point of the paint stroke at a share of its sweep, `side` of the way from its middle line to its edge. */
-function paintPoint(way: number, side: number): Point {
-  const dx = ART_TIP[0] - ART_MIDDLE[0];
-  const dy = ART_TIP[1] - ART_MIDDLE[1];
-  const angle = Math.atan2(dx, -dy) + ART_SWEEP * way;
-  const radius = Math.hypot(dx, dy) + ART_BULGE * Math.sin(Math.PI * way) + side * paintWidth(way) / 2;
-  return [ART_MIDDLE[0] + radius * Math.sin(angle), ART_MIDDLE[1] - radius * Math.cos(angle)];
-}
-
-/** The points of a streak of paint that follows the stroke from the tip of the brush, then leaves it in a closing curl. */
-function paintStreak({ side, release, curl, turns }: PaintStreak): Point[] {
-  const swept = Math.round(release * ART_STEPS);
-  const points = Array.from({ length: swept + 1 }, (_, index) => paintPoint(index / ART_STEPS, side));
-  let [x, y] = points[swept];
-  let heading = Math.atan2(y - points[swept - 1][1], x - points[swept - 1][0]);
-  const steps = Math.round(turns * ART_CURL_STEPS);
-  const turn = turns * 2 * Math.PI / steps;
-  for (let step = 1; step <= steps; step++) {
-    const chord = curl * (ART_CURL_END / curl) ** (step / steps) * turn;
-    x += chord * Math.cos(heading + turn / 2);
-    y += chord * Math.sin(heading + turn / 2);
-    heading += turn;
-    points.push([x, y]);
+/** The part of a hill that the canvas covers. Its top edge meets the edge that `ground` draws outside. */
+function paintedHill({ inside }: { inside: readonly Point[] }): string {
+  const top: Point[] = [];
+  for (let index = 1; index < inside.length - 1; index++) {
+    const [beforeX, beforeY] = inside[index - 1];
+    const [x, y] = inside[index];
+    const [afterX, afterY] = inside[index + 1];
+    for (let step = 0; step < PAINTED_CURVE_STEPS; step++) {
+      const way = step / PAINTED_CURVE_STEPS;
+      const [from, bend, to] = [(1 - way) ** 2 / 2, way ** 2 / 2, 0.5 + way - way ** 2];
+      top.push([beforeX * from + afterX * bend + x * to, beforeY * from + afterY * bend + y * to]);
+    }
   }
-  return points;
+  const heightAt = (edge: number): number => {
+    const next = top.findIndex(([x]) => x >= edge);
+    const [fromX, fromY] = top[next - 1];
+    const [toX, toY] = top[next];
+    return fromY + (toY - fromY) * (edge - fromX) / (toX - fromX);
+  };
+  const { left, right, bottom } = CANVAS;
+  return polygon([
+    [left, bottom],
+    [left, heightAt(left)],
+    ...top.filter(([x]) => x > left && x < right),
+    [right, heightAt(right)],
+    [right, bottom],
+  ]);
 }
 
-/** Part of the brush in the art scene, drawn upright around its tip. */
-function brushPart(d: string): string {
-  return place(d, ART_TIP[0], ART_TIP[1], ART_BRUSH_LEAN, ART_BRUSH_SCALE);
+/** Half of a sun cut down its middle, on the left (-1) or right (1) side of `x`. */
+function halfSun(x: number, y: number, radius: number, side: -1 | 1): string {
+  return `M${x} ${y - radius}A${radius} ${radius} 0 0 ${side === 1 ? 1 : 0} ${x} ${y + radius}Z`;
+}
+
+/** Half of a cypress cut down its middle, on the left (-1) or right (1) side of `x`. */
+function halfCypress(x: number, base: number, height: number, side: -1 | 1): string {
+  const across = (share: number): number => fixed(x + side * height * share);
+  const up = (share: number): number => fixed(base - height * share);
+  return `M${x} ${up(1)}C${across(0.07)} ${up(0.8)} ${across(0.15)} ${up(0.45)} ${across(0.12)} ${up(0.16)}Q${across(0.1)} ${base} ${x} ${base}Z`;
 }
 
 export const QUICK_NOTE_BACKGROUND_ART:Readonly<Record<QuickNoteBackground, QuickNoteBackgroundScene>> = Object.freeze({
@@ -860,20 +834,29 @@ export const QUICK_NOTE_BACKGROUND_ART:Readonly<Record<QuickNoteBackground, Quic
     ],
   },
   art: {
-    focus: { x: 86, y: 28, size: 272 },
+    focus: { x: 170, y: 82, size: 208 },
     shapes: [
-      { d: circle(236, 186, 160), tone: 0.05 },
-      ...fadingLines(ART_STREAKS.map(paintStreak), 0, 16, 0.3, 0.13),
-      { d: brushPart("M-5 -76C-8.5 -108 -7 -122 -4.5 -150Q-3 -180 -2.6 -206A2.6 2.6 0 0 1 2.6 -206Q3 -180 4.5 -150C7 -122 8.5 -108 5 -76Z"), tone: 0.19 },
-      { d: brushPart("M-10.5 -46L-7 -80H7L10.5 -46Z"), tone: 0.14 },
-      { d: brushPart("M-10.5 -46C-16 -27 -10 -11 3 5C8 -8 16 -27 10.5 -46Z"), tone: 0.24 },
+      { d: halfSun(CANVAS.left, 138, 18, -1), tone: 0.07 },
+      { d: ground(farHill.heights, farHill.step, farHill.inside), tone: 0.06 },
+      { d: ground(nearHill.heights, nearHill.step, nearHill.inside), tone: 0.1 },
+      { d: halfCypress(CANVAS.right, 207, 72, 1), tone: 0.15 },
+      { d: ground([262, 256, 266, 258], 150, [[60, 260], [170, 262], [270, 250], [360, 248], [450, 254]]), tone: 0.15 },
+      { d: "M238 206L218 290M310 206L330 290", tone: 0.22, stroke: 4.5 },
+      { d: `${rect(271.5, 84, 5, 178)}${roundRect(265, 98, 18, 8, 2)}`, tone: 0.22 },
+      { d: rect(CANVAS.left - 2, CANVAS.top - 2, CANVAS.right - CANVAS.left + 4, CANVAS.bottom - CANVAS.top + 4), tone: 0.01 },
+      { d: rect(CANVAS.left, CANVAS.top, CANVAS.right - CANVAS.left, CANVAS.bottom - CANVAS.top), tone: 0.045 },
+      { d: halfSun(CANVAS.left, 138, 18, 1), tone: 0.13 },
+      { d: paintedHill(farHill), tone: 0.13 },
+      { d: paintedHill(nearHill), tone: 0.18 },
+      { d: halfCypress(CANVAS.right, 207, 72, -1), tone: 0.24 },
+      { d: roundRect(CANVAS.left + 4, CANVAS.bottom + 2, CANVAS.right - CANVAS.left - 8, 6, 2), tone: 0.22 },
     ],
   },
   mind: {
     focus: { x: 122, y: 76, size: 224 },
     shapes: [
       { d: circle(MIND_MIDDLE[0], MIND_MIDDLE[1], MIND_HALO), tone: 0.05 },
-      ...fadingLines([mindThread], MIND_KNOT_END + 1, 24, 0.33, 0.15),
+      ...thoughtTrail(24, 0.33, 0.15),
       { d: profileHead(MIND_HEAD.x, MIND_HEAD.base, MIND_HEAD.scale, -1), tone: 0.19 },
       { d: thoughtKnot, tone: 0.33, stroke: 2.4 },
     ],

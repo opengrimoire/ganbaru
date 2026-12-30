@@ -33,6 +33,7 @@ fn peer(device_id: &str, platform: Option<FocusPlatform>, mode: FocusMode) -> Fo
         phase_ends_at_ms: (mode == FocusMode::Running).then_some(NOW + 10 * MINUTE),
         announced_next: None,
         standing_remaining_ms: 10 * MINUTE,
+        released: false,
         expires_at_ms: NOW + 20 * MINUTE,
     }
 }
@@ -133,7 +134,14 @@ fn one_run_that_keeps_the_occurrence_is_enough_to_defer() {
 }
 
 fn yields(peers: &[FocusPeerRun], mode: FocusMode, platform: FocusPlatform, id: &str) -> bool {
-    yields_to_peer(peers, OCCURRENCE, mode, platform, id, NOW)
+    let local = LocalRun {
+        occurrence_id: OCCURRENCE,
+        mode,
+        released: false,
+        platform,
+        device_id: id,
+    };
+    yields_to_peer(peers, local, NOW)
 }
 
 #[test]
@@ -457,4 +465,49 @@ fn peer_runs_are_read_from_rows_with_an_open_run_and_readable_facts() {
     let mut idle = activity(companion("running", Some("desktop")));
     idle.run_id = None;
     assert!(focus_peer_runs(&[unreadable, idle]).is_empty());
+}
+
+#[test]
+fn a_released_run_holds_nothing_and_yields_to_any_run_that_a_user_holds() {
+    let mut released = desktop(FocusMode::ManualPause);
+    released.released = true;
+    assert!(!yields(
+        std::slice::from_ref(&released),
+        FocusMode::Running,
+        FocusPlatform::Android,
+        "phone"
+    ));
+    // Nothing starts beside it either: a device continues it only on request.
+    assert_eq!(
+        admission(std::slice::from_ref(&released), FocusPlatform::Android),
+        PeerAdmission::Defer
+    );
+    assert_eq!(
+        released_peer(std::slice::from_ref(&released), "run-desktop", NOW),
+        Some(&released)
+    );
+    assert_eq!(
+        released_peer(
+            std::slice::from_ref(&released),
+            "run-desktop",
+            released.expires_at_ms
+        ),
+        None
+    );
+    assert_eq!(
+        released_peer(&[desktop(FocusMode::ManualPause)], "run-desktop", NOW),
+        None
+    );
+
+    let local = LocalRun {
+        occurrence_id: OCCURRENCE,
+        mode: FocusMode::ManualPause,
+        released: true,
+        platform: FocusPlatform::Desktop,
+        device_id: "desktop",
+    };
+    assert!(yields_to_peer(&[phone(FocusMode::Running)], local, NOW));
+    let mut other = phone(FocusMode::ManualPause);
+    other.released = true;
+    assert!(!yields_to_peer(&[other], local, NOW));
 }

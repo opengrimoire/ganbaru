@@ -19,6 +19,7 @@ function wire(overrides: Record<string, unknown> = {}): Record<string, unknown> 
     updatedAtMs: 1_500,
     runId: "run",
     segment: null,
+    released: false,
     ...overrides,
   };
 }
@@ -45,6 +46,7 @@ describe("parseFocusDeviceActivity", () => {
       runId: "run",
       segment: null,
       mode: null,
+      released: false,
       control: null,
     });
     expect(rows[1].device.deviceLabel).toBeNull();
@@ -60,7 +62,10 @@ describe("parseFocusDeviceActivity", () => {
     expect(parse({ control: { state: "timed_out", intent: "resume" } }).control)
       .toEqual({ state: "timed_out", intent: "resume" });
 
+    expect(parse({ mode: "manual_pause", released: true }).released).toBe(true);
+
     expect(() => parse({ mode: "dancing" })).toThrow("mode");
+    expect(() => parse({ released: null })).toThrow("released");
     expect(() => parse({ control: { ...control, expiresAtMs: null } })).toThrow("expiresAtMs");
     expect(() => parse({ control: { state: "rejected", intent: "stop", code: "because" } })).toThrow("code");
     expect(() => parse({ control: { state: "timed_out", intent: "start" } })).toThrow("intent");

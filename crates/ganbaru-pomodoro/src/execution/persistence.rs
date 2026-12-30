@@ -1,5 +1,5 @@
 use chrono::{DateTime, SecondsFormat, Utc};
-use sqlx::{Row, Sqlite, SqlitePool, Transaction, types::Json};
+use sqlx::{Row, Sqlite, SqliteConnection, SqlitePool, Transaction, types::Json};
 
 use super::super::{PomodoroRunRhythm, PomodoroRunSequenceStep};
 use super::models::*;
@@ -445,6 +445,7 @@ pub(super) async fn load_snapshot(
         run.as_ref()
             .and_then(|run| run.configuration.idle_timeout_minutes)
     };
+    let released = state.releases(run.as_ref());
     Ok(FocusExecutionSnapshot {
         revision,
         observed_at_ms: now_ms,
@@ -463,6 +464,7 @@ pub(super) async fn load_snapshot(
         automatic_admission_suppressed: state.automatic_admission_suppressed,
         activity_source_unavailable: state.activity_source_unavailable,
         effective_idle_timeout_minutes,
+        released,
         adaptive_degraded: None,
     })
 }
@@ -524,4 +526,29 @@ pub(super) async fn occurrence_was_stopped(
     .await
     .map_err(|error| format!("Read the last Focus run of the occurrence: {error}"))?;
     Ok(end_reason.flatten().as_deref() == Some("stopped"))
+}
+
+/// The start of the earliest run of `occurrence_id` that continues `run_id`, on any device. A
+/// released run that has one is not the run of the occurrence any more.
+pub(super) async fn continued_at_ms(
+    conn: &mut SqliteConnection,
+    occurrence_id: &str,
+    run_id: &str,
+) -> Result<Option<i64>, FocusExecutionError> {
+    let started_at = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT MIN(started_at) FROM (
+            SELECT started_at FROM pomodoro_runs
+            WHERE original_event_id = ?1 AND current_occurrence_id IS NULL
+                AND inherited_from_run_id = ?2
+            UNION ALL
+            SELECT started_at FROM pomodoro_runs
+            WHERE current_occurrence_id = ?1 AND inherited_from_run_id = ?2
+         )",
+    )
+    .bind(occurrence_id)
+    .bind(run_id)
+    .fetch_one(conn)
+    .await
+    .map_err(|error| format!("Read the Focus run that continues a released one: {error}"))?;
+    started_at.as_deref().map(parse_timestamp_ms).transpose()
 }

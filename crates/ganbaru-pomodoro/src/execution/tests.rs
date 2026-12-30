@@ -8,6 +8,7 @@ mod adaptive;
 mod calendar;
 mod control;
 mod peers;
+mod release;
 
 const START: i64 = 1_779_444_000_000;
 const MINUTE: i64 = 60_000;

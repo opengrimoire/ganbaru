@@ -18,6 +18,7 @@ const laptopFocusing: FocusOtherDeviceActivity = {
   runId: "run",
   segment: null,
   mode: "running",
+  released: false,
   control: null,
 };
 const laptopPaused: FocusOtherDeviceActivity = { ...laptopFocusing, state: "paused", phaseEndsAtMs: null, mode: "manual_pause" };
@@ -37,6 +38,7 @@ const pomodoro = $state({
   addFocusTime: vi.fn(),
   skip: vi.fn(),
   stop: vi.fn(),
+  takeOver: vi.fn(async (_runId: string, _step: string): Promise<void> => undefined),
 });
 
 const musicPlayer = vi.hoisted(() => ({
@@ -91,7 +93,7 @@ describe("PomodoroMenuContent", () => {
     Object.assign(pomodoro, { isActive: false, phase: "focus", remainingSeconds: 1_470, nativeSnapshot: { mode: "running" } });
     focusActivity.read.mockReset().mockResolvedValue([]);
     focusActivity.request.mockReset().mockResolvedValue(undefined);
-    for (const mock of [onDismiss, pomodoro.pause, pomodoro.start, pomodoro.stop, pomodoro.skip]) mock.mockClear();
+    for (const mock of [onDismiss, pomodoro.pause, pomodoro.start, pomodoro.stop, pomodoro.skip, pomodoro.takeOver]) mock.mockClear();
   });
 
   function mountMenu(): void {
@@ -185,6 +187,17 @@ describe("PomodoroMenuContent", () => {
     applyFocusChanges();
     await vi.waitFor(() => expect(enabledLabels()).toEqual(["Resume focus", "Extend focus 3 minutes", "Stop session"]));
     expect(host.querySelector("[role=alert]")).toBeNull();
+  });
+
+  it("continues here the run of a device that quit, and reads the activity again", async () => {
+    focusActivity.read.mockResolvedValueOnce([{ ...laptopPaused, released: true }]).mockResolvedValue([]);
+    mountMenu();
+    await vi.waitFor(() => expect(enabledLabels()).toEqual(["Resume focus", "Stop session"]));
+    button("Resume focus").click();
+    expect(pomodoro.takeOver).toHaveBeenCalledExactlyOnceWith("run", "resume");
+    expect(focusActivity.request).not.toHaveBeenCalled();
+    expect(onDismiss).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(status()).toBe("No active session"));
   });
 
   it("shows a request that could not be sent and repeats it on retry", async () => {

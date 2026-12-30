@@ -4,6 +4,7 @@ use super::activity::record_activity;
 use super::decisions::*;
 use super::models::*;
 use super::mutations::Session;
+use super::peers::{PeerAdmission, peer_admission, released_peer};
 use super::persistence::*;
 
 /// Recover an accepted result before resolving potentially changed Calendar inputs.
@@ -59,9 +60,16 @@ pub async fn focus_execute_command_tx(
             .is_none_or(|run| run.ended_at_ms.is_some());
     // Expiry is itself the accepted result. A late resume cannot resurrect a run.
     if (!expired && !calendar_closed)
-        || matches!(command.intent, FocusIntent::StartScheduled { .. })
+        || matches!(
+            command.intent,
+            FocusIntent::StartScheduled { .. } | FocusIntent::TakeOver { .. }
+        )
     {
         apply_intent(tx, &mut session, &command.intent, context).await?;
+        if drives_run(&command.intent) {
+            // The user acts on the run here, so this device executes it again.
+            session.state.released_run_id = None;
+        }
     }
     session.state.last_transition_at_ms = session.state.last_transition_at_ms.max(context.now_ms);
     save_state(tx, &session.state, next_revision, context.now_ms).await?;
@@ -118,6 +126,126 @@ pub async fn focus_apply_observation_tx(
     Ok(snapshot)
 }
 
+/// Whether an accepted `intent` moves the open run, which only its executing device does. A
+/// setting, and a dismissal of prompts, leave a released run released.
+fn drives_run(intent: &FocusIntent) -> bool {
+    !matches!(
+        intent,
+        FocusIntent::SetIdleTimeout { .. }
+            | FocusIntent::SetAutomaticAdmissionSuppressed { .. }
+            | FocusIntent::DismissPausedPrompts
+    )
+}
+
+/// Starts here the run that continues the released run `run_id` of another device, in the same
+/// phase and with the time already spent in it, and takes `step` in the new run.
+async fn take_over(
+    tx: &mut Transaction<'_, Sqlite>,
+    session: &mut Session,
+    run_id: &str,
+    step: FocusTakeoverStep,
+    context: &FocusExecutionContext,
+) -> Result<(), FocusExecutionError> {
+    let now_ms = context.now_ms;
+    let gone = || {
+        execution_error(
+            FocusErrorCode::IneligibleCommitment,
+            "The Focus session of the other device is no longer open to continue",
+        )
+    };
+    let peer = released_peer(&context.peer_runs, run_id, now_ms).ok_or_else(gone)?;
+    let commitment = context
+        .commitment
+        .as_ref()
+        .filter(|commitment| commitment.occurrence_id == peer.occurrence_id)
+        .ok_or_else(gone)?;
+    // A device that executes the occurrence keeps it; its controls go through that device.
+    if peer_admission(
+        &context
+            .peer_runs
+            .iter()
+            .filter(|other| !other.released)
+            .cloned()
+            .collect::<Vec<_>>(),
+        &commitment.occurrence_id,
+        context.platform,
+        now_ms,
+    ) == PeerAdmission::Defer
+    {
+        return Err(gone());
+    }
+    session
+        .start_run(
+            tx,
+            commitment,
+            now_ms,
+            "reconfigure",
+            Some(peer.continuation(&commitment.configuration, now_ms)),
+        )
+        .await?;
+    match step {
+        FocusTakeoverStep::Resume => Ok(()),
+        FocusTakeoverStep::SkipBreak => skip_break(tx, session, now_ms).await,
+        FocusTakeoverStep::Stop => stop(tx, session, now_ms).await,
+    }
+}
+
+/// Ends the open run for the user, on this device and on every device that learns of it.
+async fn stop(
+    tx: &mut Transaction<'_, Sqlite>,
+    session: &mut Session,
+    now_ms: i64,
+) -> Result<(), FocusExecutionError> {
+    if let Some(run) = session.run.as_ref().filter(|run| run.ended_at_ms.is_none()) {
+        session.state.dismissed_occurrence_id = Some(run.occurrence_id.clone());
+        session
+            .close_run(
+                tx,
+                now_ms,
+                "stopped",
+                "stopped",
+                "stop",
+                FocusModeState::Stopped,
+            )
+            .await?;
+    }
+    Ok(())
+}
+
+/// Starts the next focus phase from a break that runs or that waits for the user.
+async fn skip_break(
+    tx: &mut Transaction<'_, Sqlite>,
+    session: &mut Session,
+    now_ms: i64,
+) -> Result<(), FocusExecutionError> {
+    if session.state.mode == FocusMode::ReturnWait {
+        session.accept_return(tx, now_ms).await
+    } else if session.state.mode == FocusMode::Running
+        && session.active_segment()?.phase != FocusPhase::Focus
+    {
+        session
+            .record_event(tx, "skip_break", now_ms, Some("manual"), None)
+            .await?;
+        let position = next_position(
+            &session.live_run()?.configuration,
+            session.active_segment()?.rhythm_position,
+        );
+        session
+            .close_segment(
+                tx,
+                now_ms,
+                FocusSegmentStatus::Interrupted,
+                "skipped_by_user",
+            )
+            .await?;
+        session
+            .start_segment(tx, now_ms, FocusPhase::Focus, position)
+            .await
+    } else {
+        Err(invalid_state("There is no running break to skip"))
+    }
+}
+
 async fn apply_intent(
     tx: &mut Transaction<'_, Sqlite>,
     session: &mut Session,
@@ -164,21 +292,9 @@ async fn apply_intent(
             }
             session.resume(tx, now_ms).await
         }
-        FocusIntent::Stop => {
-            if let Some(run) = session.run.as_ref().filter(|run| run.ended_at_ms.is_none()) {
-                session.state.dismissed_occurrence_id = Some(run.occurrence_id.clone());
-                session
-                    .close_run(
-                        tx,
-                        now_ms,
-                        "stopped",
-                        "stopped",
-                        "stop",
-                        FocusModeState::Stopped,
-                    )
-                    .await?;
-            }
-            Ok(())
+        FocusIntent::Stop => stop(tx, session, now_ms).await,
+        FocusIntent::TakeOver { run_id, step } => {
+            take_over(tx, session, run_id, *step, context).await
         }
         FocusIntent::Advance => {
             if session.state.mode == FocusMode::ReturnWait {
@@ -189,34 +305,7 @@ async fn apply_intent(
                 Err(invalid_state("A paused Focus phase cannot advance"))
             }
         }
-        FocusIntent::SkipBreak => {
-            if session.state.mode == FocusMode::ReturnWait {
-                session.accept_return(tx, now_ms).await
-            } else if session.state.mode == FocusMode::Running
-                && session.active_segment()?.phase != FocusPhase::Focus
-            {
-                session
-                    .record_event(tx, "skip_break", now_ms, Some("manual"), None)
-                    .await?;
-                let position = next_position(
-                    &session.live_run()?.configuration,
-                    session.active_segment()?.rhythm_position,
-                );
-                session
-                    .close_segment(
-                        tx,
-                        now_ms,
-                        FocusSegmentStatus::Interrupted,
-                        "skipped_by_user",
-                    )
-                    .await?;
-                session
-                    .start_segment(tx, now_ms, FocusPhase::Focus, position)
-                    .await
-            } else {
-                Err(invalid_state("There is no running break to skip"))
-            }
-        }
+        FocusIntent::SkipBreak => skip_break(tx, session, now_ms).await,
         FocusIntent::SetSkipNextBreak { enabled } => {
             if !matches!(
                 session.state.mode.kind(),
@@ -394,7 +483,7 @@ impl Session {
         self.start_segment(tx, now_ms, next_phase, position).await
     }
 
-    /// Completes a phase whose end nobody attended on Android.
+    /// Completes a phase whose end nobody attended, on Android or in a released run.
     ///
     /// A break asks nothing of the user, so the break after a focus phase starts at the end of
     /// that phase, and it ends at its planned end when that passed as well. The next focus phase

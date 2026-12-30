@@ -13,6 +13,7 @@ use super::models::{
     FocusExecutionContext, FocusExecutionError, FocusExecutionSnapshot, FocusMode, FocusPhase,
     FocusPlatform,
 };
+use super::persistence::continued_at_ms;
 
 /// How long a running phase stays fresh after its planned end.
 pub const FOCUS_ACTIVITY_RUNNING_GRACE_MS: i64 = 10 * 60 * 1000;
@@ -90,7 +91,8 @@ pub struct FocusDeviceActivity {
 /// Projects the activity a committed snapshot shows: a running phase stays fresh until its
 /// planned end plus `FOCUS_ACTIVITY_RUNNING_GRACE_MS`, any paused or waiting mode until its
 /// start plus `FOCUS_ACTIVITY_PAUSED_GRACE_MS`, and a device without an open run is idle and
-/// already expired.
+/// already expired. A released run stays fresh until its planned end, because its device writes
+/// no newer row while its application is closed.
 pub fn focus_activity_projection(snapshot: &FocusExecutionSnapshot) -> FocusActivityProjection {
     let now_ms = snapshot.observed_at_ms;
     let open_run = snapshot
@@ -127,6 +129,10 @@ pub fn focus_activity_projection(snapshot: &FocusExecutionSnapshot) -> FocusActi
             None,
             paused_at.saturating_add(FOCUS_ACTIVITY_PAUSED_GRACE_MS),
         )
+    };
+    let expires_at_ms = match snapshot.released {
+        true => run.planned_end_ms,
+        false => expires_at_ms,
     };
     FocusActivityProjection {
         state,
@@ -314,7 +320,8 @@ impl_sqlite_from_row!(ActivityRow {
 
 /// Reads the activity rows of devices other than `local_device_id` that are focusing, on a
 /// break, or paused and have not expired at `now_ms`. Expired rows are only "last seen" facts
-/// and never count as focusing.
+/// and never count as focusing. A released run that another run continues is not open any more,
+/// also while the row of its closed application still names it.
 pub async fn focus_read_other_device_activity(
     conn: &mut SqliteConnection,
     local_device_id: &str,
@@ -334,27 +341,38 @@ pub async fn focus_read_other_device_activity(
     .fetch_all(&mut *conn)
     .await
     .map_err(|error| format!("Read Focus device activity: {error}"))?;
-    rows.into_iter()
-        .map(|row| {
-            let state = FocusActivityState::parse(&row.state).ok_or_else(|| {
-                FocusExecutionError::from(format!("Unknown Focus activity state {}", row.state))
-            })?;
-            Ok(FocusDeviceActivity {
-                device_id: row.device_id,
-                state,
-                run_id: row.run_id,
-                occurrence_id: row.occurrence_id,
-                event_title: row.event_title,
-                phase_started_at_ms: row.phase_started_at_ms,
-                phase_ends_at_ms: row.phase_ends_at_ms,
-                expires_at_ms: row.expires_at_ms,
-                updated_at_ms: row.updated_at_ms,
-                segment: row.segments_json.as_deref().and_then(latest_segment),
-                companion: row
-                    .companion_json
-                    .as_deref()
-                    .and_then(FocusCompanion::parse),
-            })
-        })
-        .collect()
+    let mut activities = Vec::with_capacity(rows.len());
+    for row in rows {
+        let state = FocusActivityState::parse(&row.state).ok_or_else(|| {
+            FocusExecutionError::from(format!("Unknown Focus activity state {}", row.state))
+        })?;
+        let companion = row
+            .companion_json
+            .as_deref()
+            .and_then(FocusCompanion::parse);
+        if let (Some(run_id), Some(occurrence_id)) = (&row.run_id, &row.occurrence_id)
+            && companion
+                .as_ref()
+                .is_some_and(|companion| companion.released)
+            && continued_at_ms(&mut *conn, occurrence_id, run_id)
+                .await?
+                .is_some()
+        {
+            continue;
+        }
+        activities.push(FocusDeviceActivity {
+            device_id: row.device_id,
+            state,
+            run_id: row.run_id,
+            occurrence_id: row.occurrence_id,
+            event_title: row.event_title,
+            phase_started_at_ms: row.phase_started_at_ms,
+            phase_ends_at_ms: row.phase_ends_at_ms,
+            expires_at_ms: row.expires_at_ms,
+            updated_at_ms: row.updated_at_ms,
+            segment: row.segments_json.as_deref().and_then(latest_segment),
+            companion,
+        });
+    }
+    Ok(activities)
 }

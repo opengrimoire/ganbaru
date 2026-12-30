@@ -1,6 +1,6 @@
 import type { SegmentPhase } from "$lib/calendar/types";
 import type { FocusOtherDeviceActivity } from "./device-activity";
-import { focusPhaseElapsedMs, type FocusMode } from "./native-focus";
+import { focusPhaseElapsedMs, type FocusMode, type FocusTakeoverStep } from "./native-focus";
 import type { RemoteFocusIntent } from "./remote-control";
 
 /** Modes that another device's run can be followed in. */
@@ -23,9 +23,11 @@ export type LocalFocusCommand = "pause" | "resume" | "extend_focus" | "advance" 
 export type FocusSessionAction =
   | { kind: "unavailable" }
   | { kind: "local"; command: LocalFocusCommand }
-  | { kind: "remote"; intent: RemoteFocusIntent };
+  | { kind: "remote"; intent: RemoteFocusIntent }
+  /** Continues the run here, because the application of its device quit. */
+  | { kind: "take_over"; runId: string; step: FocusTakeoverStep };
 
-/** The device that executes the session. */
+/** The device whose run is the session. */
 export type FocusSessionSource =
   | { kind: "local" }
   | { kind: "remote"; activity: FocusOtherDeviceActivity };
@@ -120,8 +122,28 @@ function sessionActions(
   };
 }
 
-function remoteSession(activity: FocusOtherDeviceActivity, mode: FollowableMode, nowMs: number): FocusSessionView {
+/** The mode of a run now. Nobody ends the break of a device that quit, so its run waits for the return by itself. */
+function currentMode(activity: FocusOtherDeviceActivity, mode: FollowableMode, nowMs: number): FollowableMode {
+  const breakOver = activity.released && mode === "running" && activityPhase(activity) !== "focus"
+    && activity.phaseEndsAtMs !== null && nowMs >= activity.phaseEndsAtMs;
+  return breakOver ? "return_wait" : mode;
+}
+
+/** The step that a command takes in a run whose device quit. Only a run that moves again accepts the others. */
+function takeoverStep(command: LocalFocusCommand, phase: SegmentPhase): FocusTakeoverStep | null {
+  switch (command) {
+    case "resume": return "resume";
+    // A finished focus phase continues with its break.
+    case "advance": return phase === "focus" ? "resume" : "skip_break";
+    case "stop": return "stop";
+    case "pause":
+    case "extend_focus": return null;
+  }
+}
+
+function remoteSession(activity: FocusOtherDeviceActivity, publishedMode: FollowableMode, nowMs: number): FocusSessionView {
   const phase = activityPhase(activity);
+  const mode = currentMode(activity, publishedMode, nowMs);
   const totalSeconds = remoteTotalMs(activity) / 1000;
   return {
     kind: "session",
@@ -131,11 +153,14 @@ function remoteSession(activity: FocusOtherDeviceActivity, mode: FollowableMode,
     remainingSeconds: Math.ceil(remoteRemainingMs(activity, mode, nowMs) / 1000),
     totalSeconds,
     // The other device does not publish whether it extended the phase already, so it refuses a second time itself.
-    actions: sessionActions(acceptedCommands(phase, mode, true), (command) => ({
-      kind: "remote",
+    actions: sessionActions(acceptedCommands(phase, mode, true), (command) => {
+      if (activity.released) {
+        const step = takeoverStep(command, phase);
+        return step === null || activity.runId === null ? UNAVAILABLE : { kind: "take_over", runId: activity.runId, step };
+      }
       // Only the end of a break names what it ends, so a late request cannot end the focus phase after it.
-      intent: command === "advance" && phase !== "focus" ? "skip_break" : command,
-    })),
+      return { kind: "remote", intent: command === "advance" && phase !== "focus" ? "skip_break" : command };
+    }),
   };
 }
 

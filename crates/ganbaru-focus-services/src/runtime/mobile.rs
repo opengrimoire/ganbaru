@@ -27,6 +27,9 @@ pub struct FocusNotificationCopy {
     focus_complete_title: String,
     break_complete_title: String,
     session_complete_text: String,
+    paused_reminder_title: String,
+    paused_reminder_body: String,
+    dismiss_prompts_label: String,
 }
 
 impl FocusNotificationCopy {
@@ -45,6 +48,9 @@ impl FocusNotificationCopy {
             &self.focus_complete_title,
             &self.break_complete_title,
             &self.session_complete_text,
+            &self.paused_reminder_title,
+            &self.paused_reminder_body,
+            &self.dismiss_prompts_label,
         ] {
             if value.trim().is_empty() || value.encode_utf16().count() > MAX_TEXT_UTF16_UNITS {
                 return Err(super::error(
@@ -79,6 +85,10 @@ pub struct AcceptedNotification {
     is_running: bool,
     /// Whether the notification may offer Resume: only a manual pause, which Resume ends.
     is_resumable: bool,
+    /// Whether Android reminds the user of the paused phase until an answer: a run that the
+    /// application of another device left open when it quit, which continues here on Resume. A
+    /// phase that the user paused here does not remind.
+    reminds_paused: bool,
     /// Whether the distraction blocker's pause setting lifts phase blocking now, computed by the
     /// shared rule so Android only applies it.
     pause_lifts_blocking: bool,
@@ -241,6 +251,7 @@ fn notification_payload(
         generated_at_epoch_ms: timing.now,
         is_running: timing.running,
         is_resumable: timing.resumable,
+        reminds_paused: false,
         pause_lifts_blocking: timing.pause_lifts_blocking,
         remaining_seconds,
         total_seconds,
@@ -305,6 +316,7 @@ fn followed_notification(
         generated_at_epoch_ms: now,
         is_running: running,
         is_resumable: resumable,
+        reminds_paused: resumable && followed.released,
         pause_lifts_blocking: paused && pause_lifts_blocking,
         remaining_seconds: seconds(remaining_ms).min(total_seconds),
         total_seconds,

@@ -62,6 +62,16 @@ pub use vault_content::{SYNC_DOMAINS, rebuild_staged_vault, vault_pools};
 #[cfg(desktop)]
 const EXIT_CHAT_LIMIT: Duration = Duration::from_secs(4);
 
+/// How long the exit waits for the sync pass that tells the other devices of a Focus session
+/// that this application leaves open.
+#[cfg(desktop)]
+const EXIT_FOCUS_SYNC_LIMIT: Duration = Duration::from_secs(3);
+
+/// How long the exit then keeps its listeners open. A device that long polls this one learns of
+/// the pass through that poll, and only then asks for the change.
+#[cfg(desktop)]
+const EXIT_FOCUS_PULL_GRACE: Duration = Duration::from_millis(1500);
+
 /// The services of one process on one device.
 ///
 /// A process has one host, because sync registers its service and the vault its transitions for
@@ -486,8 +496,15 @@ impl Host {
     /// Ends the work that must not outlive this process and saves what is due. The process exits
     /// next, so loops that only wait are left to it. `close_browser_tabs` closes the tabs that
     /// agents drive, once the agents ended.
+    ///
+    /// A Focus session that is open stays open and paused, and the other devices learn of it
+    /// before the listeners stop, so the user continues it on one of them.
     #[cfg(desktop)]
     pub async fn finish_before_exit(&self, close_browser_tabs: impl FnOnce()) {
+        let focus_released = match self.services.focus() {
+            Some(focus) => focus.release_for_exit().await,
+            None => false,
+        };
         if let Some(timers) = self.services.timers() {
             timers.finish().await;
         }
@@ -497,6 +514,12 @@ impl Host {
             music.finish_tabs().await;
         }
         let peers = self.peers.sync();
+        if focus_released {
+            match sync::controls::sync_before_exit(peers, EXIT_FOCUS_SYNC_LIMIT).await {
+                Ok(()) => tokio::time::sleep(EXIT_FOCUS_PULL_GRACE).await,
+                Err(error) => eprintln!("Focus session was not synced before app exit: {error}"),
+            }
+        }
         peers.coordinator().stop();
         peers.member_listener().stop_now();
         if let Err(error) = self.clear_distraction_enforcement() {

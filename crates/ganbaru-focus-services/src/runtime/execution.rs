@@ -90,8 +90,16 @@ impl Owner {
                 .await
                 .map_err(|error| format!("Begin recovered Focus action: {error}"))?;
         }
+        // A run that this device continues belongs to the occurrence of the device that left it.
+        let continued = match &command.intent {
+            FocusIntent::TakeOver { run_id, .. } => {
+                self.peers.iter().find(|peer| &peer.run_id == run_id)
+            }
+            _ => None,
+        };
         let requested = match &command.intent {
             FocusIntent::StartScheduled { occurrence_id } => occurrence_id.as_deref(),
+            FocusIntent::TakeOver { .. } => continued.map(|peer| peer.occurrence_id.as_str()),
             _ => None,
         };
         let calendar = calendar::resolve(&mut tx, now, requested).await?;

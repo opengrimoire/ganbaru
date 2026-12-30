@@ -20,20 +20,57 @@ pub struct FocusCommand {
     deny_unknown_fields
 )]
 pub enum FocusIntent {
-    StartScheduled { occurrence_id: Option<String> },
+    StartScheduled {
+        occurrence_id: Option<String>,
+    },
     Pause,
     Resume,
     Stop,
     Advance,
     SkipBreak,
-    SetSkipNextBreak { enabled: bool },
-    ExtendFocus { seconds: i64 },
-    ExtendBreak { seconds: i64 },
-    ResolveIdle { resume: bool },
-    ResolveSuspend { resume: bool },
-    SetIdleTimeout { minutes: Option<i64> },
-    SetAutomaticAdmissionSuppressed { suppressed: bool },
+    SetSkipNextBreak {
+        enabled: bool,
+    },
+    ExtendFocus {
+        seconds: i64,
+    },
+    ExtendBreak {
+        seconds: i64,
+    },
+    ResolveIdle {
+        resume: bool,
+    },
+    ResolveSuspend {
+        resume: bool,
+    },
+    SetIdleTimeout {
+        minutes: Option<i64>,
+    },
+    SetAutomaticAdmissionSuppressed {
+        suppressed: bool,
+    },
     DismissPausedPrompts,
+    /// Continues on this device the run that another device released, and takes `step` in it.
+    TakeOver {
+        run_id: String,
+        step: FocusTakeoverStep,
+    },
+}
+
+/// Most bytes of the run identity that a command names, far above the identities that the
+/// application allocates.
+pub const FOCUS_MAX_RUN_ID_BYTES: usize = 128;
+
+/// What the user asked of a released run on the device that takes it over.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FocusTakeoverStep {
+    /// The phase goes on with the time already spent in it.
+    Resume,
+    /// The break ends and the next focus phase starts.
+    SkipBreak,
+    /// The session ends on every device.
+    Stop,
 }
 
 /// Current execution mode. Waiting for return has no active accepted phase.
@@ -435,6 +472,9 @@ pub const FOCUS_IDLE_FAILURE_GRACE_MS: u64 = 60_000;
 #[derive(Clone, Debug)]
 pub enum FocusObservation {
     Recover,
+    /// The application quits in order. The open run stays open for the user, who continues it
+    /// here after a restart or on another device.
+    Release,
     Deadline,
     Activity(FocusActivityObservation),
     /// Presentation can acknowledge one matching idle episode, never choose its clock.
@@ -561,6 +601,19 @@ pub(super) struct ExecutionState {
     pub idle_timeout_override_minutes: Option<i64>,
     pub activity_source_unavailable: bool,
     pub last_transition_at_ms: i64,
+    /// The run that this device released when its application quit. The fact holds only while
+    /// it names the open run, so a closed or new run needs no reset.
+    pub released_run_id: Option<String>,
+}
+
+impl ExecutionState {
+    /// Whether `run`, the run of this state, is open and released.
+    pub(super) fn releases(&self, run: Option<&FocusRunSnapshot>) -> bool {
+        self.released_run_id.is_some()
+            && run.is_some_and(|run| {
+                run.ended_at_ms.is_none() && self.released_run_id.as_ref() == Some(&run.id)
+            })
+    }
 }
 
 /// Canonical run context retained by UI and native automation consumers.
@@ -632,6 +685,9 @@ pub struct FocusExecutionSnapshot {
     pub automatic_admission_suppressed: bool,
     pub activity_source_unavailable: bool,
     pub effective_idle_timeout_minutes: Option<i64>,
+    /// Whether the application quit with this open run, so any device may continue it.
+    #[serde(default)]
+    pub released: bool,
     /// Why this transition skipped adaptive evidence, for the native owner's log.
     /// It stays off the wire and out of stored receipts.
     #[serde(skip)]

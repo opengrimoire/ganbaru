@@ -56,6 +56,10 @@ const ERROR_RETRY_INTERVAL_MS: i64 = 5000;
 /// Outlasts the platform delivery's own limit, so its more specific error is the one reported.
 const FREEZE_REQUEST_TIMEOUT: Duration =
     ganbaru_vault::quiescence::RUNTIME_PAUSE_LIMIT.saturating_add(Duration::from_secs(5));
+/// How long an application that quits waits for the owner to release its run. A longer wait
+/// would hold the exit, and a run that stays unreleased is closed at the next start.
+#[cfg(desktop)]
+const RELEASE_REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Debug, Deserialize)]
@@ -278,6 +282,9 @@ enum Request {
     ReleaseWindow {
         window_label: String,
     },
+    /// The application quits, so no device executes its open run any more.
+    #[cfg(desktop)]
+    Release,
 }
 impl Request {
     fn is_presentation(&self) -> bool {
@@ -583,7 +590,13 @@ impl FocusService {
         if request.vault_id.is_empty()
             || request.vault_id.len() > 128
             || request.command.command_id.len() > 128
-            || matches!(&request.command.intent, FocusIntent::StartScheduled { occurrence_id: Some(id) } if id.len() > 1024)
+            || match &request.command.intent {
+                FocusIntent::StartScheduled {
+                    occurrence_id: Some(id),
+                } => id.len() > 1024,
+                FocusIntent::TakeOver { run_id, .. } => run_id.len() > FOCUS_MAX_RUN_ID_BYTES,
+                _ => false,
+            }
         {
             return Err(error(
                 FocusErrorCode::InvalidIntent,
@@ -771,6 +784,27 @@ impl FocusService {
                 foreground,
                 observed_at_ms,
             });
+        }
+    }
+
+    /// Releases the open run because the application quits, and returns whether a run was
+    /// released. A paused run stays paused, and a running focus phase pauses, so another device
+    /// offers to continue it. The wait is bounded, because the exit must not hang on the owner.
+    #[cfg(desktop)]
+    pub async fn release_for_exit(&self) -> bool {
+        match tokio::time::timeout(RELEASE_REQUEST_TIMEOUT, self.request(Request::Release)).await {
+            Ok(Ok(reply)) => reply
+                .projection
+                .snapshot
+                .is_some_and(|snapshot| snapshot.released),
+            Ok(Err(error)) => {
+                eprintln!("Release the Focus run before exit: {error}");
+                false
+            }
+            Err(_) => {
+                eprintln!("Release the Focus run before exit: the owner did not answer in time");
+                false
+            }
         }
     }
 
@@ -1115,11 +1149,21 @@ impl Owner {
             }
             #[cfg(target_os = "android")]
             Request::NotificationResume { run_id, segment_id } => {
+                self.follow_before_action().await?;
                 let followed = self.followed_run().filter(|followed| {
                     followed.run_id == run_id
                         && followed.phase_id == segment_id
                         && followed.mode == FocusMode::ManualPause
                 });
+                if followed.is_some_and(|followed| followed.released) {
+                    self.take_over_from_notification(
+                        run_id,
+                        FocusTakeoverStep::Resume,
+                        observed_now,
+                    )
+                    .await?;
+                    return Ok(self.projection.clone().into());
+                }
                 if let Some(followed) = followed {
                     let request = RemoteControlRequest {
                         target_device_id: followed.device_id.clone(),
@@ -1155,11 +1199,21 @@ impl Owner {
             }
             #[cfg(target_os = "android")]
             Request::NotificationReturn { run_id } => {
+                self.follow_before_action().await?;
                 let followed = self.followed_run().filter(|followed| {
                     followed.run_id == run_id
                         && (followed.mode == FocusMode::ReturnWait
                             || followed.phase != FocusPhase::Focus)
                 });
+                if followed.is_some_and(|followed| followed.released) {
+                    self.take_over_from_notification(
+                        run_id,
+                        FocusTakeoverStep::SkipBreak,
+                        observed_now,
+                    )
+                    .await?;
+                    return Ok(self.projection.clone().into());
+                }
                 if let Some(followed) = followed {
                     let request = RemoteControlRequest {
                         target_device_id: followed.device_id.clone(),
@@ -1190,6 +1244,11 @@ impl Owner {
                 }
                 let revision = snapshot.revision;
                 self.execute_notification_action(FocusIntent::Advance, revision, Ok(now))
+                    .await?;
+            }
+            #[cfg(desktop)]
+            Request::Release => {
+                self.observe(FocusObservation::Release, observed_now?)
                     .await?;
             }
             read @ (Request::Snapshot | Request::Resume { .. }) => {
@@ -1224,6 +1283,49 @@ impl Owner {
             }
         }
         Ok(self.projection.clone().into())
+    }
+
+    /// Reads the runs of other devices when none is known. An action of a notification can
+    /// arrive before the first tick of an application that just started.
+    #[cfg(target_os = "android")]
+    async fn follow_before_action(&mut self) -> Result<(), FocusExecutionError> {
+        if self.followed.is_some() {
+            return Ok(());
+        }
+        self.next_follow_ms = 0;
+        let now = self.service.now_ms().map(|now| self.logical_now(now))?;
+        for observation in self.follow_other_device().await {
+            self.observe(observation, now).await?;
+        }
+        Ok(())
+    }
+
+    /// Continues here the run `run_id`, which the application of another device left open when
+    /// it quit, for an action that the user pressed on an Android notification.
+    #[cfg(target_os = "android")]
+    async fn take_over_from_notification(
+        &mut self,
+        run_id: String,
+        step: FocusTakeoverStep,
+        observed_now: Result<i64, FocusExecutionError>,
+    ) -> Result<(), FocusExecutionError> {
+        let revision = self
+            .projection
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.revision)
+            .ok_or_else(|| {
+                error(
+                    FocusErrorCode::Unavailable,
+                    "Notification action has no current execution",
+                )
+            })?;
+        self.execute_notification_action(
+            FocusIntent::TakeOver { run_id, step },
+            revision,
+            observed_now,
+        )
+        .await
     }
 
     /// Executes `intent` for an action that the user pressed on an Android notification, against

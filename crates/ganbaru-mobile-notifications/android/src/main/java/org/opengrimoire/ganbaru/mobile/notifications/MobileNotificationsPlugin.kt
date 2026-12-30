@@ -87,6 +87,9 @@ internal class PomodoroNotificationCopyArgs {
   lateinit var focusCompleteTitle: String
   lateinit var breakCompleteTitle: String
   lateinit var sessionCompleteText: String
+  lateinit var pausedReminderTitle: String
+  lateinit var pausedReminderBody: String
+  lateinit var dismissPromptsLabel: String
 }
 
 @InvokeArg
@@ -99,6 +102,7 @@ internal class PomodoroNotificationStateArgs {
   var generatedAtEpochMs: Long = 0
   var isRunning: Boolean = false
   var isResumable: Boolean = false
+  var remindsPaused: Boolean = false
   var pauseLiftsBlocking: Boolean = false
   var remainingSeconds: Int = 0
   var totalSeconds: Int = 0
@@ -681,6 +685,7 @@ private fun PomodoroNotificationCopyArgs.toCopy(): PomodoroNotificationCopy =
     channelName, channelDescription, alertsChannelName, alertsChannelDescription,
     focusTitle, shortBreakTitle, longBreakTitle, pausedText, resumeLabel, returnLabel,
     focusCompleteTitle, breakCompleteTitle, sessionCompleteText,
+    pausedReminderTitle, pausedReminderBody, dismissPromptsLabel,
   )
 
 private fun PomodoroNotificationStateArgs.toProjection(): PomodoroNotificationProjection =
@@ -693,6 +698,7 @@ private fun PomodoroNotificationStateArgs.toProjection(): PomodoroNotificationPr
     generatedAtEpochMs = generatedAtEpochMs,
     isRunning = isRunning,
     isResumable = isResumable,
+    remindsPaused = remindsPaused,
     pauseLiftsBlocking = pauseLiftsBlocking,
     remainingSeconds = remainingSeconds,
     totalSeconds = totalSeconds,
@@ -706,21 +712,7 @@ private fun PomodoroNotificationStateArgs.toProjection(): PomodoroNotificationPr
         endsAtEpochMs = phase.endsAtEpochMs,
       )
     },
-    copy = PomodoroNotificationCopy(
-      channelName = copy.channelName,
-      channelDescription = copy.channelDescription,
-      alertsChannelName = copy.alertsChannelName,
-      alertsChannelDescription = copy.alertsChannelDescription,
-      focusTitle = copy.focusTitle,
-      shortBreakTitle = copy.shortBreakTitle,
-      longBreakTitle = copy.longBreakTitle,
-      pausedText = copy.pausedText,
-      resumeLabel = copy.resumeLabel,
-      returnLabel = copy.returnLabel,
-      focusCompleteTitle = copy.focusCompleteTitle,
-      breakCompleteTitle = copy.breakCompleteTitle,
-      sessionCompleteText = copy.sessionCompleteText,
-    ),
+    copy = copy.toCopy(),
   )
 
 private fun PomodoroNotificationProjection.toResponse(): JSObject = JSObject().apply {
@@ -733,6 +725,7 @@ private fun PomodoroNotificationProjection.toResponse(): JSObject = JSObject().a
   put("generatedAtEpochMs", generatedAtEpochMs)
   put("isRunning", isRunning)
   put("isResumable", isResumable)
+  put("remindsPaused", remindsPaused)
   put("pauseLiftsBlocking", pauseLiftsBlocking)
   put("remainingSeconds", remainingSeconds)
   put("totalSeconds", totalSeconds)

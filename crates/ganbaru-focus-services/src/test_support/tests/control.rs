@@ -517,3 +517,57 @@ async fn a_desktop_that_opens_after_the_break_of_a_phone_ended_waits_for_the_use
     .await;
     service.stop().await.expect("stop Focus");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_application_that_quits_leaves_its_focus_phase_paused_for_any_device_to_continue() {
+    let bench = bench("focus-release").await;
+    let idle = bench.start();
+    assert!(
+        !idle.release_for_exit().await,
+        "an application without a run releases nothing"
+    );
+    idle.stop().await.expect("stop Focus");
+
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    seed_short_rhythm_event(&bench.pool, EVENT_ID, now_ms)
+        .await
+        .expect("seed the event");
+    let service = bench.start();
+    let focus = Some((FocusMode::Running, Some(FocusPhase::Focus)));
+    let paused = Some((FocusMode::ManualPause, Some(FocusPhase::Focus)));
+    wait_until(&service, "the focus phase", async || {
+        current(&service).await == focus
+    })
+    .await;
+
+    assert!(service.release_for_exit().await);
+    assert_eq!(current(&service).await, paused);
+    service.stop().await.expect("stop Focus");
+    let published = {
+        let mut connection = bench.pool.acquire().await.unwrap();
+        focus_read_other_device_activity(&mut connection, OTHER, 0)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.device_id == LOCAL)
+            .and_then(|row| row.companion)
+            .expect("the published run")
+    };
+    assert!(published.released);
+    assert_eq!(published.mode, FocusMode::ManualPause);
+
+    // The application that opens again shows the same paused phase, and only its user continues.
+    let service = bench.start();
+    wait_until(&service, "the kept run", async || {
+        current(&service).await == paused
+    })
+    .await;
+    let kept = service.snapshot().await.unwrap().snapshot.unwrap();
+    assert!(kept.released);
+    let resumed = command(&service, "resume", FocusIntent::Resume)
+        .await
+        .expect("resume the kept run");
+    assert_eq!(resumed.receipt.mode.kind(), FocusMode::Running);
+    assert!(!resumed.receipt.released);
+    service.stop().await.expect("stop Focus");
+}

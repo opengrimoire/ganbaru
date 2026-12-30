@@ -2,6 +2,8 @@ import { isValidPomodoroConfig, type PomodoroConfig } from "./rhythm";
 import type { PauseReason, PersistedSegment, SegmentPhase } from "$lib/calendar/types";
 
 export type FocusMode = "stopped" | "running" | "manual_pause" | "idle_pause" | "idle_failed" | "suspended" | "return_wait" | "expired";
+/** What the user asks of a run that another device left when its application quit. */
+export type FocusTakeoverStep = "resume" | "skip_break" | "stop";
 export type FocusIntent =
   | { kind: "start_scheduled"; occurrenceId: string | null }
   | { kind: "pause" | "resume" | "stop" | "advance" | "skip_break" | "dismiss_paused_prompts" }
@@ -9,7 +11,9 @@ export type FocusIntent =
   | { kind: "extend_focus" | "extend_break"; seconds: number }
   | { kind: "resolve_idle" | "resolve_suspend"; resume: boolean }
   | { kind: "set_idle_timeout"; minutes: number | null }
-  | { kind: "set_automatic_admission_suppressed"; suppressed: boolean };
+  | { kind: "set_automatic_admission_suppressed"; suppressed: boolean }
+  /** Continues on this device the run that another device left. */
+  | { kind: "take_over"; runId: string; step: FocusTakeoverStep };
 
 export interface FocusRun {
   id: string; eventId: string | null; occurrenceId: string; eventDate: string; title: string | null;

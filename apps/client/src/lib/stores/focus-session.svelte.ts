@@ -1,5 +1,5 @@
 import type { FocusOtherDeviceActivity } from "$lib/pomodoro/device-activity";
-import { FOCUS_VISUAL_INTERVAL_MS, focusPausedPulseAmount } from "$lib/pomodoro/native-focus";
+import { FOCUS_VISUAL_INTERVAL_MS, focusPausedPulseAmount, type FocusTakeoverStep } from "$lib/pomodoro/native-focus";
 import { focusSessionPaused, focusSessionView, type LocalFocusSession } from "$lib/pomodoro/session-view";
 import { getPomodoro } from "$lib/stores/pomodoro.svelte";
 
@@ -25,6 +25,7 @@ const local = $derived.by((): LocalFocusSession | null => {
     canExtend: pomodoro.canAddFocusTime,
   };
 });
+const executesHere = $derived(local !== null);
 const view = $derived(focusSessionView(local, activities, nowMs));
 const remotePaused = $derived(local === null && focusSessionPaused(view));
 let remotePulseAmount = $state(0);
@@ -41,8 +42,11 @@ function runClock(): void {
     return () => document.removeEventListener("visibilitychange", update);
   });
   // The clock rests during a run of this device, so the end of that run must not judge other devices by an old time.
+  // A run that this device took over also stays in the rows as read before, which no sync notice replaces.
   $effect(() => {
-    if (local === null) nowMs = Date.now();
+    if (executesHere) return;
+    nowMs = Date.now();
+    void readActivities?.();
   });
   $effect(() => {
     if (!visible || view.kind === "none" || view.source.kind === "local") return;
@@ -124,5 +128,13 @@ export function getFocusSession() {
     follow,
     /** Reads the activity of other devices again. */
     async refresh(): Promise<void> { await readActivities?.(); },
+    /** Continues here the run that another device left, and reads the activity again, which then omits that run. */
+    async takeOver(runId: string, step: FocusTakeoverStep): Promise<void> {
+      try {
+        await pomodoro?.takeOver(runId, step);
+      } finally {
+        await readActivities?.();
+      }
+    },
   };
 }

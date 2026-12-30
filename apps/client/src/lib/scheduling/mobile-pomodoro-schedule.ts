@@ -23,6 +23,9 @@ export function buildMobileFocusNotificationCopy(t: Translate) {
     focusCompleteTitle: t("pomodoroNotification.focusCompleteTitle"),
     breakCompleteTitle: t("pomodoroNotification.breakCompleteTitle"),
     sessionCompleteText: t("pomodoroNotification.sessionCompleteText"),
+    pausedReminderTitle: t("pomodoroNotification.pausedReminderTitle"),
+    pausedReminderBody: t("pomodoroNotification.pausedReminderBody"),
+    dismissPromptsLabel: t("pomodoroNotification.dismissPromptsLabel"),
   };
 }
 

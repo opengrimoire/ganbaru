@@ -18,6 +18,7 @@ function activity(overrides: Partial<FocusOtherDeviceActivity> = {}): FocusOther
     runId: "run",
     segment: null,
     mode: "running",
+    released: false,
     control: null,
     ...overrides,
   };
@@ -47,6 +48,12 @@ describe("followedBreak", () => {
   it("shows a finished break while the other device waits for the return", () => {
     expect(follow([activity(FINISHED)])).toMatchObject({ kind: "finished", phase: "short_break", endedAtMs: NOW - 5_000 });
     expect(follow([activity({ ...FINISHED, segment })])).toMatchObject({ kind: "finished", endedAtMs: NOW });
+  });
+
+  it("shows a break of a device that quit as finished from its accepted end", () => {
+    const released = activity({ released: true, segment });
+    expect(follow([released])).toMatchObject({ kind: "running", endsAtMs: NOW + 240_000 });
+    expect(follow([released], NOW + 300_000)).toMatchObject({ kind: "finished", endedAtMs: NOW + 240_000 });
   });
 
   it.each([

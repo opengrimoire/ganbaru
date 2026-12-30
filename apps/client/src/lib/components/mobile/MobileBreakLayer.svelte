@@ -74,7 +74,12 @@
     if (breakElsewhere) {
       // The countdown ends the break and the finished screen returns from it, which is one request to the other device.
       const ends = intent.kind === "skip_break" || intent.kind === "advance";
-      const request = ends ? remoteFocusRequest(breakElsewhere.activity, "skip_break") : null;
+      const { activity } = breakElsewhere;
+      if (ends && activity.released && activity.runId !== null) {
+        await session.takeOver(activity.runId, "skip_break");
+        return;
+      }
+      const request = ends ? remoteFocusRequest(activity, "skip_break") : null;
       if (!request) throw new Error("Another device runs this Focus break");
       await requestRemoteFocusControl(request);
       await session.refresh();

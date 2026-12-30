@@ -1,6 +1,6 @@
 import { NativeFocusClient, reportIdleOverlayVisible, type FocusControlScope } from "$lib/api/focus";
 import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
-import { FOCUS_EXTENSION_SECONDS, FOCUS_VISUAL_INTERVAL_MS, focusDisplayElapsedSeconds, focusDisplayRemainingSeconds, focusNeedsVisualClock, focusPausedPulseAmount, focusSnapshotAgeMs, mergeFocusRailSegments, type FocusIntent, type FocusProjection } from "$lib/pomodoro/native-focus";
+import { FOCUS_EXTENSION_SECONDS, FOCUS_VISUAL_INTERVAL_MS, focusDisplayElapsedSeconds, focusDisplayRemainingSeconds, focusNeedsVisualClock, focusPausedPulseAmount, focusSnapshotAgeMs, mergeFocusRailSegments, type FocusIntent, type FocusProjection, type FocusTakeoverStep } from "$lib/pomodoro/native-focus";
 import { DEFAULT_POMODORO_CONFIG, type PomodoroConfig } from "$lib/pomodoro/rhythm";
 import type { PersistedSegment } from "$lib/calendar/types";
 
@@ -155,6 +155,8 @@ export function getPomodoro() {
     start() { dispatch({ kind: projection?.snapshot?.mode === "manual_pause" ? "resume" : "advance" }); },
     skip() { dispatch({ kind: "advance" }); },
     stop() { dispatch({ kind: "stop" }); },
+    /** Continues here the run that another device left when its application quit. */
+    async takeOver(runId: string, step: FocusTakeoverStep) { await command({ kind: "take_over", runId, step }); },
     addFocusTime(seconds: number = FOCUS_EXTENSION_SECONDS) { dispatch({ kind: "extend_focus", seconds }); },
     /** Subscribe and read the startup projection once; native execution reconciles orphans on its own tick. */
     async cleanupOrphans() { await client.initialize(); },

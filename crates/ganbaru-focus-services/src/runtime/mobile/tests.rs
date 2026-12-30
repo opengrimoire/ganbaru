@@ -9,7 +9,9 @@ fn copy() -> FocusNotificationCopy {
         "focusTitle": "Focus", "shortBreakTitle": "Short break", "longBreakTitle": "Long break",
         "pausedText": "Paused", "resumeLabel": "Resume focus", "returnLabel": "Back to focus",
         "focusCompleteTitle": "Focus complete",
-        "breakCompleteTitle": "Return", "sessionCompleteText": "Open the app to continue"
+        "breakCompleteTitle": "Return", "sessionCompleteText": "Open the app to continue",
+        "pausedReminderTitle": "Focus session is paused",
+        "pausedReminderBody": "Still paused", "dismissPromptsLabel": "Stop asking"
     }))
     .unwrap()
 }
@@ -288,6 +290,7 @@ fn followed(mode: FocusMode) -> FollowedFocusRun {
         projected: false,
         announced_next: None,
         run_ends_at_ms: 500_000,
+        released: false,
     }
 }
 
@@ -366,6 +369,30 @@ fn a_followed_pause_offers_resume_only_when_the_user_paused() {
     assert_eq!(
         encoded_followed(&followed(FocusMode::ReturnWait), 130_000),
         None
+    );
+}
+
+#[test]
+fn only_a_paused_run_that_its_device_left_reminds_the_user() {
+    let paused_there = encoded_followed(&followed(FocusMode::ManualPause), 130_000).unwrap();
+    assert_eq!(paused_there["remindsPaused"], false);
+
+    let mut left = followed(FocusMode::ManualPause);
+    left.released = true;
+    let reminding = encoded_followed(&left, 130_000).unwrap();
+    assert_eq!(reminding["remindsPaused"], true);
+    assert_eq!(reminding["isResumable"], true);
+
+    // A break that its device left keeps counting, and nothing asks for an answer yet.
+    let mut running = followed(FocusMode::Running);
+    running.released = true;
+    assert_eq!(
+        encoded_followed(&running, 130_000).unwrap()["remindsPaused"],
+        false
+    );
+    assert_eq!(
+        encoded(&snapshot(FocusMode::ManualPause), 130_000).unwrap()["remindsPaused"],
+        false
     );
 }
 

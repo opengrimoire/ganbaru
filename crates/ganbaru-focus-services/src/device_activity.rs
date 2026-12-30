@@ -24,6 +24,9 @@ pub struct FocusOtherDeviceActivity {
     pub segment: Option<FocusActivitySegment>,
     /// The mode of the open run, when the device publishes companion facts and so answers requests.
     pub mode: Option<FocusMode>,
+    /// Whether the application of the device quit with the run open. The run then answers no
+    /// request, and this device continues it.
+    pub released: bool,
     /// The last request of this device for that run, while it matters.
     pub control: Option<FocusControlStatus>,
 }
@@ -40,6 +43,10 @@ fn name_activity(
         .map(|row| FocusOtherDeviceActivity {
             control: control.status_for(&row, now_ms),
             mode: row.companion.as_ref().map(|companion| companion.mode),
+            released: row
+                .companion
+                .as_ref()
+                .is_some_and(|companion| companion.released),
             device: devices.describe(&row.device_id),
             state: row.state,
             occurrence_id: row.occurrence_id,
@@ -146,6 +153,7 @@ mod tests {
                     "pauses": [{ "startedAtMs": 1_100, "endedAtMs": 1_200, "reason": "manual" }],
                 },
                 "mode": null,
+                "released": false,
                 "control": null,
             })
         );

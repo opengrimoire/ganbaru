@@ -38,7 +38,7 @@ Reason: without these rules, a phone alarm or a desktop that was off at event st
 
 Recovery reads canonical SQLite state only, never a notification projection. Repeated recovery creates no new history.
 
-- **Desktop:** an open run found at startup closes as interrupted at its last heartbeat, bounded by the event end. An open run writes a heartbeat every 15 seconds.
+- **Desktop:** an open run found at startup closes as interrupted at its last heartbeat, bounded by the event end. An open run writes a heartbeat every 15 seconds. A [released run](#application-exit) stays open instead, and its user continues it.
 - **Android:** a committed phase and its pauses resume when still valid. A focus phase whose deadline passed completes at that deadline, and its break starts at that deadline. A break whose deadline passed completes at that deadline and enters return wait. An elapsed event expires the run. Recorded time never exceeds the accepted phase deadline.
 
 Reason: a desktop crash leaves no trustworthy evidence after the last heartbeat. Android often suspends JavaScript while the committed native phase stays valid.
@@ -73,11 +73,27 @@ Each device runs its own native owner and writes only its own runs, so Focus wor
 
 - A run replicates once it closes.
 - The device activity row is rewritten in the same transaction as each start, phase change, pause, resume, and stop, never on heartbeat. The answer to a control request updates only its companion document.
-- A running row expires 10 minutes after its planned phase end. A paused row expires 30 minutes after the pause began. A device that goes silent thus stops blocking admission elsewhere.
+- A running row expires 10 minutes after its planned phase end. A paused row expires 30 minutes after the pause began. A row of a [released run](#application-exit) expires at the event end. A device that goes silent thus stops blocking admission elsewhere.
 - The reading device compares expiry with its own clock, so clock skew between devices shortens or lengthens that window.
 - Activity is advisory. It never counts as activity evidence for this device.
 - The activity row carries the phases of the open run. The Calendar of other devices draws the run from them and counts its remaining time itself. It stops counting when the row expires.
 - A device never writes the run of another device. It can only send a [control request](#control-between-devices), which the executing device accepts or rejects.
+
+### Application exit
+
+A desktop application that quits in order releases its open run. No device continues a released run by itself.
+
+- Focus time stops at the exit, as with a manual pause. A break goes on, and then waits for the return.
+- The application publishes the release and gives sync a few seconds to deliver it before it exits.
+- Every other device shows the released run and offers to continue or stop it. It sends no control request, because the application that has the run is closed.
+- A device that continues the run starts its own run, in the same phase and with the time already spent.
+- Android repeats a reminder while the released run is paused, with Resume and Stop asking. The device schedules it natively and binds it to the run.
+- The application that released the run shows it again after a restart. It closes that run when another device continued or stopped it.
+- A released activity row stays fresh until the event ends, because its device writes no newer one.
+
+Reason: nobody is known to work after the exit, so the time must not count. An unreachable device is not evidence of an exit, because a phone away from home cannot reach a desktop that still runs the session. Only the published release starts the reminder.
+
+Implementation gap: a computer that sleeps, crashes, or loses power publishes no release. Other devices then show its last state until the activity row expires.
 
 ### One run per occurrence
 

@@ -74,6 +74,10 @@ pub struct FocusCompanion {
     /// Absent when the step after this phase waits for the user.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<FocusCompanionNext>,
+    /// Whether the application of the device quit with the run open. The run then stands still
+    /// for the user, and any device continues it on request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub released: bool,
     #[serde(default)]
     pub handled_requests: Vec<FocusHandledRequest>,
 }
@@ -98,6 +102,7 @@ impl FocusCompanion {
             state_changed_at_ms: snapshot.observed_at_ms,
             platform: Some(platform),
             next: next_phase(snapshot, run, segment, platform),
+            released: snapshot.released,
             handled_requests: Vec::new(),
         })
     }
@@ -120,6 +125,7 @@ impl FocusCompanion {
             && self.event_ends_at_ms == other.event_ends_at_ms
             && self.platform == other.platform
             && self.next == other.next
+            && self.released == other.released
     }
 
     /// The outcome of `request_id`, when `device_id` asked for it and this device handled it.

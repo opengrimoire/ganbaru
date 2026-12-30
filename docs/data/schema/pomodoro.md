@@ -73,6 +73,7 @@ Run history, device activity, and control requests replicate as the Focus sync d
   - `remainingMs`, `totalMs`, and `eventEndsAtMs`: the time left in the phase when the row was written, the length of the phase, and the end of the event.
   - `stateChangedAtMs`: the last mode or phase change, on the clock of the executing device.
   - `next`: the phase and duration that the executing device enters by itself. It is absent when the next step needs the user.
+  - `released`: true when the application of the device quit with the run open. It is absent otherwise. See [Application exit](../../algorithms/pomodoro/focus-authority.md#application-exit).
   - `handledRequests`: the last handled control request of each requesting device, for at most 16 devices, with its outcome (`applied` or `rejected`), a rejection code (`wrong_run`, `state_changed`, or `not_allowed`), and the time. An answer changes only this document, not `updated_at_ms`.
 - A control request names its target device, its run, an intent, and the `updated_at_ms` of the activity row that the requester saw. Only the requesting device can write its row. The request merges as one value, and null request columns mean that no request is pending. No code writes or executes requests yet.
 

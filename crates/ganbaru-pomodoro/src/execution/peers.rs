@@ -27,6 +27,9 @@ pub struct FocusPeerRun {
     pub announced_next: Option<FocusCompanionNext>,
     /// Remaining time of a phase that stands still.
     pub standing_remaining_ms: i64,
+    /// Whether the application of the device quit with the run open; see
+    /// [`FocusCompanion::released`](super::companion::FocusCompanion::released).
+    pub released: bool,
     /// The row counts until this time, unless a newer one arrives.
     pub expires_at_ms: i64,
 }
@@ -54,6 +57,7 @@ pub fn focus_peer_runs(activities: &[FocusDeviceActivity]) -> Vec<FocusPeerRun> 
                     .next
                     .filter(|_| companion.mode == FocusMode::Running),
                 standing_remaining_ms: companion.remaining_ms,
+                released: companion.released,
                 expires_at_ms: activity.expires_at_ms,
             })
         })
@@ -203,26 +207,44 @@ pub(super) fn peer_admission<'a>(
     }
 }
 
-/// Whether a device gives its open run of `occurrence_id` up to the run of another device. A run
-/// whose user left yields to any run that a user holds. Otherwise the higher platform keeps its
-/// run, and the smaller device ID does between equal platforms.
-pub(super) fn yields_to_peer(
-    peers: &[FocusPeerRun],
-    occurrence_id: &str,
-    mode: FocusMode,
-    platform: FocusPlatform,
-    device_id: &str,
+/// The fresh released run `run_id` among `peers`, which this device continues on request.
+pub(super) fn released_peer<'a>(
+    peers: &'a [FocusPeerRun],
+    run_id: &str,
     now_ms: i64,
-) -> bool {
+) -> Option<&'a FocusPeerRun> {
     peers
         .iter()
-        .filter(|peer| peer.occurrence_id == occurrence_id && now_ms < peer.expires_at_ms)
+        .find(|peer| peer.released && peer.run_id == run_id && now_ms < peer.expires_at_ms)
+}
+
+/// The open run of this device, as the yield rule reads it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LocalRun<'a> {
+    pub occurrence_id: &'a str,
+    pub mode: FocusMode,
+    /// Whether the application quit with the run open and no command continued it since.
+    pub released: bool,
+    pub platform: FocusPlatform,
+    pub device_id: &'a str,
+}
+
+/// Whether a device gives its open run up to the run of another device. A run whose user left,
+/// or which its application released, yields to any run that a user holds. Otherwise the higher
+/// platform keeps its run, and the smaller device ID does between equal platforms. A released
+/// run of another device holds nothing, because it waits for a device to continue it.
+pub(super) fn yields_to_peer(peers: &[FocusPeerRun], local: LocalRun<'_>, now_ms: i64) -> bool {
+    let left = local.released || is_left(local.mode);
+    peers
+        .iter()
+        .filter(|peer| peer.occurrence_id == local.occurrence_id && now_ms < peer.expires_at_ms)
         .any(|peer| {
-            let held = matches!(
-                peer.mode,
-                FocusMode::Running | FocusMode::ManualPause | FocusMode::ReturnWait
-            );
-            held && (is_left(mode) || outranks(peer, platform, device_id))
+            let held = !peer.released
+                && matches!(
+                    peer.mode,
+                    FocusMode::Running | FocusMode::ManualPause | FocusMode::ReturnWait
+                );
+            held && (left || outranks(peer, local.platform, local.device_id))
         })
 }
 

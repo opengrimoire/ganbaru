@@ -35,17 +35,30 @@ pub struct FollowedFocusRun {
     pub announced_next: Option<FocusCompanionNext>,
     /// The planned end of the run on the executing device.
     pub run_ends_at_ms: i64,
+    /// Whether the application of the executing device quit with the run open. No device
+    /// executes the run then, and this one continues it on request.
+    pub released: bool,
 }
 
 /// The run to follow among the fresh rows of other devices, which come newest first. A row whose
-/// facts this app cannot read has nothing to follow.
+/// facts this app cannot read has nothing to follow. A run that a device executes comes before
+/// a released one, which no device executes.
 pub fn focus_followed_run(
     activities: &[FocusDeviceActivity],
     now_ms: i64,
 ) -> Option<FollowedFocusRun> {
-    activities
-        .iter()
-        .find_map(|activity| follow(activity, now_ms))
+    let follow_where = |released: bool| {
+        activities
+            .iter()
+            .filter(|activity| {
+                activity
+                    .companion
+                    .as_ref()
+                    .is_some_and(|companion| companion.released == released)
+            })
+            .find_map(|activity| follow(activity, now_ms))
+    };
+    follow_where(false).or_else(|| follow_where(true))
 }
 
 fn follow(activity: &FocusDeviceActivity, now_ms: i64) -> Option<FollowedFocusRun> {
@@ -77,6 +90,7 @@ fn follow(activity: &FocusDeviceActivity, now_ms: i64) -> Option<FollowedFocusRu
         projected: false,
         announced_next: None,
         run_ends_at_ms: companion.event_ends_at_ms,
+        released: companion.released,
     };
     let followed = match companion.mode {
         FocusMode::Running => {
@@ -86,6 +100,18 @@ fn follow(activity: &FocusDeviceActivity, now_ms: i64) -> Option<FollowedFocusRu
                     phase_ends_at_ms: ends_at_ms,
                     valid_until_ms: ends_at_ms,
                     announced_next: companion.next,
+                    ..current
+                }
+            } else if companion.released && companion.next.is_none() {
+                // Nobody recorded the end of the break, because the application that ran it is
+                // closed. The run waits for the user like one whose break ended in the open.
+                let valid_until_ms = activity.expires_at_ms.min(companion.event_ends_at_ms);
+                FollowedFocusRun {
+                    mode: FocusMode::ReturnWait,
+                    phase_ends_at_ms: valid_until_ms,
+                    paused_remaining_ms: Some(0),
+                    valid_until_ms,
+                    projected: true,
                     ..current
                 }
             } else {

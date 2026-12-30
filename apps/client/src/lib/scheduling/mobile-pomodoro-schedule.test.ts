@@ -22,8 +22,8 @@ it("supplies notification language without any execution or deadline fields", ()
   const copy = buildMobileFocusNotificationCopy(t);
   expect(Object.keys(copy).sort()).toEqual([
     "alertsChannelDescription", "alertsChannelName", "breakCompleteTitle", "channelDescription",
-    "channelName", "focusCompleteTitle", "focusTitle", "longBreakTitle", "pausedText",
-    "resumeLabel", "returnLabel", "sessionCompleteText", "shortBreakTitle",
+    "channelName", "dismissPromptsLabel", "focusCompleteTitle", "focusTitle", "longBreakTitle",
+    "pausedReminderBody", "pausedReminderTitle", "pausedText", "resumeLabel", "returnLabel", "sessionCompleteText", "shortBreakTitle",
   ]);
   const translated = buildMobileFocusNotificationCopy(((key: string) => `translated:${key}`) as Translate);
   expect(translated.focusTitle).toBe("translated:pomodoroNotification.focusTitle");

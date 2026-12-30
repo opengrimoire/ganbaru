@@ -164,6 +164,11 @@ class FocusNotificationActionActivity : Activity() {
         (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
           .cancel(POMODORO_RETURN_NOTIFICATION_ID)
       }
+      if (action.isValid() && action.action == FOCUS_NOTIFICATION_RESUME_ACTION) {
+        // A resume that does not take effect leaves the reminder armed, so it appears again.
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+          .cancel(PAUSED_REMINDER_NOTIFICATION_ID)
+      }
       if (action.isValid() && !FocusNotificationActionBridge.deliver(applicationContext, action)) {
         packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
           launch.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP

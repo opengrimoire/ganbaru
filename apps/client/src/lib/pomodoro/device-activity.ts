@@ -4,6 +4,7 @@ import { focusPhaseElapsedMs, type FocusMode } from "./native-focus";
 import type { ActivePomodoroState, TimelineEvent } from "./segments";
 import {
   readArray,
+  readBoolean,
   readEnum,
   readNonNegativeSafeInteger,
   readNullable,
@@ -79,6 +80,8 @@ export interface FocusOtherDeviceActivity {
   segment: FocusActivitySegment | null;
   /** Absent or null when the device does not answer control requests. */
   mode?: FocusMode | null;
+  /** Whether the application of the device quit with the run open, so only a device that takes it over continues it. */
+  released: boolean;
   /** Absent or null when no request for this run is pending or failed. */
   control?: FocusControlStatus | null;
 }
@@ -150,6 +153,7 @@ function readActivity(value: unknown, label: string): FocusOtherDeviceActivity {
     runId: readNullable(row.runId, `${label}.runId`, readString),
     segment: readNullable(row.segment, `${label}.segment`, readSegment),
     mode: readNullable(row.mode ?? null, `${label}.mode`, readMode),
+    released: readBoolean(row.released, `${label}.released`),
     control: readNullable(row.control ?? null, `${label}.control`, readControl),
   };
 }

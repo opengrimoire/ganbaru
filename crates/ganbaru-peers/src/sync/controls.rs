@@ -45,6 +45,17 @@ pub fn sync_status(peers: &SyncServices) -> Result<SyncStatusView, String> {
     peers.runtime().status()
 }
 
+/// Runs a sync pass and waits up to `wait` for it, so that a change this device just committed
+/// leaves before the application exits.
+///
+/// # Errors
+///
+/// Fails when the service is stopped or does not finish a pass in time.
+#[cfg(desktop)]
+pub async fn sync_before_exit(peers: &SyncServices, wait: Duration) -> Result<(), String> {
+    ganbaru_sync_replica::service::pass_and_wait(peers.runtime(), wait).await
+}
+
 /// Runs a sync pass now.
 pub fn sync_now(peers: &SyncServices) {
     peers.runtime().sync_now();

@@ -1381,6 +1381,12 @@ async fn delegate_pass(runtime: &RuntimeState, wait: Duration) -> Result<SyncSta
     }
 }
 
+/// Runs a pass of the running service and waits up to `wait` for it. A device that is about to
+/// stop calls it, so that a change it just committed reaches the other devices first.
+pub async fn pass_and_wait(runtime: &SyncRuntime, wait: Duration) -> Result<(), String> {
+    delegate_pass(runtime, wait).await.map(|_| ())
+}
+
 /// What ends a wait between passes.
 enum Wake {
     Stop,

@@ -3,7 +3,7 @@ use sqlx::{Sqlite, Transaction};
 use super::decisions::*;
 use super::models::*;
 use super::mutations::{Continuation, Session, expect_one_row};
-use super::peers::{PeerAdmission, peer_admission, yields_to_peer};
+use super::peers::{LocalRun, PeerAdmission, peer_admission, yields_to_peer};
 use super::persistence::*;
 
 const ACTIVITY_OBSERVATION_MAX_AGE_MS: i64 = 15_000;
@@ -18,6 +18,9 @@ impl Session {
         let now_ms = context.now_ms;
         if matches!(observation, FocusObservation::Recover) {
             return self.recover(tx, context).await;
+        }
+        if matches!(observation, FocusObservation::Release) {
+            return self.release(tx, now_ms).await;
         }
         // Suspend evidence is recorded before expiry, excluding the away interval.
         if let FocusObservation::Suspend {
@@ -37,6 +40,13 @@ impl Session {
         };
         // A run that another device keeps ends here like an expired one: nothing below acts on it.
         let expired = expired || self.yield_to_peer(tx, context).await?;
+        // The run that continues a released one arrives with other synced rows, which the
+        // runtime reports as one of these observations.
+        let expired = expired
+            || (matches!(
+                observation,
+                FocusObservation::CalendarChanged | FocusObservation::PeerRunsChanged
+            ) && self.yield_to_successor(tx, now_ms).await?);
         match observation {
             FocusObservation::AutomaticAdmission(activity) => {
                 if self
@@ -232,7 +242,9 @@ impl Session {
                 }
                 Ok(expired || reconciled)
             }
-            FocusObservation::Recover | FocusObservation::Suspend { .. } => {
+            FocusObservation::Recover
+            | FocusObservation::Release
+            | FocusObservation::Suspend { .. } => {
                 unreachable!("handled before expiry")
             }
         }
@@ -251,14 +263,14 @@ impl Session {
         let Some(device_id) = context.device_id.as_deref() else {
             return Ok(false);
         };
-        if !yields_to_peer(
-            &context.peer_runs,
-            &run.occurrence_id,
-            self.state.mode.kind(),
-            context.platform,
+        let local = LocalRun {
+            occurrence_id: &run.occurrence_id,
+            mode: self.state.mode.kind(),
+            released: self.state.releases(Some(run)),
+            platform: context.platform,
             device_id,
-            context.now_ms,
-        ) {
+        };
+        if !yields_to_peer(&context.peer_runs, local, context.now_ms) {
             return Ok(false);
         }
         self.close_run(
@@ -270,6 +282,80 @@ impl Session {
             FocusModeState::Stopped,
         )
         .await?;
+        Ok(true)
+    }
+
+    /// Closes the released open run when a run of another device continues it. That run can be
+    /// closed already, so no activity row names it and [`Self::yield_to_peer`] cannot see it.
+    async fn yield_to_successor(
+        &mut self,
+        tx: &mut Transaction<'_, Sqlite>,
+        now_ms: i64,
+    ) -> Result<bool, FocusExecutionError> {
+        let Some(run) = self.run.as_ref().filter(|run| run.ended_at_ms.is_none()) else {
+            return Ok(false);
+        };
+        if !self.state.releases(Some(run))
+            || continued_at_ms(tx, &run.occurrence_id, &run.id)
+                .await?
+                .is_none()
+        {
+            return Ok(false);
+        }
+        self.close_run(
+            tx,
+            now_ms,
+            "reconfigured",
+            "reconfigured",
+            "reconfigure",
+            FocusModeState::Stopped,
+        )
+        .await?;
+        Ok(true)
+    }
+
+    /// Hands the open run to the user when the application quits in order. Focus time stops,
+    /// because nobody is known to work, and a break goes on, because rest needs no application.
+    /// The run stays open and released, so this device continues it after a restart and any
+    /// other device does on request.
+    async fn release(
+        &mut self,
+        tx: &mut Transaction<'_, Sqlite>,
+        now_ms: i64,
+    ) -> Result<bool, FocusExecutionError> {
+        if self
+            .run
+            .as_ref()
+            .is_none_or(|run| run.ended_at_ms.is_some())
+        {
+            return Ok(false);
+        }
+        if self.expire(tx, now_ms).await? {
+            return Ok(true);
+        }
+        if self.state.mode == FocusMode::Running {
+            let segment = self.active_segment()?;
+            if now_ms >= segment.planned_end_ms {
+                self.complete_unattended(tx, now_ms).await?;
+            } else if segment.phase == FocusPhase::Focus {
+                self.pause(tx, now_ms, now_ms, "manual").await?;
+                self.enter_mode(FocusModeState::ManualPause {
+                    paused_prompts_dismissed: false,
+                })?;
+            }
+        }
+        // A run whose user left is open to any present device already; see `peer_admission`.
+        if !matches!(
+            self.state.mode.kind(),
+            FocusMode::Running | FocusMode::ManualPause | FocusMode::ReturnWait
+        ) {
+            return Ok(false);
+        }
+        let run_id = self.live_run()?.id.clone();
+        if self.state.released_run_id.as_ref() == Some(&run_id) {
+            return Ok(false);
+        }
+        self.state.released_run_id = Some(run_id);
         Ok(true)
     }
 
@@ -578,10 +664,15 @@ impl Session {
         {
             *idle_overlay_visible_at_ms = None;
         }
+        let released = self.state.releases(self.run.as_ref());
+        if released && self.yield_to_successor(tx, context.now_ms).await? {
+            return Ok(true);
+        }
         let Some(run) = self.run.as_ref().filter(|run| run.ended_at_ms.is_none()) else {
             return Ok(false);
         };
-        if context.platform == FocusPlatform::Desktop {
+        // A released run closed in order, so it is no crash and its user decides what follows.
+        if context.platform == FocusPlatform::Desktop && !released {
             let heartbeat = sqlx::query_scalar::<_, String>(
                 "SELECT last_heartbeat FROM pomodoro_runs WHERE id = ?",
             )

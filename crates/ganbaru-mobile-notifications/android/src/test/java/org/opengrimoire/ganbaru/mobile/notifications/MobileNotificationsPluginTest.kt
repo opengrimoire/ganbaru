@@ -170,15 +170,43 @@ class MobileNotificationsPluginTest {
     assertFalse(FocusNotificationAction("resume", "r".repeat(129), "phase-a").isValid())
   }
 
+  @Test
+  fun aPausedRunThatItsDeviceLeftKeepsOneReminderScheduleUntilItsEventEnds() {
+    val paused = projection().copy(
+      eventEndsAtEpochMs = 500_000, isRunning = false, isResumable = true, remindsPaused = true,
+    )
+    val first = pausedReminderFor(paused, null, 2_000)
+    assertEquals(PausedReminder("run-a", 62_000, dismissed = false), first)
+    assertEquals(first, pausedReminderFor(paused, first, 30_000))
+    assertEquals(122_001L, pausedReminderFor(paused, first, 62_001)?.nextAtEpochMs)
+    assertEquals(null, pausedReminderFor(paused, first, 500_000))
+    assertEquals(null, pausedReminderFor(paused.copy(remindsPaused = false), first, 30_000))
+  }
+
+  @Test
+  fun aDismissedReminderStaysQuietForItsRunOnly() {
+    val paused = projection().copy(
+      eventEndsAtEpochMs = 500_000, isRunning = false, isResumable = true, remindsPaused = true,
+    )
+    val dismissed = PausedReminder("run-a", 62_000, dismissed = true)
+    assertEquals(dismissed, pausedReminderFor(paused, dismissed, 90_000))
+    assertEquals(
+      PausedReminder("run-b", 150_000, dismissed = false),
+      pausedReminderFor(paused.copy(runId = "run-b"), dismissed, 90_000),
+    )
+  }
+
   private fun projection(): PomodoroNotificationProjection = PomodoroNotificationProjection(
     runId = "run-a", eventId = "event-a", eventTitle = "Focus", eventDate = "2026-09-06",
     eventEndsAtEpochMs = 10_000, generatedAtEpochMs = 1_000, isRunning = true, isResumable = false,
+    remindsPaused = false,
     pauseLiftsBlocking = false, remainingSeconds = 4, totalSeconds = 4, configJson = "{}",
     phases = listOf(PomodoroNotificationPhase("phase-a", "focus", 1, 1_000, 5_000)),
     copy = PomodoroNotificationCopy(
       "Focus", "Focus", "Alerts", "Alerts", "Focus", "Short break", "Long break", "Paused", "Resume focus",
       "Return to focus",
       "Focus interval ended", "Ready to return", "Open the app to continue",
+      "Focus session is paused", "Still paused", "Stop asking",
     ),
   )
 }

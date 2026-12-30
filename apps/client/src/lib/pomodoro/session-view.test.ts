@@ -32,6 +32,7 @@ function activity(overrides: Partial<FocusOtherDeviceActivity> = {}): FocusOther
     runId: "run",
     segment,
     mode: "running",
+    released: false,
     control: null,
     ...overrides,
   };
@@ -65,6 +66,7 @@ function actionsOf(view: FocusSessionView): (string | null)[] {
       case "unavailable": return null;
       case "local": return `local ${action.command}`;
       case "remote": return `remote ${action.intent}`;
+      case "take_over": return `take over ${action.runId} ${action.step}`;
     }
   };
   return [pauseResume, extendFocus, changePhase, stop].map(name);
@@ -137,6 +139,24 @@ describe("session actions", () => {
     for (const mode of ["idle_pause", "suspended"] as const) {
       expect(actionsOf(remoteView(standing(mode)))).toEqual([null, null, null, "remote stop"]);
     }
+  });
+
+  it("continues here a run whose device quit, instead of asking that device", () => {
+    const released = (row: FocusOtherDeviceActivity) => remoteView({ ...row, released: true });
+    expect(actionsOf(released(standing("manual_pause")))).toEqual(["take over run resume", null, null, "take over run stop"]);
+    const onBreak = activity({ state: "short_break" });
+    expect(actionsOf(released(onBreak))).toEqual([null, null, "take over run skip_break", "take over run stop"]);
+    expect(actionsOf(released(standing("return_wait", "short_break"))))
+      .toEqual([null, null, "take over run skip_break", "take over run stop"]);
+    // The break after a finished focus phase starts by continuing the run.
+    expect(actionsOf(released(standing("return_wait")))).toEqual([null, null, "take over run resume", "take over run stop"]);
+  });
+
+  it("lets the break of a device that quit wait for the return once its time is over", () => {
+    const onBreak = activity({ state: "short_break", released: true });
+    expect(remoteView(onBreak)).toMatchObject({ mode: "running", remainingSeconds: 900 });
+    expect(remoteView(onBreak, NOW + 15 * MINUTE)).toMatchObject({ mode: "return_wait", remainingSeconds: 0 });
+    expect(remoteView({ ...onBreak, released: false }, NOW + 15 * MINUTE)).toMatchObject({ mode: "running" });
   });
 
   it("runs here what the state of the local run accepts", () => {

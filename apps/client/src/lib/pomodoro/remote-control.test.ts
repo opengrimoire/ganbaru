@@ -25,6 +25,7 @@ function activity(overrides: Partial<FocusOtherDeviceActivity> = {}): FocusOther
     runId: "run",
     segment: null,
     mode: "running",
+    released: false,
     control: null,
     ...overrides,
   };

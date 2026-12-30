@@ -31,6 +31,7 @@ fn running(device_id: &str, platform: FocusPlatform) -> FocusPeerRun {
         phase_ends_at_ms: Some(START + 2 * MINUTE),
         announced_next: None,
         standing_remaining_ms: 2 * MINUTE,
+        released: false,
         expires_at_ms: START + 12 * MINUTE,
     }
 }

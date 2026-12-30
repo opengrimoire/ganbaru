@@ -148,6 +148,10 @@
     if (action.kind === "local") {
       runLocal(action.command);
       onDismiss();
+    } else if (action.kind === "take_over") {
+      session.takeOver(action.runId, action.step)
+        .catch((error: unknown) => console.warn("Failed to continue the Focus run of another device:", error));
+      onDismiss();
     } else if (action.kind === "remote" && remoteActivity) {
       void requestRemoteControl(remoteActivity, action.intent);
     }

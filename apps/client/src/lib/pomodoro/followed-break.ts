@@ -7,7 +7,7 @@ export type FollowedBreak = {
   phase: "short_break" | "long_break";
 } & (
   | { kind: "running"; endsAtMs: number }
-  /** The time is over and the other device waits for the return. */
+  /** The time is over and the run waits for the return. */
   | { kind: "finished"; endedAtMs: number }
 );
 
@@ -24,7 +24,7 @@ export function followedBreak(session: FocusSessionView, nowMs: number): Followe
   const { phase, mode, source: { activity } } = session;
   if (endsHere(activity)) return null;
   if (mode === "return_wait") {
-    return { kind: "finished", activity, phase, endedAtMs: activity.segment?.actualEndMs ?? activity.updatedAtMs };
+    return { kind: "finished", activity, phase, endedAtMs: activity.segment?.actualEndMs ?? activity.phaseEndsAtMs ?? activity.updatedAtMs };
   }
   if (mode !== "running" || activity.phaseEndsAtMs === null || nowMs >= activity.phaseEndsAtMs) return null;
   return { kind: "running", activity, phase, endsAtMs: activity.phaseEndsAtMs };

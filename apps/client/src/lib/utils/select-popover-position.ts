@@ -83,8 +83,9 @@ export function pickFixedPopoverTop(
 }
 
 /**
- * Places a fixed panel beside the surface that opened it: on its right when the panel fits there, else on its left, and
- * otherwise below or above it.
+ * Places a fixed panel beside the surface that opened it: on its left when the panel fits there, else on its right, and
+ * otherwise below or above it. The left comes first because note backgrounds draw at the right, where the panel would hide
+ * them.
  *
  * @param host The surface the panel must not cover.
  * @param rowTop The top of the row that opened the panel, which the panel lines up with while it stays on screen.
@@ -103,7 +104,7 @@ export function pickBesidePanelPosition(
   inset = 8,
 ): { left: number; top: number } {
   const besideTop = clamp(rowTop, inset, viewport.height - inset - panel.height);
-  const besideLeft = pickBesideLeft(host, panel.width, viewport.width, gap, inset);
+  const besideLeft = pickBesideLeft(host, panel.width, viewport.width, "left", gap, inset);
   if (besideLeft !== null) return { left: besideLeft, top: besideTop };
   return {
     left: clamp(host.left, inset, viewport.width - inset - panel.width),
@@ -111,18 +112,21 @@ export function pickBesidePanelPosition(
   };
 }
 
-/** The left of a panel on the right of `host` when it fits there, else on its left, or null when neither side has room. */
+/** The left of a panel on the preferred side of `host` when it fits there, else on the other, or null when neither side has room. */
 function pickBesideLeft(
   host: Pick<SelectPopoverRect, "right" | "left">,
   panelWidth: number,
   viewportWidth: number,
+  preferred: "left" | "right",
   gap: number,
   inset: number,
 ): number | null {
-  const rightLeft = host.right + gap;
-  if (rightLeft + panelWidth + inset <= viewportWidth) return rightLeft;
-  const leftLeft = host.left - gap - panelWidth;
-  return leftLeft >= inset ? leftLeft : null;
+  const right = host.right + gap;
+  const left = host.left - gap - panelWidth;
+  const fitsRight = right + panelWidth + inset <= viewportWidth;
+  const fitsLeft = left >= inset;
+  if (fitsRight && (preferred === "right" || !fitsLeft)) return right;
+  return fitsLeft ? left : null;
 }
 
 /**
@@ -147,7 +151,7 @@ export function pickMenuPosition(
   gap = 4,
   inset = 8,
 ): { left: number; top: number; maxHeight: number } {
-  const besideLeft = host ? pickBesideLeft(host, menu.width, viewport.width, gap, inset) : null;
+  const besideLeft = host ? pickBesideLeft(host, menu.width, viewport.width, "right", gap, inset) : null;
   if (besideLeft !== null) {
     const maxHeight = Math.max(0, viewport.height - inset * 2);
     const top = clamp(trigger.top, inset, viewport.height - inset - Math.min(menu.height, maxHeight));

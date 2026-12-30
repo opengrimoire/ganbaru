@@ -15,14 +15,14 @@ describe("pickBesidePanelPosition", () => {
   const viewport = { width: 1000, height: 600 };
   const panel = { width: 200, height: 250 };
 
-  it("opens on the right, level with the row that opened it", () => {
-    expect(pickBesidePanelPosition({ top: 100, right: 400, bottom: 300, left: 160 }, 260, panel, viewport))
-      .toEqual({ left: 404, top: 260 });
+  it("opens on the left, level with the row that opened it", () => {
+    expect(pickBesidePanelPosition({ top: 100, right: 640, bottom: 300, left: 400 }, 260, panel, viewport))
+      .toEqual({ left: 196, top: 260 });
   });
 
-  it("opens on the left when the right has no room, and moves up to stay on screen", () => {
-    expect(pickBesidePanelPosition({ top: 300, right: 900, bottom: 580, left: 660 }, 550, panel, viewport))
-      .toEqual({ left: 456, top: 342 });
+  it("opens on the right when the left has no room, and moves up to stay on screen", () => {
+    expect(pickBesidePanelPosition({ top: 300, right: 400, bottom: 580, left: 160 }, 550, panel, viewport))
+      .toEqual({ left: 404, top: 342 });
   });
 
   it("opens below or above the host when neither side has room", () => {

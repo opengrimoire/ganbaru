@@ -35,7 +35,13 @@ pub async fn definitions(
                 availability, created_at_ms, updated_at_ms, version
          FROM music_soundscapes
          ORDER BY CASE generated_kind
-                    WHEN 'brown' THEN 0 WHEN 'pink' THEN 1 WHEN 'white' THEN 2 ELSE 3 END,
+                    WHEN 'rain-distant' THEN 0 WHEN 'rain-steady' THEN 1
+                    WHEN 'rain-heavy' THEN 2 WHEN 'rain-leaves' THEN 3
+                    WHEN 'rain-window' THEN 4 WHEN 'rain-roof' THEN 5
+                    WHEN 'rain-puddles' THEN 6 WHEN 'rain-dripping' THEN 7
+                    WHEN 'thunder' THEN 8 WHEN 'wind' THEN 9 WHEN 'stream' THEN 10
+                    WHEN 'waves' THEN 11 WHEN 'brown' THEN 12 WHEN 'pink' THEN 13
+                    WHEN 'white' THEN 14 ELSE 15 END,
                   lower(name), id",
     )
     .fetch_all(pool)
@@ -500,11 +506,28 @@ mod tests {
         crate::test_support::block_on(async {
             let pool = pool().await;
             let generated = definitions(&pool, &BTreeMap::new()).await.unwrap();
-            assert_eq!(generated.len(), 3);
-            assert!(
+            assert_eq!(
                 generated
                     .iter()
-                    .all(|entry| entry.icon == "lucide:audio-lines")
+                    .map(|entry| entry.name.as_str())
+                    .collect::<Vec<_>>(),
+                [
+                    "Rain (distant)",
+                    "Rain (steady)",
+                    "Rain (downpour)",
+                    "Rain (leaves)",
+                    "Rain (window)",
+                    "Rain (roof)",
+                    "Rain (puddles)",
+                    "Rain (drips)",
+                    "Thunder",
+                    "Wind",
+                    "Stream",
+                    "Ocean waves",
+                    "Brown noise",
+                    "Pink noise",
+                    "White noise",
+                ]
             );
             assert!(
                 generated
@@ -595,6 +618,7 @@ mod tests {
                     sounds: vec![MusicSoundscapePresetSound {
                         soundscape_id: saved.id.clone(),
                         level_milli: 1000,
+                        variation_milli: 0,
                     }],
                     expected_version: None,
                     updated_at_ms: 1_700_000_000_001,

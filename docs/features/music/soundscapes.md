@@ -10,7 +10,7 @@ Only soundscapes play, one at a time. A soundscape has no volume of its own: it 
 
 - The soundscape level is a slider from -100% to +100%, a multiplier from 0 to 2 where 0% matches Music. Output never exceeds full scale.
 - A level change saves into the soundscape, so it starts at the same level next time.
-- New soundscapes start at 0%. The seeded rains start at -50% (Rain (heavy)), -25% (Rain (moderate)), and +25% (Rain (soft)).
+- New soundscapes start at 0%. Seeded soundscapes start at levels that make them about equally loud, except that a heavier rain stays louder than a softer one.
 - Layers share the soundscape's output in proportion to their levels, so a mix never clips and a quiet layer takes little from the others.
 - Like Music, a soundscape never resumes on its own after an app launch or vault switch. The last soundscape stays selected until it plays again.
 - On Android, the phone's media volume is the Music volume, so the soundscape plays at its level beneath it. Mute still silences both.
@@ -29,7 +29,15 @@ One volume control and soundscape-only playback are deliberate. Listeners never 
 
 ## Layers
 
-Three generated layers are named for what they are: Noise (brown), Noise (pink), and Noise (white), so they stay together when layers sort by name. The seeded rain soundscapes give them their rain character, from soft (brown) to heavy (white).
+The app generates its own layers while they play, so they need no audio files and never repeat like a recorded loop:
+
+- Rain (distant), Rain (steady), and Rain (downpour) are the body of a rain, from light to heavy.
+- Rain (leaves), Rain (window), Rain (roof), and Rain (puddles) are rain on a surface near the listener.
+- Rain (drips) is single drops of water.
+- Thunder, Wind, Stream, and Ocean waves are other weather and water.
+- Noise (brown), Noise (pink), and Noise (white) are plain noise, named for what they are.
+
+Rain is never only noise. Plain noise sounds like frying, because real rain is thousands of separate impacts over a low, steady body. Each rain layer therefore combines a rolled-off body with random drops of different size, pitch, distance, and direction.
 
 Users can add their own local audio loops as layers, with a chosen name and icon from the playlist icon picker.
 
@@ -47,12 +55,22 @@ The builder alone manages layers, in one list with generated layers first. Press
 
 ## Mixing
 
-A soundscape mixes up to 16 layers. Each layer has a level from 0 to 100 within the mix, and the soundscape has its overall level relative to Music. Each generated layer starts with a one-layer rain soundscape, so the soundscape controls are never empty.
+A soundscape mixes up to 16 layers. Each layer has a level and a variation from 0% to 100% within the mix, and the soundscape has its overall level relative to Music.
+
+Variation makes a layer drift, swell, and calm down by itself at random moments while it plays.
+
+- It works on every layer, including the user's own files, and each layer moves independently of the others.
+- 0% keeps the layer steady, and a layer that the user adds starts there.
+- A generated layer also changes character with it: a stronger moment of rain has more drops, not only more volume.
+- A layer from a file changes only in volume, and never beyond full scale.
+- A layer that plays on its own from the builder has no variation, so the user hears the plain layer.
+
+New vaults start with nine soundscapes, each a mix of three or four layers with some variation, apart from the two water ones with two: Rain (soft), Rain (moderate), Rain (heavy), Rain (window), Rain (roof), Rain (forest), Thunderstorm, Stream, and Ocean waves.
 
 The builder creates and edits soundscapes in a modal editor, which asks before it discards unsaved changes.
 
 - While the editor is open, Music and the soundscape pause and the draft plays as an isolated preview. The user can turn the preview off.
-- Adding or removing a layer in the draft never restarts the layers it keeps.
+- Adding or removing a layer in the draft never restarts the layers it keeps, and level and variation changes are heard at once.
 - The preview never changes what is playing. Saving or leaving brings back exactly what was playing.
 - While the preview plays, nothing behind the editor shows as playing.
 
@@ -60,10 +78,10 @@ Projects and events choose a soundscape for any phase.
 
 ## Storage
 
-The vault stores layer definitions, soundscapes with their level and ordered layers with levels, and the active soundscape with whether it should play. Internal names call soundscapes presets and layers soundscape definitions.
+The vault stores layer definitions, soundscapes with their level and ordered layers with levels and variations, and the active soundscape with whether it should play. Internal names call soundscapes presets and layers soundscape definitions.
 
 - Local file locations stay in device-local app state, never in the vault. A copied vault, or another device in sync, shows another device's local layers as missing until a file is chosen here.
-- Soundscapes, their layers, and levels replicate between devices.
+- Soundscapes, their layers, levels, and variations replicate between devices. A level and a variation changed on two devices both survive.
 - Concurrent edits to one soundscape can merge to more than 16 layers. All of them stay and remain editable, and the first 16 available in order play. No edit adds a layer past 16.
 - Deleting a layer removes it from every soundscape on every device. It never deletes the layer's file.
 - A soundscape left without layers stays, so phases that use it report it as unavailable instead of silently changing meaning.

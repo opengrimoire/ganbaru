@@ -7,6 +7,7 @@ import {
   presetLevelAdjustment,
   presetLevelFromAdjustment,
   setPresetDraftSoundLevel,
+  setPresetDraftSoundVariation,
   soundDisplayName,
   togglePresetDraftSound,
 } from "./presets";
@@ -22,23 +23,30 @@ const ids = (sounds: readonly { soundscapeId: string }[]) => sounds.map((entry) 
 
 describe("soundscape preset drafts", () => {
   it("adds sounds at full share at the end and removes them without reordering the rest", () => {
-    expect(togglePresetDraftSound([], "rain")).toEqual([{ soundscapeId: "rain", level: 1 }]);
-    const draft = [{ soundscapeId: "rain", level: 0.4 }, { soundscapeId: "cafe", level: 1 }];
+    expect(togglePresetDraftSound([], "rain")).toEqual([{ soundscapeId: "rain", level: 1, variation: 0 }]);
+    const draft = [{ soundscapeId: "rain", level: 0.4, variation: 0.3 }, { soundscapeId: "cafe", level: 1, variation: 0 }];
     expect(ids(togglePresetDraftSound(draft, "fire"))).toEqual(["rain", "cafe", "fire"]);
-    expect(togglePresetDraftSound([...draft, { soundscapeId: "fire", level: 1 }], "cafe")).toEqual([{ soundscapeId: "rain", level: 0.4 }, { soundscapeId: "fire", level: 1 }]);
+    expect(togglePresetDraftSound([...draft, { soundscapeId: "fire", level: 1, variation: 0 }], "cafe")).toEqual([{ soundscapeId: "rain", level: 0.4, variation: 0.3 }, { soundscapeId: "fire", level: 1, variation: 0 }]);
   });
 
   it("refuses to grow past the layer limit but still allows removal at the limit", () => {
-    const full = Array.from({ length: MAX_SOUNDSCAPE_LAYERS }, (_, index) => ({ soundscapeId: `sound-${index}`, level: 1 }));
+    const full = Array.from({ length: MAX_SOUNDSCAPE_LAYERS }, (_, index) => ({ soundscapeId: `sound-${index}`, level: 1, variation: 0 }));
     expect(togglePresetDraftSound(full, "extra")).toEqual(full);
     expect(togglePresetDraftSound(full, "sound-0")).toHaveLength(MAX_SOUNDSCAPE_LAYERS - 1);
   });
 
   it("changes one sound's share and clamps it from silent to full", () => {
-    const draft = [{ soundscapeId: "rain", level: 1 }, { soundscapeId: "cafe", level: 1 }];
-    expect(setPresetDraftSoundLevel(draft, "cafe", 0.25)).toEqual([{ soundscapeId: "rain", level: 1 }, { soundscapeId: "cafe", level: 0.25 }]);
+    const draft = [{ soundscapeId: "rain", level: 1, variation: 0 }, { soundscapeId: "cafe", level: 1, variation: 0.5 }];
+    expect(setPresetDraftSoundLevel(draft, "cafe", 0.25)).toEqual([draft[0], { soundscapeId: "cafe", level: 0.25, variation: 0.5 }]);
     expect(setPresetDraftSoundLevel(draft, "rain", 1.4)[0].level).toBe(1);
     expect(setPresetDraftSoundLevel(draft, "rain", -0.2)[0].level).toBe(0);
+  });
+
+  it("changes how much one sound varies without touching its level, clamped from steady to strongest", () => {
+    const draft = [{ soundscapeId: "rain", level: 1, variation: 0 }, { soundscapeId: "cafe", level: 0.6, variation: 0 }];
+    expect(setPresetDraftSoundVariation(draft, "cafe", 0.35)).toEqual([draft[0], { soundscapeId: "cafe", level: 0.6, variation: 0.35 }]);
+    expect(setPresetDraftSoundVariation(draft, "rain", 1.4)[0].variation).toBe(1);
+    expect(setPresetDraftSoundVariation(draft, "rain", -0.2)[0].variation).toBe(0);
   });
 });
 
@@ -68,8 +76,9 @@ describe("soundscape preset levels", () => {
 describe("soundscape preset names", () => {
   const t = ((key: string) => `translated:${key}`) as Translate;
 
-  it("localizes seeded rain presets until the listener renames them", () => {
-    expect(presetDisplayName({ id: "preset-generated-pink-noise", name: "Rain (moderate)" }, t)).toBe("translated:music.soundscape.rainName.pink");
+  it("localizes seeded presets until the listener renames them", () => {
+    expect(presetDisplayName({ id: "preset-generated-pink-noise", name: "Rain (moderate)" }, t)).toBe("translated:music.soundscape.seededName.rainModerate");
+    expect(presetDisplayName({ id: "preset-generated-rain-forest", name: "Rain (forest)" }, t)).toBe("translated:music.soundscape.seededName.rainForest");
     expect(presetDisplayName({ id: "preset-generated-pink-noise", name: "Desk rain" }, t)).toBe("Desk rain");
     expect(presetDisplayName({ id: "evening", name: "Rain (moderate)" }, t)).toBe("Rain (moderate)");
   });

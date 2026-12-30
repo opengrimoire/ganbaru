@@ -155,6 +155,18 @@ string_enum!(MusicGeneratedNoiseKind {
     White => "white",
     Pink => "pink",
     Brown => "brown",
+    RainDistant => "rain-distant",
+    RainSteady => "rain-steady",
+    RainHeavy => "rain-heavy",
+    RainLeaves => "rain-leaves",
+    RainWindow => "rain-window",
+    RainRoof => "rain-roof",
+    RainPuddles => "rain-puddles",
+    RainDripping => "rain-dripping",
+    Thunder => "thunder",
+    Wind => "wind",
+    Stream => "stream",
+    Waves => "waves",
 });
 #[cfg(not(target_os = "ios"))]
 string_enum!(MusicSoundscapeAvailability {
@@ -773,7 +785,7 @@ pub struct MusicSoundscapeWrite {
     pub updated_at_ms: i64,
 }
 
-/// One sound in a preset and the share of the preset level it plays at.
+/// One sound in a preset, the share of the preset level it plays at, and how much that varies.
 #[cfg(not(target_os = "ios"))]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -781,6 +793,8 @@ pub struct MusicSoundscapePresetSound {
     pub soundscape_id: String,
     /// Thousandths of the preset level, from 0 (silent) to 1000 (full preset level).
     pub level_milli: i64,
+    /// Thousandths of the widest natural variation, from 0 (steady) to 1000.
+    pub variation_milli: i64,
 }
 
 /// A named, ordered mix of soundscape sounds, the only thing a soundscape plays.

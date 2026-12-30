@@ -16,7 +16,8 @@ use crate::domains::music::{
     MAX_DESCRIPTION_CHARS, MAX_ENUM_CHARS, MAX_FINGERPRINT_CHARS, MAX_ICON_CHARS, MAX_ID_CHARS,
     MAX_IDENTITY_KEY_CHARS, MAX_NAME_CHARS, MAX_OVERRIDE_CHARS, MAX_PRESET_LEVEL_MILLI,
     MAX_PRESET_NAME_CHARS, MAX_RATE_MILLI, MAX_REASON_CHARS, MAX_RELATIVE_PATH_CHARS,
-    MAX_SKIP_RANGES, MAX_SOUND_LEVEL_MILLI, MAX_TRACK_BYTES, MAX_VOLUME_MILLI, MIN_RATE_MILLI,
+    MAX_SKIP_RANGES, MAX_SOUND_LEVEL_MILLI, MAX_SOUND_VARIATION_MILLI, MAX_TRACK_BYTES,
+    MAX_VOLUME_MILLI, MIN_RATE_MILLI,
 };
 use crate::manifest::{
     Collation, ColumnSpec, ColumnType, Deletion, DerivedKey, DeviceTable, DomainManifest,
@@ -312,6 +313,8 @@ pub mod preset_sound_group {
     pub const LEVEL: GroupId = group_id(2);
     /// Existence register.
     pub const EXISTS: GroupId = group_id(3);
+    /// `variation_milli`.
+    pub const VARIATION: GroupId = group_id(4);
 }
 
 /// Focus phase assignment field groups.
@@ -1203,7 +1206,7 @@ pub const SNOOZES: TableSpec = TableSpec {
 
 /// `music_soundscapes`. Availability is observed per device: local loops are checked against
 /// this device's file map, and generated and bundled sounds are always available. Generated
-/// noise rows are seeds with one fixed key per kind, so the kind is unique without a repair;
+/// rows are seeds with one fixed key per kind, so the kind is unique without a repair;
 /// a gated trigger refuses local writes that would give a kind another key.
 pub const SOUNDSCAPES: TableSpec = TableSpec {
     id: SOUNDSCAPES_TABLE,
@@ -1324,6 +1327,12 @@ pub const PRESET_SOUNDS: TableSpec = TableSpec {
             &[integer("level_milli", 0, MAX_SOUND_LEVEL_MILLI)],
         ),
         exists(preset_sound_group::EXISTS),
+        group(
+            preset_sound_group::VARIATION,
+            "variation",
+            MergeKind::Register,
+            &[integer("variation_milli", 0, MAX_SOUND_VARIATION_MILLI)],
+        ),
     ],
     derived_key: Some(DerivedKey {
         exists_group: preset_sound_group::EXISTS,

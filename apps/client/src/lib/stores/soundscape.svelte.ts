@@ -34,7 +34,7 @@ import {
   MAX_SOUNDSCAPE_LAYERS,
   MAX_SOUNDSCAPE_PRESET_LEVEL,
 } from "$lib/music/soundscape/contracts";
-import { DEFAULT_PRESET_SOUND_LEVEL } from "$lib/music/soundscape/presets";
+import { DEFAULT_PRESET_SOUND_LEVEL, DEFAULT_PRESET_SOUND_VARIATION } from "$lib/music/soundscape/presets";
 import { soundscapeErrorMessage } from "$lib/music/user-errors";
 import { translate } from "$lib/i18n/translator.svelte";
 
@@ -257,7 +257,7 @@ class SoundscapeStore {
     return sounds
       .flatMap((sound) => {
         const definition = this.definitions.find((entry) => entry.id === sound.soundscapeId && entry.availability === "available");
-        return definition ? [{ definition, level: sound.level, variation: 0 }] : [];
+        return definition ? [{ definition, level: sound.level, variation: sound.variation }] : [];
       })
       .slice(0, MAX_SOUNDSCAPE_LAYERS);
   }
@@ -524,7 +524,7 @@ class SoundscapeStore {
       this.error = translate("music.errors.soundscapeLayerNeedsRepair");
       return;
     }
-    const mix = { sounds: [{ soundscapeId: definition.id, level: DEFAULT_PRESET_SOUND_LEVEL }], level: DEFAULT_SOUNDSCAPE_PRESET_LEVEL };
+    const mix = { sounds: [{ soundscapeId: definition.id, level: DEFAULT_PRESET_SOUND_LEVEL, variation: DEFAULT_PRESET_SOUND_VARIATION }], level: DEFAULT_SOUNDSCAPE_PRESET_LEVEL };
     await this.startMix(mix, { kind: "layer", layerId: definition.id });
   }
 

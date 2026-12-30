@@ -1,4 +1,4 @@
-use super::helpers::migrated_memory_pool;
+use super::helpers::{migrated_memory_pool, unseeded_memory_pool};
 use crate::run_migrations;
 use sqlx::Row;
 
@@ -181,45 +181,56 @@ fn fresh_vaults_have_no_playlists() {
     });
 }
 
+/// Version of the migration that layers the seeded soundscapes.
+const SOUNDSCAPE_LAYERS_VERSION: i64 = 20_261_230_200_000;
+
+/// The layers of a seeded soundscape as `(soundscape, level, variation)`, in order.
+async fn layers_of(pool: &sqlx::SqlitePool, preset: &str) -> Vec<(String, i64, i64)> {
+    sqlx::query_as(
+        "SELECT soundscape_id, level_milli, variation_milli FROM music_soundscape_preset_sounds
+         WHERE preset_id = ? ORDER BY order_key",
+    )
+    .bind(preset)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
 #[test]
-fn fresh_vaults_seed_one_rain_preset_per_generated_sound() {
+fn fresh_vaults_seed_layered_soundscapes_over_every_generated_layer() {
     super::block_on(async {
-        let pool = migrated_memory_pool().await;
-        let presets: Vec<(String, String, i64, String, i64, String)> = sqlx::query_as(
-            "SELECT p.id, p.name, p.level_milli, s.soundscape_id, s.level_milli, s.order_key
-             FROM music_soundscape_presets p JOIN music_soundscape_preset_sounds s ON s.preset_id = p.id
-             ORDER BY p.id",
+        let pool = unseeded_memory_pool().await;
+        let presets: Vec<(String, i64, i64)> = sqlx::query_as(
+            "SELECT p.name, p.level_milli, COUNT(*)
+             FROM music_soundscape_presets p
+             JOIN music_soundscape_preset_sounds s ON s.preset_id = p.id
+             GROUP BY p.id ORDER BY p.name",
         )
         .fetch_all(&pool)
         .await
         .unwrap();
         assert_eq!(
             presets,
-            vec![
-                (
-                    "preset-generated-brown-noise".into(),
-                    "Rain (soft)".into(),
-                    1250,
-                    "generated-brown-noise".into(),
-                    1000,
-                    "c000".into()
-                ),
-                (
-                    "preset-generated-pink-noise".into(),
-                    "Rain (moderate)".into(),
-                    750,
-                    "generated-pink-noise".into(),
-                    1000,
-                    "c000".into()
-                ),
-                (
-                    "preset-generated-white-noise".into(),
-                    "Rain (heavy)".into(),
-                    500,
-                    "generated-white-noise".into(),
-                    1000,
-                    "c000".into()
-                ),
+            [
+                ("Ocean waves", 700, 2),
+                ("Rain (forest)", 900, 4),
+                ("Rain (heavy)", 1250, 4),
+                ("Rain (moderate)", 800, 4),
+                ("Rain (roof)", 650, 3),
+                ("Rain (soft)", 650, 3),
+                ("Rain (window)", 950, 4),
+                ("Stream", 650, 2),
+                ("Thunderstorm", 1200, 4),
+            ]
+            .map(|(name, level, layers)| (name.to_owned(), level, layers))
+        );
+        assert_eq!(
+            layers_of(&pool, "preset-generated-pink-noise").await,
+            [
+                ("generated-rain-steady-noise".into(), 1000, 300),
+                ("generated-rain-distant-noise".into(), 500, 200),
+                ("generated-rain-puddles-noise".into(), 350, 350),
+                ("generated-rain-dripping-noise".into(), 200, 300),
             ]
         );
         let state: (Option<String>, i64) = sqlx::query_as(
@@ -229,35 +240,170 @@ fn fresh_vaults_seed_one_rain_preset_per_generated_sound() {
         .await
         .unwrap();
         assert_eq!(state, (None, 0));
-        let layers: Vec<(String, String)> =
-            sqlx::query_as("SELECT id, icon FROM music_soundscapes ORDER BY id")
-                .fetch_all(&pool)
-                .await
-                .unwrap();
-        assert_eq!(
-            layers,
-            ["brown", "pink", "white"]
-                .map(|kind| (
-                    format!("generated-{kind}-noise"),
-                    "lucide:audio-lines".into()
-                ))
-                .to_vec()
-        );
-        let duplicate_generated = sqlx::query(
+        let mislabeled: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM music_soundscapes
+             WHERE id <> 'generated-' || generated_kind || '-noise' OR icon NOT LIKE 'lucide:%'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(mislabeled, 0);
+        let layers: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM music_soundscapes")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(layers, 15);
+        let captured: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_capture")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(captured, 0, "the first publication sends every row anyway");
+        for sql in [
             "INSERT INTO music_soundscapes (id, source_kind, generated_kind, name, availability, created_at_ms, updated_at_ms)
              VALUES ('second-white', 'generated-noise', 'white', 'White noise', 'available', 1, 1)",
-        )
-        .execute(&pool)
-        .await;
-        assert!(duplicate_generated.is_err());
-        for sql in [
+            "INSERT INTO music_soundscapes (id, source_kind, generated_kind, name, availability, created_at_ms, updated_at_ms)
+             VALUES ('generated-lava-noise', 'generated-noise', 'lava', 'Lava', 'available', 1, 1)",
             "UPDATE music_soundscape_presets SET level_milli = 2001",
             "UPDATE music_soundscape_preset_sounds SET level_milli = 1001",
             "UPDATE music_soundscape_preset_sounds SET level_milli = -1",
+            "UPDATE music_soundscape_preset_sounds SET variation_milli = 1001",
+            "UPDATE music_soundscape_preset_sounds SET variation_milli = -1",
             "UPDATE music_soundscape_preset_sounds SET order_key = ''",
         ] {
             assert!(sqlx::query(sql).execute(&pool).await.is_err(), "{sql}");
         }
+    });
+}
+
+#[test]
+fn layered_seeds_replace_only_the_plain_rains_nobody_changed() {
+    super::block_on(async {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::raw_sql("PRAGMA foreign_keys=ON")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let up_to = |last: i64| {
+            sqlx::migrate::Migrator::with_migrations(
+                crate::up_migrations()
+                    .filter(|migration| migration.version <= last)
+                    .cloned()
+                    .collect(),
+            )
+        };
+        up_to(SOUNDSCAPE_LAYERS_VERSION - 1)
+            .run(&pool)
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms) VALUES (zeroblob(16), 'vault', 0);
+             INSERT INTO sync_seeded_tables (table_id) VALUES (59), (60), (61);
+             UPDATE music_soundscape_presets SET level_milli = 650, name = 'My rain'
+             WHERE id = 'preset-generated-brown-noise';
+             UPDATE music_soundscape_preset_sounds SET level_milli = 700
+             WHERE preset_id = 'preset-generated-pink-noise';
+             DELETE FROM music_soundscape_presets WHERE id = 'preset-generated-white-noise';
+             UPDATE music_soundscape_state SET active_preset_id = 'preset-generated-brown-noise';
+             INSERT INTO music_soundscapes
+                 (id, source_kind, name, icon, availability, created_at_ms, updated_at_ms, version)
+             VALUES ('cafe', 'local-loop', 'Café', 'lucide:coffee', 'missing', 3, 4, 5);
+             INSERT INTO music_soundscape_presets
+                 (id, name, icon, level_milli, created_at_ms, updated_at_ms, version)
+             VALUES ('desk', 'Desk', 'lucide:moon', 1500, 3, 4, 5);
+             INSERT INTO music_soundscape_preset_sounds
+                 (preset_id, soundscape_id, order_key, level_milli, sync_key)
+             VALUES ('desk', 'cafe', 'a0', 400, 'desk-cafe'),
+                    ('desk', 'generated-white-noise', 'a1', 250, 'desk-white');
+             DELETE FROM sync_capture;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        up_to(SOUNDSCAPE_LAYERS_VERSION).run(&pool).await.unwrap();
+
+        // An untouched mix becomes the layered one, at the same distance from its default level.
+        let soft = "preset-generated-brown-noise";
+        assert_eq!(
+            layers_of(&pool, soft).await,
+            [
+                ("generated-rain-distant-noise".into(), 1000, 250),
+                ("generated-rain-leaves-noise".into(), 500, 400),
+                ("generated-rain-dripping-noise".into(), 350, 300),
+            ]
+        );
+        let upgraded: (String, i64, i64) = sqlx::query_as(
+            "SELECT name, level_milli, version FROM music_soundscape_presets WHERE id = ?",
+        )
+        .bind(soft)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(upgraded, ("My rain".into(), 338, 2));
+        let active: Option<String> =
+            sqlx::query_scalar("SELECT active_preset_id FROM music_soundscape_state")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(active.as_deref(), Some(soft));
+
+        // A changed mix, a deleted seed, and the listener's own soundscapes stay as they were.
+        assert_eq!(
+            layers_of(&pool, "preset-generated-pink-noise").await,
+            [("generated-pink-noise".into(), 700, 0)]
+        );
+        let recreated: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM music_soundscape_presets WHERE id = 'preset-generated-white-noise'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(recreated, 0);
+        assert_eq!(
+            layers_of(&pool, "desk").await,
+            [
+                ("cafe".into(), 400, 0),
+                ("generated-white-noise".into(), 250, 0),
+            ]
+        );
+        let own: (String, String, String, i64, i64, i64) = sqlx::query_as(
+            "SELECT name, icon, availability, created_at_ms, updated_at_ms, version
+             FROM music_soundscapes WHERE id = 'cafe'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            own,
+            (
+                "Café".into(),
+                "lucide:coffee".into(),
+                "missing".into(),
+                3,
+                4,
+                5
+            )
+        );
+
+        // These tables are already published, so only what changed waits to be published: rebuilding
+        // the tables captures nothing.
+        let captured: Vec<(i64, i64)> = sqlx::query_as(
+            "SELECT table_id, COUNT(*) FROM sync_capture GROUP BY table_id ORDER BY table_id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        // 12 layers, 6 new soundscapes and the upgraded one, and their layers with the noise it lost.
+        assert_eq!(captured, [(59, 12), (60, 7), (61, 19 + 3 + 1)]);
+        let violations = sqlx::query("PRAGMA foreign_key_check")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert!(violations.is_empty());
     });
 }
 

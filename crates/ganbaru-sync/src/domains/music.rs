@@ -84,6 +84,9 @@ pub const MAX_RATE_MILLI: i64 = 2000;
 /// Level of one sound in a soundscape preset, in thousandths.
 pub const MAX_SOUND_LEVEL_MILLI: i64 = 1000;
 
+/// Widest natural variation of a sound in a soundscape preset, in thousandths.
+pub const MAX_SOUND_VARIATION_MILLI: i64 = 1000;
+
 /// Overall level of a soundscape preset, in thousandths.
 pub const MAX_PRESET_LEVEL_MILLI: i64 = 2000;
 
@@ -232,7 +235,23 @@ mod allowed {
         "much-more-often",
     ];
     pub const SOUNDSCAPE_SOURCE_KINDS: &[&str] = &["generated-noise", "local-loop", "bundled-loop"];
-    pub const GENERATED_KINDS: &[&str] = &["white", "pink", "brown"];
+    pub const GENERATED_KINDS: &[&str] = &[
+        "rain-distant",
+        "rain-steady",
+        "rain-heavy",
+        "rain-leaves",
+        "rain-window",
+        "rain-roof",
+        "rain-puddles",
+        "rain-dripping",
+        "thunder",
+        "wind",
+        "stream",
+        "waves",
+        "brown",
+        "pink",
+        "white",
+    ];
     pub const OWNER_KINDS: &[&str] = &[
         "project-default",
         "event-default",
@@ -302,7 +321,7 @@ pub fn spotify_playlist_id(identity_key: &str) -> Option<&str> {
         .filter(|id| is_spotify_id(id))
 }
 
-/// Key of the seeded generated noise soundscape of `kind`.
+/// Key of the seeded generated soundscape of `kind`.
 pub fn generated_soundscape_key(kind: &str) -> String {
     format!("generated-{kind}-noise")
 }

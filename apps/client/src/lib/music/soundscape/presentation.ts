@@ -1,13 +1,15 @@
-import type { MusicGeneratedNoiseKind, MusicSoundscapeDefinition } from "./contracts";
+import { GENERATED_SOUND_KINDS, type MusicSoundscapeDefinition } from "./contracts";
 
-/** Present the gentlest rain-like texture first without changing stored identities. */
-export const RAIN_NOISE_ORDER: readonly MusicGeneratedNoiseKind[] = ["brown", "pink", "white"];
+/** Position of a generated sound in lists. */
+function generatedSoundRank(definition: MusicSoundscapeDefinition): number {
+  return definition.generatedKind ? GENERATED_SOUND_KINDS.indexOf(definition.generatedKind) : GENERATED_SOUND_KINDS.length;
+}
 
-/** Return generated sounds in their deliberate low-to-high intensity order. */
+/** Return the generated sounds in the order of {@link GENERATED_SOUND_KINDS}. */
 export function orderedGeneratedSounds(definitions: readonly MusicSoundscapeDefinition[]): MusicSoundscapeDefinition[] {
   return definitions
     .filter((entry) => entry.sourceKind === "generated-noise")
-    .sort((left, right) => RAIN_NOISE_ORDER.indexOf(left.generatedKind ?? "brown") - RAIN_NOISE_ORDER.indexOf(right.generatedKind ?? "brown"));
+    .sort((left, right) => generatedSoundRank(left) - generatedSoundRank(right));
 }
 
 /**

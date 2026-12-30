@@ -17,6 +17,7 @@ static DELIVERY_GATE: LazyLock<Arc<tokio::sync::Semaphore>> =
 struct AcceptedPresetSound {
     soundscape_id: String,
     level_milli: i64,
+    variation_milli: i64,
     generated_kind: Option<String>,
     source_kind: String,
 }
@@ -163,7 +164,8 @@ async fn read_preset(
     };
     // A preset holds at most MAX_SOUNDSCAPE_LAYERS sounds, so the limit never hides a playable one.
     let sounds: Vec<AcceptedPresetSound> = sqlx::query_as(
-        "SELECT ps.soundscape_id, ps.level_milli, s.generated_kind, s.source_kind
+        "SELECT ps.soundscape_id, ps.level_milli, ps.variation_milli, s.generated_kind,
+                s.source_kind
          FROM music_soundscape_preset_sounds ps
          JOIN music_soundscapes s ON s.id = ps.soundscape_id
          WHERE ps.preset_id = ? AND length(CAST(s.id AS BLOB)) <= ?
@@ -228,7 +230,7 @@ fn layer(
         generated_kind,
         local_path,
         level: ganbaru_music_library::from_thousandths(sound.level_milli),
-        variation: 0.0,
+        variation: ganbaru_music_library::from_thousandths(sound.variation_milli),
     })
 }
 

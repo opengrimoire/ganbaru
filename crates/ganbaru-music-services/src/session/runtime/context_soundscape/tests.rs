@@ -24,8 +24,11 @@ async fn native_music_background_assignment_and_selection_roll_back_with_the_sou
     .unwrap();
     assert!(!prepared.missing);
     let request = prepared.action.as_ref().unwrap().as_ref().unwrap();
-    assert_eq!(request.source_id, "generated-brown-noise");
-    assert_eq!(request.preset_level, 1.25);
+    assert_eq!(request.source_id, "generated-rain-distant-noise");
+    assert_eq!(request.generated_kind, Some(LayerKind::RainDistant));
+    assert_eq!((request.level, request.variation), (1.0, 0.25));
+    assert_eq!(request.extra_sources.len(), 2);
+    assert_eq!(request.preset_level, 0.65);
     assert!(
         sqlx::query_scalar::<_, bool>("SELECT automatic_intent FROM music_soundscape_state")
             .fetch_one(&mut *transaction)
@@ -234,16 +237,16 @@ async fn native_music_background_preset_layers_available_sounds_in_order_with_th
         .execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO music_soundscape_presets (id, name, icon, level_milli, created_at_ms, updated_at_ms) VALUES ('preset', 'Desk', 'lucide:cloud', 1500, 1, 1), ('empty', 'Empty', 'lucide:cloud', 500, 1, 1)")
         .execute(&pool).await.unwrap();
-    for (position, (id, level)) in [
-        (&ids[1], 800),
-        (&"local-storm".to_string(), 1_000),
-        (&ids[0], 300),
+    for (position, (id, level, variation)) in [
+        (&ids[1], 800, 0),
+        (&"local-storm".to_string(), 1_000, 0),
+        (&ids[0], 300, 450),
     ]
     .into_iter()
     .enumerate()
     {
-        sqlx::query("INSERT INTO music_soundscape_preset_sounds (preset_id, order_key, soundscape_id, level_milli, sync_key) VALUES ('preset', ?, ?, ?, lower(hex(randomblob(16))))")
-            .bind(format!("a{position}")).bind(id).bind(level).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO music_soundscape_preset_sounds (preset_id, order_key, soundscape_id, level_milli, variation_milli, sync_key) VALUES ('preset', ?, ?, ?, ?, lower(hex(randomblob(16))))")
+            .bind(format!("a{position}")).bind(id).bind(level).bind(variation).execute(&pool).await.unwrap();
     }
     let mut transaction = pool.begin().await.unwrap();
     for preset in ["empty", "deleted"] {
@@ -268,15 +271,15 @@ async fn native_music_background_preset_layers_available_sounds_in_order_with_th
     assert!(!prepared.missing);
     let request = prepared.action.unwrap().unwrap();
     assert_eq!(request.source_id, ids[1]);
-    assert_eq!(request.level, 0.8);
+    assert_eq!((request.level, request.variation), (0.8, 0.0));
     assert_eq!(request.preset_level, 1.5);
     assert_eq!(
         request
             .extra_sources
             .iter()
-            .map(|layer| (layer.source_id.as_str(), layer.level))
+            .map(|layer| (layer.source_id.as_str(), layer.level, layer.variation))
             .collect::<Vec<_>>(),
-        vec![(ids[0].as_str(), 0.3)]
+        vec![(ids[0].as_str(), 0.3, 0.45)]
     );
     transaction.commit().await.unwrap();
     let state = ganbaru_music_library::soundscapes::state(&pool)
@@ -329,4 +332,21 @@ async fn native_music_background_local_loop_plays_only_from_this_devices_recorde
     assert_eq!(request.source_id, "local-storm");
     assert_eq!(request.local_path.as_deref(), file.to_str());
     assert_eq!(request.level, 0.7);
+}
+
+#[tokio::test]
+async fn native_music_every_seeded_generated_sound_has_a_voice() {
+    let pool = super::super::context::test_pool().await;
+    let seeded = ganbaru_music_library::soundscapes::definitions(&pool, &BTreeMap::new())
+        .await
+        .unwrap();
+    let kinds: Vec<_> = seeded
+        .iter()
+        .filter_map(|definition| definition.generated_kind)
+        .map(|kind| LayerKind::from_name(kind.as_ref()))
+        .collect();
+    assert_eq!(kinds.len(), LayerKind::ALL.len());
+    for kind in LayerKind::ALL {
+        assert!(kinds.contains(&Some(kind)), "{}", kind.as_str());
+    }
 }

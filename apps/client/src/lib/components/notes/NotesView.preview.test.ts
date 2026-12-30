@@ -119,6 +119,8 @@ vi.mock("$lib/stores/projects.svelte", async () => {
     projectsForGroup: (id: string) => projects.filter((project) => project.groupId === id),
     projectsForGroupIncludingInactive: (id: string) => projects.filter((project) => project.groupId === id),
     isProjectStarred: () => false,
+    isViewStarred: () => false,
+    activeViewId: null,
     views: [], contentViewTypes: [],
     viewsForProject: (projectId: string) => {
       const id = backend.projectNotesViews.get(projectId);
@@ -394,6 +396,7 @@ describe("Notes preview ownership", () => {
 
   it("updates the header and sidebar when the top-bar selector opens a note from another group", async () => {
     const { notes, other } = await setup();
+    backend.projectNotesViews.set("other-project", "other-notes");
     notes.explorerCollapsed = false;
     await tick();
     // Named by their written label, without the initials an avatar draws before it.
@@ -406,6 +409,11 @@ describe("Notes preview ownership", () => {
     namedButton("Other group")!.click();
     await vi.waitFor(() => expect(namedButton("Other project")).toBeDefined());
     namedButton("Other project")!.focus();
+    const notesViewRow = () => document.querySelector<HTMLButtonElement>(
+      '[data-project-navigator-views="other-project"] [data-project-place="notes"]',
+    );
+    await vi.waitFor(() => expect(notesViewRow()).not.toBeNull());
+    notesViewRow()!.dispatchEvent(new Event("pointerenter"));
     await vi.waitFor(() => expect(namedButton("Other project note")).toBeDefined());
     namedButton("Other project note")!.click();
     await vi.waitFor(() => expect(notes.loadedPage?.id).toBe(other.page.id));

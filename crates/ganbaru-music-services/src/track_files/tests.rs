@@ -1,8 +1,8 @@
 use super::*;
 use crate::test_support::{RecordingPlayback, start};
 use ganbaru_pomodoro::NoFocusPhases;
-use ganbaru_vault::access::VaultAccess;
 use ganbaru_vault::db::DatabaseState;
+use ganbaru_vault::db::resolved_vault::resolved_vault;
 use ganbaru_vault::test_support::{TestDirectory, activate_test_vault};
 use ganbaru_vault::write_fence::VaultWriteFence;
 use sqlx::SqlitePool;
@@ -212,6 +212,33 @@ async fn only_a_complete_library_clears_the_name_of_another_device() {
     assert_eq!(named, Some(sha256(b"theirs")));
     let (named, _, _) = desk.run(TrackChange::Settled).await;
     assert_eq!(named, None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pass_goes_on_only_while_its_vault_stays_active() {
+    let desk = Desk::new().await;
+    let active = desk.vault.connect_active().await.expect("open the vault");
+    resolved_vault().invalidate();
+    assert!(!active.is_current());
+    assert_eq!(still_active(&desk.vault, &active), Ok(true));
+
+    activate_test_vault(
+        desk.device.path(),
+        &desk.device.path().join("other"),
+        "other-vault",
+        "device",
+    )
+    .expect("activate another vault");
+    assert_eq!(still_active(&desk.vault, &active), Ok(false));
+
+    let other = desk
+        .vault
+        .connect_active()
+        .await
+        .expect("open the other vault");
+    resolved_vault().invalidate();
+    other.pool.close().await;
+    assert_eq!(still_active(&desk.vault, &other), Ok(false));
 }
 
 #[test]

@@ -15,6 +15,8 @@ use ganbaru_sync::manifest::vault::music;
 #[cfg(desktop)]
 use ganbaru_sync_replica::assets::FileStamp;
 use ganbaru_sync_replica::assets::{AssetOriginal, AssetOriginals};
+use ganbaru_vault::access::VaultAccess;
+use ganbaru_vault::db::resolved_vault::ActiveVault;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -122,6 +124,13 @@ pub fn schedule(service: &MusicService, change: TrackChange) {
     });
 }
 
+/// Whether the pass still writes to the active vault. The generation of the resolved vault also
+/// moves when the same vault stays active, so a moved one stops the pass only when the vault is
+/// another one or its pool closed.
+fn still_active(vault: &VaultAccess, active: &ActiveVault) -> Result<bool, String> {
+    Ok(active.is_current() || (!active.pool.is_closed() && vault.vault_id()? == active.vault_id))
+}
+
 /// Runs one pass and tells open views when an item changed.
 pub async fn reconcile(service: &MusicService, change: TrackChange) -> Result<(), String> {
     let _running = service.track_files().running.lock().await;
@@ -143,7 +152,7 @@ pub async fn reconcile(service: &MusicService, change: TrackChange) -> Result<()
     let mut saved = listed.clone();
     let mut changed = false;
     for batch in tracks.chunks(BATCH) {
-        if !active.is_current() {
+        if !still_active(vault, &active)? {
             return Ok(());
         }
         // Hashing takes long, so it comes first: a sync pass finds the list of originals saved
@@ -157,7 +166,7 @@ pub async fn reconcile(service: &MusicService, change: TrackChange) -> Result<()
                     eprintln!("synced music file of {}: {error}", track.item_id);
                     None
                 });
-            if !active.is_current() {
+            if !still_active(vault, &active)? {
                 return Ok(());
             }
             files.push((track, previous, shared));
@@ -397,7 +406,7 @@ async fn shared_file(
 /// Moves a complete copy to its place in the vault.
 #[cfg(target_os = "android")]
 fn keep_copy(
-    vault: &ganbaru_vault::access::VaultAccess,
+    vault: &VaultAccess,
     vault_root: &Path,
     incoming: &Path,
     content_type: &str,

@@ -6,6 +6,7 @@ import {
   adoptWorkspaceTabGroup,
   closeWorkspaceTab,
   createWorkspaceTab,
+  sameTabSurface,
   DEFAULT_SPLIT_RATIO,
   defaultWorkspaceTabsState,
   insertWorkspaceTab,
@@ -960,5 +961,44 @@ describe("groups from another window", () => {
     expect(parseWorkspaceTabGroupWindow(raw({ ...moved(), tabs: [...moved().tabs, tab("a", "projects")] }), ALL_KINDS)).toBeNull();
     expect(parseWorkspaceTabGroupWindow(raw(here()), ALL_KINDS)).toBeNull();
     expect(parseWorkspaceTabGroupWindow(null, ALL_KINDS)).toBeNull();
+  });
+});
+
+describe("sameTabSurface", () => {
+  const view = (projectId: string, id: string, place?: { type: "notes-page" | "chat-channel"; id: string }): WorkspaceTabLocation => ({
+    kind: "projects",
+    projectId,
+    item: place ? { type: "project-view", id, place } : { type: "project-view", id },
+  });
+
+  it("keeps the surface between two pages or two channels of different projects", () => {
+    expect(sameTabSurface(
+      view("a", "notes-a", { type: "notes-page", id: "p1" }),
+      view("b", "notes-b", { type: "notes-page", id: "p2" }),
+    )).toBe(true);
+    expect(sameTabSurface(
+      view("a", "chat-a", { type: "chat-channel", id: "c1" }),
+      view("b", "chat-b", { type: "chat-channel", id: "c2" }),
+    )).toBe(true);
+  });
+
+  it("changes the surface between a page and a channel, or between different views without a place", () => {
+    expect(sameTabSurface(
+      view("a", "notes-a", { type: "notes-page", id: "p1" }),
+      view("a", "chat-a", { type: "chat-channel", id: "c1" }),
+    )).toBe(false);
+    expect(sameTabSurface(view("a", "overview-a"), view("b", "overview-b"))).toBe(false);
+    expect(sameTabSurface(view("a", "overview-a"), view("a", "tasks-a"))).toBe(false);
+    expect(sameTabSurface(view("a", "notes-a"), view("a", "notes-a", { type: "notes-page", id: "p1" }))).toBe(false);
+  });
+
+  it("keeps the surface of the same item and changes it across kinds or from a new tab", () => {
+    expect(sameTabSurface(view("a", "overview-a"), view("a", "overview-a"))).toBe(true);
+    expect(sameTabSurface(
+      { kind: "notes", projectId: null, item: { type: "notes-page", id: "p1" } },
+      view("a", "notes-a", { type: "notes-page", id: "p2" }),
+    )).toBe(false);
+    expect(sameTabSurface(null, view("a", "overview-a"))).toBe(false);
+    expect(sameTabSurface(null, null)).toBe(true);
   });
 });

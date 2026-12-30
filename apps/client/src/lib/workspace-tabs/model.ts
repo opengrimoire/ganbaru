@@ -132,6 +132,19 @@ export function sameTabItem(a: WorkspaceTabItem | null, b: WorkspaceTabItem | nu
   return true;
 }
 
+/**
+ * Whether two locations show the same surface, so going from one to the other changes what the surface holds and not
+ * its layout: the same item, or a page or channel in both, in whatever project.
+ */
+export function sameTabSurface(a: WorkspaceTabLocation | null, b: WorkspaceTabLocation | null): boolean {
+  if (!a || !b) return a === b;
+  if (a.kind !== b.kind) return false;
+  const placeA = contentPlaceOf(a.item) ?? (a.item?.type === "project-view" ? null : a.item);
+  const placeB = contentPlaceOf(b.item) ?? (b.item?.type === "project-view" ? null : b.item);
+  if (placeA && placeB) return placeA.type === placeB.type;
+  return a.projectId === b.projectId && sameTabItem(a.item, b.item);
+}
+
 export function sameTabLocation(a: WorkspaceTabLocation | null, b: WorkspaceTabLocation | null): boolean {
   if (!a || !b) return a === b;
   return a.kind === b.kind && a.projectId === b.projectId && sameTabItem(a.item, b.item);

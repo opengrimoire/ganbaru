@@ -42,7 +42,7 @@
     reloads?: Readonly<Record<WorkspacePaneScope, number>>;
     /** The most views that stay mounted and hidden after leaving the screen, so switching back to one rebuilds nothing. */
     keptViewLimit?: number;
-    /** Whether the shown tabs are still moving their views to their own places, so the views show another tab's place. */
+    /** Whether the shown tabs are still moving their views to a surface they did not show, so the views hold another layout. */
     restoring?: boolean;
     content: Snippet<[WorkspaceShownPane]>;
     /** The size of the area the panes share, which decides how a split can show. */

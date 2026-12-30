@@ -66,6 +66,7 @@ import {
   workspaceTabIdAtPosition,
   workspaceTabSplit,
   sameTabLocation,
+  sameTabSurface,
   type ClosedWorkspaceTab,
   type WorkspacePaneScope,
   type WorkspaceSplitOrientation,
@@ -182,6 +183,10 @@ function createTabId(): string {
 
 let tabsState = $state.raw<WorkspaceTabsState>(defaultWorkspaceTabsState(availableAppViews(), createTabId));
 let restoring = $state(false);
+/** Whether the restore in progress takes the active tab's pane to another surface than the one it last showed. */
+let restoringSurface = $state(false);
+/** The location the active tab's pane last showed, which a restore compares with the one it applies. */
+let shownLocation: WorkspaceTabLocation | null = null;
 /**
  * The address field of the active tab, like a browser's address bar. A new tab always shows it; another tab shows it
  * while `editing` names it, as after F6. `focusRequest` grows each time a gesture asks for the field, so it takes the
@@ -405,6 +410,7 @@ function movedTab(
 function cancelRestore(): void {
   restoreSequence += 1;
   restoring = false;
+  restoringSurface = false;
 }
 
 /**
@@ -423,6 +429,8 @@ async function restoreShownTabs(): Promise<void> {
   const partner = partnerTab();
   const sequence = ++restoreSequence;
   restoring = true;
+  restoringSurface = !sameTabSurface(shownLocation, tab.location);
+  shownLocation = tab.location;
   if (tab.location) navigation?.commit(tab.location.kind);
   const isCurrent = () => sequence === restoreSequence && tabsState.activeTabId === tab.id;
   const partnerIsCurrent = () => isCurrent() && partnerTab()?.id === partner?.id;
@@ -436,6 +444,7 @@ async function restoreShownTabs(): Promise<void> {
   } finally {
     if (sequence === restoreSequence) {
       restoring = false;
+      restoringSurface = false;
     }
   }
 }
@@ -451,6 +460,7 @@ function commitState(next: WorkspaceTabsState): void {
  */
 function recordLocation(tab: WorkspaceTab, location: WorkspaceTabLocation): void {
   if (!connection) return;
+  shownLocation = location;
   setState(updateWorkspaceTab(tabsState, tab.id, movedTab(connection.adapter, tab, location)));
 }
 
@@ -1467,6 +1477,13 @@ export function getWorkspaceTabs() {
      */
     get restoring(): boolean {
       return restoring;
+    },
+    /**
+     * Whether the restore in progress changes the surface of the active tab's pane, so the pane holds a layout that
+     * the tab does not show. A restore between two pages or two channels keeps the surface and only changes its content.
+     */
+    get restoringSurface(): boolean {
+      return restoringSurface;
     },
     /** The kinds a tab can show in this window. */
     get kinds(): readonly View[] {

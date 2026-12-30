@@ -57,44 +57,9 @@ h1 {
   text-wrap: balance;
 }
 
-/* What blocks the site: the kind of rule, its name, and the time that a limit allows. */
-.source {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  column-gap: 8px;
-  max-width: 100%;
-  margin-top: 16px;
-  padding: 4px 12px;
-  border: 1px solid var(--track);
-  border-radius: 8px;
-  color: var(--muted-foreground);
-  font-size: 13px;
-  line-height: 20px;
-  overflow-wrap: anywhere;
-}
-
-.source[hidden] {
-  display: none;
-}
-
-.source-name {
-  color: var(--foreground);
-  font-weight: 500;
-}
-
-.source-budget::before {
-  margin-right: 8px;
-  content: "\b7";
-}
-
 .copy {
   margin-top: 8px;
   color: var(--muted-foreground);
-}
-
-.source:not([hidden]) + .copy {
-  margin-top: 16px;
 }
 
 /* The line keeps its height, so the button stays in place when the text changes. */

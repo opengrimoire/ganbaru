@@ -10,7 +10,6 @@ const blockedPageId = new URLSearchParams(location.search).get("blocked") ?? "";
 const page = document.getElementById("page");
 const iconElement = document.getElementById("icon");
 const titleElement = document.getElementById("title");
-const sourceElement = document.getElementById("source");
 const copyElement = document.getElementById("copy");
 const detailElement = document.getElementById("detail");
 const closeButton = document.getElementById("close");
@@ -26,7 +25,6 @@ function render(state) {
   const view = blockedView(state, messages);
   document.title = view.title;
   titleElement.textContent = view.title;
-  renderSource(view.source);
   copyElement.textContent = view.copy;
   detailElement.textContent = view.detail ?? "";
   detailElement.hidden = view.detail === null;
@@ -35,24 +33,6 @@ function render(state) {
     iconElement.src = chrome.runtime.getURL(`/_favicon/?pageUrl=${pageUrl}&size=64`);
   }
   page.classList.add("ready");
-}
-
-/**
- * Shows what blocks the site, one part of the line for each thing it says.
- *
- * @param {import("./blocked-view.js").BlockedSource | null} source
- */
-function renderSource(source) {
-  const parts = source
-    ? [["source-label", source.label], ["source-name", source.name], ["source-budget", source.budget]]
-    : [];
-  sourceElement.replaceChildren(...parts.filter(([, text]) => text).map(([className, text]) => {
-    const part = document.createElement("span");
-    part.className = className;
-    part.textContent = text;
-    return part;
-  }));
-  sourceElement.hidden = source === null;
 }
 
 /**

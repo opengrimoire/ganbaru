@@ -1,20 +1,11 @@
 /** @typedef {import("./messages.js").Messages} Messages */
 
 /**
- * What blocks the site.
- *
- * @typedef {object} BlockedSource
- * @property {string} label Kind of rule, or empty when the name says it.
- * @property {string} name Name of the limit, the category, or the list.
- * @property {string} budget Time that a limit allows, or empty.
- */
-
-/**
  * Text of the block page.
  *
  * @typedef {object} BlockedView
- * @property {string} title
- * @property {BlockedSource | null} source What blocks the site, or null when it is unknown.
+ * @property {string} title Names the site and, when it is known, the category or the limit that
+ *   blocks it.
  * @property {string} copy
  * @property {string | null} detail Time left in the phase or what the session waits for, empty
  *   when it does not matter or is unknown, or null when no session decides the block.
@@ -33,16 +24,16 @@ export function blockedView(state, messages) {
   const source = isRecord(state?.blockSource) ? state.blockSource : null;
   const period = limitPeriod(source, rule);
   if (period) {
+    // The limit of a built-in category has the name of the category in the browser language.
+    const limit = categoryName(source?.category, messages) || text(source?.name);
     return {
-      title: messages.siteLimitReached[period](host),
-      source: limitSource(source, period, messages),
+      title: messages.siteLimitReached[period](host, limit),
       copy: limitReturn(source, period, messages),
       detail: null,
     };
   }
   return {
-    title: messages.siteBlocked(host),
-    source: ruleSource(source, rule, messages),
+    title: ruleTitle(host, source, rule, messages),
     copy: messages.encouragement,
     detail: sessionDetail(state, messages),
   };
@@ -82,26 +73,8 @@ function limitPeriod(source, rule) {
 }
 
 /**
- * Names the limit that ran out. The limit of a built-in category has the name of the category in
- * the language of the browser.
- *
- * @param {Record<string, unknown> | null} source
- * @param {"day" | "week"} period
- * @param {Messages} messages
- * @returns {BlockedSource | null}
- */
-function limitSource(source, period, messages) {
-  const name = categoryName(source?.category, messages) || text(source?.name);
-  if (!name) return null;
-  const seconds = source?.limitSeconds;
-  const budget = typeof seconds === "number" && seconds >= 60
-    ? messages.limitBudget[period](formatMinutes(seconds, messages.locale))
-    : "";
-  return { label: messages.blockSource.limit, name, budget };
-}
-
-/**
- * Says when the site returns. A week names the day after its last one.
+ * Says when the site returns, after the time that the limit allows when the host sends it. A week
+ * names the day after its last one.
  *
  * @param {Record<string, unknown> | null} source
  * @param {"day" | "week"} period
@@ -109,10 +82,13 @@ function limitSource(source, period, messages) {
  * @returns {string}
  */
 function limitReturn(source, period, messages) {
-  const weekday = period === "week"
-    ? weekdayAfter(source?.windowEndLocalDate, messages.locale)
-    : null;
-  return weekday ? messages.limitReturnOn(weekday) : messages.limitReturn[period];
+  const seconds = source?.limitSeconds;
+  const budget = typeof seconds === "number" && seconds >= 60
+    ? formatMinutes(seconds, messages.locale)
+    : "";
+  return period === "week"
+    ? messages.limitReturn.week(budget, weekdayAfter(source?.windowEndLocalDate, messages.locale))
+    : messages.limitReturn.day(budget);
 }
 
 /**
@@ -129,21 +105,22 @@ function weekdayAfter(localDate, locale) {
 }
 
 /**
- * Names the rule that blocks a site during a session.
+ * Titles a site that a session blocks. A site of a category names the category, which is in the
+ * language of the browser when it is a built-in one. A site of the blocked websites needs no more
+ * than its own name.
  *
+ * @param {string | null} host
  * @param {Record<string, unknown> | null} source
  * @param {string} rule Rule label of the host, which holds the English name of a category.
  * @param {Messages} messages
- * @returns {BlockedSource | null}
+ * @returns {string}
  */
-function ruleSource(source, rule, messages) {
-  const sources = messages.blockSource;
-  if (source?.kind === "website") return { label: "", name: sources.website, budget: "" };
-  if (source?.kind === "not_allowed") return { label: "", name: sources.notAllowed, budget: "" };
-  const name = source?.kind === "category"
+function ruleTitle(host, source, rule, messages) {
+  if (source?.kind === "not_allowed") return messages.siteNotAllowed(host);
+  const category = source?.kind === "category"
     ? categoryName(source.id, messages) || builtInLabel(rule)
     : source?.kind === "custom_category" ? text(source.name) : "";
-  return name ? { label: sources.category, name, budget: "" } : null;
+  return category ? messages.siteBlockedAs(host, category) : messages.siteBlocked(host);
 }
 
 /**

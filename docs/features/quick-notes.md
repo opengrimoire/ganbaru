@@ -49,7 +49,7 @@ Cards use a responsive masonry layout, in two compact columns on phones. Pointer
 
 Several notes can be selected to act on them together, with a touch hold on phones. A bar can select every note of the current view. Its actions are pin, color, tag, archive, and Trash, or restore and permanent delete in Trash.
 
-On desktop, the collection works from the keyboard. The first arrow key selects the first note, and later ones move the selection to the note a person sees in that direction. Up and Down keep to the same column, and Left and Right go to the note beside, so cards of different heights do not lose the line of travel. Shift with an arrow key widens the selection to every card between the start and the current note, and moving back gives cards up again. A right click also selects a note, and the arrow keys continue from it. Enter opens the note while only one is selected. Ctrl+A selects every note, Ctrl+D archives, Delete moves to Trash, and Ctrl+C copies the text. Ctrl+P pins, Ctrl+K opens the colors, and Ctrl+G opens the tags. In Archive and Trash, Ctrl+D brings the notes back, and in Trash, Delete asks to delete them permanently. The tooltips of the selection bar name these shortcuts.
+On desktop, the collection works from the keyboard. The first arrow key selects the first note, and later ones move the selection to the note a person sees in that direction. Up and Down keep to the same column, and Left and Right go to the note beside, so cards of different heights do not lose the line of travel. Shift with an arrow key widens the selection to every card between the start and the current note, and moving back gives cards up again. A right click also selects a note, and the arrow keys continue from it. Enter opens the note while only one is selected. Ctrl+A selects every note, Ctrl+D archives, Delete moves to Trash, and Ctrl+C copies the text. Ctrl+P pins, Ctrl+K opens the colors, and Ctrl+T opens the tags. In Archive and Trash, Ctrl+D brings the notes back, and in Trash, Delete asks to delete them permanently. The tooltips of the selection bar name these shortcuts.
 
 ### Search
 
@@ -63,7 +63,7 @@ The editor has an optional title and one multiline body. The body supports two h
 
 On phones the editor fills the screen in the note color, with a toolbar above the keyboard. On desktop the editor is a dialog with the same actions in its footer. Duplicate saves the note first, then continues editing an unpinned copy. Copy text puts the body and checklist text on the clipboard, without the title. Cards and the selection bar have the same action; several notes are separated by a blank line.
 
-On desktop, the open note has the same shortcuts for pin, color, tag, and archive. Ctrl+M opens the reminders, and Ctrl+Shift+8 shows or hides the checkboxes. Ctrl+Shift+Delete moves the note to Trash, because Delete, Ctrl+A, and Ctrl+C belong to the text. The tag and reminder pickers work with Up, Down, and Enter. A picker opened by its shortcut returns the caret to the text when it closes.
+On desktop, the open note has the same shortcuts for pin, color, tag, and archive. Ctrl+R opens the reminders, and Ctrl+Shift+8 shows or hides the checkboxes. Ctrl+Shift+Delete moves the note to Trash, because Delete, Ctrl+A, and Ctrl+C belong to the text. The tag and reminder pickers work with Up, Down, and Enter. A choice in a picker that its shortcut opened closes the picker, and the caret returns to the text.
 
 ### Checklists
 
@@ -138,7 +138,7 @@ A note can have up to 32 reminders. The bell in the editor, and on a pointed car
 - Next Monday at 8:00 AM.
 - A custom date and time.
 
-Each choice adds or removes that time at once, so several can be set. Cards show the next upcoming reminder and how many more there are. Times that have passed cannot be added. A fired reminder stays on the note until it is removed.
+Each choice adds or removes that time at once. A panel that the bell opened stays open, so a person can set several times. On desktop, the custom choice shows the times beside the calendar. Cards show the next upcoming reminder and how many more there are. Times that have passed cannot be added. A fired reminder stays on the note until it is removed.
 
 A reminder shows a notification with the note's title and the start of its text. Selecting the notification opens the note.
 

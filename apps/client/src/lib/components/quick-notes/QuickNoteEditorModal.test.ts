@@ -341,9 +341,16 @@ describe("QuickNoteEditorModal", () => {
     press("p");
     expect(buttonWithLabel("Unpin note").title).toBe("Unpin note (Ctrl + P)");
 
-    press("g");
+    press("t");
     await vi.advanceTimersByTimeAsync(0);
     expect(document.activeElement?.textContent).toContain("No tag");
+    document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.activeElement).toBe(titleInput());
+
+    press("r");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.activeElement?.closest("[role='dialog']")?.getAttribute("aria-label")).toBe("Remind me");
     document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     await vi.advanceTimersByTimeAsync(0);
     expect(document.activeElement).toBe(titleInput());

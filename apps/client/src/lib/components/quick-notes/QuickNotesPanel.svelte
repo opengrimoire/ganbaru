@@ -775,6 +775,8 @@
       void selectEverything();
       return true;
     }
+    // No action of the collection uses this key. Keeping it stops a webview that reloads the page with Ctrl+R.
+    if (action === "reminder") return true;
     if (!selectionShown) return false;
     const inTrash = renderedCollection === "trash";
     switch (action) {

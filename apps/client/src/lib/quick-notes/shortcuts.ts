@@ -21,8 +21,8 @@ export const QUICK_NOTE_SHORTCUTS = {
   trashOpenNote: `${SHORTCUT_MODIFIER_TOKEN} + Shift + Delete`,
   pin: `${SHORTCUT_MODIFIER_TOKEN} + P`,
   color: `${SHORTCUT_MODIFIER_TOKEN} + K`,
-  tag: `${SHORTCUT_MODIFIER_TOKEN} + G`,
-  reminder: `${SHORTCUT_MODIFIER_TOKEN} + M`,
+  tag: `${SHORTCUT_MODIFIER_TOKEN} + T`,
+  reminder: `${SHORTCUT_MODIFIER_TOKEN} + R`,
   checklist: `${SHORTCUT_MODIFIER_TOKEN} + Shift + 8`,
   bold: `${SHORTCUT_MODIFIER_TOKEN} + B`,
   italic: `${SHORTCUT_MODIFIER_TOKEN} + I`,
@@ -44,8 +44,8 @@ const MODIFIER_ACTIONS: Readonly<Record<string, QuickNoteKeyAction>> = {
   d: "archive",
   p: "pin",
   k: "color",
-  g: "tag",
-  m: "reminder",
+  t: "tag",
+  r: "reminder",
 };
 
 const ARROW_DIRECTIONS: Readonly<Record<string, CardDirection>> = {

@@ -32,6 +32,8 @@ describe("quickNoteKeyAction", () => {
     expect(quickNoteKeyAction(key("d", { ctrlKey: true }), MAC)).toBeNull();
     expect(quickNoteKeyAction(key("d", { ctrlKey: true, shiftKey: true }), LINUX)).toBeNull();
     expect(quickNoteKeyAction(key("d", { ctrlKey: true, altKey: true }), LINUX)).toBeNull();
+    expect(quickNoteKeyAction(key("t", { ctrlKey: true }), LINUX)).toBe("tag");
+    expect(quickNoteKeyAction(key("r", { ctrlKey: true }), LINUX)).toBe("reminder");
   });
 
   it("reads the checklist key by its place, because Shift changes its character per layout", () => {

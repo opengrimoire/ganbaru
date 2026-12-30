@@ -11,7 +11,6 @@
     scope,
     hidden,
     painted,
-    concealed = false,
     order,
     basis,
     onFocus,
@@ -25,8 +24,6 @@
     hidden: boolean;
     /** Whether the view paints no content surface of its own, so the pane paints it. */
     painted: boolean;
-    /** Whether the view still shows the place of another tab, so its content stays unpainted until it shows this one. */
-    concealed?: boolean;
     order: number;
     /** Fixed share of the split for the first pane, or null for the pane that takes the rest. */
     basis: string | null;
@@ -52,8 +49,7 @@
   bind:this={root}
   class="workspace-pane relative min-h-0 min-w-0 overflow-hidden rounded-(--content-radius)"
   class:hidden
-  class:surface-content={painted || concealed}
-  class:workspace-pane-concealed={concealed}
+  class:surface-content={painted}
   inert={hidden}
   data-workspace-pane
   style:order
@@ -63,10 +59,3 @@
 >
   {@render children()}
 </div>
-
-<style>
-  /* Opacity keeps layout, focus, and scroll positions, which `visibility` and `display` would drop. */
-  .workspace-pane-concealed > :global(*) {
-    opacity: 0;
-  }
-</style>

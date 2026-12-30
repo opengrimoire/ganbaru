@@ -28,7 +28,6 @@
     onResize,
     reloads = { primary: 0, secondary: 0 },
     keptViewLimit = 0,
-    restoring = false,
     content,
     area = $bindable({ width: 0, height: 0 }),
   }: {
@@ -42,8 +41,6 @@
     reloads?: Readonly<Record<WorkspacePaneScope, number>>;
     /** The most views that stay mounted and hidden after leaving the screen, so switching back to one rebuilds nothing. */
     keptViewLimit?: number;
-    /** Whether the shown tabs are still moving their views to a surface they did not show, so the views hold another layout. */
-    restoring?: boolean;
     content: Snippet<[WorkspaceShownPane]>;
     /** The size of the area the panes share, which decides how a split can show. */
     area?: WorkspaceSplitArea;
@@ -96,23 +93,6 @@
       ...keptPanes.map(({ key, pane }) => ({ key, pane, kept: true })),
     ].sort((a, b) => a.key.localeCompare(b.key)),
   );
-
-  /**
-   * The longest the shown views stay unpainted while their tabs restore. A restore that waits longer, for example on
-   * a question the view itself asks, shows the view again so the wait is never invisible.
-   */
-  const RESTORE_CONCEAL_LIMIT_MS = 400;
-  let restoreOverdue = $state(false);
-  $effect(() => {
-    if (!restoring) return;
-    const timer = setTimeout(() => { restoreOverdue = true; }, RESTORE_CONCEAL_LIMIT_MS);
-    return () => {
-      clearTimeout(timer);
-      restoreOverdue = false;
-    };
-  });
-  /** Whether the shown views hold the place of the tab shown before, which must not paint under the tab shown now. */
-  const concealed = $derived(restoring && !restoreOverdue);
 
   function paneIndex(pane: WorkspaceShownPane): number {
     return panes.findIndex((candidate) => candidate.tabId === pane.tabId);
@@ -187,7 +167,6 @@
       scope={pane.scope}
       hidden={kept || (layout === "single" && panes.length > 1 && !focused)}
       painted={pane.view === null || pane.view === "calendar" || pane.view === "projects"}
-      concealed={!kept && pane.view !== null && concealed}
       order={index * 2}
       basis={paneBasis(pane)}
       onFocus={() => onFocusPane(pane.tabId)}

@@ -500,6 +500,41 @@ describe("Chat reply thread tabs", () => {
     expect(chat.openReplyThreadId).toBe("reply-thread");
   });
 
+  it("keeps the shown channel of a project that is selected after it, and still lists the project's channels", async () => {
+    vi.mocked(chatApi.listChatNavigationChannels).mockResolvedValue([
+      channel(), channel("default-elsewhere", "other-project"), channel("elsewhere", "other-project"),
+    ]);
+    await chat.ensureLoaded();
+    await chat.selectChannel("elsewhere");
+    projects.selectedProjectId = "other-project";
+    try {
+      await chat.syncProjectSelection("other-project");
+      expect(chat.selectedChannelId).toBe("elsewhere");
+      const listed = chat.activeChannels;
+      expect(listed.map(({ id }) => id).sort()).toEqual(["default-elsewhere", "elsewhere"]);
+
+      await chat.syncProjectSelection("other-project");
+      expect(chat.activeChannels).toBe(listed);
+    } finally {
+      projects.selectedProjectId = "project";
+    }
+  });
+
+  it("reports a selection in the step that shows its channel, and never one that a later selection replaced", async () => {
+    await chat.ensureLoaded();
+    const shown: Array<string | null> = [];
+    await chat.selectChannel("other", () => shown.push(chat.selectedChannelId));
+    expect(shown).toEqual(["other"]);
+
+    const replaced = vi.fn();
+    vi.mocked(chatApi.listChatNavigationChannels).mockResolvedValue([]);
+    const first = chat.selectChannel("unlisted", replaced);
+    const second = chat.selectChannel("general", () => shown.push(chat.selectedChannelId));
+    await Promise.all([first, second]);
+    expect(replaced).not.toHaveBeenCalled();
+    expect(shown).toEqual(["other", "general"]);
+  });
+
   it("switches between a channel and its reply thread tab at once without rereading the channel", async () => {
     await chat.ensureLoaded();
     await chat.showReplyThreadTab("general", "reply-thread");

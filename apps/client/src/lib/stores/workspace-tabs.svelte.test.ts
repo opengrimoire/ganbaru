@@ -918,11 +918,139 @@ describe("tab names while the stores load", () => {
       },
     });
     tabs.navigate(channel("general"));
-    await vi.waitFor(() => expect(tabs.activeTab.title).toBe("general"));
+    await tabs.whenRestored();
+    expect(tabs.activeTab.title).toBe("general");
 
     shown = channel("other");
     flushSync();
     expect(tabs.activeTab.location).toEqual(channel("other"));
     expect(tabs.activeTab.title).toBe("Chat");
+  });
+});
+
+describe("what a pane presents while its tab restores its place", () => {
+  /** An adapter whose restores wait for the test, each reporting its place as shown when the test says so. */
+  function gatedAdapter() {
+    let gated = false;
+    const pending: Array<{ shown: () => void; settle: () => void; fail: (error: Error) => void }> = [];
+    const gatedApply: WorkspaceLocationAdapter["apply"] = (_location, _isCurrent, _scope, onShown) => {
+      if (!gated) {
+        onShown?.();
+        return Promise.resolve();
+      }
+      return new Promise<void>((resolve, reject) => {
+        pending.push({ shown: () => onShown?.(), settle: resolve, fail: reject });
+      });
+    };
+    return {
+      adapter: { ...adapter, apply: gatedApply },
+      gate: () => { gated = true; },
+      get last() {
+        const restore = pending.at(-1);
+        if (!restore) throw new Error("expected a pending restore");
+        return restore;
+      },
+    };
+  }
+
+  /** A window with two tabs of different kinds, the first one active and restored. */
+  async function twoRestoredTabs() {
+    const gates = gatedAdapter();
+    const { tabs } = await connect(false, { adapter: gates.adapter });
+    const [first, second] = openSecondTab(tabs);
+    tabs.activate(first.id);
+    await tabs.whenRestored();
+    const firstKind = first.location?.kind;
+    const secondKind = second.location?.kind;
+    if (!firstKind || !secondKind || firstKind === secondKind) throw new Error("expected two kinds");
+    gates.gate();
+    return { tabs, gates, first, second, firstKind, secondKind };
+  }
+
+  beforeEach(() => {
+    vaultCount += 1;
+    VAULT_ID = `vault-${vaultCount}`;
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    for (const cleanup of cleanups) cleanup();
+    cleanups = [];
+  });
+
+  it("keeps the kind it presented until the stores show the place of the tab", async () => {
+    const { tabs, gates, second, firstKind, secondKind } = await twoRestoredTabs();
+
+    tabs.activate(second.id);
+    expect(tabs.presentedKind(second.id)).toBe(firstKind);
+    expect(tabs.restoring).toBe(true);
+
+    gates.last.shown();
+    expect(tabs.presentedKind(second.id)).toBe(secondKind);
+    expect(tabs.restoring).toBe(true);
+
+    gates.last.settle();
+    await tabs.whenRestored();
+    expect(tabs.presentedKind(second.id)).toBe(secondKind);
+    expect(tabs.restoring).toBe(false);
+  });
+
+  it("presents the tab with its loading state once the hold limit passes", async () => {
+    const { tabs, gates, second, firstKind, secondKind } = await twoRestoredTabs();
+    const { TAB_PLACE_HOLD_LIMIT_MS } = await import("./workspace-tabs.svelte");
+    vi.useFakeTimers();
+
+    tabs.activate(second.id);
+    await vi.advanceTimersByTimeAsync(TAB_PLACE_HOLD_LIMIT_MS - 1);
+    expect(tabs.presentedKind(second.id)).toBe(firstKind);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(tabs.presentedKind(second.id)).toBe(secondKind);
+    expect(tabs.restoring).toBe(true);
+
+    gates.last.settle();
+    await tabs.whenRestored();
+    expect(tabs.restoring).toBe(false);
+  });
+
+  it("presents the tab when its restore fails", async () => {
+    const { tabs, gates, second, secondKind } = await twoRestoredTabs();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    tabs.activate(second.id);
+    gates.last.fail(new Error("restore failed"));
+    await tabs.whenRestored();
+
+    expect(tabs.presentedKind(second.id)).toBe(secondKind);
+    expect(tabs.restoring).toBe(false);
+    expect(logged).toHaveBeenCalled();
+    logged.mockRestore();
+  });
+
+  it("ignores the report of a restore that a later tab switch replaced", async () => {
+    const { tabs, gates, first, second, firstKind } = await twoRestoredTabs();
+
+    tabs.activate(second.id);
+    const replaced = gates.last;
+    tabs.activate(first.id);
+    replaced.shown();
+
+    expect(tabs.presentedKind(first.id)).toBe(firstKind);
+    expect(tabs.restoring).toBe(true);
+  });
+
+  it("presents the empty area of a new tab at once, and keeps it until the stores show its first place", async () => {
+    const { tabs, gates, firstKind } = await twoRestoredTabs();
+
+    tabs.newTab();
+    expect(tabs.activeTab.location).toBeNull();
+    expect(tabs.presentedKind(tabs.activeTabId)).toBeNull();
+
+    tabs.navigate(kindLocation(firstKind));
+    expect(tabs.presentedKind(tabs.activeTabId)).toBeNull();
+
+    gates.last.shown();
+    expect(tabs.presentedKind(tabs.activeTabId)).toBe(firstKind);
   });
 });

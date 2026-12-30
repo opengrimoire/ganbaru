@@ -11,6 +11,8 @@ import { getLocalization } from "$lib/i18n/translator.svelte";
 import { notesCompositions } from "$lib/notes/rich-text/composition";
 import { registerNotesMentionLabelSource } from "$lib/notes/rich-text/mention-labels";
 import { notesPageTitle } from "$lib/notes/pages/title";
+import { NOTES_PAGE_HOLD_LIMIT_MS } from "$lib/notes/pages/page-hold";
+import { holdForRead } from "$lib/utils/held-read";
 import { LocalizedError } from "$lib/i18n/user-errors";
 import type { NotesBlockLinkTarget, NotesPageLinkTarget } from "$lib/notes/links/block-link";
 import { notesDatabaseSession } from "$lib/notes/database/session.svelte";
@@ -121,6 +123,7 @@ import type {
   NotesPageBreadcrumbItem,
   NotesPageHistorySettings,
   NotesPageHistorySnapshot,
+  NotesPageOpenResponse,
   NotesTabBlockItems,
   NotesTableRowBlock,
   NotesWorkspaceShell,
@@ -153,6 +156,11 @@ export interface NotesSelectPageOptions {
   focusBlockId?: string | null;
   /** Open only this database while retaining its owner's editor session. */
   databaseBlockId?: string;
+  /**
+   * Runs in the step that selects the page, so a caller can change what surrounds the page along with it. It never
+   * runs when a newer selection supersedes this one or the edits of the open page cannot be saved.
+   */
+  onSelected?: () => void;
 }
 
 export interface NotesOpenDatabaseOptions {
@@ -170,9 +178,18 @@ export interface NotesDiscussionRequest {
   requestId: number;
 }
 
+/** A read of a page that started before the pane selected the page. */
+interface NotesPageReadAhead {
+  read: Promise<NotesPageOpenResponse>;
+  /** The page, when the read answered before the selection. */
+  loaded: NotesPageOpenResponse | null;
+}
+
 interface NotesLoadPageTreeOptions {
   focusOnLoad?: boolean;
   focusBlockId?: string | null;
+  /** The read to take the page from instead of starting one. */
+  readAhead?: NotesPageReadAhead | null;
 }
 
 const BLOCK_SAVE_DEBOUNCE_MS = 350;
@@ -251,6 +268,8 @@ export function createNotesEditorStore(
   let selectedDatabaseBlockId = $state<string | null>(null);
   let databaseNavigationRequest = 0;
   let pageSelectionRequest = 0;
+  /** The page being read while the pane still shows the page it leaves. */
+  let heldPage = $state.raw<{ pageId: string } | null>(null);
   let documentSelectionRestore = $state<{ pageId: string; selection: NotesDocumentSelection | null } | null>(null);
   let focusRequest = $state<NotesFocusRequest>({
     blockId: null,
@@ -647,7 +666,8 @@ export function createNotesEditorStore(
     const requestId = pageSession.invalidate();
     treeProjection.primaryContentReady = false;
     dispatchEditorRecovery({ type: "page-opened" });
-    const loaded = await openNotesPage(pageId);
+    // A page read ahead applies in the step that selected it, so the pane never renders the page without its content.
+    const loaded = options.readAhead?.loaded ?? await (options.readAhead?.read ?? openNotesPage(pageId));
     if (!pageSession.isCurrent(requestId, pageId)) return false;
     if (options.focusOnLoad) {
       requestLoadedPageFocus(loaded, options.focusBlockId ?? null);
@@ -763,6 +783,42 @@ export function createNotesEditorStore(
     optionalSubsystemController.markPageSubsystemLoaded("links", pageId, generation);
   }
 
+  /** Whether the pane shows a page with its content, which a selection can keep on screen while the next page is read. */
+  function showsLoadedPage(): boolean {
+    const shownPageId = pageSession.selectedPageId;
+    return shownPageId !== null && treeProjection.loadedPage?.id === shownPageId;
+  }
+
+  /**
+   * Reads `pageId` while the pane keeps showing its open page, so that selecting the page replaces one page with the
+   * other in one step instead of emptying the pane in between. The wait ends at the hold limit, after which the
+   * selection shows the loading state of the page. Edits made to the shown page meanwhile are saved before it leaves.
+   *
+   * @param pageId - The page to read.
+   * @param wanted - Whether the selection that asked for the read is still the latest.
+   * @returns The read, or null when the selection was superseded, the shown page changed, or its edits cannot be saved.
+   */
+  async function readPageBehindShownPage(pageId: string, wanted: () => boolean): Promise<NotesPageReadAhead | null> {
+    const shownPageId = pageSession.selectedPageId;
+    const stillLeaving = () => wanted() && pageSession.selectedPageId === shownPageId && !pendingPageRemovalIds.has(pageId);
+    const hold = { pageId };
+    heldPage = hold;
+    const read = openNotesPage(pageId);
+    try {
+      const held = await holdForRead(read, NOTES_PAGE_HOLD_LIMIT_MS);
+      if (!stillLeaving()) return null;
+      try {
+        await flushPendingWrites();
+      } catch {
+        // The persistence queue displays the save error and retains the open draft.
+        return null;
+      }
+      return stillLeaving() ? { read, loaded: held.arrived ? held.value : null } : null;
+    } finally {
+      if (heldPage === hold) heldPage = null;
+    }
+  }
+
   async function selectPageInternal(
     pageId: string | null,
     options: NotesSelectPageOptions,
@@ -779,6 +835,11 @@ export function createNotesEditorStore(
       }
     }
     if (selectionRequest !== pageSelectionRequest || (pageId && pendingPageRemovalIds.has(pageId))) return;
+    let readAhead: NotesPageReadAhead | null = null;
+    if (pageId && !alreadyLoaded && showsLoadedPage() && !pageCreationController.hasPreview(pageId)) {
+      readAhead = await readPageBehindShownPage(pageId, () => selectionRequest === pageSelectionRequest);
+      if (!readAhead) return;
+    }
     if (!options.databaseBlockId) closeDatabase();
     const openMode = notesPageOpenModeForSelection({
       requestedOpenMode: options.openMode,
@@ -794,6 +855,7 @@ export function createNotesEditorStore(
       saveSelectedPageId(null);
     }
     selectedDatabaseBlockId = options.databaseBlockId ?? null;
+    options.onSelected?.();
     if (alreadyLoaded) {
       if (options.databaseBlockId) {
         await selectDatabaseBlock(pageId, options.databaseBlockId);
@@ -839,6 +901,7 @@ export function createNotesEditorStore(
     const load = loadPageTree(pageId, {
       focusOnLoad: !options.databaseBlockId,
       focusBlockId: options.focusBlockId ?? null,
+      readAhead,
     });
     const loadGeneration = pageSession.generation;
     try {
@@ -1880,6 +1943,8 @@ export function createNotesEditorStore(
     get blockConflicts(): readonly NotesBlockEditConflict[] { return Object.values(blockConflicts); },
     /** Grows each time leaving the page or closing the window was refused because a block edit is held. */
     get heldEditRefusals(): number { return heldEditRefusals; },
+    /** The page being read while the pane still shows the page it leaves, or null. */
+    get heldPageId(): string | null { return heldPage?.pageId ?? null; },
     resolveBlockConflict: (blockId: string, choice: NotesBlockConflictChoice): Promise<void> =>
       resolveBlockConflict(blockId, choice),
     refreshCanonicalPage,

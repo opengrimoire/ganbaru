@@ -965,8 +965,8 @@
   const shownPanes = $derived.by(() => {
     const partner = workspaceTabs.partnerTab;
     return workspaceShownPanes(
-      { id: workspaceTabs.activeTabId, kind: workspaceTabs.activeTab.location ? nav.current : null },
-      partner ? { id: partner.id, kind: partner.location?.kind ?? null } : null,
+      { id: workspaceTabs.activeTabId, kind: workspaceTabs.presentedKind(workspaceTabs.activeTabId) },
+      partner ? { id: partner.id, kind: workspaceTabs.presentedKind(partner.id) } : null,
       partner !== null && workspaceTabs.split?.tabIds[0] === partner.id,
       { scopeOf: workspaceTabs.paneScope, contentViewIn: projectContentView },
     );
@@ -1381,7 +1381,6 @@
         onResize={(ratio) => workspaceTabs.resizeSplit(workspaceTabs.activeTabId, ratio)}
         reloads={workspaceTabs.paneReloads}
         keptViewLimit={DESKTOP_KEPT_VIEW_LIMIT}
-        restoring={workspaceTabs.restoringSurface}
         bind:area={splitArea}
       >
         {#snippet content(pane)}

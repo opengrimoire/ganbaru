@@ -20,6 +20,9 @@ export interface WorkspaceLocationProjects<TView extends { id: string }> {
   viewsForProject(projectId: string): readonly TView[];
   /** The kind a project's Notes or Chat view shows, or null for a task view or one not loaded. */
   contentView(projectId: string, viewId: string): View | null;
+  /** Read what selecting a project needs, without selecting it. */
+  prepareProject(projectId: string): Promise<void>;
+  /** Select a project, at once when it was prepared. */
   selectProject(projectId: string): Promise<void>;
   selectView(view: TView): void;
 }
@@ -27,7 +30,8 @@ export interface WorkspaceLocationProjects<TView extends { id: string }> {
 /** The Notes main editor surface a tab location reads and restores. */
 export interface WorkspaceLocationNotes {
   readonly selectedPageId: string | null;
-  selectPage(pageId: string): Promise<void>;
+  /** Show a page. `onSelected` runs in the step that selects it, which follows the read of a page shown in place of another. */
+  selectPage(pageId: string, onSelected: () => void): Promise<void>;
   /** Title of a loaded page, or null when it is not loaded. */
   pageTitle(pageId: string): string | null;
 }
@@ -37,9 +41,10 @@ export interface WorkspaceLocationChat {
   readonly selectedChannelId: string | null;
   /** The reply thread the Chat view shows on its own, or null when it shows a channel. */
   readonly replyThreadTabId: string | null;
-  selectChannel(channelId: string): Promise<void>;
-  /** Show one reply thread of a channel on its own. */
-  showReplyThreadTab(channelId: string, replyThreadId: string): Promise<void>;
+  /** Show a channel. `onSelected` runs in the step that selects it. */
+  selectChannel(channelId: string, onSelected: () => void): Promise<void>;
+  /** Show one reply thread of a channel on its own. `onSelected` runs in the step that selects the channel. */
+  showReplyThreadTab(channelId: string, replyThreadId: string, onSelected: () => void): Promise<void>;
   /** Name of a loaded channel, or null when it is not loaded. */
   channelName(projectId: string, channelId: string): string | null;
   /** Title of a reply thread shown on its own, or null when its channel is not loaded. */
@@ -107,44 +112,81 @@ function itemTitle<TView extends { id: string }>(
   return item.place ? placeTitle(item.place, projectId, stores) : stores.projects.viewName(projectId, item.id);
 }
 
+/**
+ * Show a page, channel, or reply thread, unless its store already shows it.
+ *
+ * @param onSelected - Runs in the step in which the store selects the place.
+ * @returns A promise that settles once the place has loaded or failed to.
+ */
 async function applyPlace<TView extends { id: string }>(
   place: ProjectContentPlace,
   stores: WorkspaceLocationStores<TView>,
+  onSelected: () => void,
 ): Promise<void> {
   if (place.type === "notes-page") {
-    if (stores.notes.selectedPageId !== place.id) await stores.notes.selectPage(place.id);
+    if (stores.notes.selectedPageId !== place.id) await stores.notes.selectPage(place.id, onSelected);
   } else if (place.type === "chat-channel") {
     const { chat } = stores;
-    if (chat.selectedChannelId !== place.id || chat.replyThreadTabId !== null) await chat.selectChannel(place.id);
+    if (chat.selectedChannelId === place.id && chat.replyThreadTabId === null) return;
+    await chat.selectChannel(place.id, onSelected);
   } else {
     const { chat } = stores;
     if (chat.selectedChannelId === place.channelId && chat.replyThreadTabId === place.id) return;
-    await chat.showReplyThreadTab(place.channelId, place.id);
+    await chat.showReplyThreadTab(place.channelId, place.id, onSelected);
   }
 }
 
+/** The page, channel, or reply thread a location shows, or null when it shows none. */
+function locationPlace({ projectId, item }: WorkspaceTabLocation): ProjectContentPlace | null {
+  if (item?.type !== "project-view") return item;
+  return projectId ? item.place ?? null : null;
+}
+
+/** The project view a location shows, or null when it names none or the project does not have it. */
+function locationView<TView extends { id: string }>(
+  { projectId, item }: WorkspaceTabLocation,
+  stores: WorkspaceLocationStores<TView>,
+): TView | null {
+  if (!projectId || item?.type !== "project-view") return null;
+  return stores.projects.viewsForProject(projectId).find((candidate) => candidate.id === item.id) ?? null;
+}
+
+/** Make `step` run once, however often it is asked for, with every caller given its one outcome. */
+function once(step: () => Promise<void>): () => Promise<void> {
+  let outcome: Promise<void> | null = null;
+  return () => (outcome ??= step());
+}
+
 /**
- * Restore an item. A project view restores its page or channel before the view itself, so Notes or Chat
- * mounts already showing that place instead of first aligning to the project's home.
+ * Restore a location whose project is ready to show. The place is read while the stores keep what they show, and
+ * the project and view follow in the step that selects it, so no store shows the place of one location under the
+ * project or view of another. A location without a place, or whose place is already shown or cannot be read, still
+ * gets its project and view.
  */
-async function applyItem<TView extends { id: string }>(
+async function applyLocation<TView extends { id: string }>(
   location: WorkspaceTabLocation,
   stores: WorkspaceLocationStores<TView>,
   isCurrent: () => boolean,
+  onShown: () => void,
 ): Promise<void> {
-  const item = location.item;
-  if (!item) return;
-  if (item.type !== "project-view") {
-    await applyPlace(item, stores);
-    return;
-  }
-  if (!location.projectId) return;
-  if (item.place) {
-    await applyPlace(item.place, stores);
+  const { projectId } = location;
+  const showAround = once(async () => {
     if (!isCurrent()) return;
+    const view = locationView(location, stores);
+    if (view) stores.projects.selectView(view);
+    if (projectId && stores.projects.selectedProjectId !== projectId) {
+      await stores.projects.selectProject(projectId);
+      if (!isCurrent()) return;
+    }
+    onShown();
+  });
+  const place = locationPlace(location);
+  try {
+    // A failure of the step is thrown by the wait for it below.
+    if (place) await applyPlace(place, stores, () => { void showAround().catch(() => undefined); });
+  } finally {
+    await showAround();
   }
-  const view = stores.projects.viewsForProject(location.projectId).find((candidate) => candidate.id === item.id);
-  if (view) stores.projects.selectView(view);
 }
 
 /**
@@ -179,17 +221,20 @@ export function createWorkspaceLocationAdapter<TView extends { id: string }>(
       if (kind !== "projects" || !projectId || item?.type !== "project-view") return kind;
       return primary.projects.contentView(projectId, item.id) ?? kind;
     },
-    async apply(location, isCurrent, scope = "primary") {
-      if (location.kind === "calendar") return;
+    async apply(location, isCurrent, scope = "primary", onShown = () => undefined) {
+      if (location.kind === "calendar") {
+        onShown();
+        return;
+      }
       const stores = scoped(scope);
       const projectId = location.projectId;
       if (projectId && stores.projects.selectedProjectId !== projectId) {
         await stores.projects.ensureLoaded();
         if (!isCurrent() || !stores.projects.hasProject(projectId)) return;
-        await stores.projects.selectProject(projectId);
-        if (!isCurrent() || stores.projects.selectedProjectId !== projectId) return;
+        await stores.projects.prepareProject(projectId);
+        if (!isCurrent()) return;
       }
-      await applyItem(location, stores, isCurrent);
+      await applyLocation(location, stores, isCurrent, onShown);
     },
   };
 }

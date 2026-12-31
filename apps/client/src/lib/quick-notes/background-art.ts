@@ -608,7 +608,7 @@ function thoughtTrail(pieces: number, from: number, to: number): QuickNoteBackgr
 const tubes = [testTube(160, 178, 242, 206), testTube(182, 178, 242, 218), testTube(204, 178, 242, 196)];
 
 /** The edges of the canvas in the art scene, whose painting continues what stands behind it. */
-const CANVAS = { left: 176, top: 86, right: 290, bottom: 232 } as const;
+const CANVAS = { left: 136, top: 36, right: 276, bottom: 236 } as const;
 
 /** How many points a curve takes when it becomes an outline that the canvas can crop. */
 const OUTLINE_CURVE_STEPS = 8;
@@ -660,54 +660,112 @@ function onCanvas(outline: readonly Point[]): Point[] {
   }), [...outline]);
 }
 
-/** Where the stems of the art scene leave the vase. The canvas ends at the middle of the vase, so half of the bunch is painted. */
-const VASE_MOUTH: Point = [CANVAS.right, 206];
+/** The middle of the vase's mouth in the art scene. The canvas ends at the middle of the vase, so half of the bunch is painted. */
+const VASE: Point = [CANVAS.right, 154];
+
+/** Half the width of the vase at its lip, neck, belly, ankle, and foot, each at a distance down from its mouth. */
+const VASE_PROFILE = [
+  { down: 0, reach: 26 },
+  { down: 21, reach: 17.5 },
+  { down: 60, reach: 46 },
+  { down: 101, reach: 21 },
+  { down: 111, reach: 28 },
+] as const;
+const VASE_HEIGHT = 111;
+
+/** How round the vase's rings look from slightly above, as a share of their width. */
+const VASE_TILT = 0.17;
+const VASE_RING_STEPS = 48;
+
+/** A point on the vase, `turn` radians around from its front and `down` from its mouth. */
+function onVase(turn: number, down: number): Point {
+  const lower = Math.max(1, VASE_PROFILE.findIndex((ring) => ring.down >= down));
+  const from = VASE_PROFILE[lower - 1];
+  const to = VASE_PROFILE[lower];
+  const ease = (1 - Math.cos(Math.PI * (down - from.down) / (to.down - from.down))) / 2;
+  const reach = from.reach + (to.reach - from.reach) * ease;
+  return [VASE[0] + reach * Math.sin(turn), VASE[1] + down + reach * VASE_TILT * Math.cos(turn)];
+}
+
+/** A ring around the visible side of the vase, or the whole vase when it runs from mouth to foot. */
+function vaseRing(top: number, bottom: number): Point[] {
+  const steps = Array.from({ length: VASE_RING_STEPS + 1 }, (_, step) => step / VASE_RING_STEPS);
+  const turn = (way: number): number => Math.PI * (way - 0.5);
+  const down = (way: number): number => top + (bottom - top) * way;
+  return [
+    ...steps.map((way) => onVase(turn(way), top)),
+    ...steps.map((way) => onVase(turn(1), down(way))),
+    ...steps.map((way) => onVase(turn(1 - way), bottom)),
+    ...steps.map((way) => onVase(turn(0), down(1 - way))),
+  ];
+}
+
+/** A leaf painted on the belly of the vase, `turn` radians around from its front. */
+function vaseLeaf(turn: number): Point[] {
+  const guide: readonly Point[] = [[0, 49], [0, 49], [0.13, 57], [0.13, 63], [0, 70], [0, 70], [-0.13, 63], [-0.13, 57]];
+  return roundedOutline(guide).map(([around, down]) => onVase(turn + around, down));
+}
+
+/** A handle of the vase, from its neck to its shoulder, on the left (-1) or right (1). */
+function vaseHandle(side: -1 | 1): Point[] {
+  const [x, y] = VASE;
+  return stalkOutline([x + side * 16, y + 17], [x + side * 62, y + 6], [x + side * 38, y + 54], () => 6);
+}
 
 /** The tulips in the vase: the middle of each flower, how far it leans in degrees, and its size. */
 const TULIPS = [
-  { x: 209, y: 152, lean: -38, size: 1 },
-  { x: 241, y: 114, lean: -19, size: 1.12 },
-  { x: 284, y: 118, lean: -3, size: 1.14 },
-  { x: 333, y: 118, lean: 21, size: 1.08 },
-  { x: 361, y: 160, lean: 42, size: 0.98 },
+  { x: 176, y: 122, lean: -42, size: 1.3 },
+  { x: 213, y: 77, lean: -21, size: 1.4 },
+  { x: 268, y: 74, lean: -3, size: 1.44 },
+  { x: 329, y: 77, lean: 20, size: 1.4 },
+  { x: 368, y: 128, lean: 42, size: 1.28 },
 ] as const;
 
-/** A tulip in side view, with three petal tips. */
-function tulipOutline({ x, y, lean, size }: (typeof TULIPS)[number]): Point[] {
+/** An outline drawn for an upright tulip, placed on one of the tulips in the vase. */
+function onTulip({ x, y, lean, size }: (typeof TULIPS)[number], upright: readonly Point[]): Point[] {
   const across = Math.cos(radians(lean)) * size;
   const down = Math.sin(radians(lean)) * size;
-  const upright: readonly Point[] = [
-    [0, 14], [-10, 13], [-15, 2], [-13, -12], [-10, -20], [-10, -20], [-5, -13], [0, -22],
-    [0, -22], [5, -13], [10, -20], [10, -20], [13, -12], [15, 2], [10, 13],
-  ];
   return roundedOutline(upright.map(([px, py]): Point => [x + px * across - py * down, y + px * down + py * across]));
 }
 
+/** A tulip in side view, with three petal tips. */
+const TULIP_FLOWER: readonly Point[] = [
+  [0, 14], [-10, 13], [-15, 2], [-13, -12], [-10, -20], [-10, -20], [-5, -13], [0, -22],
+  [0, -22], [5, -13], [10, -20], [10, -20], [13, -12], [15, 2], [10, 13],
+];
+/** The front petal of a tulip, over the rest of the flower. */
+const TULIP_PETAL: readonly Point[] = [[0, 14], [-8, 8], [-9, -4], [0, -20], [0, -20], [9, -4], [8, 8]];
+
+/** Where stems and leaves start, hidden behind the lip of the vase. */
+const STEM_ROOT: Point = [VASE[0], VASE[1] + 8];
+
 /** The stem that carries a tulip up from the vase. */
 function tulipStem({ x, y, lean, size }: (typeof TULIPS)[number]): Point[] {
-  const [mouthX, mouthY] = VASE_MOUTH;
+  const [rootX, rootY] = STEM_ROOT;
   const base: Point = [x - Math.sin(radians(lean)) * 12 * size, y + Math.cos(radians(lean)) * 12 * size];
-  return stalkOutline([mouthX + (x - mouthX) * 0.12, mouthY], [mouthX + (x - mouthX) * 0.42, y + 48], base, () => 2.6);
+  return stalkOutline([rootX + (x - rootX) * 0.16, rootY], [rootX + (x - rootX) * 0.42, y + (rootY - y) * 0.62], base, () => 3.4);
 }
 
 /** A leaf of the tulips, from the vase out to its tip. */
 function tulipLeaf(bend: Point, tip: Point): Point[] {
-  return stalkOutline(VASE_MOUTH, bend, tip, (way) => 14 * Math.sin(Math.PI * way ** 0.8));
+  return stalkOutline(STEM_ROOT, bend, tip, (way) => 19 * Math.sin(Math.PI * way ** 0.8));
 }
 
-const vaseOutline = roundedOutline(([
-  [-16, 0], [-16, 0], [16, 0], [16, 0], [14, 12], [30, 28], [30, 54], [18, 70],
-  [14, 72], [14, 72], [-14, 72], [-14, 72], [-18, 70], [-30, 54], [-30, 28], [-14, 12],
-] as const).map(([x, y]): Point => [VASE_MOUTH[0] + x, VASE_MOUTH[1] - 8 + y]));
+const vaseInside = Array.from({ length: VASE_RING_STEPS }, (_, step) => onVase(2 * Math.PI * step / VASE_RING_STEPS, 0));
+const vaseLeaves = Array.from({ length: 9 }, (_, index) => vaseLeaf((index - 4) * 0.36));
 
 /** The still life of the art scene from back to front, with its tones behind the canvas and painted on it. */
 const stillLife = [
-  { outlines: [...TULIPS.map(tulipStem), tulipLeaf([258, 178], [241, 168]), tulipLeaf([320, 182], [334, 176])], behind: 0.08, painted: 0.15 },
-  { outlines: [vaseOutline], behind: 0.13, painted: 0.21 },
-  { outlines: TULIPS.map(tulipOutline), behind: 0.12, painted: 0.22 },
+  { outlines: [vaseHandle(-1), vaseHandle(1)], behind: 0.13, painted: 0.2 },
+  { outlines: [vaseInside], behind: 0.17, painted: 0.27 },
+  { outlines: [...TULIPS.map(tulipStem), tulipLeaf([238, 136], [210, 130]), tulipLeaf([314, 138], [338, 130])], behind: 0.085, painted: 0.155 },
+  { outlines: [vaseRing(0, VASE_HEIGHT)], behind: 0.13, painted: 0.2 },
+  { outlines: [vaseRing(0, 5), vaseRing(42, 45), vaseRing(74, 77), vaseRing(102, VASE_HEIGHT), ...vaseLeaves], behind: 0.17, painted: 0.26 },
+  { outlines: TULIPS.map((tulip) => onTulip(tulip, TULIP_FLOWER)), behind: 0.12, painted: 0.21 },
+  { outlines: TULIPS.map((tulip) => onTulip(tulip, TULIP_PETAL)), behind: 0.145, painted: 0.245 },
 ] as const;
 
-export const QUICK_NOTE_BACKGROUND_ART:Readonly<Record<QuickNoteBackground, QuickNoteBackgroundScene>> = Object.freeze({
+export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, QuickNoteBackgroundScene>> = Object.freeze({
   clouds: {
     focus: { x: 196, y: 104, size: 196 },
     shapes: [
@@ -883,19 +941,19 @@ export const QUICK_NOTE_BACKGROUND_ART:Readonly<Record<QuickNoteBackground, Quic
     ],
   },
   art: {
-    focus: { x: 152, y: 58, size: 240 },
+    focus: { x: 122, y: 14, size: 272 },
     shapes: [
       { d: surface(246), tone: 0.075 },
       ...stillLife.map(({ outlines, behind }) => ({ d: outlines.map(polygon).join(""), tone: behind })),
-      { d: "M203 234L186 286M263 234L280 286", tone: 0.23, stroke: 4.5 },
-      { d: `${rect(230.5, 64, 5, 196)}${roundRect(224, 78, 18, 8, 2)}`, tone: 0.23 },
-      { d: rect(CANVAS.left - 2, CANVAS.top - 2, CANVAS.right - CANVAS.left + 4, CANVAS.bottom - CANVAS.top + 4), tone: 0.01 },
+      { d: "M178 240L160 304M234 240L252 304", tone: 0.23, stroke: 5.5 },
+      { d: `${rect(203, 12, 6, BOTTOM)}${roundRect(195, 27, 22, 9, 2.5)}`, tone: 0.23 },
+      { d: rect(CANVAS.left - 2.5, CANVAS.top - 2.5, CANVAS.right - CANVAS.left + 5, CANVAS.bottom - CANVAS.top + 5), tone: 0.01 },
       { d: rect(CANVAS.left, CANVAS.top, CANVAS.right - CANVAS.left, CANVAS.bottom - CANVAS.top), tone: 0.045 },
       ...stillLife.map(({ outlines, painted }) => ({
         d: outlines.map(onCanvas).filter((outline) => outline.length > 0).map(polygon).join(""),
         tone: painted,
       })),
-      { d: roundRect(CANVAS.left + 4, CANVAS.bottom + 2, CANVAS.right - CANVAS.left - 8, 6, 2), tone: 0.23 },
+      { d: roundRect(CANVAS.left + 4, CANVAS.bottom + 2.5, CANVAS.right - CANVAS.left - 8, 7.5, 2.5), tone: 0.23 },
     ],
   },
   mind: {

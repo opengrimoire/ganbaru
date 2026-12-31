@@ -1508,6 +1508,10 @@
     {@const ShareToastHost = module.default}
     <ShareToastHost />
   {/await}
+  {#await import("$lib/components/dictation/DictationToastHost.svelte") then module}
+    {@const DictationToastHost = module.default}
+    <DictationToastHost />
+  {/await}
   {#if backendReady}
     {#await import("$lib/components/sync/SyncHealthToastHost.svelte") then module}
       {@const SyncHealthToastHost = module.default}

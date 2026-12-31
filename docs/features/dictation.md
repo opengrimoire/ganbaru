@@ -1,0 +1,64 @@
+# Dictation
+
+Dictation writes what the user says into a text, while the user speaks. It also turns the voice recordings of Quick notes into text. The recognition runs on the device, without Internet, on desktop and Android.
+
+## Status
+
+Partial. Dictation in Chat, Notes, and Quick notes, the transcription of recordings, and the Linux shortcut for any app are implemented in source. Acceptance on physical devices is pending. A shortcut for other apps on Windows is planned.
+
+## Languages
+
+Dictation knows English, Spanish, Italian, and Portuguese. One model for these four languages ships with the app, so dictation works from the first launch and downloads nothing.
+
+- One language is active at a time. The first choice follows the language of the app, and the last choice stays on the device.
+- The user can change the language during a dictation. The next words use the new language.
+
+## Live dictation
+
+The microphone button is in the composer of Chat, in the header of a Notes page, and in the editor of a Quick note.
+
+- Words go to the caret, in the text the user was in last. The user can move the caret during a dictation.
+- Words appear while the user speaks. The last few can still change until the recognizer is sure of them.
+- The button becomes a pill with the voice level, the language, and a stop button. It shows when the microphone delivers no sound.
+- Escape stops the dictation and keeps the text.
+- One Undo removes one dictated run. A run ends when the user types, moves the caret, or stops.
+- Sending a message or closing a note waits for the last words first.
+- In a Quick note with a checklist, a dictation without a focused text starts a new item.
+- The phone keyboard stays closed while the user dictates from the button. Touching the text opens it.
+
+A dictation stops after two minutes without words, so a forgotten microphone does not stay open. On Android it also stops when the app leaves the foreground.
+
+Dictation does not keep audio. Use a voice recording in a Quick note when the audio matters.
+
+## Shortcut for any app
+
+On Linux, one keyboard shortcut starts and stops a dictation in the text with the caret, in any app. It is off until the user turns it on in Settings > Shortcuts.
+
+- On GNOME, Ganbaru registers the shortcut as a custom shortcut of the desktop, which works on Wayland and X11. GNOME is the only place that stores it, so a change there shows in Ganbaru.
+- Ganbaru refuses a shortcut that GNOME already uses for something else.
+- On other desktops, Settings shows the command to assign in the system settings.
+- When Ganbaru does not run, the shortcut opens it.
+- In a Ganbaru window, the shortcut works like the microphone button of the focused text. A text without that button gets a floating pill.
+
+In another app, words go through IBus, the input method service of GNOME. A desktop where IBus does not run cannot dictate into other apps, and a notification says so.
+
+- Words that can still change show underlined at the caret.
+- Escape or the shortcut stops the dictation and keeps the text.
+- The user can go to another text during a dictation. It ends after four seconds without a focused text.
+- It does not write in password fields.
+- Notifications show the problems, because Ganbaru has no window there.
+
+Ganbaru is the input method of the session during such a dictation, and gives the previous one back afterwards. If Ganbaru crashes in the middle, the user must select the input source again.
+
+## Transcribing a recording
+
+A recording in a Quick note has a transcribe action, which first asks for the spoken language.
+
+- The text goes to the end of the body, or to the end of the checklist as new items. One Undo removes it.
+- The recording always stays, because the recognizer can miss words.
+- The row shows the progress and a stop action. A failure shows its reason and a retry.
+- One transcription runs at a time in the app. A second one stops the first.
+
+## Privacy
+
+Audio and text never leave the device. [Dictation helper](../data/security/application-boundaries.md#dictation-helper) owns how the recognizer is isolated. The microphone is open only while the pill shows, and it is the one chosen last in the Quick note recorder.

@@ -14,6 +14,7 @@
   import { revealContenteditableComposerCaret } from "$lib/chat/composer/scroll";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import DictationControl from "$lib/components/dictation/DictationControl.svelte";
   import ChatFormattingToolbar from "./ChatFormattingToolbar.svelte";
 
   let {
@@ -58,7 +59,7 @@
     collapsible?: boolean;
     /**
      * Whether a collapsible composer rests as one rounded row with the editor between the first
-     * leading control and the actions; the other controls fade out and cannot be reached.
+     * leading control and the microphone with the actions; the other controls fade out and cannot be reached.
      */
     collapsed?: boolean;
     disabled: boolean;
@@ -274,6 +275,12 @@
             <span class="context-tooltip" class:open={meterOpen} role="tooltip"><strong>{t("chat.composer.contextWindow")}</strong>{#if meter && meter.ratio !== null}<span>{t("chat.composer.contextPercentage", contextPercentage(meter.ratio), contextPercentage(1 - meter.ratio))}</span>{/if}<span>{contextLabel()}</span>{#if compactionReported || meter?.warning}<small>{t("chat.composer.contextCompaction")}</small>{/if}{#if meterNote}<small>{meterNote}</small>{/if}</span>
           </span>
         {/if}
+        <DictationControl
+          place={editorRoot}
+          {disabled}
+          iconSize={15}
+          buttonClass="grid size-(--composer-button-size,1.9rem) shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-45 pointer-coarse:size-11"
+        />
         {@render actions?.()}
       </div>
     </div>
@@ -301,19 +308,19 @@
   .toolbar-right { flex: 0 1 auto; justify-content: flex-end; }
   /*
     A collapsed composer is one row as tall as a touch control plus its inset. The toolbar is pulled up over the
-    editor row, so the first leading control and the actions sit at its ends while the editor fills the middle;
+    editor row, so the first leading control sits at one end and the microphone with the actions at the other;
     padding and margin carry the change, which every WebView can animate.
   */
   .chat-composer.collapsible { --composer-row-inset: 0.25rem; --composer-row: calc(var(--composer-control-size, 2.75rem) + var(--composer-row-inset) * 2); --composer-line: var(--chat-conversation-line-height, calc(1.3125rem * var(--type-scale))); --composer-motion: 240ms cubic-bezier(0.2, 0.8, 0.2, 1); transition: border-radius var(--composer-motion); }
   .chat-composer.collapsible .composer-editor-frame, .chat-composer.collapsible .composer-toolbar { transition: padding var(--composer-motion), margin var(--composer-motion), min-height var(--composer-motion); }
   .chat-composer.collapsible .toolbar-left > :global(*), .chat-composer.collapsible .toolbar-right > :global(*) { transition: opacity 180ms ease 60ms, visibility 0s linear 0s; }
   .chat-composer.collapsed { border-radius: calc(var(--composer-row) / 2 + 1px); }
-  .chat-composer.collapsed .composer-editor-frame { padding: calc((var(--composer-row) - var(--composer-line)) / 2) calc(var(--composer-row) + var(--composer-row-inset)); }
+  .chat-composer.collapsed .composer-editor-frame { padding: calc((var(--composer-row) - var(--composer-line)) / 2) calc(var(--composer-row) + var(--composer-row-inset)); padding-inline-end: calc(var(--composer-row) + var(--composer-row-inset) + var(--composer-control-size, 2.75rem)); }
   .chat-composer.collapsed .composer-editor { max-height: var(--composer-line); }
   .chat-composer.collapsed .composer-editor:global([data-empty="true"])::before { inset-inline: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chat-composer.collapsed .composer-toolbar { min-height: var(--composer-row); margin-top: calc(var(--composer-row) * -1); padding: var(--composer-row-inset); pointer-events: none; }
   .chat-composer.collapsed .toolbar-left > :global(*), .chat-composer.collapsed .toolbar-right > :global(*) { pointer-events: auto; }
-  .chat-composer.collapsed .toolbar-left > :global(:not(:first-child)), .chat-composer.collapsed .toolbar-right > :global(:not(:last-child)) { visibility: hidden; opacity: 0; transition: opacity 120ms ease, visibility 0s linear 120ms; }
+  .chat-composer.collapsed .toolbar-left > :global(:not(:first-child)), .chat-composer.collapsed .toolbar-right > :global(:not(:last-child, [data-dictation-control])) { visibility: hidden; opacity: 0; transition: opacity 120ms ease, visibility 0s linear 120ms; }
   .context-meter { position: relative; display: inline-flex; flex: 0 0 auto; }
   .context-ring { display: grid; width: 1.45rem; height: 1.45rem; place-items: center; border-radius: 999px; color: var(--muted-foreground); outline: none; }
   .context-ring.warning { color: var(--status-tentative); }

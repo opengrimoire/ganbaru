@@ -202,6 +202,8 @@ A message can be sent without invoking AI, and plain conversation never silently
 
 A long paste becomes a text attachment, and a paste over the attachment limit is refused. The composer removes pasted invisible direction and zero-width characters with a notice.
 
+The user can also speak a message. See [Dictation](../dictation.md).
+
 ### Scheduled sends
 
 A scheduled send posts once at its time, or repeats daily, on weekdays, weekly, on chosen days, or every few hours.

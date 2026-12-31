@@ -1445,6 +1445,10 @@
       <ShareToastHost />
     {/await}
   {/if}
+  {#await import("$lib/components/dictation/DictationToastHost.svelte") then module}
+    {@const DictationToastHost = module.default}
+    <DictationToastHost />
+  {/await}
   {#if notesHeldEditNotice.current}
     {#await import("$lib/components/notes/conflicts/NotesHeldEditToast.svelte") then module}
       {@const NotesHeldEditToast = module.default}

@@ -47,7 +47,7 @@ apps/
       main-desktop.ts, main-mobile.ts, main.ts: platform bootstraps and virtual entry selector
       lib/: shared frontend code
         api/: typed wrappers around Tauri commands, split by domain (Chat and Notes have several clients)
-        components/: Svelte components grouped by feature (calendar, chat, collections, contacts, diagnostics, icon-picker, invitations, mobile, music, notes, notifications, pomodoro, projects, quick-notes, settings, sharing, sync, themes, title-bar, vault, and others), with subfolders that mirror lib/ domains (for example calendar/grid/, chat/timeline/, notes/blocks/, projects/list/); ui/ holds handwritten shared primitives
+        components/: Svelte components grouped by feature (calendar, chat, collections, contacts, diagnostics, dictation, icon-picker, invitations, mobile, music, notes, notifications, pomodoro, projects, quick-notes, settings, sharing, sync, themes, title-bar, vault, and others), with subfolders that mirror lib/ domains (for example calendar/grid/, chat/timeline/, notes/blocks/, projects/list/); ui/ holds handwritten shared primitives
         benchmark/: benchmark runner, samplers, output, and scenarios, plus the app run driver, stability probe, frontend idle hour, and the count and hot path tests with their bench kit
         build/: build-time CSS transforms used by the Vite config
         calendar/: shared Calendar logic, types, recurrence rules, and navigation helpers
@@ -55,6 +55,7 @@ apps/
         color/: color math and display helpers
         contacts/: contact trust mapping and presentation helpers
         diagnostics/: memory sampling and report helpers for the performance popover
+        dictation/: live dictation controller, the writer that puts words at the caret, web microphone capture, and audio conversion
         distractions/: shared browser and desktop blocking rules
         i18n/: typed localization catalogs, locale resolution, and formatters
         music/: frontend music source and playback helpers
@@ -94,6 +95,7 @@ apps/
         src/collaboration.rs, collaboration/: Collaboration command adapters
         src/sync.rs, sync/: sync, pairing, and server command adapters
         src/quick_notes.rs, quick_notes/: Quick notes command adapters and native Linux voice capture
+        src/dictation.rs, dictation/: dictation command adapters, native microphone and recording sources, and the model location
         src/navigation.rs: search tab session commands over the place index
         src/view_snapshot.rs: Android window copies that preview tabs in the tab switcher
         src/tray.rs, app_windows.rs, themes.rs, updates.rs, profile_images.rs: tray, window raising, theme command adapters, updates, and profile images
@@ -137,8 +139,9 @@ crates/
   ganbaru-chat-providers/: provider processes, transports, drivers, cancellation, and registry
   ganbaru-chat-services/: Tauri-free Chat services of a host: provider settings and secrets, workspaces and terminals, agent runs, internal MCP tools, channels and organization, and background work
   ganbaru-chat/: Chat persistence, runtime, Git workspaces, checkpoints, review, and application services
-  ganbaru-voice-capture/: Tauri-free Linux microphone listing and Ogg Opus voice capture through GStreamer with low-cut filtering and RNNoise noise suppression, used because WebKitGTK cannot record audio reliably
+  ganbaru-voice-capture/: Tauri-free Linux microphone listing, Ogg Opus voice capture, and speech samples for dictation through GStreamer with low-cut filtering and RNNoise noise suppression, used because WebKitGTK cannot record audio reliably
   ganbaru-dictation/: Tauri-free offline speech to text with the vendored TinyASR recognizer: the helper binary that runs one dictation, installed under /usr/lib/ganbaru/, its protocol, and the handle the app holds; the models are downloaded into models/ by builds
+  ganbaru-system-typing/: Tauri-free text entry at the caret of any app on Linux, as a temporary IBus input method for dictation
   ganbaru-working-folders/: Tauri-free working-folder IDs, bindings, and device-state operations
   ganbaru-contacts/: Tauri-free person key pairs, signed contact cards, request signatures, and trust kinds
   ganbaru-collaboration/: Tauri-free invitations, acceptances, invitation codes and their approval, mailbox contact message checks, trust scope filtering on receipt, limits, and the shareable scope kinds
@@ -231,7 +234,7 @@ Read `docs/testing/README.md` when changing tests, validation scripts, task orde
 - `pnpm -w run editor-check`: editor diagnostics, including Tailwind canonical class checks.
 - `pnpm -w run test`: Rust tests followed by sequential Vitest shards.
 - `pnpm --dir apps/client exec vitest run path/to/file.test.ts --maxWorkers=1`: focused frontend test file.
-- `cargo test -p ganbaru-chat --lib -j 4 test_name -- --test-threads=4`: focused core crate test (substitute `ganbaru-notes`, `ganbaru-collaboration`, `ganbaru-atomic-files`, `ganbaru-db`, `ganbaru-civil-time`, `ganbaru-distractions`, `ganbaru-distractions-authority`, `ganbaru-distractions-services`, `ganbaru-chat-contracts`, `ganbaru-chat-providers`, `ganbaru-chat-services`, `ganbaru-pomodoro`, `ganbaru-focus-services`, `ganbaru-quick-notes`, `ganbaru-music`, `ganbaru-music-library`, `ganbaru-music-player`, `ganbaru-music-services`, `ganbaru-soundscape-synthesis`, `ganbaru-notifications`, `ganbaru-youtube-tab`, `ganbaru-navigation`, `ganbaru-projects`, `ganbaru-calendar`, `ganbaru-working-folders`, `ganbaru-contacts`, `ganbaru-sync-network`, `ganbaru-sync-contracts`, `ganbaru-sync`, `ganbaru-sync-replica`, `ganbaru-sandbox`, `ganbaru-dictation`, `ganbaru-package-update`, `ganbaru-vault`, `ganbaru-vault-backup`, `ganbaru-people`, `ganbaru-peers`, `ganbaru-host` without `--lib`, or `ganbaru-themes`).
+- `cargo test -p ganbaru-chat --lib -j 4 test_name -- --test-threads=4`: focused core crate test (substitute `ganbaru-notes`, `ganbaru-collaboration`, `ganbaru-atomic-files`, `ganbaru-db`, `ganbaru-civil-time`, `ganbaru-distractions`, `ganbaru-distractions-authority`, `ganbaru-distractions-services`, `ganbaru-chat-contracts`, `ganbaru-chat-providers`, `ganbaru-chat-services`, `ganbaru-pomodoro`, `ganbaru-focus-services`, `ganbaru-quick-notes`, `ganbaru-music`, `ganbaru-music-library`, `ganbaru-music-player`, `ganbaru-music-services`, `ganbaru-soundscape-synthesis`, `ganbaru-notifications`, `ganbaru-youtube-tab`, `ganbaru-navigation`, `ganbaru-projects`, `ganbaru-calendar`, `ganbaru-working-folders`, `ganbaru-contacts`, `ganbaru-sync-network`, `ganbaru-sync-contracts`, `ganbaru-sync`, `ganbaru-sync-replica`, `ganbaru-sandbox`, `ganbaru-dictation`, `ganbaru-system-typing`, `ganbaru-package-update`, `ganbaru-vault`, `ganbaru-vault-backup`, `ganbaru-people`, `ganbaru-peers`, `ganbaru-host` without `--lib`, or `ganbaru-themes`).
 - `cargo test -p ganbaru-tauri-app --lib -j 4 test_name -- --test-threads=4`: focused Tauri composition or command-adapter test.
 - `cargo test -p ganbaru-native-messaging --bin ganbaru-native-messaging -j 4 test_name -- --test-threads=4`: focused native messaging host test. Use `-p ganbaru-sync-firewall --bin ganbaru-sync-firewall` for the firewall helper.
 - `cargo check -p ganbaru --bin ganbaru -j 4`: focused desktop composition check.

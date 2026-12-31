@@ -104,7 +104,7 @@ A daily cleanup deletes only content-addressed files that no live row, open conf
 
 On Linux, a desktop command reads pasted images from the system clipboard, because WebKitGTK leaves them out of paste events. It reads only images, within the Quick note image limits. Dropped files are imported from the paths that the operating system delivered, never from webview paths. Both go through the same validation.
 
-A recording must be a WebM, Ogg, or MP4 audio container of the type that its reference names, within 24 MiB. Audio is captured only while the recorder shows that it is recording.
+A recording must be a WebM, Ogg, or MP4 audio container of the type that its reference names, within 24 MiB. Audio is captured only while the recorder or the [dictation](../../features/dictation.md) control shows it.
 
 - On Windows and Android, recording uses the microphone in the app webview, under the platform permission prompt.
 - On Linux, webviews keep WebKitGTK's refusal of media capture, and the Rust host records through GStreamer. The app webview can start a capture and finish or cancel only the capture that it started. The host stores the result through the same recording import checks.
@@ -168,6 +168,16 @@ Speech recognition runs a third-party recognizer over audio of the microphone or
 - Audio and text never leave the device, and the helper stores nothing.
 
 Builds bundle the models and check them against pinned digests ([Vendored source and models](supply-chain.md#vendored-source-and-models)). The app never downloads a model.
+
+## Dictation into other apps
+
+On Linux, a dictation that the user starts with the [shortcut for any app](../../features/dictation.md#shortcut-for-any-app) makes Ganbaru the IBus input method of the session. An input method sees every key press and the text around the caret, so these rules apply:
+
+- Ganbaru is the input method only while that dictation runs, and only the user starts it. It gives the previous input method back when the dictation ends or the app exits.
+- It looks at keys only for Escape and for whether a key arrived. It passes every other key to the app and neither keeps nor logs any.
+- It uses the text before the caret only to choose spaces and capital letters. That text stays in memory for the dictation.
+- It writes nothing into a field that its app marks as a password or a PIN.
+- The shortcut starts the installed app with `--dictate`. That process can only tell the running app that the user pressed the shortcut, and carries no other data.
 
 ## Privileged Linux helpers
 

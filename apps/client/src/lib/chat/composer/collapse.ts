@@ -8,7 +8,7 @@ export interface ComposerCollapseState {
   hasContent: boolean;
   /** Whether a send option is set, such as a schedule or sharing a reply to the channel. */
   optionSet: boolean;
-  /** Whether a menu, picker, or panel of the composer is open. */
+  /** Whether a menu, picker, or panel of the composer is open, or it takes dictation. */
   menuOpen: boolean;
   /** Whether the composer edits a message that was already written. */
   editing: boolean;

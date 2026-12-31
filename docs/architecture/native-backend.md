@@ -94,6 +94,7 @@ Other boundary rules for crates:
 - `ganbaru-sync-firewall` and `ganbaru-package-update` are root-run Linux helpers that a PolicyKit action names. The firewall helper depends only on `ganbaru-sync-network`, and the update helper only on the standard library, so no GUI library runs as root.
 - `ganbaru-sandbox` confines Chat agent processes on Linux with Landlock and seccomp. Its helper binary confines itself before it executes the program, so no restriction applies to the app process.
 - `ganbaru-dictation` turns speech into text with the bundled models. On desktop its helper binary runs one dictation and confines itself on Linux. On Android the app runs the recognizer on a thread. It knows nothing about microphones, vaults, or features.
+- `ganbaru-system-typing` writes text at the caret of any app on Linux as a temporary IBus input method. It knows nothing about speech or shortcuts.
 - `ganbaru-mobile-*` crates expose narrow Android plugins.
 
 ### Sync composition

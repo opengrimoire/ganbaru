@@ -104,6 +104,7 @@
   import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import { useChat, type ChatDirectConversationTarget } from "$lib/stores/chat.svelte";
   import { getContacts } from "$lib/stores/contacts.svelte";
+  import { getDictation } from "$lib/stores/dictation.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { isAppFloatingSurfaceTarget } from "$lib/utils";
@@ -125,6 +126,7 @@
   const chat = useChat();
   const projects = useProjects();
   const preferences = getPreferences();
+  const dictation = getDictation();
   const contacts = getContacts();
 
   /** The read of the newest page, keyed by token so a late answer never replaces a newer one. */
@@ -964,7 +966,9 @@
   }
 
   /** Sends the editor: saves the message being edited, schedules the draft, or posts it at once. */
-  function submit(): void {
+  async function submit(): Promise<void> {
+    // The message includes the last dictated words.
+    if (editorRoot && dictation.runsAt(editorRoot)) await dictation.finish();
     if (messageEdit?.kind === "posted") void savePostedEdit();
     else if (messageEdit) void saveScheduledEdit();
     else void post();
@@ -1061,7 +1065,7 @@
     if (editor?.handleKeydown(event)) return;
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      submit();
+      void submit();
     }
   }
 

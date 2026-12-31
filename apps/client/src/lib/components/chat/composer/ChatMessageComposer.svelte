@@ -113,6 +113,7 @@
   import { useChat, type ChatOrganizationalDraft } from "$lib/stores/chat.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getChannelAccess } from "$lib/stores/channel-access.svelte";
+  import { getDictation } from "$lib/stores/dictation.svelte";
   import { getProjectPeople } from "$lib/stores/project-people.svelte";
   import { channelPosting, type ChannelPosting } from "$lib/chat/channel-posting";
   import { requireActiveVaultIdentity } from "$lib/vault/active-vault";
@@ -155,6 +156,7 @@
 
   const chat = useChat();
   const preferences = getPreferences();
+  const dictation = getDictation();
   const paneEvents = useChatPaneEvents();
   const projects = useProjects();
   const channelAccess = getChannelAccess();
@@ -183,6 +185,7 @@
   );
 
   let editorRoot = $state<HTMLDivElement | undefined>();
+  const dictating = $derived(editorRoot !== undefined && dictation.runsAt(editorRoot));
   let editorController: ChatComposerEditor | null = null;
   let editorDocument = $state<ChatComposerDocument>(initialDocument);
   let normalizedMarkdown = $state(chatComposerMarkdown(initialDocument));
@@ -1684,6 +1687,8 @@
    * `followupRouting`; other posts ignore it.
    */
   async function post(followupRouting: ChatFollowupRouting = "queue"): Promise<void> {
+    // The message includes the last dictated words.
+    if (dictating) await dictation.finish();
     if (postingLockReason) return;
     const plan = composerSubmitPlan(editTarget);
     if (plan.action === "saveReply") {
@@ -2067,7 +2072,7 @@
         focusWithin,
         hasContent: hasMessageContent,
         optionSet: Boolean(scheduledFor) || alsoSendToChannel,
-        menuOpen: pickerOpen || promptMenuKind !== null || scheduleMenuOpen || statusPanelOpen || emojiPickerOpen,
+        menuOpen: pickerOpen || promptMenuKind !== null || scheduleMenuOpen || statusPanelOpen || emojiPickerOpen || dictating,
         editing: Boolean(editingInput || editingScheduled || editingPosted),
       })}
       editor={() => editorController ?? undefined}

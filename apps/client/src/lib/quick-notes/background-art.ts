@@ -915,7 +915,6 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
   city: {
     focus: { x: 196, y: 96, size: 204 },
     shapes: [
-      { d: circle(214, 88, 17), tone: 0.09 },
       { d: cityBack.map(buildingBody).join(""), tone: 0.08 },
       { d: cityFront.filter((_, index) => index % 2 === 0).map(buildingBody).join(""), tone: 0.18 },
       { d: cityFront.filter((_, index) => index % 2 === 1).map(buildingBody).join(""), tone: 0.22 },

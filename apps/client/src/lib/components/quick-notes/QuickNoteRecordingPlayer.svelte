@@ -176,7 +176,7 @@
     const current = (): boolean => transcription.kind === "running" && transcription.control === control;
     transcription = { kind: "running", control, seconds: 0 };
     try {
-      const words = await transcribeRecording(recording, getDictation().candidates(), (seconds) => {
+      const words = await transcribeRecording(recording, getDictation().recordingCandidates(), (seconds) => {
         if (current()) transcription = { kind: "running", control, seconds };
       }, control.signal);
       if (!current()) return;

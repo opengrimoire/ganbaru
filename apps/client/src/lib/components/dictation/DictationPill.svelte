@@ -13,13 +13,23 @@
   const { t } = getLocalization();
   const dictation = getDictation();
   const languages = getDictationLanguages();
-  const languageOptions = $derived(languages.usable.map((language) => ({ value: language, label: dictationLanguageName(language).nativeLabel })));
+  /** The option that lets dictation find the language. */
+  const AUTOMATIC = "automatic";
+  const languageOptions = $derived([
+    { value: AUTOMATIC, label: t("dictation.automaticLanguage") },
+    ...languages.usable.map((language) => ({ value: language, label: dictationLanguageName(language).nativeLabel })),
+  ]);
 
   const silent = $derived(dictation.phase.kind === "listening" && dictation.phase.silent);
 
   /** Keeps the focus and the caret in the text. */
   function keepFocus(event: MouseEvent): void {
     event.preventDefault();
+  }
+
+  function chooseLanguage(value: string): void {
+    if (value === AUTOMATIC) void dictation.chooseLanguage(null);
+    else if (isDictationLanguage(value)) void dictation.chooseLanguage(value);
   }
 </script>
 
@@ -46,11 +56,11 @@
       inline
       appearance="quiet"
       class="w-auto"
-      value={dictation.language}
+      value={dictation.fixedLanguage ?? AUTOMATIC}
       options={languageOptions}
-      triggerLabel={dictation.language.split("-", 1)[0]?.toUpperCase()}
+      triggerLabel={dictation.fixedLanguage?.split("-", 1)[0]?.toUpperCase() ?? t("dictation.automaticLanguageShort")}
       ariaLabel={t("dictation.language")}
-      onChange={(value) => { if (isDictationLanguage(value)) void dictation.chooseLanguage(value); }}
+      onChange={chooseLanguage}
     />
   </span>
   <button

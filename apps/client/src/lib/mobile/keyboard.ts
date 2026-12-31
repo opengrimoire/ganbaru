@@ -19,7 +19,7 @@ export interface VerticalSpan {
 
 const EVEN_REVEAL_MARGINS: VerticalSpan = { top: KEYBOARD_REVEAL_MARGIN_PX, bottom: KEYBOARD_REVEAL_MARGIN_PX };
 
-/** Return whether focusing `element` opens the soft keyboard for typing. */
+/** Return whether `element` is a text the user can type in. */
 export function isTextEntryElement(element: Element | null): element is HTMLElement {
   if (!(element instanceof HTMLElement)) return false;
   if (element instanceof HTMLTextAreaElement) return !element.readOnly && !element.disabled;
@@ -27,6 +27,14 @@ export function isTextEntryElement(element: Element | null): element is HTMLElem
     return TEXT_INPUT_TYPES.has(element.type.toLowerCase()) && !element.readOnly && !element.disabled;
   }
   return element.isContentEditable === true;
+}
+
+/**
+ * Return whether focusing `element` opens the soft keyboard for typing. A text that takes dictated words keeps the
+ * keyboard closed with `inputmode="none"`.
+ */
+export function opensSoftKeyboard(element: Element | null): element is HTMLElement {
+  return isTextEntryElement(element) && element.getAttribute("inputmode") !== "none";
 }
 
 /**

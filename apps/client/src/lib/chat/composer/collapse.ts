@@ -15,7 +15,7 @@ export interface ComposerCollapseState {
 }
 
 /**
- * Return whether a composer rests as a single row with only its first tool and Send: it collapses only when nothing
+ * Return whether a composer rests as a single row with only its first tool and its main button: it collapses only when nothing
  * in it needs the room, so a draft, a chosen option, an open menu, or an edit in progress keeps it open.
  */
 export function composerCollapsed(state: ComposerCollapseState): boolean {

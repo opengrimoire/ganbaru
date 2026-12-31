@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { flushSync, mount, unmount } from "svelte";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DictationCandidates } from "$lib/dictation/languages";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import type { DictationCandidates, DictationLanguage } from "$lib/dictation/languages";
 import { DictationError, type DictationMessage } from "$lib/dictation/types";
 
 interface OpenedSession {
   languages: DictationCandidates;
   send(message: DictationMessage): void;
+  setLanguage: Mock<(language: DictationLanguage) => Promise<void>>;
 }
 
 const { startMock, sessions } = vi.hoisted(() => ({ startMock: vi.fn(), sessions: new Array<unknown>() }));
@@ -50,9 +51,10 @@ beforeEach(() => {
   localStorage.clear();
   opened.length = 0;
   startMock.mockReset().mockImplementation(async (languages: DictationCandidates, _web: boolean, send: OpenedSession["send"]) => {
-    opened.push({ languages, send });
+    const setLanguage: OpenedSession["setLanguage"] = vi.fn(async () => undefined);
+    opened.push({ languages, send, setLanguage });
     return {
-      setLanguage: async () => undefined,
+      setLanguage,
       finish: async () => { send({ kind: "finished" }); },
       cancel: () => undefined,
     };
@@ -118,27 +120,47 @@ describe("DictationControl", () => {
     expect(document.querySelector<HTMLTextAreaElement>("#last")?.value).toBe("Kept");
   });
 
-  it("expects the last language first, shows the one it hears, and remembers it", async () => {
+  it("expects the last language first, and remembers the one it hears without showing it", async () => {
     localStorage.setItem("ganbaru-dictation-language", "it");
     show();
     button("Dictate").click();
     const session = await heard(1);
     expect(session.languages).toEqual(["it", "en", "es", "pt"]);
-    expect(button("Dictation language").textContent).toContain("IT");
+    expect(button("Dictation language").textContent).toContain("AUTO");
     session.send({ kind: "language", language: "es" });
     flushSync();
-    expect(button("Dictation language").textContent).toContain("ES");
+    expect(button("Dictation language").textContent).toContain("AUTO");
     expect(localStorage.getItem("ganbaru-dictation-language")).toBe("es");
   });
 
-  it("remembers a language the user picks for a wrong guess", async () => {
+  it("keeps a language the user picks, also for the next dictation, but not for recordings", async () => {
     show();
     button("Dictate").click();
-    await heard(1);
+    const session = await heard(1);
     await getDictation().chooseLanguage("pt");
     flushSync();
-    expect(localStorage.getItem("ganbaru-dictation-language")).toBe("pt");
+    expect(session.setLanguage).toHaveBeenCalledWith("pt");
     expect(button("Dictation language").textContent).toContain("PT");
+    await getDictation().finish();
+    flushSync();
+    button("Dictate").click();
+    expect((await heard(2)).languages).toEqual(["pt"]);
+    expect(button("Dictation language").textContent).toContain("PT");
+    expect(getDictation().recordingCandidates()).toEqual(["pt", "en", "es", "it"]);
+  });
+
+  it("finds the language again when the user returns to automatic", async () => {
+    localStorage.setItem("ganbaru-dictation-fixed-language", "pt");
+    show();
+    button("Dictate").click();
+    say(await heard(1), "Hello");
+    await getDictation().chooseLanguage(null);
+    const session = await heard(2);
+    expect(session.languages).toHaveLength(4);
+    expect(button("Dictation language").textContent).toContain("AUTO");
+    expect(localStorage.getItem("ganbaru-dictation-fixed-language")).toBeNull();
+    say(session, "again");
+    expect(document.querySelector<HTMLTextAreaElement>("#last")?.value).toBe("Hello again");
   });
 
   it("closes the microphone when its control disappears", async () => {

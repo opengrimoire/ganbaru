@@ -27,13 +27,16 @@ Each other language needs a speech model of about 30 to 40 MB, and related langu
 
 - A dictation starts at once in the last language that the device heard, or in the language of the app. Its words can still change until the language is clear, which takes one to four seconds of speech.
 - A short answer that ends sooner gets the most likely language.
-- One dictation has one language after that. The pill shows it.
-- The user can pick another language in the pill when the guess is wrong. The open sentence changes to that language too, and detection ends for that dictation.
+- One dictation has one language after that. The pill shows AUTO all the time, because the user has nothing to select.
+- The user can fix one language in the pill. The open sentence changes to that language too.
+- A fixed language stays on the device for every later dictation, also in other apps, until the user picks automatic again. Dictation does not detect the language in that time.
+- The transcription of a recording always detects the language, because another person can speak there.
 
 ## Live dictation
 
-The microphone button is in the composer of Chat, in the header of a Notes page, and in the editor of a Quick note.
+The microphone button is in the composer of Chat, beside the schedule button, in the header of a Notes page, and in the editor of a Quick note.
 
+- An empty Chat composer also has a dictation button in the place of Send. Send returns when there is text. Only the user sends the message.
 - Words go to the caret, in the text the user was in last. The user can move the caret during a dictation.
 - Words appear while the user speaks. The last few can still change until the recognizer is sure of them.
 - The button becomes a pill with the voice level, the language, and a stop button. It shows when the microphone delivers no sound.
@@ -41,7 +44,7 @@ The microphone button is in the composer of Chat, in the header of a Notes page,
 - One Undo removes one dictated run. A run ends when the user types, moves the caret, or stops.
 - Sending a message or closing a note waits for the last words first.
 - In a Quick note with a checklist, a dictation without a focused text starts a new item.
-- The phone keyboard stays closed while the user dictates from the button. Touching the text opens it.
+- On a phone, the button opens the Chat composer and nothing else moves. The keyboard stays closed until the user touches the text.
 
 A dictation stops after two minutes without words, so a forgotten microphone does not stay open. On Android it also stops when the app leaves the foreground.
 

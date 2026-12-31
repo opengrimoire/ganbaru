@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import Clock3 from "@lucide/svelte/icons/clock-3";
   import FileText from "@lucide/svelte/icons/file-text";
   import Lock from "@lucide/svelte/icons/lock";
@@ -120,6 +119,8 @@
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import ChatAssignmentReviewCard from "./ChatAssignmentReviewCard.svelte";
   import ChatComposerFrame from "./ChatComposerFrame.svelte";
+  import ChatDictationTool from "./ChatDictationTool.svelte";
+  import ChatSendButton from "./ChatSendButton.svelte";
   import ChatComposerInfoPanel from "./ChatComposerInfoPanel.svelte";
   import ChatComposerNotice from "./ChatComposerNotice.svelte";
   import ChatComposerSuggestionMenu from "./ChatComposerSuggestionMenu.svelte";
@@ -264,6 +265,8 @@
   const editingInput = $derived(editedReply(editTarget));
   const editingScheduled = $derived(editedScheduled(editTarget));
   const editingPosted = $derived(editedPosted(editTarget));
+  /** Whether the composer holds a message that was already written, so its button saves it. */
+  const editing = $derived(Boolean(editingInput || editingScheduled || editingPosted));
   let inputBusyId = $state<string | null>(null);
   /** Why every tool beyond text is off: an edit replaces only the text of a waiting reply. */
   const editLockReason = $derived(editingInput ? t("chat.composer.pendingInputs.textOnly") : null);
@@ -2073,7 +2076,7 @@
         hasContent: hasMessageContent,
         optionSet: Boolean(scheduledFor) || alsoSendToChannel,
         menuOpen: pickerOpen || promptMenuKind !== null || scheduleMenuOpen || statusPanelOpen || emojiPickerOpen || dictating,
-        editing: Boolean(editingInput || editingScheduled || editingPosted),
+        editing,
       })}
       editor={() => editorController ?? undefined}
       disabled={postingLockReason !== null}
@@ -2137,10 +2140,20 @@
             <button type="button" class="tool-button" class:active={scheduleMenuOpen || Boolean(scheduledFor)} aria-label={scheduledFor ? t("chat.organization.scheduleSelected", formatScheduledInstant(scheduledFor)) : t("chat.organization.scheduleMessage")} aria-haspopup="dialog" aria-expanded={scheduleMenuOpen} disabled={toolLockReason !== null} aria-pressed={Boolean(scheduledFor)} title={toolLockReason ?? (scheduledFor ? t("chat.organization.scheduleSelected", formatScheduledInstant(scheduledFor)) : t("chat.organization.scheduleMessage"))} onpointerenter={preload} onfocus={preload} onclick={toggle}><Clock3 size={15} /></button>
           {/snippet}
         </ChatScheduleMenuAnchor>
+        <ChatDictationTool place={editorRoot} disabled={toolLockReason !== null} disabledReason={toolLockReason ?? undefined} />
         {#if threadComposer}<button type="button" class="tool-button" class:active={alsoSendToChannel} aria-label={t("chat.organization.shareReplyToChannel", channelName)} disabled={toolLockReason !== null} aria-pressed={alsoSendToChannel} title={toolLockReason ?? t("chat.organization.shareReplyToChannel", channelName)} onclick={() => { alsoSendToChannel = !alsoSendToChannel; }}><MessageSquareShare size={15} /></button>{/if}
       {/snippet}
       {#snippet actions()}
-        <button type="button" class="send-button" data-action={editingInput || editingScheduled || editingPosted ? "save" : "send"} disabled={postingLockReason !== null || sending || inputBusyId !== null || !hasMessageContent} aria-disabled={sendBlocked} aria-label={editingInput || editingPosted ? t("chat.composer.pendingInputs.save") : editingScheduled ? t("chat.organization.saveScheduledMessage") : scheduledFor ? t("chat.organization.scheduleMessage") : t("chat.composer.send")} data-app-tooltip={sendTooltip} onclick={() => { void post(); }}><ArrowUp size={16} /></button>
+        <ChatSendButton
+          place={editorRoot}
+          saves={editing}
+          dictates={!editing && !hasMessageContent && postingLockReason === null && !sending && inputBusyId === null}
+          disabled={postingLockReason !== null || sending || inputBusyId !== null || !hasMessageContent}
+          blocked={sendBlocked}
+          label={editingInput || editingPosted ? t("chat.composer.pendingInputs.save") : editingScheduled ? t("chat.organization.saveScheduledMessage") : scheduledFor ? t("chat.organization.scheduleMessage") : t("chat.composer.send")}
+          tooltip={sendTooltip}
+          onSend={() => { void post(); }}
+        />
       {/snippet}
     </ChatComposerFrame>
   </div>
@@ -2154,9 +2167,7 @@
   .context-chips { display:flex; flex-wrap:wrap; gap:0.3rem; padding:0.65rem 0.5rem 0; }.context-chips button { display:flex; max-width:14rem; align-items:center; gap:0.25rem; border-radius:999px; background:var(--accent); padding:0.22rem 0.45rem; font-size:calc(0.68rem * var(--type-scale)); }.context-chips button span { color:var(--muted-foreground); }.context-chips .chip-label { overflow:hidden; color:inherit; text-overflow:ellipsis; white-space:nowrap; }
   .mention-suggestion { display:flex; width:fit-content; align-items:center; gap:0.1rem; margin-top:0.45rem; border-radius:999px; background:color-mix(in srgb,var(--primary) 10%,transparent); padding:0.1rem 0.15rem 0.1rem 0.45rem; color:color-mix(in srgb,var(--primary) 78%,var(--foreground)); font-size:calc(0.68rem * var(--type-scale)); }.mention-suggestion-action { display:flex; align-items:center; gap:0.25rem; }.mention-suggestion-dismiss { display:grid; width:1.25rem; height:1.25rem; place-items:center; border-radius:999px; color:var(--muted-foreground); }.mention-suggestion-dismiss:hover { background:var(--accent); color:var(--foreground); }
   .tool-button { display:grid; width:var(--composer-button-size); height:var(--composer-button-size); place-items:center; border-radius:0.5rem; color:var(--muted-foreground); }.tool-button:hover:not(:disabled),.tool-button.active { background:var(--accent); color:var(--foreground); }.tool-button:disabled { opacity:0.45; }
-  .send-button { display:grid; width:var(--composer-button-size); height:var(--composer-button-size); flex:0 0 auto; place-items:center; border-radius:999px; background:color-mix(in srgb,var(--primary) 92%,transparent); color:var(--primary-foreground); box-shadow:0 2px 7px color-mix(in srgb,var(--primary) 22%,transparent); transition:transform 120ms ease,filter 120ms ease; }.send-button:hover:not(:disabled) { filter:brightness(1.04); transform:scale(1.04); }.send-button:disabled,.send-button[aria-disabled="true"] { opacity:0.45; }
   .composer-blocker { border-radius:0.55rem; outline:none; }.composer-blocker:focus-visible { outline:2px solid var(--ring); }
   .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; }
-  @media (pointer:coarse) { .tool-button,.send-button { min-width:2.75rem; min-height:2.75rem; } .organizational-composer { --composer-control-size:2.75rem; } .send-button { padding:calc((2.75rem - var(--composer-send-visual-size)) / 2); background-clip:content-box; box-shadow:none; filter:drop-shadow(0 2px 4px color-mix(in srgb,var(--primary) 22%,transparent)); } }
-  @media (prefers-reduced-motion:reduce) { .send-button { transition:none; } }
+  @media (pointer:coarse) { .tool-button { min-width:2.75rem; min-height:2.75rem; } .organizational-composer { --composer-control-size:2.75rem; } }
 </style>

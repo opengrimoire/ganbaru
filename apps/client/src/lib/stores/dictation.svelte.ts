@@ -1,7 +1,12 @@
 import { tick } from "svelte";
 import { startDictation } from "$lib/api/dictation";
 import { createDictationController, type DictationController, type DictationPhase } from "$lib/dictation/controller";
-import { readDictationCandidates, writeDictationLanguage } from "$lib/dictation/language-preference";
+import {
+  readDictationCandidates,
+  readFixedDictationLanguage,
+  writeDictationLanguage,
+  writeFixedDictationLanguage,
+} from "$lib/dictation/language-preference";
 import type { DictationCandidates, DictationLanguage } from "$lib/dictation/languages";
 import { createDocumentDictationPage, dictationTargetOf, dictationTargetsIn } from "$lib/dictation/page";
 import type { DictationFailure } from "$lib/dictation/types";
@@ -19,7 +24,8 @@ const MOBILE = BUILD_PLATFORM_PROFILE.shell === "mobile";
 
 let phase = $state.raw<DictationPhase<DictationPlace>>({ kind: "idle" });
 let level = $state(0);
-let language = $state<DictationLanguage>("en");
+/** The language the user fixed, or null when each dictation finds it. */
+let fixedLanguage = $state<DictationLanguage | null>(null);
 let runtime: DictationRuntime | null = null;
 /** The places whose controls can dictate now. */
 const places = new Set<HTMLElement>();
@@ -32,14 +38,16 @@ interface DictationRuntime {
   focusText(place: DictationPlace, text?: HTMLElement | null): void;
 }
 
-function currentCandidates(): DictationCandidates {
+/** The languages to expect in any voice, the most likely one first. */
+function likelyLanguages(): DictationCandidates {
   const locales = typeof navigator === "undefined" ? [] : navigator.languages;
   return readDictationCandidates(getDictationLanguages().usable, [getLocalization().locale, ...locales]);
 }
 
-function rememberLanguage(next: DictationLanguage): void {
-  language = next;
-  writeDictationLanguage(next);
+/** The languages to expect when the user speaks. A fixed one stands alone, so nothing has to find it. */
+function voiceLanguages(): DictationCandidates {
+  fixedLanguage = readFixedDictationLanguage(getDictationLanguages().usable);
+  return fixedLanguage === null ? likelyLanguages() : [fixedLanguage];
 }
 
 function hearing(): boolean {
@@ -81,7 +89,7 @@ function createRuntime(root: Document): DictationRuntime {
     (loudness) => {
       level = easedVoiceLevel(level, loudness);
     },
-    rememberLanguage,
+    writeDictationLanguage,
   );
 
   root.addEventListener("focusin", (event) => {
@@ -166,10 +174,12 @@ export function getDictation() {
     get phase() { return phase; },
     /** Loudness of the voice between 0 and 1, as the control shows it. */
     get level() { return level; },
-    /** The language of the running dictation, as far as it is known. */
-    get language() { return language; },
-    /** The languages to expect in a voice now, the most likely one first. */
-    candidates: currentCandidates,
+    /** The language the user fixed, or null when each dictation finds it. */
+    get fixedLanguage() { return fixedLanguage; },
+    /** The languages to expect when the user speaks now: only the fixed one, or else all, the most likely one first. */
+    candidates: voiceLanguages,
+    /** The languages to expect in a recording. Another voice can speak there, so the fixed language does not count. */
+    recordingCandidates: likelyLanguages,
     /** Why the last dictation stopped by itself, or null. */
     get failure(): DictationFailure | null { return phase.kind === "failed" ? phase.failure : null; },
     /** Follows which text the user is in, so a control knows where to write. Call it when a control appears. */
@@ -195,9 +205,7 @@ export function getDictation() {
       // The last words of an earlier dictation belong to its text, so the focus moves only after them.
       await controller.finish();
       focusText(place, text);
-      const candidates = currentCandidates();
-      language = candidates[0];
-      await controller.start(place, candidates);
+      await controller.start(place, voiceLanguages());
     },
     /** Starts to dictate where the caret is, or stops the running dictation. */
     async press(): Promise<void> {
@@ -210,14 +218,25 @@ export function getDictation() {
       if (text === null) controller.refuse(null, "no_text");
       else await this.toggle(placeOf(text), text);
     },
-    /** Hears the open sentence and the next words in `next`, and returns the caret to the text. */
-    async chooseLanguage(next: DictationLanguage): Promise<void> {
+    /**
+     * Hears the open sentence and every later dictation in `next`, or finds the language again with null, and returns
+     * the caret to the text.
+     */
+    async chooseLanguage(next: DictationLanguage | null): Promise<void> {
       const { controller, focusText } = connect();
-      rememberLanguage(next);
-      controller.setLanguage(next);
+      const wasFixed = fixedLanguage !== null;
+      fixedLanguage = next;
+      writeFixedDictationLanguage(next);
+      if (next !== null) {
+        writeDictationLanguage(next);
+        controller.setLanguage(next);
+      }
       // The menu gives the focus back to its trigger first.
       await tick();
-      if (hearing() && phase.kind !== "idle") focusText(phase.place);
+      if (!hearing() || phase.kind === "idle") return;
+      focusText(phase.place);
+      // A recognizer that was told the language does not look for it any more, so a new one takes over.
+      if (next === null && wasFixed) await controller.start(phase.place, likelyLanguages());
     },
     /** Stops, and resolves when the last words are in the text. Without a dictation it resolves at once. */
     finish(): Promise<void> {

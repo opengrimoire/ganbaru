@@ -7,6 +7,8 @@ export const dictation = {
   stop: "Dejar de dictar",
   listening: "Escuchando",
   language: "Idioma del dictado",
+  automaticLanguage: "Automático",
+  automaticLanguageShort: "AUTO",
   languages: {
     label: "Idiomas del dictado",
     description: "Idiomas que el dictado reconoce mientras hablas",

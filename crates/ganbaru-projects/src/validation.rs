@@ -4,7 +4,7 @@ use ganbaru_sync::domains::projects::{
 };
 use ganbaru_sync::manifest::vault::projects::NO_PROJECT_DEFAULTS_KEY;
 
-const PALETTE_SIZE: i64 = 32;
+pub(crate) const PALETTE_SIZE: i64 = 32;
 const MAX_PROJECT_EVENT_DURATION_MINUTES: i64 = 24 * 60;
 const MAX_PROJECT_POMODORO_FOCUS_MINUTES: i64 = 120;
 const MAX_PROJECT_POMODORO_SHORT_BREAK_MINUTES: i64 = 30;

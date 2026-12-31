@@ -1,7 +1,5 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import ArrowUp from "@lucide/svelte/icons/arrow-up";
-  import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import Clock3 from "@lucide/svelte/icons/clock-3";
   import FileText from "@lucide/svelte/icons/file-text";
   import Lock from "@lucide/svelte/icons/lock";
@@ -70,7 +68,7 @@
   import { formatShortcut, hasOnlyShortcutModifier } from "$lib/keyboard-shortcuts";
   import { latestStructuredPlanSteps, summarizePlanProgress } from "$lib/chat/composer/plan-progress";
   import { suggestAgentMention, type MentionSuggestion } from "$lib/chat/composer/mention-suggestion";
-  import { pastedTextLineCount } from "$lib/chat/composer/paste";
+  import { pastedTextLineCount, type ComposerTextNotice } from "$lib/chat/composer/paste";
   import { providerTargetAuthorityBlockers } from "$lib/chat/composer/provider-authority";
   import {
     chatComposerDocumentFromText,
@@ -114,14 +112,17 @@
   import { useChat, type ChatOrganizationalDraft } from "$lib/stores/chat.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getChannelAccess } from "$lib/stores/channel-access.svelte";
+  import { getDictation } from "$lib/stores/dictation.svelte";
   import { getProjectPeople } from "$lib/stores/project-people.svelte";
   import { channelPosting, type ChannelPosting } from "$lib/chat/channel-posting";
   import { requireActiveVaultIdentity } from "$lib/vault/active-vault";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
-  import Notice from "$lib/components/ui/Notice.svelte";
   import ChatAssignmentReviewCard from "./ChatAssignmentReviewCard.svelte";
   import ChatComposerFrame from "./ChatComposerFrame.svelte";
+  import ChatDictationTool from "./ChatDictationTool.svelte";
+  import ChatSendButton from "./ChatSendButton.svelte";
   import ChatComposerInfoPanel from "./ChatComposerInfoPanel.svelte";
+  import ChatComposerNotice from "./ChatComposerNotice.svelte";
   import ChatComposerSuggestionMenu from "./ChatComposerSuggestionMenu.svelte";
   import ChatQueuedReplies from "./ChatQueuedReplies.svelte";
   import ChatScheduledEditBar from "./ChatScheduledEditBar.svelte";
@@ -156,6 +157,7 @@
 
   const chat = useChat();
   const preferences = getPreferences();
+  const dictation = getDictation();
   const paneEvents = useChatPaneEvents();
   const projects = useProjects();
   const channelAccess = getChannelAccess();
@@ -184,6 +186,7 @@
   );
 
   let editorRoot = $state<HTMLDivElement | undefined>();
+  const dictating = $derived(editorRoot !== undefined && dictation.runsAt(editorRoot));
   let editorController: ChatComposerEditor | null = null;
   let editorDocument = $state<ChatComposerDocument>(initialDocument);
   let normalizedMarkdown = $state(chatComposerMarkdown(initialDocument));
@@ -223,6 +226,7 @@
   let error = $state<string | null>(null);
   let disclosureBlocker = $state<DisclosureBlocker | null>(null);
   let blockerElement = $state<HTMLDivElement | null>(null);
+  let textNotice = $state<ComposerTextNotice | null>(null);
   let announcement = $state("");
   /** Attachment reads the chips label from, by attachment id. */
   let attachmentReads = $state<Record<string, ChatAttachmentRead>>({});
@@ -261,6 +265,8 @@
   const editingInput = $derived(editedReply(editTarget));
   const editingScheduled = $derived(editedScheduled(editTarget));
   const editingPosted = $derived(editedPosted(editTarget));
+  /** Whether the composer holds a message that was already written, so its button saves it. */
+  const editing = $derived(Boolean(editingInput || editingScheduled || editingPosted));
   let inputBusyId = $state<string | null>(null);
   /** Why every tool beyond text is off: an edit replaces only the text of a waiting reply. */
   const editLockReason = $derived(editingInput ? t("chat.composer.pendingInputs.textOnly") : null);
@@ -1684,6 +1690,8 @@
    * `followupRouting`; other posts ignore it.
    */
   async function post(followupRouting: ChatFollowupRouting = "queue"): Promise<void> {
+    // The message includes the last dictated words.
+    if (dictating) await dictation.finish();
     if (postingLockReason) return;
     const plan = composerSubmitPlan(editTarget);
     if (plan.action === "saveReply") {
@@ -2017,10 +2025,15 @@
   }
 </script>
 
+{#snippet disclosureActions()}
+  <button type="button" class="notice-action-text" onclick={removeBlockedReference}>{t("chat.organization.removeReference")}</button>
+  <button type="button" class="notice-action-text" onclick={manageBlockedSourceAccess}>{t("chat.organization.manageSourceAccess")}</button>
+{/snippet}
+
 <div class="composer-stack">
   <span class="sr-only" aria-live="polite">{announcement}</span>
   {#if providerLimit}
-    <Notice class="assignment-notice" role="status" tone="warning" message={providerLimitMessage(providerLimit.resetsAt)} copy={false} />
+    <ChatComposerNotice role="status" tone="warning" message={providerLimitMessage(providerLimit.resetsAt)} copy={false} />
   {/if}
   {#if assignmentAwaitingReview}
     <ChatAssignmentReviewCard bind:note={reviewNote} bind:composingNote={reviewNoteOpen} onAccept={acceptReviewedWork} onRequestChanges={requestChangesOnReviewedWork} />
@@ -2035,6 +2048,19 @@
 
   {#if taskProgress}<ChatTaskProgressCard summary={taskProgress} />{/if}
 
+  {#if postingLockReason}<ChatComposerNotice role="status" icon={Lock} message={postingLockReason} copy={false} />{/if}
+  {#if sendBlocked}
+    <div bind:this={blockerElement} class="composer-blocker" role="group" tabindex="-1">
+      {#if validation}<ChatComposerNotice message={validation} copy={false} />{/if}
+      {#if disclosureBlocker}<ChatComposerNotice message={disclosureBlocker.message} copy={false} actions={disclosureActions} />{/if}
+      {#each providerBlockers as blocker (blocker)}<ChatComposerNotice message={blocker} copy={false} />{/each}
+      {#if messageTooLarge}<ChatComposerNotice message={t("chat.organization.messageTooLarge")} copy={false} />{/if}
+    </div>
+  {/if}
+  {#if error}<ChatComposerNotice message={error} onDismiss={() => { error = null; }} />{/if}
+  {#if routingNotice && !error}<ChatComposerNotice role="status" message={routingNotice} copy={false} onDismiss={() => { routingNotice = null; }} />{/if}
+  {#if textNotice}<ChatComposerNotice {...textNotice} copy={false} onDismiss={() => { textNotice = null; }} />{/if}
+
   {#if pendingRows.length > 0}
     <ChatQueuedReplies rows={pendingRows} editingInputId={editingInput?.inputId ?? null} busyInputId={inputBusyId} canEdit={(row) => postingLockReason === null && canEditInput(row)} onEdit={startInputEdit} onCancel={(row) => { void cancelInput(row); }} onSave={() => { void saveInputEdit(); }} onDiscard={discardInputEdit} onSetHeld={(row, held) => { void setInputHeld(row, held); }} onSteer={(row) => { void steerInput(row); }} onReorder={reorderInputs} locked={postingLockReason !== null} />
   {/if}
@@ -2042,14 +2068,15 @@
   <div bind:this={composerRoot} class="organizational-composer" data-organizational-composer onfocusin={() => { focusWithin = true; }} onfocusout={trackFocusLeaving}>
     <ChatComposerFrame
       bind:editorRoot
+      bind:textNotice
       {collapsible}
       collapsed={composerCollapsed({
         collapsible,
         focusWithin,
         hasContent: hasMessageContent,
         optionSet: Boolean(scheduledFor) || alsoSendToChannel,
-        menuOpen: pickerOpen || promptMenuKind !== null || scheduleMenuOpen || statusPanelOpen || emojiPickerOpen,
-        showsStatus: Boolean(postingLockReason || error || routingNotice || validation || disclosureBlocker || providerBlockers.length || messageTooLarge || editingInput || editingScheduled || editingPosted),
+        menuOpen: pickerOpen || promptMenuKind !== null || scheduleMenuOpen || statusPanelOpen || emojiPickerOpen || dictating,
+        editing,
       })}
       editor={() => editorController ?? undefined}
       disabled={postingLockReason !== null}
@@ -2113,26 +2140,20 @@
             <button type="button" class="tool-button" class:active={scheduleMenuOpen || Boolean(scheduledFor)} aria-label={scheduledFor ? t("chat.organization.scheduleSelected", formatScheduledInstant(scheduledFor)) : t("chat.organization.scheduleMessage")} aria-haspopup="dialog" aria-expanded={scheduleMenuOpen} disabled={toolLockReason !== null} aria-pressed={Boolean(scheduledFor)} title={toolLockReason ?? (scheduledFor ? t("chat.organization.scheduleSelected", formatScheduledInstant(scheduledFor)) : t("chat.organization.scheduleMessage"))} onpointerenter={preload} onfocus={preload} onclick={toggle}><Clock3 size={15} /></button>
           {/snippet}
         </ChatScheduleMenuAnchor>
+        <ChatDictationTool place={editorRoot} disabled={toolLockReason !== null} disabledReason={toolLockReason ?? undefined} />
         {#if threadComposer}<button type="button" class="tool-button" class:active={alsoSendToChannel} aria-label={t("chat.organization.shareReplyToChannel", channelName)} disabled={toolLockReason !== null} aria-pressed={alsoSendToChannel} title={toolLockReason ?? t("chat.organization.shareReplyToChannel", channelName)} onclick={() => { alsoSendToChannel = !alsoSendToChannel; }}><MessageSquareShare size={15} /></button>{/if}
       {/snippet}
       {#snippet actions()}
-        <button type="button" class="send-button" data-action={editingInput || editingScheduled || editingPosted ? "save" : "send"} disabled={postingLockReason !== null || sending || inputBusyId !== null || !hasMessageContent} aria-disabled={sendBlocked} aria-label={editingInput || editingPosted ? t("chat.composer.pendingInputs.save") : editingScheduled ? t("chat.organization.saveScheduledMessage") : scheduledFor ? t("chat.organization.scheduleMessage") : t("chat.composer.send")} data-app-tooltip={sendTooltip} onclick={() => { void post(); }}><ArrowUp size={16} /></button>
-      {/snippet}
-      {#snippet below()}
-        {#if postingLockReason}<Notice class="composer-error" role="status" tone="neutral" icon={Lock} message={postingLockReason} copy={false} />{/if}
-        {#if validation || disclosureBlocker || providerBlockers.length || messageTooLarge}
-          <div bind:this={blockerElement} class="composer-blocker" tabindex="-1" role="alert">
-            <CircleAlert size={13} class="shrink-0 text-muted-foreground" />
-            <div>
-              {#if validation}<p>{validation}</p>{/if}
-              {#if disclosureBlocker}<p>{disclosureBlocker.message}</p><span><button type="button" onclick={removeBlockedReference}>{t("chat.organization.removeReference")}</button><button type="button" onclick={manageBlockedSourceAccess}>{t("chat.organization.manageSourceAccess")}</button></span>{/if}
-              {#each providerBlockers as blocker}<p>{blocker}</p>{/each}
-              {#if messageTooLarge}<p>{t("chat.organization.messageTooLarge")}</p>{/if}
-            </div>
-          </div>
-        {/if}
-        {#if error}<Notice class="composer-error" message={error} />{/if}
-        {#if routingNotice && !error}<Notice class="composer-error" role="status" tone="neutral" message={routingNotice} copy={false} />{/if}
+        <ChatSendButton
+          place={editorRoot}
+          saves={editing}
+          dictates={!editing && !hasMessageContent && postingLockReason === null && !sending && inputBusyId === null}
+          disabled={postingLockReason !== null || sending || inputBusyId !== null || !hasMessageContent}
+          blocked={sendBlocked}
+          label={editingInput || editingPosted ? t("chat.composer.pendingInputs.save") : editingScheduled ? t("chat.organization.saveScheduledMessage") : scheduledFor ? t("chat.organization.scheduleMessage") : t("chat.composer.send")}
+          tooltip={sendTooltip}
+          onSend={() => { void post(); }}
+        />
       {/snippet}
     </ChatComposerFrame>
   </div>
@@ -2142,15 +2163,11 @@
   /* The stack floats over the timeline end, so its gaps pass pointer input through and each surface above the composer paints an opaque background. */
   .composer-stack { width:min(100%,var(--chat-conversation-max-width,60rem)); pointer-events:none; }
   .composer-stack > :global(*) { pointer-events:auto; }
-  .composer-stack :global(.assignment-notice) { margin:0 0.35rem 0.35rem; border-radius:0.55rem; background:var(--cal-bg); padding:0.25rem 0.35rem 0.25rem 0.55rem; font-size:calc(0.7rem * var(--type-scale)); }
   .organizational-composer { --composer-button-size:1.9rem; --composer-send-visual-size:2.35rem; --composer-control-size:var(--composer-button-size); position:relative; width:100%; }
   .context-chips { display:flex; flex-wrap:wrap; gap:0.3rem; padding:0.65rem 0.5rem 0; }.context-chips button { display:flex; max-width:14rem; align-items:center; gap:0.25rem; border-radius:999px; background:var(--accent); padding:0.22rem 0.45rem; font-size:calc(0.68rem * var(--type-scale)); }.context-chips button span { color:var(--muted-foreground); }.context-chips .chip-label { overflow:hidden; color:inherit; text-overflow:ellipsis; white-space:nowrap; }
   .mention-suggestion { display:flex; width:fit-content; align-items:center; gap:0.1rem; margin-top:0.45rem; border-radius:999px; background:color-mix(in srgb,var(--primary) 10%,transparent); padding:0.1rem 0.15rem 0.1rem 0.45rem; color:color-mix(in srgb,var(--primary) 78%,var(--foreground)); font-size:calc(0.68rem * var(--type-scale)); }.mention-suggestion-action { display:flex; align-items:center; gap:0.25rem; }.mention-suggestion-dismiss { display:grid; width:1.25rem; height:1.25rem; place-items:center; border-radius:999px; color:var(--muted-foreground); }.mention-suggestion-dismiss:hover { background:var(--accent); color:var(--foreground); }
   .tool-button { display:grid; width:var(--composer-button-size); height:var(--composer-button-size); place-items:center; border-radius:0.5rem; color:var(--muted-foreground); }.tool-button:hover:not(:disabled),.tool-button.active { background:var(--accent); color:var(--foreground); }.tool-button:disabled { opacity:0.45; }
-  .send-button { display:grid; width:var(--composer-button-size); height:var(--composer-button-size); flex:0 0 auto; place-items:center; border-radius:999px; background:color-mix(in srgb,var(--primary) 92%,transparent); color:var(--primary-foreground); box-shadow:0 2px 7px color-mix(in srgb,var(--primary) 22%,transparent); transition:transform 120ms ease,filter 120ms ease; }.send-button:hover:not(:disabled) { filter:brightness(1.04); transform:scale(1.04); }.send-button:disabled,.send-button[aria-disabled="true"] { opacity:0.45; }
-  .composer-blocker { display:flex; gap:0.45rem; margin:0 0.65rem 0.5rem; border-radius:0.5rem; background:color-mix(in srgb,var(--destructive) 8%,transparent); padding:0.45rem 0.55rem; color:var(--destructive); outline:none; }.composer-blocker:focus-visible { outline:2px solid var(--ring); }.composer-blocker > div { display:grid; gap:0.2rem; }.composer-blocker p { font-size:calc(0.68rem * var(--type-scale)); }.composer-blocker span { display:flex; flex-wrap:wrap; gap:0.25rem; }.composer-blocker button { min-height:1.75rem; border-radius:0.35rem; padding:0.2rem 0.4rem; font-size:calc(0.62rem * var(--type-scale)); font-weight:600; }.composer-blocker button:hover { background:color-mix(in srgb,var(--destructive) 10%,transparent); }
-  .composer-stack :global(.composer-error) { padding:0 0.5rem 0.5rem; font-size:calc(0.7rem * var(--type-scale)); }
+  .composer-blocker { border-radius:0.55rem; outline:none; }.composer-blocker:focus-visible { outline:2px solid var(--ring); }
   .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; }
-  @media (pointer:coarse) { .tool-button,.send-button { min-width:2.75rem; min-height:2.75rem; } .organizational-composer { --composer-control-size:2.75rem; } .send-button { padding:calc((2.75rem - var(--composer-send-visual-size)) / 2); background-clip:content-box; box-shadow:none; filter:drop-shadow(0 2px 4px color-mix(in srgb,var(--primary) 22%,transparent)); } }
-  @media (prefers-reduced-motion:reduce) { .send-button { transition:none; } }
+  @media (pointer:coarse) { .tool-button { min-width:2.75rem; min-height:2.75rem; } .organizational-composer { --composer-control-size:2.75rem; } }
 </style>

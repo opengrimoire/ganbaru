@@ -6,9 +6,9 @@ Unsafe Rust is an exception in Ganbaru. It is allowed only at a reviewed native,
 
 This page covers tracked, repository-owned Rust: libraries, binaries, platform-gated modules, tests, examples, build scripts, and tracked generated Rust. It includes unsafe blocks and functions, unsafe traits and implementations, external blocks, unsafe attributes, assembly, raw-pointer operations, and unsafe code that repository macros emit.
 
-[Dependency audits](dependency-audits.md) records dependency-owned unsafe code, RustSec findings, and audit exceptions. A clean dependency audit does not prove first-party unsafe code sound, and the reverse is also true.
+[Dependency audits](dependency-audits.md) records dependency-owned unsafe code, RustSec findings, and audit exceptions. The copied crates under `third-party/` count as dependencies. A clean dependency audit does not prove first-party unsafe code sound, and the reverse is also true.
 
-These have no first-party unsafe code: build scripts, examples, tracked generated Rust, `ganbaru-native-messaging`, `ganbaru-sync-firewall`, `ganbaru-package-update`, and `ganbaru-sandbox`. There are no unsafe traits or implementations, no inline assembly, and no macros that emit unsafe code. The only unsafe attributes are the `export_name` attributes on the Android JNI callbacks and the background sync entry below.
+These have no first-party unsafe code: build scripts, examples, tracked generated Rust, `ganbaru-native-messaging`, `ganbaru-sync-firewall`, `ganbaru-package-update`, `ganbaru-sandbox`, and `ganbaru-dictation`. There are no unsafe traits or implementations, no inline assembly, and no macros that emit unsafe code. The only unsafe attributes are the `export_name` attributes on the Android JNI callbacks and the background sync entry below.
 
 ## Policy
 
@@ -21,7 +21,7 @@ These have no first-party unsafe code: build scripts, examples, tracked generate
 - Treat platform documentation as part of the proof. Review upstream versions when an invariant depends on the representation or callback behavior of Tauri, Wry, `windows`, `objc2`, SQLx, libc, or another binding.
 - Add focused tests for the success, failure, cleanup, and race-sensitive behavior of the safe wrapper. Tests support a proof but do not replace it. Compile and validate platform-gated boundaries on the owning target.
 
-Five libraries own retained boundaries: `ganbaru-tauri-app`, `ganbaru-chat`, `ganbaru-chat-providers`, `ganbaru-mobile-notifications`, and `ganbaru-mobile-media`. The `companion` test of `ganbaru-server` owns one more. They deny `clippy::undocumented_unsafe_blocks` and `unsafe_op_in_unsafe_fn`. These lints enforce local structure, but they do not prove a safety comment correct.
+Six libraries own retained boundaries: `ganbaru-tauri-app`, `ganbaru-chat`, `ganbaru-chat-providers`, `ganbaru-system-typing`, `ganbaru-mobile-notifications`, and `ganbaru-mobile-media`. The `companion` test of `ganbaru-server` owns one more. They deny `clippy::undocumented_unsafe_blocks` and `unsafe_op_in_unsafe_fn`. These lints enforce local structure, but they do not prove a safety comment correct.
 
 The workspace denies `unsafe_code`, and every member inherits workspace lints. Each owned module below allows it with `#![allow(unsafe_code, reason = ...)]`. When the boundary is one function in a larger safe module, the allowance is on that function. `pnpm -w run check:unsafe` fails in these cases:
 
@@ -79,9 +79,9 @@ New unsafe code therefore needs an inventory entry in the same reviewed change.
 
 ### Android background sync entry
 
-**Owned module:** `apps/client/src-tauri/app/src/sync/headless.rs`.
+**Owned module:** `apps/client/src-tauri/app/src/runtime/android_sync.rs`.
 
-**Contract:** Two JNI symbols serve the WorkManager sync worker. The boundary lives in the app crate because it calls the sync service. Tauri's asynchronous plugin bridge cannot reach Rust from a worker whose process has no webview.
+**Contract:** Two JNI symbols serve the WorkManager sync worker. The boundary lives in the app composition root because it calls the sync service and the phone notifications. Tauri's asynchronous plugin bridge cannot reach Rust from a worker whose process has no webview.
 
 - One symbol matches Kotlin's static `SyncNative.runPass(String, String?): String?`. The worker calls it to run a headless sync pass for the app config directory, optionally with discovered coordinator records. It gets a small JSON outcome.
 - The second symbol, exported as `Java_org_opengrimoire_ganbaru_mobile_sync_SyncNative_registerKeystore`, matches Kotlin's static `SyncNative.registerKeystore(SyncKeystore)`. The plugin and the worker call it once per process after they load the library. Rust then seals key files with the Android Keystore through that object.
@@ -102,7 +102,7 @@ New unsafe code therefore needs an inventory entry in the same reviewed change.
 
 ### Descriptor-relative Unix filesystem operations
 
-**Owned modules:** `crates/ganbaru-chat/src/workspace/files/platform/unix.rs` and `apps/client/src-tauri/app/src/chat/execution_environment.rs`.
+**Owned modules:** `crates/ganbaru-chat/src/workspace/files/platform/unix.rs` and `crates/ganbaru-chat-services/src/execution_environment.rs`.
 
 **Contract:** These modules use the POSIX [`openat`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/open.html), directory-stream, metadata, unlink, and rename families, plus the Linux, Android, and Apple atomic no-replace and exchange extensions, so authorization stays relative to already-open directory descriptors. Stable `std` lacks descriptor-relative traversal, no-follow inspection, and atomic replacement, and path prechecks would bring back symlink and rename races. Android calls the `renameat2` system call directly, because the bionic symbol is newer than the minimum API level. On an unsupported kernel the change fails closed and never falls back to a weaker path sequence.
 
@@ -131,7 +131,7 @@ Closing these gaps needs an opened-root capability, plus an exact-object deletio
 
 ### Windows filesystem identity and atomic replacement
 
-**Owned modules:** `crates/ganbaru-chat/src/workspace.rs`, `crates/ganbaru-chat/src/workspace/files/platform/windows.rs`, and `apps/client/src-tauri/app/src/chat/execution_environment.rs`.
+**Owned modules:** `crates/ganbaru-chat/src/workspace.rs`, `crates/ganbaru-chat/src/workspace/files/platform/windows.rs`, and `crates/ganbaru-chat-services/src/execution_environment.rs`.
 
 **Contract:** These Win32 calls have no safe equivalent. Safe by-handle metadata is still [unstable](https://github.com/rust-lang/rust/issues/63010), and no safe operation keeps the replacement contract.
 
@@ -163,7 +163,7 @@ Temporary, backup, and recovery names carry a 256-bit token from the safe system
 
 ### Provider process trees and native process probes
 
-**Owned modules:** `crates/ganbaru-chat-providers/src/process.rs`, `crates/ganbaru-chat-providers/src/opencode/tests.rs`, `apps/client/src-tauri/app/src/chat/tests/process.rs`, and `apps/client/src-tauri/app/src/chat/tests/process_windows.rs`.
+**Owned modules:** `crates/ganbaru-chat-providers/src/process.rs`, `crates/ganbaru-chat-providers/src/opencode/tests.rs`, `crates/ganbaru-chat-services/src/tests/process.rs`, and `crates/ganbaru-chat-services/src/tests/process_windows.rs`.
 
 **Contract:** Unix process-group methods are [unstable](https://github.com/rust-lang/rust/issues/141975), and stable Windows `Child` does not expose the [main-thread handle](https://github.com/rust-lang/rust/issues/96723).
 
@@ -197,7 +197,7 @@ Temporary, backup, and recovery names carry a 256-bit token from the safe system
 
 ### Windows desktop integration
 
-**Owned modules:** `apps/client/src-tauri/app/src/benchmark/memory.rs`, `apps/client/src-tauri/app/src/distractions/foreground/windows.rs`, `apps/client/src-tauri/app/src/music/media_controls/windows.rs`, `apps/client/src-tauri/app/src/pomodoro/idle.rs`, and the Windows portion of `apps/client/src-tauri/app/src/pomodoro/overlay/enforcement.rs`.
+**Owned modules:** `apps/client/src-tauri/app/src/benchmark/memory.rs`, `crates/ganbaru-distractions-services/src/foreground/windows.rs`, `apps/client/src-tauri/app/src/music/media_controls/windows.rs`, `crates/ganbaru-focus-services/src/idle.rs`, and the Windows portion of `apps/client/src-tauri/app/src/pomodoro/overlay/enforcement.rs`.
 
 **Contract:** Win32 process enumeration and memory queries, foreground window and process inspection, close messages, low-level keyboard hooks, execution-state and idle APIs, and system media transport controls interop. Primary contracts: [Tool Help snapshots](https://learn.microsoft.com/en-us/windows/win32/api/tlhelp32/nf-tlhelp32-createtoolhelp32snapshot), [`LowLevelKeyboardProc`](https://learn.microsoft.com/en-us/windows/win32/winmsg/lowlevelkeyboardproc), [`SetWindowsHookExW`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowshookexw), [`GetLastInputInfo`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getlastinputinfo), and [SMTC `GetForWindow`](https://learn.microsoft.com/en-us/windows/win32/api/systemmediatransportcontrolsinterop/nf-systemmediatransportcontrolsinterop-isystemmediatransportcontrolsinterop-getforwindow). Tauri and stable Rust do not expose these capabilities with the same semantics.
 
@@ -215,6 +215,25 @@ Temporary, backup, and recovery names carry a 256-bit token from the safe system
 **Replacement trigger:** A safe Tauri, standard-library, or `windows` wrapper with equivalent ownership, callback, and failure behavior, per operation.
 
 **Required validation:** On Windows: structure initialization and failed calls, process sampling cleanup, foreground identity changes, keyboard modifier transitions and blocked chords, hook shutdown, idle failure, balanced execution state, SMTC creation for valid and stale windows, callback panics, overlapping lifecycle operations, reconciliation during close, and process exit and restart with an active overlay.
+
+### Windows typing into other apps
+
+**Owned modules:** `crates/ganbaru-system-typing/src/windows.rs`.
+
+**Contract:** Dictation reads the focused text field through UI Automation and types characters into it. Primary contracts: [`IUIAutomation`](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nn-uiautomationclient-iuiautomation), [`CoInitializeEx`](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-coinitializeex), [`SendInput`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput), [`GetGUIThreadInfo`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getguithreadinfo), and [`GetAsyncKeyState`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getasynckeystate). Tauri and stable Rust do not expose these capabilities. An input simulation crate wraps only the typing, and adds a dependency that can press any key.
+
+**Safety invariants:**
+
+- COM starts and stops on one thread. The type that owns it cannot leave that thread, and every interface is released before COM stops.
+- Each interface is requested with the pattern or class that it belongs to. An absent one is an error, not a null reference.
+- Input structures are complete, and their size and count match the array. Windows keeps no pointer after a call.
+- Window handles serve only as identities and are never dereferenced.
+- The module registers no callback or hook.
+- A write sends only characters, never key codes. It first checks that no shortcut key is down, and that the focus is still on the same text that is not a password.
+
+**Replacement trigger:** A safe `windows` or standard-library wrapper for UI Automation and keyboard input.
+
+**Required validation:** On Windows: start and stop on one thread, fields of classic, WinUI, browser, and Electron apps, password fields, a focus change during a write, characters outside the keyboard layout, held modifier keys, and an app that does not answer.
 
 ### Native webview and window bridges
 
@@ -257,7 +276,7 @@ Temporary, backup, and recovery names carry a 256-bit token from the safe system
 
 ### Unix hostname
 
-**Owned module:** `apps/client/src-tauri/app/src/chat/terminal.rs`.
+**Owned module:** `crates/ganbaru-chat-services/src/terminal.rs`.
 
 **Contract:** Terminal labels call POSIX [`gethostname`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/gethostname.html) through libc while the standard-library hostname API is [unstable](https://github.com/rust-lang/rust/issues/135142).
 
@@ -269,14 +288,14 @@ Temporary, backup, and recovery names carry a 256-bit token from the safe system
 
 ### Test-only SQLite statement tracing
 
-**Owned module:** `apps/client/src-tauri/app/src/first_use_contracts.rs`, compiled only for tests.
+**Owned module:** `crates/ganbaru-db/src/test_support/sql_trace.rs`, compiled only for tests and the `test-support` feature.
 
-**Contract:** First-use contract tests and the query plan guard install [`sqlite3_trace_v2`](https://www.sqlite.org/c3ref/trace_v2.html), because SQLx exposes no safe statement-trace hook. The plan guard calls the same wrapper from a sibling test module and adds no unsafe code. This boundary must never enter production behavior.
+**Contract:** First-use contract tests, the scale guards, and the Chat read tests install [`sqlite3_trace_v2`](https://www.sqlite.org/c3ref/trace_v2.html), because SQLx exposes no safe statement-trace hook. They call one wrapper and add no unsafe code. This boundary must never enter production behavior.
 
 **Safety invariants:**
 
 - SQLx holds the connection lock while the hook changes.
-- Every traced pool holds at most one connection and installs and removes the hook through it. The traced pools are the in-memory first-use fixture and the seeded vault of the plan guard. This is not a general pool-safe abstraction.
+- Every traced pool holds at most one connection and installs and removes the hook through it. The traced pools are in-memory fixtures and the seeded vault of the plan guard. This is not a general pool-safe abstraction.
 - On normal completion, the context outlives unregistration, and the raw `Arc` reference is balanced once. Cancellation leaks that reference on purpose, because SQLite can still hold the pointer.
 - The callback checks every pointer before borrowing and copies SQL before the native lifetime ends. It synchronizes shared state, ignores a poisoned counter instead of unwinding, and contains every panic.
 
@@ -306,7 +325,7 @@ Temporary, backup, and recovery names carry a 256-bit token from the safe system
 
 Linux-host tests and Android ARM64 checks cover much of the inventory. Windows and macOS boundaries still need compilation and native tests on correctly provisioned hosts. The WebView2 page request bridge was type-checked and linted for the Windows target against the locked `webview2-com` bindings, outside the app crate. Its runtime acceptance is pending. Linux-host tests do not replace runtime acceptance on the owning platforms for capture, keyboard hooks, system media, power, window lifecycle, and process exit. Neither `pnpm -w run validate` nor `validate:full` replaces manual unsafe review.
 
-Pull request CI runs clippy with denied warnings on a Windows runner. It covers every target of the crates that own Windows boundaries: `ganbaru`, `ganbaru-tauri-app`, `ganbaru-chat`, `ganbaru-chat-providers`, and `ganbaru-native-messaging`. No CI job compiles the macOS boundaries: IOKit power assertions, macOS window presentation, and macOS foreground inspection. macOS is future platform work. Compile and lint those modules on a macOS host before any change to them merges. A macOS check job belongs with macOS platform delivery.
+Pull request CI runs clippy with denied warnings on a Windows runner. It covers every target of the crates that own Windows boundaries: `ganbaru`, `ganbaru-tauri-app`, `ganbaru-chat`, `ganbaru-chat-providers`, `ganbaru-native-messaging`, `ganbaru-dictation`, `ganbaru-system-typing`, and `ganbaru-voice-capture`. No CI job compiles the macOS boundaries: IOKit power assertions, macOS window presentation, and macOS foreground inspection. macOS is future platform work. Compile and lint those modules on a macOS host before any change to them merges. A macOS check job belongs with macOS platform delivery.
 
 ## Change discipline
 

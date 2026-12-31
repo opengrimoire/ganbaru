@@ -1705,6 +1705,7 @@ pub(super) const FIXTURE_DOMAIN: DomainManifest = DomainManifest {
 pub(super) const FIXTURE_CLASS: AssetClass = AssetClass {
     name: "fixture/files",
     max_bytes: 1024 * 1024,
+    bulk: false,
 };
 
 /// The vault domains followed by the fixture domain.

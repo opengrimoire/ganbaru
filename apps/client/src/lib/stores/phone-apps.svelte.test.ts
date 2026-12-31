@@ -7,7 +7,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("$lib/api/sync", () => ({ listenSyncApplied: vi.fn() }));
 vi.mock("$lib/i18n/translator.svelte", () => ({ translate: (key: string) => key }));
 
-const VIDEO = { name: "Video", packageName: "com.example.video" };
+const VIDEO = { name: "Video", packageName: "com.example.video", category: null };
 
 /** Lets the pending reads and subscriptions settle. */
 async function settle(): Promise<void> {
@@ -77,7 +77,7 @@ describe("phone apps", () => {
     apps.follow()();
     expect(listenSyncApplied).not.toHaveBeenCalled();
     await apps.load();
-    expect(invoke).toHaveBeenCalledExactlyOnceWith("plugin:ganbaru-mobile-distractions|listLaunchableApps");
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("distractions_device_apps_list");
     expect(apps.unavailable).toBe(false);
   });
 });

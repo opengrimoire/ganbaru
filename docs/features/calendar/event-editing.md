@@ -26,6 +26,7 @@ The panel groups time, calendar, project, focus, music, meeting, description, re
 
 - Save validates one coherent draft.
 - A save that gives an event both a meeting and automatic music or soundscape asks for confirmation, because others may hear the playback during the call. It asks only when the event did not already have both.
+- The music group of a timed event shows desktop and phone as two choices for the device that plays automatically. [Music automation](../music/automation.md#output-device) owns what the choice does.
 - Closing a panel with unsaved changes asks for discard confirmation.
 - A read-only event, such as a past one, keeps its tooltips and sections open for viewing, but nothing in them changes. A hover on its project, or a tap on phones, shows the project name instead of opening the picker.
 
@@ -38,7 +39,7 @@ The project selector shows active groups and projects, not the task tree. An eve
 - On desktop, a click on a group selects it, and hovering it opens its projects beside it.
 - On phones, one list shows every group with its projects indented under it, because there is no hover.
 
-Selecting a project or group can fill an empty title from its default event name and applies compatible defaults to a non-active draft. It never replaces a typed title. In a new event, a name that the previous place filled in gives way to the name of the new place.
+Selecting a project or group fills an empty title from its default event name and applies compatible defaults to a non-active draft. The default event name is the name of the project or group unless another is set. It never replaces a typed title. In a new event, a name that the previous place filled in leaves with that place.
 
 The defaults can include color, duration, Pomodoro mode, idle behavior, and phase soundtrack assignments. Active events do not take a duration default, because changing projects must not resize work already in progress.
 

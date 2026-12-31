@@ -1,6 +1,6 @@
 //! Child enrollment over the relay: a parent member's request that the parent's anchor enroll
-//! its device in a child space, and the anchor's grant naming where the device fetches the
-//! child's checkpoint.
+//! its device in a child space, and the anchor's answer: a grant naming where the device
+//! fetches the child's checkpoint, or a refusal saying that the child does not list the person.
 //!
 //! Request, big endian: version (1) | parent space id (16) | proposal length (4) | proposal.
 //! The proposal is the device-signed `PersonDevice` proposal for the child that the LAN path
@@ -12,11 +12,15 @@
 //! enrolled device key (32) | relay locator (32) | fetch secret (32) | checkpoint SHA-256 (32) |
 //! checkpoint size (8).
 //!
-//! Both travel only inside sealed mailbox messages. Neither carries authority: the anchor runs
-//! the request through the gate every LAN child enrollment passes, and the member requires the
-//! grant's sender to be the person of the parent's anchor, fetches only from the relay the
-//! parent's log names, and verifies the checkpoint against the charter digest the parent's bind
-//! names. A grant never names its own relay.
+//! Refusal, big endian, fixed length: version (1) | parent space id (16) | child space id (16) |
+//! refused device key (32).
+//!
+//! All travel only inside sealed mailbox messages. None carries authority: the anchor runs the
+//! request through the gate every LAN child enrollment passes, and the member requires the
+//! sender of a grant or refusal to be the person of the anchor it asked. It fetches a grant only
+//! from the relay the parent's log names, and verifies the checkpoint against the charter digest
+//! the parent's bind names. A grant never names its own relay. A refusal makes the member drop
+//! only rows the parent's log can bring back.
 
 use crate::checkpoint_grant::CHECKPOINT_GRANT_FIELD_BYTES;
 use crate::contact_mail::check_message;
@@ -29,11 +33,14 @@ use ganbaru_sync_contracts::{CodecError, DevicePublicKey, Entry, SignedProposal,
 
 pub(crate) const CHILD_ENROLL_REQUEST_VERSION: u8 = 1;
 pub(crate) const CHILD_CHECKPOINT_GRANT_VERSION: u8 = 1;
+pub(crate) const CHILD_ENROLL_REFUSAL_VERSION: u8 = 1;
 /// Largest encoded child enrollment request: what one mailbox body holds.
 pub const MAX_CHILD_ENROLL_REQUEST_BYTES: usize = MAX_MAILBOX_BODY_BYTES;
 /// Exact length of an encoded child checkpoint grant.
 pub const CHILD_CHECKPOINT_GRANT_BYTES: usize =
     1 + 2 * ID_BYTES + PUBLIC_KEY_BYTES + 3 * CHECKPOINT_GRANT_FIELD_BYTES + 8;
+/// Exact length of an encoded child enrollment refusal.
+pub const CHILD_ENROLL_REFUSAL_BYTES: usize = 1 + 2 * ID_BYTES + PUBLIC_KEY_BYTES;
 
 /// A parent member's request to enroll its device in a child space of `parent`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,4 +231,84 @@ pub fn read_child_checkpoint_grant(
         return Err(CollaborationError::WrongEntry);
     }
     Ok(grant)
+}
+
+/// The anchor's answer to one device that the child space `child` of `parent` does not list its
+/// person. It says nothing about who the child lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildEnrollRefusal {
+    /// The parent space the request named.
+    pub parent: SpaceId,
+    /// The child space.
+    pub child: SpaceId,
+    /// Device key of the refused device, from its certificate.
+    pub device_key: DevicePublicKey,
+}
+
+impl ChildEnrollRefusal {
+    /// The fixed-length encoding.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut writer = Writer::default();
+        writer.u8(CHILD_ENROLL_REFUSAL_VERSION);
+        writer.raw(self.parent.as_bytes());
+        writer.raw(self.child.as_bytes());
+        writer.raw(self.device_key.as_bytes());
+        writer.into_bytes()
+    }
+
+    /// Decodes a refusal, refusing any other length, version, a refusal naming the parent as its
+    /// own child, or trailing bytes.
+    pub fn decode(bytes: &[u8]) -> Result<Self, CollaborationError> {
+        if bytes.len() != CHILD_ENROLL_REFUSAL_BYTES {
+            return Err(CodecError::Bounds("child enrollment refusal").into());
+        }
+        let mut reader = Reader::new(bytes);
+        if reader.u8()? != CHILD_ENROLL_REFUSAL_VERSION {
+            return Err(CollaborationError::Version);
+        }
+        let refusal = Self {
+            parent: SpaceId::from_bytes(reader.array()?),
+            child: SpaceId::from_bytes(reader.array()?),
+            device_key: DevicePublicKey::from_bytes(reader.array()?),
+        };
+        reader.finish()?;
+        if refusal.parent == refusal.child {
+            return Err(CollaborationError::WrongSpace);
+        }
+        Ok(refusal)
+    }
+}
+
+/// The mailbox message that carries `refusal` from `sender`, the person of the anchor that was
+/// asked, created at `now_ms`.
+pub fn child_enroll_refusal_message(
+    refusal: &ChildEnrollRefusal,
+    sender: PersonPublicKey,
+    now_ms: i64,
+) -> Result<MailboxMessage, CollaborationError> {
+    if refusal.parent == refusal.child {
+        return Err(CollaborationError::WrongSpace);
+    }
+    Ok(MailboxMessage::new(
+        MailboxMessageKind::ChildEnrollRefusal,
+        sender,
+        now_ms,
+        refusal.encode(),
+    )?)
+}
+
+/// The refusal an opened mailbox `message` carries for the device `device_key`, checked to be
+/// current at `now_ms`. The caller still requires the sender to be the person of the anchor it
+/// asked and the child to be one the parent's log binds, which only the log can tell.
+pub fn read_child_enroll_refusal(
+    message: &MailboxMessage,
+    device_key: &DevicePublicKey,
+    now_ms: i64,
+) -> Result<ChildEnrollRefusal, CollaborationError> {
+    check_message(message, MailboxMessageKind::ChildEnrollRefusal, now_ms)?;
+    let refusal = ChildEnrollRefusal::decode(&message.body)?;
+    if &refusal.device_key != device_key {
+        return Err(CollaborationError::WrongEntry);
+    }
+    Ok(refusal)
 }

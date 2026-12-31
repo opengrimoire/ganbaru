@@ -7,6 +7,7 @@ import { collaboration } from "./collaboration";
 import { collections } from "./collections";
 import { common } from "./common";
 import { desktopOnly } from "$lib/i18n/messages/es/desktop-only";
+import { dictation } from "./dictation";
 import { focusDialog, pomodoroNotification, pomodoroOverlay } from "./focus";
 import { format } from "./format";
 import { music } from "./music";
@@ -41,6 +42,7 @@ export const es = {
   collections,
   settings,
   updates,
+  dictation,
   ...desktopOnly,
   notes,
   notifications,

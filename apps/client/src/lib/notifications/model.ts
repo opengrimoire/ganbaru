@@ -45,6 +45,7 @@ export type NotificationSource = (typeof NOTIFICATION_SOURCES)[number];
 export type NotificationTarget =
   | { kind: "invitations"; invitationId: string | null }
   | { kind: "contacts" }
+  | { kind: "appUpdate" }
   | { kind: "chat"; target: ChatNotificationTarget }
   | { kind: "notes"; pageId: string; blockId: string | null }
   | { kind: "settings"; section: "data" | "about" | "agents" };
@@ -300,7 +301,7 @@ export function agentModelKey(agentId: ChatParticipantId): string {
   return fitKey(`agentModel:${agentId}`);
 }
 
-/** Reports the agents of the person's channels whose provider stopped offering their model. */
+/** Reports the agents of the person's channels whose account stopped offering their model. */
 export function agentModelItems(t: Translate, agents: readonly WithdrawnAgent[]): NotificationItem[] {
   return agents.map(({ agentId, name, iconFamilyId }) => {
     const key = agentModelKey(agentId);
@@ -564,7 +565,7 @@ export function appUpdateItems(t: Translate, version: string | null): Notificati
     agent: null,
     project: null,
     atMs: null,
-    target: { kind: "settings", section: "about" },
+    target: { kind: "appUpdate" },
     keys: [key],
   }];
 }

@@ -42,6 +42,6 @@
 </span>
 
 <style>
-  .online-picture { display: grid; height: 2.75rem; width: 2.75rem; flex: none; place-items: center; overflow: hidden; border-radius: 0.65rem; background: color-mix(in srgb, var(--secondary) 78%, transparent); color: var(--muted-foreground); }
-  .online-picture-wide { width: calc(2.75rem * 16 / 9); }
+  .online-picture { display: grid; height: 42px; width: 42px; flex: none; place-items: center; overflow: hidden; border-radius: 0.65rem; background: color-mix(in srgb, var(--secondary) 78%, transparent); color: var(--muted-foreground); }
+  .online-picture-wide { width: 74px; }
 </style>

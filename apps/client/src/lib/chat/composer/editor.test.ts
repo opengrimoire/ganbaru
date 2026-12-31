@@ -2,6 +2,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import type { ChatMessageReference } from "$lib/chat/contracts";
+import { editAsDictation } from "$lib/dictation/editing-run";
 import { ChatComposerEditor } from "./editor";
 import { chatComposerDocumentFromText } from "./rich-text";
 
@@ -114,6 +115,27 @@ describe("ChatComposerEditor", () => {
 
     expect(editor.plainText()).toBe("   ");
     expect(editor.selection()).toEqual({ start: 3, end: 3 });
+    root.remove();
+  });
+
+  it("undoes a dictated run in one step and keeps the text typed before it", () => {
+    const root = document.createElement("div");
+    document.body.append(root);
+    const editor = new ChatComposerEditor(root, chatComposerDocumentFromText(""), {
+      onChange: vi.fn(),
+      onSelectionChange: vi.fn(),
+    });
+    root.focus();
+    editor.insertPlainText("Hi");
+    const startedAt = Date.now() + 1_000;
+    const time = vi.spyOn(Date, "now").mockReturnValue(startedAt);
+    editAsDictation(startedAt, () => editor.replaceRange(2, 2, " their"));
+    time.mockReturnValue(startedAt + 30_000);
+    editAsDictation(startedAt, () => editor.replaceRange(6, 8, "re"));
+    time.mockRestore();
+    expect(editor.plainText()).toBe("Hi there");
+    editor.handleKeydown(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, cancelable: true }));
+    expect(editor.plainText()).toBe("Hi");
     root.remove();
   });
 

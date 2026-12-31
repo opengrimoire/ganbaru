@@ -5,8 +5,8 @@
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::bounds::DISCOVERY_KEY_BYTES;
 use ganbaru_sync_contracts::{
-    AdminPublicKey, AuthorizationRecord, ChainLink, DeviceCertificate, Digest32, Entry,
-    KeyEnvelope, KeyEpoch, PersonAccess, PersonAdmit, PersonRemoval, PersonRemove, Proposal,
+    AdminPublicKey, AuthorizationRecord, Capabilities, ChainLink, DeviceCertificate, Digest32,
+    Entry, KeyEnvelope, KeyEpoch, PersonAccess, PersonAdmit, PersonRemoval, PersonRemove, Proposal,
     ProposalRejection, ScopeKind, Seq, Sequencing, SignedCharter, SignedProposal, SpaceId,
     SpaceKey, SpaceKind, SpaceMembership, SpaceParent, VersionVector, WriterId,
     sign_device_proposal,
@@ -28,9 +28,9 @@ use super::selection::{
 };
 use super::{
     AuthState, AuthorizationView, ChannelAdmins, ContestEntry, EpochKeys, HandoverPoint,
-    OWNER_CAPABILITIES, PersonAccessView, Signer, StoredSpaceKey, UnenrolledDeadline, load_charter,
-    names_derived_anchor, rederive, refuse_unreadable_writers, select, stored_space_keys,
-    write_space_keys,
+    OWNER_CAPABILITIES, PRIVATE_AUTHORITY, PersonAccessView, Signer, StoredSpaceKey,
+    UnenrolledDeadline, load_charter, names_derived_anchor, rederive, refuse_unreadable_writers,
+    select, stored_space_keys, write_space_keys,
 };
 
 /// Person entries one [`Engine::mirror_inherited`] pass sequences into an inheriting child.
@@ -612,13 +612,15 @@ impl Engine {
     /// inherited membership, is removed. A space parent entry names the parent in place of the
     /// charter's and its bind, inheriting exactly when it says so and while the parent passes
     /// the checks the anchor makes before it sequences one, which a parent that changed hands
-    /// or closed no longer passes. The child's owner is never
-    /// mirrored. Each change is a person entry the anchor's device signs and sequences; a
-    /// removal that ends a membership takes the next of `discovery_keys`. One pass sequences at
-    /// most [`MAX_MIRRORED_PER_PASS`] entries, removals first, so a large parent never holds the
-    /// anchor's write transaction for long; a pass that returns that many revisions leaves more
-    /// for the next one. Returns the revisions sequenced, none when the space is closed or not an
-    /// inheriting child or nothing changed, or why the anchor cannot sequence them.
+    /// or closed no longer passes. A Chat channel bound with its own member list inherits while
+    /// its latest space membership entry says so, and then nobody inherits [`PRIVATE_AUTHORITY`].
+    /// The child's owner is never mirrored. Each change is a person entry the anchor's device
+    /// signs and sequences; a removal that ends a membership takes the next of
+    /// `discovery_keys`. One pass sequences at most [`MAX_MIRRORED_PER_PASS`] entries, removals
+    /// first, so a large parent never holds the anchor's write transaction for long; a pass that
+    /// returns that many revisions leaves more for the next one. Returns the revisions sequenced,
+    /// none when the space is closed or not an inheriting child or nothing changed, or why the
+    /// anchor cannot sequence them.
     pub async fn mirror_inherited(
         &self,
         conn: &mut SqliteConnection,
@@ -659,17 +661,23 @@ impl Engine {
         let mut desired = BTreeMap::new();
         if let Some(source) = source
             && let Some(parent) = select(conn, source).await?
-            && (linked
-                || parent.state.binds().values().any(|bind| {
-                    bind.space == ctx.space
-                        && bind.membership == Some(SpaceMembership::Inherit)
-                        && bind.charter_digest == Some(charter.hash())
-                }))
+            && let Some(bound) = if linked {
+                Some(SpaceMembership::Inherit)
+            } else {
+                parent.state.bound_membership(ctx.space, &charter.hash())
+            }
+            && child.state.membership_change().unwrap_or(bound) == SpaceMembership::Inherit
         {
-            desired.insert(*parent.state.owner(), OWNER_CAPABILITIES);
+            // The people a channel kept to itself run it after it opens too, so nobody holds
+            // authority over it through the parent.
+            let withheld = match bound {
+                SpaceMembership::Explicit => PRIVATE_AUTHORITY,
+                SpaceMembership::Inherit => Capabilities::NONE,
+            };
+            desired.insert(*parent.state.owner(), OWNER_CAPABILITIES.without(withheld));
             for (person, held) in parent.state.people() {
                 if held.live() {
-                    desired.insert(*person, held.capabilities());
+                    desired.insert(*person, held.capabilities().without(withheld));
                 }
             }
         }
@@ -1426,6 +1434,15 @@ impl Engine {
                         }
                         Sequencing::Empty
                     }
+                    Entry::SpaceMembership(_) => {
+                        if let Some(rejection) =
+                            membership_refusal(&mut tx, ctx.space, &state, &proposal.proposal)
+                                .await?
+                        {
+                            return Ok(Err(rejection));
+                        }
+                        Sequencing::Empty
+                    }
                     Entry::Handover(_) => return Ok(Err(ProposalRejection::UnsupportedEntry)),
                     // A kind a newer build added waits for this anchor to update.
                     Entry::Unknown { .. } => return Ok(Err(ProposalRejection::NewerEntry)),
@@ -1667,6 +1684,45 @@ async fn parent_refusal(
         }
     }
     Ok(Some(ProposalRejection::NotPermitted))
+}
+
+/// Why the anchor of `space` refuses to sequence a space membership entry of `proposal`, if it
+/// does: what only the parent's log shows. The space must be bound with a member list of its own
+/// in the log of a shared space this anchor holds that is not closed, and the signer must still
+/// belong to that space. A channel bound to inherit already follows its parent and may hold
+/// people from outside it, so it keeps the membership of its bind.
+async fn membership_refusal(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    state: &AuthState,
+    proposal: &Proposal,
+) -> SyncResult<Option<ProposalRejection>> {
+    let Some(charter) = load_charter(conn, space).await? else {
+        return Err(SyncError::ResetRequired("the space has no charter"));
+    };
+    let SpaceKind::Shared { parent, .. } = charter.charter.kind else {
+        return Ok(Some(ProposalRejection::NotPermitted));
+    };
+    let Some(parent_charter) = load_charter(conn, parent).await? else {
+        return Ok(Some(ProposalRejection::CatchingUp));
+    };
+    if !matches!(parent_charter.charter.kind, SpaceKind::Shared { .. }) {
+        return Ok(Some(ProposalRejection::NotPermitted));
+    }
+    let Some(parent) = select(conn, parent).await? else {
+        return Ok(Some(ProposalRejection::CatchingUp));
+    };
+    if parent.state.closed().is_some() {
+        return Ok(Some(ProposalRejection::SpaceClosed));
+    }
+    if parent.state.bound_membership(space, &charter.hash()) != Some(SpaceMembership::Explicit) {
+        return Ok(Some(ProposalRejection::NotPermitted));
+    }
+    // The log's own check refuses a signer it does not know.
+    let outsider = state
+        .signing_device(proposal)
+        .is_ok_and(|(_, signer)| !parent.state.person_live(&signer.person));
+    Ok(outsider.then_some(ProposalRejection::NotParentMember))
 }
 
 /// Whether `space` is a Chat channel space whose owner left its parent, so its admins take the

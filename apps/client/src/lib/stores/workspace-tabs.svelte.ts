@@ -4,6 +4,7 @@ import { availableAppViews, type View } from "$lib/navigation";
 import { getNavigation, registerNavigationRouter, type NavigationRouterRegistration } from "$lib/stores/navigation.svelte";
 import { activeVaultIdentity, onActiveVaultIdentityChange } from "$lib/vault/active-vault";
 import { reportNotesHeldEditFailure } from "$lib/stores/notes/held-edit-notice.svelte";
+import { holdForRead } from "$lib/utils/held-read";
 import type {
   ScreenPoint,
   TabGroupClaim,
@@ -104,8 +105,21 @@ export interface WorkspaceLocationAdapter {
   projectName(projectId: string): string | null;
   /** The view that shows a location, such as Notes for a project's Notes view. */
   paneView(location: WorkspaceTabLocation): View;
-  /** Restore a location into a pane scope, the primary one by default, stopping between steps once `isCurrent` turns false. */
-  apply(location: WorkspaceTabLocation, isCurrent: () => boolean, scope?: WorkspacePaneScope): Promise<void>;
+  /**
+   * Restore a location into a pane scope, the primary one by default, stopping between steps once `isCurrent` turns
+   * false. The stores keep what they show until the location can be shown, then take its project, view, and place in
+   * one step.
+   *
+   * @param onShown - Runs in that step, before what the location shows finishes loading. It never runs for a location
+   * that cannot be shown.
+   * @returns A promise that settles once what the location shows has loaded or failed to.
+   */
+  apply(
+    location: WorkspaceTabLocation,
+    isCurrent: () => boolean,
+    scope?: WorkspacePaneScope,
+    onShown?: () => void,
+  ): Promise<void>;
 }
 
 export interface WorkspaceTabsConnection {
@@ -182,6 +196,21 @@ function createTabId(): string {
 
 let tabsState = $state.raw<WorkspaceTabsState>(defaultWorkspaceTabsState(availableAppViews(), createTabId));
 let restoring = $state(false);
+/**
+ * The longest a pane keeps presenting what it presented while the stores do not yet show the place of its tab. A
+ * restore that takes longer presents the tab's own kind with its loading state, so a slow restore is never hidden.
+ */
+export const TAB_PLACE_HOLD_LIMIT_MS = 400;
+/** The kind each pane scope presents, or null for the empty area of a new tab. */
+type PresentedKinds = Partial<Record<WorkspacePaneScope, View | null>>;
+/**
+ * What the panes present in place of the kinds of their tabs while a restore is still applying their places, or null
+ * when every pane presents its own tab. The view stores hold the place of the tab shown before until the restore
+ * applies, so the kind of that tab keeps presenting it.
+ */
+let heldKinds = $state.raw<PresentedKinds | null>(null);
+/** What the panes presented when their tabs last settled, which the next restore holds. */
+let settledKinds: PresentedKinds = {};
 /**
  * The address field of the active tab, like a browser's address bar. A new tab always shows it; another tab shows it
  * while `editing` names it, as after F6. `focusRequest` grows each time a gesture asks for the field, so it takes the
@@ -401,10 +430,55 @@ function movedTab(
   return { location, title: null, ...tabNames(adapter, { ...tab, location, title: null }) };
 }
 
-/** Stop any pending restore so the recording effect adopts what the stores show now. */
+/** Stop any pending restore so the recording effect adopts what the stores show now, which the panes then present. */
 function cancelRestore(): void {
   restoreSequence += 1;
   restoring = false;
+  presentShownTabs();
+}
+
+/** The active tab and the tab beside it. */
+function shownTabs(): WorkspaceTab[] {
+  const partner = partnerTab();
+  return partner ? [currentTab(), partner] : [currentTab()];
+}
+
+/** Let every pane present its own tab, and remember what they present for the next restore to hold. */
+function presentShownTabs(): void {
+  heldKinds = null;
+  settledKinds = {};
+  for (const tab of shownTabs()) settledKinds[scopeOf(tab.id)] = tab.location?.kind ?? null;
+}
+
+/** Let the pane of one shown tab present it, once the stores of its scope show the place of the tab. */
+function presentShownTab(tab: WorkspaceTab): void {
+  const scope = scopeOf(tab.id);
+  settledKinds[scope] = tab.location?.kind ?? null;
+  if (!heldKinds || !(scope in heldKinds)) return;
+  const stillHeld = { ...heldKinds };
+  delete stillHeld[scope];
+  heldKinds = stillHeld;
+}
+
+/**
+ * What the panes present while the shown tabs restore: a pane keeps the kind it presented, and a pane that presented
+ * nothing stays empty. A new tab has no place to restore, so its pane presents it at once.
+ */
+function kindsHeldForRestore(): PresentedKinds {
+  const held: PresentedKinds = {};
+  for (const tab of shownTabs()) {
+    const scope = scopeOf(tab.id);
+    held[scope] = tab.location ? settledKinds[scope] ?? null : null;
+  }
+  return held;
+}
+
+/** The kind the pane of a shown tab presents, or null for the empty area of a new tab. */
+function presentedKind(tabId: string): View | null {
+  const tab = tabsState.tabs.find((candidate) => candidate.id === tabId);
+  if (!tab?.location) return null;
+  const scope = scopeOf(tabId);
+  return heldKinds && scope in heldKinds ? heldKinds[scope] ?? null : tab.location.kind;
 }
 
 /**
@@ -423,20 +497,30 @@ async function restoreShownTabs(): Promise<void> {
   const partner = partnerTab();
   const sequence = ++restoreSequence;
   restoring = true;
+  heldKinds = kindsHeldForRestore();
   if (tab.location) navigation?.commit(tab.location.kind);
   const isCurrent = () => sequence === restoreSequence && tabsState.activeTabId === tab.id;
   const partnerIsCurrent = () => isCurrent() && partnerTab()?.id === partner?.id;
-  try {
+  const present = (shown: WorkspaceTab) => {
+    if (sequence === restoreSequence) presentShownTab(shown);
+  };
+  const applyPlaces = async () => {
     if (partner?.location) {
-      await host.adapter.apply(partner.location, partnerIsCurrent, scopeOf(partner.id));
+      await host.adapter.apply(partner.location, partnerIsCurrent, scopeOf(partner.id), () => present(partner));
     }
-    if (tab.location && isCurrent()) await host.adapter.apply(tab.location, isCurrent, scopeOf(tab.id));
+    if (tab.location && isCurrent()) {
+      await host.adapter.apply(tab.location, isCurrent, scopeOf(tab.id), () => present(tab));
+    }
+  };
+  const applied = applyPlaces();
+  try {
+    await holdForRead(applied, TAB_PLACE_HOLD_LIMIT_MS);
+    if (sequence === restoreSequence) presentShownTabs();
+    await applied;
   } catch (error) {
     console.error("Failed to restore workspace tab:", error);
   } finally {
-    if (sequence === restoreSequence) {
-      restoring = false;
-    }
+    if (sequence === restoreSequence) restoring = false;
   }
 }
 
@@ -497,6 +581,7 @@ function routeNavigation(kind: View, scope?: WorkspacePaneScope): boolean {
     const read = host.adapter.read(kind, scope);
     cancelRestore();
     setState(updateWorkspaceTab(tabsState, current.id, { location: read && meaningfulLocation(read) ? read : kindLocation(kind) }));
+    presentShownTabs();
   }
   return navigation?.commit(kind) ?? false;
 }
@@ -803,6 +888,7 @@ function focusPane(id: string): void {
   if (tab?.id !== id) return;
   cancelRestore();
   setState(activateWorkspaceTab(tabsState, id));
+  presentShownTabs();
   if (tab.location) navigation?.commit(tab.location.kind);
 }
 
@@ -1468,6 +1554,13 @@ export function getWorkspaceTabs() {
     get restoring(): boolean {
       return restoring;
     },
+    /**
+     * The kind the pane of a shown tab presents, or null for the empty area of a new tab. It is the kind of the tab,
+     * except while the tab restores its place: until the stores show that place, at most for
+     * {@link TAB_PLACE_HOLD_LIMIT_MS}, the pane keeps the kind it presented, so the place of the tab shown before never
+     * shows as the place of this one.
+     */
+    presentedKind,
     /** The kinds a tab can show in this window. */
     get kinds(): readonly View[] {
       return tabKinds();

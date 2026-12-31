@@ -255,6 +255,9 @@ export const calendar = {
     musicSound: "Soundscape",
     musicPhasePlaylist: (phase: string) => `${phase} playlist`,
     musicPhaseSound: (phase: string) => `${phase} soundscape`,
+    musicPlaysOn: "Plays automatically on",
+    musicOutputDesktop: "Desktop",
+    musicOutputPhone: "Phone",
     musicPhases: (focus: boolean, shortBreak: boolean, longBreak: boolean) => {
       if (focus && shortBreak && longBreak) return "Focus, short and long break";
       if (focus && (shortBreak || longBreak)) return `Focus and ${shortBreak ? "short" : "long"} break`;

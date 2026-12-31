@@ -11,6 +11,7 @@ import { sanitizeCalendarTime } from "$lib/calendar/utils";
 import { sanitizeCalendarDescriptionHtml } from "$lib/calendar/description-sanitizer";
 import { toDbTime } from "$lib/calendar/db-rows";
 import type { MusicContextAssignmentDraft } from "$lib/music/context-assignment";
+import type { MusicOutputDevice } from "$lib/music/output-device";
 
 export type CalendarUpdateField =
   | { field: "title"; value: string }
@@ -22,6 +23,7 @@ export type CalendarUpdateField =
   | { field: "projectGroupId"; value: string | null }
   | { field: "environmentId"; value: string | null }
   | { field: "playlistId"; value: string | null }
+  | { field: "musicOutputDevice"; value: MusicOutputDevice | null }
   | { field: "musicSnapshotAssignments"; value: MusicContextAssignmentDraft[] }
   | { field: "musicOverrideAssignments"; value: MusicContextAssignmentDraft[] }
   | { field: "color"; value: number | null }
@@ -183,6 +185,9 @@ export function prepareEventUpdatePayload(
         break;
       case "playlistId":
         addField({ field: "playlistId", value: toUpdate.playlistId ?? null });
+        break;
+      case "musicOutputDevice":
+        addField({ field: "musicOutputDevice", value: toUpdate.musicOutputDevice ?? null });
         break;
       case "musicSnapshotAssignments":
         addField({ field: "musicSnapshotAssignments", value: toUpdate.musicSnapshotAssignments ?? [] });

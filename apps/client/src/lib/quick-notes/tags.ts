@@ -1,7 +1,7 @@
 import { PALETTE_SIZE, type EventColor } from "$lib/calendar/types";
 import { compareOrderKeyThenId } from "$lib/utils/order-key";
 import { movedToIndex } from "$lib/utils/sidebar-order";
-import type { QuickNoteTagReorderRequest } from "./types";
+import type { QuickNoteTagLook, QuickNoteTagReorderRequest } from "./types";
 
 const QUICK_NOTE_VIEW_SHORTCUT_COUNT = 10;
 
@@ -24,6 +24,14 @@ export function compareQuickNoteTags(
   right: { orderKey: string; id: string },
 ): number {
   return compareOrderKeyThenId(left.orderKey, left.id, right.orderKey, right.id);
+}
+
+/**
+ * The look a note has with a tag: the tag's color, and its background when it has one. Without a tag, or with a tag
+ * that has no background, the note keeps its own.
+ */
+export function withQuickNoteTagLook(note: QuickNoteTagLook, tag: QuickNoteTagLook | null | undefined): QuickNoteTagLook {
+  return { color: tag?.color ?? note.color, background: tag?.background ?? note.background };
 }
 
 /**
@@ -64,9 +72,9 @@ export function quickNoteTagMoveRequest(
 }
 
 /**
- * Counts how many leading tags fit in a row `available` pixels wide, with `gap` between items. The row ends in one
- * button: the one that adds a tag, `addWidth` wide (0 for none), when every tag fits, or else the one that lists the
- * rest, `moreWidth` wide.
+ * Counts how many leading tags fit in a row `available` pixels wide, with `gap` between items. The row ends in the button
+ * that adds a tag, `addWidth` wide (0 for none). When some tags do not fit, the button that lists the rest, `moreWidth`
+ * wide, comes before it.
  */
 export function quickNoteTagVisibleCount(
   widths: readonly number[],
@@ -78,14 +86,13 @@ export function quickNoteTagVisibleCount(
   const items = addWidth > 0 ? [...widths, addWidth] : widths;
   if (widths.length === 0 || rowWidth(items, gap) <= available) return widths.length;
   let count = 0;
-  let used = moreWidth;
+  let used = moreWidth + (addWidth > 0 ? addWidth + gap : 0);
   for (const width of widths) {
     used += width + gap;
     if (used > available) break;
     count += 1;
   }
-  // The button for the rest can be narrower than the add button, but it never stands for no tags.
-  return Math.min(count, widths.length - 1);
+  return count;
 }
 
 function rowWidth(widths: readonly number[], gap: number): number {

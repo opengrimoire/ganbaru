@@ -6,6 +6,8 @@
   import { getDistractions } from "$lib/stores/distractions.svelte";
   import { createPhoneApps } from "$lib/stores/phone-apps.svelte";
   import DistractionsMobileAccess from "$lib/components/settings/distractions/DistractionsMobileAccess.svelte";
+  import DistractionsAppExceptions from "./DistractionsAppExceptions.svelte";
+  import DistractionsBlockedCategories from "./DistractionsBlockedCategories.svelte";
   import DistractionsConfigurationSection from "./DistractionsConfigurationSection.svelte";
   import DistractionsMobileAppSelector, {
     type DistractionsMobileAppSelection,
@@ -100,6 +102,7 @@
   <DistractionsMobileAccess />
 
   <DistractionsConfigurationSection
+    statisticsScope="mobile-apps"
     title={t("settings.distractions.mobile.mobileConfiguration")}
     enabled={distractions.mobileEnabled}
     blockDuringFocus={distractions.mobileBlockDuringFocus}
@@ -115,24 +118,28 @@
     onScheduleChange={requestConfigurationChange}
   />
 
-  <fieldset disabled={!distractions.mobileEnabled} class={cn("m-0 flex min-w-0 flex-col gap-4 border-0 p-0", !distractions.mobileEnabled && "opacity-50")}>
+  <fieldset disabled={!distractions.mobileEnabled} class={cn("m-0 flex min-w-0 flex-col gap-6 border-0 p-0 transition-opacity", !distractions.mobileEnabled && "opacity-50")}>
     <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
     <section class="flex flex-col gap-4">
       <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.distractions.mobile.blocklist")}</h2>
+      <DistractionsBlockedCategories kind="apps" />
       <DistractionsRuleList
         id="distractions-mobile-blocked-apps"
         heading={t("settings.distractions.mobile.blockedApps")}
         description={t("settings.distractions.mobile.blockedAppsDescription")}
         placeholder=""
         emptyText={t("settings.distractions.mobile.noBlockedApps")}
-        errorText=""
         items={appItems}
-        onAdd={() => false}
         onOpenSelector={() => { pickerOpen = true; }}
         selectorUnavailable={phoneApps.unavailable ? t("settings.distractions.mobile.noPhoneApps") : null}
         selectorLabel={t("settings.distractions.mobile.addApp")}
         onEnabledChange={requestAppChange}
         onDelete={requestAppDelete}
+        statisticsScope="mobile-apps"
+      />
+      <DistractionsAppExceptions
+        platform="mobile"
+        selectorUnavailable={phoneApps.unavailable ? t("settings.distractions.mobile.noPhoneApps") : null}
       />
     </section>
   </fieldset>

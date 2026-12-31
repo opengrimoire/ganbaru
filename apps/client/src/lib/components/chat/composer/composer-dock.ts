@@ -2,7 +2,7 @@
 export const CHAT_COMPOSER_DOCK_BACKDROP_TOP_PROPERTY = "--chat-composer-dock-backdrop-top";
 
 /** Selects the composer box whose top corner radius decides where the dock backdrop starts. */
-const COMPOSER_FRAME_SELECTOR = "[data-organizational-composer] > [data-chat-composer-container]";
+const COMPOSER_FRAME_SELECTOR = "[data-chat-composer-container]";
 
 /** Vertical measurements of a composer dock and the composer box inside it, in CSS pixels. */
 export interface ChatComposerDockGeometry {

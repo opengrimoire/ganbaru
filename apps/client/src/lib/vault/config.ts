@@ -14,7 +14,7 @@
  * objects of the view.
  *
  * The vault path itself is owned by the Rust side (see
- * `src-tauri/app/src/vault.rs`). This module only reads cached values and
+ * `crates/ganbaru-vault`). This module only reads cached values and
  * requests patches, and never talks to the filesystem directly.
  */
 
@@ -31,6 +31,8 @@ const WRITE_DEBOUNCE_MS = 250;
 export const PREFERENCES_SYNC_TABLE = "vault_preferences";
 
 let cache: JsonObject = {};
+/** Whether the cache holds the saved view of the vault; until then every key reads as missing. */
+let cacheLoaded = false;
 let loadPromise: Promise<void> | null = null;
 let writeTimer: ReturnType<typeof setTimeout> | null = null;
 let writeInflight: Promise<void> | null = null;
@@ -175,6 +177,7 @@ export function ensureConfigLoaded(): Promise<void> {
   if (loadPromise) return loadPromise;
   const load = (async () => {
     cache = await fetchFromDisk();
+    cacheLoaded = true;
   })();
   loadPromise = load;
   // A failed load is forgotten so a retry reads the vault again.
@@ -198,6 +201,9 @@ export function getConfigKey<T>(key: string, fallback: T): T {
 /**
  * Update a dotted-path config value and schedule a debounced disk write.
  * Pass `undefined` to remove the key.
+ *
+ * Before the saved view is loaded the value only stays in the cache until the load replaces it. A missing key says
+ * nothing about what is saved then, so a default that a reader chose could replace a saved value.
  */
 export function setConfigKey(key: string, value: unknown): void {
   const parts = splitKey(key);
@@ -207,6 +213,7 @@ export function setConfigKey(key: string, value: unknown): void {
   } else {
     writePath(cache, parts, value);
   }
+  if (!cacheLoaded) return;
   pendingPatches.set(key, {
     path: parts,
     remove: value === undefined,

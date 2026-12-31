@@ -23,7 +23,7 @@ A membership connects one canonical media item to one playlist and can define:
 - Enabled state and stored order.
 - Mix frequency (ignored by In order and Shuffle).
 - Start and end positions.
-- Skip ranges.
+- Skipped parts, such as a long ending or a section in the middle. They belong to the track, so every playlist with that track skips them, on every source, YouTube and Spotify included.
 - Volume and playback rate overrides.
 - Snooze, scoped to one playlist or everywhere.
 
@@ -41,17 +41,32 @@ Newly discovered items enter review. Review shows source hierarchy, metadata, ar
 - Ignored items are hidden by default, can be revealed, and can return to unreviewed one at a time or in bulk.
 - The Review badge counts unique unreviewed canonical items, not per-source totals, because one item can belong to several collections.
 - The builder shows a complete projection, not a progressively filling list. It keeps its workspace, active item, and drafts while the app shell is alive.
-- The review tree groups tracks by where they come from. Each device has a heading with its local folders, this device first. The Online heading holds YouTube and Spotify. A heading only groups, so it cannot be selected and the search skips its name.
+- The review tree groups tracks by where they come from. Each device has a heading with its local folders, this device first. The heading of this device omits the device name, and the others show theirs. The Online heading holds YouTube and Spotify. Each service shows its added playlists as folders, and tracks added alone stand beside them. A heading only groups, so it cannot be selected and the search skips its name.
 - The top level of the review tree always stays in view and opens one group at a time, so no group needs a long scroll. A search lists the matches of every group together.
-- A folder linked on several devices shows once, under this device when it is linked here. Review is a list of work, so each track has one place in it.
+- A folder linked on several devices shows once, under this device when it is linked here, so a local track has one place.
+- An online track shows in every added playlist that holds it, because a playlist must look complete. All rows of the track share one review state, and counts include the track once. Review goes on in the playlist where the user opened the track.
 - On desktop, YouTube and Spotify always show. One button on the online heading adds a link of either service. Android shows a service only when it has tracks.
 - Review tree search matches folder names, titles, artists, albums, and paths. It keeps the spaces that the user types. Folders show matching and total track counts. Selecting a folder during a search selects only its matches.
+
+The player of Review shows the thumbnail of a video. A local video without artwork shows one of its frames. On Linux, a short-lived helper process reads that frame, because the webview copies only noise when a graphics card decodes the video, and because decoders keep memory in the process that used them. A local video then plays in the same place, in its own shape from a square to a wide rectangle. A YouTube video keeps its thumbnail, because it plays in the browser tab. On desktop, the lists of playlists and Sources show a small frame in the same case.
+
+A person finds a skipped part by ear, because nobody knows the exact times of a cut. The editor is therefore a dialog with its own player. A button in Review and the track menus of a playlist and of Sources open it. Review goes on with the track when the dialog closes.
+
+- The person chooses the parts to keep, at most three, and playback skips the rest. The track stores only what it skips.
+- One button beside play starts a kept part at the exact moment of the player, and one ends it there.
+- A cut applies at once, in the editor and in Review. The player cannot reach a skipped part, as [playback](playback.md) describes. After a new end, the player goes back one second, so the person hears the cut.
+- To skip a middle part, the person ends a part, adds another one with the plus button, and starts it at a later moment.
+- The person can drag the edges on the timeline. An edge that is dragged over a skipped part plays it again, and two parts that meet become one.
+- Changes save on their own. A failed save shows its error in the editor.
+- The option is hidden for a track that the device cannot play, such as a YouTube track on Android.
 
 Opening the builder does not interrupt current playback unless Review autoplay is on. Review playback suspends the prior player source, queue, position, and play state, and returning to the player restores them. Explicit playback of another playlist, or Calendar or Focus automation, replaces the suspended state instead. YouTube and Spotify durations learned during playback are stored and used at once.
 
 ## Playlist management
 
 Built-in and custom playlists share one stored order. Reordering works with pointer, touch, and keyboard. A failed save restores the prior order and reports the error. Unavailable built-in actions stay visible with an explanation.
+
+An open playlist has the same header as Sources, with the search at the right. Back and forward move through the playlists that the user opened. Refresh reads again the sources that hold the tracks of the playlist, and asks first when a source is online.
 
 ## Sources explorer
 

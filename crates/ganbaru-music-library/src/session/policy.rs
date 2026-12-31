@@ -6,8 +6,37 @@ use crate::{
     MusicSelectionKind, MusicWeight,
 };
 use ganbaru_sync::domains::music::is_spotify_id;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+
+/// End of a skip range that runs to the end of its track, whatever the length of the track is.
+pub const SKIP_TO_END_MS: u64 = 86_400_000;
+/// How close to the end of a track a skip counts as its end, since shown durations are rounded to a second.
+const SKIP_END_TOLERANCE_MS: u64 = 1_000;
+/// How much of a kept part plays before its end when a seek lands on that end.
+const KEPT_END_CUE_MS: u64 = 1_000;
+
+/// Returns where to play from to hear the end of a kept part.
+fn end_cue(part: &SessionSkipRange) -> u64 {
+    part.end_ms
+        .saturating_sub(KEPT_END_CUE_MS)
+        .max(part.start_ms)
+}
+
+impl SessionQueueEntry {
+    /// Returns where playback continues when `position_ms` is inside a skipped part.
+    fn skip_target(&self, position_ms: u64) -> Option<u64> {
+        let mut target = position_ms;
+        while let Some(range) = self
+            .skip_ranges
+            .iter()
+            .find(|range| target >= range.start_ms && target < range.end_ms)
+        {
+            target = range.end_ms;
+        }
+        (target != position_ms).then_some(target)
+    }
+}
 
 /// Activation failures remain visible without pausing unrelated accepted playback.
 #[cfg(not(target_os = "ios"))]
@@ -59,6 +88,9 @@ pub struct SessionPolicy {
     pub history: Vec<usize>,
     pub recent: Vec<String>,
     pub shuffle: Vec<usize>,
+    /// When each library item of the queue last started, on any device. An item that never did is
+    /// absent.
+    pub heard: Arc<HashMap<String, i64>>,
     pub failed: HashSet<usize>,
     pub random_state: u64,
     pub last_sequence: u64,
@@ -121,6 +153,7 @@ impl SessionPolicy {
             history: Vec::new(),
             recent: Vec::new(),
             shuffle: Vec::new(),
+            heard: Arc::new(HashMap::new()),
             failed: HashSet::new(),
             random_state: seed.max(1),
             last_sequence: 0,
@@ -268,14 +301,33 @@ impl SessionPolicy {
         )
     }
 
+    /// Starts a shuffle pass. The half of the tracks not heard for longest comes first, so a queue
+    /// that starts over often, such as at each Focus phase, still reaches all of its tracks.
     fn rebuild_shuffle(&mut self, avoid: Option<usize>, now_ms: i64) {
-        self.shuffle = (0..self.queue.len())
+        let mut pass: Vec<usize> = (0..self.queue.len())
             .filter(|index| Some(*index) != avoid && self.in_shuffle_pass(*index, now_ms))
             .collect();
-        for index in (1..self.shuffle.len()).rev() {
+        // The sort is stable, so this decides which of the tracks heard equally long ago lead.
+        self.shuffle_entries(&mut pass);
+        pass.sort_by_key(|index| self.last_heard(*index));
+        let half = pass.len().div_ceil(2);
+        let (oldest, newest) = pass.split_at_mut(half);
+        self.shuffle_entries(oldest);
+        self.shuffle_entries(newest);
+        self.shuffle = pass;
+    }
+
+    fn shuffle_entries(&mut self, entries: &mut [usize]) {
+        for index in (1..entries.len()).rev() {
             let other = (self.draw() * (index + 1) as f64).floor() as usize;
-            self.shuffle.swap(index, other);
+            entries.swap(index, other);
         }
+    }
+
+    /// Returns when an entry last started. An entry that never did gives `None`, which sorts first.
+    fn last_heard(&self, index: usize) -> Option<i64> {
+        let item_id = self.queue.get(index)?.item_id.as_ref()?;
+        self.heard.get(item_id).copied()
     }
 
     fn next_in_shuffle(&self, eligible: &[usize]) -> Option<usize> {
@@ -403,8 +455,13 @@ impl SessionPolicy {
         self.selection_rate = self.queue[index].rate;
         self.generation += 1;
         self.last_sequence = 0;
-        self.position_ms = self.queue[index].source.start_ms.unwrap_or(0);
+        let start = self.queue[index].source.start_ms.unwrap_or(0);
         self.duration_ms = None;
+        // A part skipped at the start is never heard, unless the skip leaves nothing to play.
+        self.position_ms = self.queue[index]
+            .skip_target(start)
+            .filter(|target| !self.skip_reaches_end(*target))
+            .unwrap_or(start);
         self.last_skip_target = None;
         self.selection_open = false;
         self.selection_finished = false;
@@ -505,7 +562,8 @@ impl SessionPolicy {
     fn no_eligible(&mut self, now_ms: i64, transition: &mut Transition) {
         self.status = SessionStatus::Paused;
         self.issue = Some(self.nothing_to_play(now_ms));
-        transition.effects.push(SessionEffect::Pause {
+        // The player may hold no source of this generation, and it refuses a Pause without one.
+        transition.effects.push(SessionEffect::Stop {
             generation: self.generation,
         });
         transition.changed = true;
@@ -521,6 +579,9 @@ impl SessionPolicy {
             return;
         }
         if let Some(item_id) = self.current_entry().and_then(|entry| entry.item_id.clone()) {
+            if outcome == MusicListeningOutcome::Started {
+                Arc::make_mut(&mut self.heard).insert(item_id.clone(), now_ms);
+            }
             transition.listening.push(MusicListeningUpdate {
                 playlist_id: self.playlist_id.clone(),
                 item_id,
@@ -622,8 +683,11 @@ impl SessionPolicy {
             } else if let Some(issue) = self.passed_over_tab_issue(now_ms) {
                 self.issue = Some(issue);
             }
-            transition.effects.push(SessionEffect::Pause {
-                generation: self.generation,
+            let generation = self.generation;
+            transition.effects.push(if self.current.is_some() {
+                SessionEffect::Pause { generation }
+            } else {
+                SessionEffect::Stop { generation }
             });
             transition.changed = true;
         }
@@ -753,11 +817,7 @@ impl SessionPolicy {
             return;
         };
         let end = entry.source.end_ms;
-        let skip = entry
-            .skip_ranges
-            .iter()
-            .find(|range| self.position_ms >= range.start_ms && self.position_ms < range.end_ms)
-            .map(|range| range.end_ms);
+        let skip = entry.skip_target(self.position_ms);
         if self.status == SessionStatus::Ended
             || (self.status == SessionStatus::Playing
                 && end.is_some_and(|end| self.position_ms >= end))
@@ -768,7 +828,7 @@ impl SessionPolicy {
         } else if self.status == SessionStatus::Playing
             && let Some(target) = skip.filter(|target| Some(*target) != self.last_skip_target)
         {
-            if end.is_some_and(|end| target >= end) {
+            if self.skip_reaches_end(target) {
                 self.selection_finished = true;
                 self.outcome(MusicListeningOutcome::Completed, now_ms, transition);
                 self.advance(true, now_ms, transition);
@@ -782,6 +842,19 @@ impl SessionPolicy {
         } else if skip.is_none() {
             self.last_skip_target = None;
         }
+    }
+
+    /// Whether nothing of the selected source is left to play once a skip lands on `target`.
+    fn skip_reaches_end(&self, target: u64) -> bool {
+        let end = self
+            .current_entry()
+            .and_then(|entry| entry.source.end_ms)
+            .or_else(|| {
+                self.duration_ms
+                    .map(|duration| duration.saturating_sub(SKIP_END_TOLERANCE_MS))
+            })
+            .unwrap_or(SKIP_TO_END_MS);
+        target >= end.min(SKIP_TO_END_MS)
     }
 
     pub fn apply(&mut self, intent: SessionIntent, now_ms: i64) -> Transition {
@@ -854,10 +927,9 @@ impl SessionPolicy {
                 transition.changed = true;
             }
             SessionIntent::Seek { position_ms } => self.seek(position_ms, &mut transition),
-            SessionIntent::SeekBy { delta_ms } => self.seek(
-                self.position_ms.saturating_add_signed(delta_ms),
-                &mut transition,
-            ),
+            SessionIntent::SeekBy { delta_ms } => {
+                self.seek(self.moved_position(delta_ms), &mut transition)
+            }
             SessionIntent::Volume { volume } => {
                 if volume.is_finite() {
                     self.volume = volume.clamp(0.0, 1.0);
@@ -930,6 +1002,8 @@ impl SessionPolicy {
                     let browser_host = self.browser_host;
                     let tab_players = self.tab_players;
                     let online = self.online;
+                    // Subscribers tell queues apart by revision, and the review queue used some.
+                    let queue_revision = self.queue_revision + 1;
                     let autoplay = prior.status == SessionStatus::Playing;
                     *self = *prior;
                     self.generation = generation;
@@ -939,7 +1013,7 @@ impl SessionPolicy {
                     self.tab_players = tab_players;
                     self.online = online;
                     self.last_sequence = 0;
-                    self.queue_revision += 1;
+                    self.queue_revision = queue_revision;
                     self.review_checkpoint_id = None;
                     self.load_effect(autoplay, &mut transition);
                 }
@@ -949,6 +1023,56 @@ impl SessionPolicy {
             }
         }
         self.finish(transition)
+    }
+
+    /// Whether the queue, or the queue that review set aside, holds the track.
+    pub fn holds_item(&self, item_id: &str) -> bool {
+        self.queue
+            .iter()
+            .any(|entry| entry.item_id.as_deref() == Some(item_id))
+            || self
+                .suspended
+                .as_ref()
+                .is_some_and(|suspended| suspended.holds_item(item_id))
+    }
+
+    /// Gives the queued entries of a track its saved skip ranges and keeps the playback position.
+    ///
+    /// The next observation performs a skip that covers the position. The interface performs the
+    /// skips of Review, where they can change while the track plays, so the queue of Review stays as
+    /// it is and only the queue that it set aside changes.
+    pub fn set_item_skip_ranges(
+        &mut self,
+        item_id: &str,
+        ranges: &[SessionSkipRange],
+    ) -> Transition {
+        let mut transition = Transition::default();
+        if let Some(suspended) = &mut self.suspended {
+            suspended.replace_skip_ranges(item_id, ranges);
+        }
+        if self.owner != SessionOwner::Review && self.replace_skip_ranges(item_id, ranges) {
+            self.queue_revision += 1;
+            transition.changed = true;
+        }
+        self.finish(transition)
+    }
+
+    fn replace_skip_ranges(&mut self, item_id: &str, ranges: &[SessionSkipRange]) -> bool {
+        let stale = |entry: &SessionQueueEntry| {
+            entry.item_id.as_deref() == Some(item_id) && entry.skip_ranges != ranges
+        };
+        if !self.queue.iter().any(stale) {
+            return false;
+        }
+        if self.current_entry().is_some_and(stale) {
+            self.last_skip_target = None;
+        }
+        for entry in Arc::make_mut(&mut self.queue) {
+            if stale(entry) {
+                entry.skip_ranges = ranges.to_vec();
+            }
+        }
+        true
     }
 
     fn finish(&mut self, transition: Transition) -> Transition {
@@ -1127,8 +1251,84 @@ impl SessionPolicy {
         Some(target.max(minimum).min(maximum.max(minimum)))
     }
 
+    /// The parts of the selected source that play, in order. Without a skipped part it is all of it.
+    fn kept_parts(&self) -> Vec<SessionSkipRange> {
+        let Some(entry) = self.current_entry() else {
+            return Vec::new();
+        };
+        let minimum = entry.source.start_ms.unwrap_or(0);
+        let maximum = entry
+            .source
+            .end_ms
+            .or(self.duration_ms)
+            .unwrap_or(SKIP_TO_END_MS);
+        let mut kept = Vec::with_capacity(entry.skip_ranges.len() + 1);
+        let mut start_ms = minimum;
+        for range in &entry.skip_ranges {
+            let end_ms = range.start_ms.min(maximum);
+            if end_ms > start_ms {
+                kept.push(SessionSkipRange { start_ms, end_ms });
+            }
+            start_ms = start_ms.max(range.end_ms);
+        }
+        if start_ms < maximum && (start_ms == minimum || !self.skip_reaches_end(start_ms)) {
+            kept.push(SessionSkipRange {
+                start_ms,
+                end_ms: maximum,
+            });
+        }
+        kept
+    }
+
+    /// Moves a target in a skipped part to the nearest edge that plays, and keeps every other target.
+    fn nearest_kept_position(&self, target: u64) -> u64 {
+        if self
+            .current_entry()
+            .is_none_or(|entry| entry.skip_target(target).is_none())
+        {
+            return target;
+        }
+        self.kept_parts()
+            .iter()
+            .map(|part| {
+                if target < part.start_ms {
+                    (part.start_ms - target, part.start_ms)
+                } else {
+                    (target.saturating_sub(part.end_ms), end_cue(part))
+                }
+            })
+            .min_by_key(|(distance, _)| *distance)
+            .map_or(target, |(_, position)| position)
+    }
+
+    /// Moves the position by an amount of time that plays, as if skipped parts were not in the track.
+    fn moved_position(&self, delta_ms: i64) -> u64 {
+        let target = self.position_ms.saturating_add_signed(delta_ms);
+        if self
+            .current_entry()
+            .is_none_or(|entry| entry.skip_ranges.is_empty())
+        {
+            return target;
+        }
+        let kept = self.kept_parts();
+        let from = self.nearest_kept_position(self.position_ms);
+        let played: u64 = kept
+            .iter()
+            .map(|part| from.clamp(part.start_ms, part.end_ms) - part.start_ms)
+            .sum();
+        let mut left = played.saturating_add_signed(delta_ms);
+        for part in &kept {
+            let length = part.end_ms - part.start_ms;
+            if left < length {
+                return part.start_ms + left;
+            }
+            left -= length;
+        }
+        kept.last().map_or(target, |part| from.max(end_cue(part)))
+    }
+
     fn seek(&mut self, target: u64, transition: &mut Transition) {
-        let Some(position_ms) = self.position_in_source(target) else {
+        let Some(position_ms) = self.position_in_source(self.nearest_kept_position(target)) else {
             return;
         };
         self.position_ms = position_ms;

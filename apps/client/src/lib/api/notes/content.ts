@@ -14,6 +14,7 @@ import {
   mapNotesBlockOutlineDto,
   mapNotesPageDto,
 } from "$lib/notes/validation/response-mappers";
+import readLimits from "./read-limits.json";
 import type {
   NotesAppendBlockChildrenRequest,
   NotesBlock,
@@ -124,8 +125,8 @@ export async function openNotesPage(pageId: string): Promise<NotesPageOpenRespon
   );
 }
 
-/** Most parent block IDs one frontier read accepts; mirrors `ganbaru_notes::reads::MAX_BLOCK_FRONTIER_PARENT_IDS`. */
-export const MAX_BLOCK_FRONTIER_PARENT_IDS = 2_000;
+/** Most parent block IDs one frontier read accepts; `ganbaru_notes::reads` is held to the same table. */
+export const MAX_BLOCK_FRONTIER_PARENT_IDS = readLimits.maxBlockFrontierParentIds;
 
 /** Splits one frontier level into reads the native cap accepts, keeping the parent order. */
 function frontierParentBatches(parentIds: readonly string[]): string[][] {

@@ -62,7 +62,7 @@ fn editor_device() -> String {
 
 /// Certifies the device of `holder` labeled `label` with key `index` and encryption key
 /// `encryption`.
-fn certified(
+pub(super) fn certified(
     holder: &PersonKeyPair,
     label: &str,
     index: usize,
@@ -177,7 +177,10 @@ async fn admit_guest(mut founder: Replica, mut shared: Shared, salt: u8) -> Sour
 }
 
 /// The builder `device_id` with `device_key`, which holds no space key.
-fn builder<'a>(device_id: &'a str, device_key: &'a DeviceKeyPair) -> CheckpointBuilder<'a> {
+pub(super) fn builder<'a>(
+    device_id: &'a str,
+    device_key: &'a DeviceKeyPair,
+) -> CheckpointBuilder<'a> {
     CheckpointBuilder {
         device_id,
         device_key,

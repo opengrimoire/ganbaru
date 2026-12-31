@@ -1,5 +1,6 @@
 package org.opengrimoire.ganbaru.mobile.distractions
 
+import android.content.pm.ApplicationInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -12,6 +13,17 @@ class MobileDistractionsSerializationTest {
     assertEquals(setOf("name", "packageName"), result.keys)
     assertEquals("YouTube", result["name"])
     assertEquals("com.google.android.youtube", result["packageName"])
+  }
+
+  @Test
+  fun reportsAppsThatDeclareThemselvesGames() {
+    val undefined = ApplicationInfo.CATEGORY_UNDEFINED
+
+    assertEquals("game", launchableAppKind(ApplicationInfo.CATEGORY_GAME, 0))
+    assertEquals("game", launchableAppKind(undefined, ApplicationInfo.FLAG_IS_GAME))
+    assertNull(launchableAppKind(undefined, 0))
+    assertNull(launchableAppKind(ApplicationInfo.CATEGORY_SOCIAL, 0))
+    assertEquals("game", launchableAppResponse("Chess", "com.chess", "game")["kind"])
   }
 
   @Test

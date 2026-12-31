@@ -702,3 +702,30 @@ fn calendar_an_expired_deletion_hold_publishes_the_archive_once_and_survives_a_r
         }
     });
 }
+
+#[test]
+fn calendar_music_output_device_replicates_beside_a_concurrent_title_edit() {
+    block_on(async {
+        let mut replicas = shared(2, &event_sql(EVENT, "uid-a", "Draft")).await;
+        replicas[0]
+            .exec("UPDATE calendar_events SET music_output_device = 'mobile' WHERE id = 'event-a'")
+            .await;
+        replicas[1]
+            .exec("UPDATE calendar_events SET title = 'Final' WHERE id = 'event-a'")
+            .await;
+        converge(&mut replicas).await;
+        assert_converged(&mut replicas).await;
+        for replica in &mut replicas {
+            assert_eq!(
+                texts(
+                    replica,
+                    "SELECT title || ':' || music_output_device FROM calendar_events
+                     WHERE id = 'event-a'"
+                )
+                .await,
+                ["Final:mobile"]
+            );
+            assert_eq!(conflicts(replica).await, 0);
+        }
+    });
+}

@@ -83,6 +83,7 @@ export const titleBar = {
     noActiveSession: "No hay sesión activa",
     left: (time: string) => `Quedan ${time}`,
     remaining: (time: string) => `Quedan ${time}`,
+    onDevice: (text: string, device: string) => `${text} · ${device}`,
     extendFocusMinutes: (count: number) => `Extender enfoque ${count} minutos`,
   },
   music: {

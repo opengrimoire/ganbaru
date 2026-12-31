@@ -1,3 +1,4 @@
+import { continuesDictation } from "$lib/dictation/editing-run";
 import { parseNotesBlock } from "$lib/notes/blocks/validation";
 import {
   childIdsForParent,
@@ -361,7 +362,7 @@ export function recordNotesUndoEntry(
     && latest.groupKey !== null
     && latest.groupKey === groupKey
     && latest.kind === options.kind
-    && now - latest.updatedAt <= NOTES_UNDO_GROUP_MS
+    && (now - latest.updatedAt <= NOTES_UNDO_GROUP_MS || continuesDictation(latest.updatedAt))
   ) {
     return {
       undo: [

@@ -5,7 +5,7 @@ use super::model_access::{grant_storage_error, insert_grant, thread_grants};
 use super::navigation::{loopback_approval_needed, loopback_origin_key, validate_navigation};
 use super::webview::{navigate_existing, owned_tab};
 use super::*;
-use crate::chat::device_state::update_active_device_scope;
+use ganbaru_chat_services::device_state::update_active_device_scope;
 use std::collections::BTreeSet;
 use tauri::Emitter;
 
@@ -216,7 +216,7 @@ pub(super) fn grant_loopback_origin(
         return Ok(());
     }
     let mut outcome = Ok(());
-    update_active_device_scope(app, |scope| {
+    update_active_device_scope(crate::chat::handles::store(app), |scope| {
         outcome = insert_grant(&mut scope.preview_model_origins, thread_id.as_str(), origin);
         Ok(())
     })
@@ -274,7 +274,8 @@ pub async fn chat_browser_resolve_approval(
     }
     match approval {
         PendingPreviewApproval::Network => {
-            app.state::<crate::chat::internal_mcp::InternalMcpRegistry>()
+            crate::chat::handles::runs(&app)
+                .internal_mcp()
                 .approve_preview_network(&thread_id)
                 .await;
             Ok(None)

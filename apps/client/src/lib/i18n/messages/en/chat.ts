@@ -293,8 +293,8 @@ export const chat = {
       ? `Cannot share ${channel} here. ${names}, and ${remaining} more cannot access it.`
       : `Cannot share ${channel} here. ${names} cannot access it.`,
     agentNeedsSetup: (name: string) => `${name} needs provider or device setup before work can start.`,
-    deprecatedAgent: (name: string) => `${name} (deprecated)`,
-    agentModelNotOffered: (name: string) => `The model of ${name} is no longer offered, so mention another agent.`,
+    modelNotOnAccount: "Not available on your account",
+    agentModelNotOffered: (name: string) => `${name} isn't available on your account, so mention another agent.`,
     agentChannelAccessUnavailable: "This agent no longer has active access to the destination channel.",
     unavailableEnvironmentReferences: (names: string) => `These referenced execution environments are unavailable: ${names}.`,
     providerCannotUseHostTools: "This provider cannot use the application-brokered tools required by these references.",
@@ -474,6 +474,7 @@ export const chat = {
     noAgentsInChannel: "Agents can't read or answer in this channel",
     everyoneInChannel: "Everyone in the project is in this channel",
     privatePeopleFixed: "A private channel keeps the people it started with",
+    projectPeopleJoin: "People join this channel when they join the project",
     summaryLead: (name: string) => `${name} and`,
     otherMembers: (count: number) => (pluralCategory("en", count) === "one" ? "another member" : `${count} other members`),
     otherAgents: (count: number) => (pluralCategory("en", count) === "one" ? "another agent" : `${count} other agents`),

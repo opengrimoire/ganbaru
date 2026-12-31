@@ -2,20 +2,20 @@
 
 use super::Run;
 use crate::benchmark::seeded_vault::names;
-use crate::chat::channels::{
-    ChatDefaultsScope, ensure_chat_defaults, read_channel as read_channel_row,
-    read_channels_for_plan_guard,
-};
-use crate::chat::organization::{
-    PostChatMessageCommand, notices::list_personal_notices_for_scale_guards,
-    post_message_for_scale_guards, read_channel_page_for_plan_guard,
-    read_reply_thread_page_for_plan_guard,
-};
 use crate::notes::guard::{self, Item, NoteWrite};
 use crate::scale_guards::actions::{
     done, next_cursor, paragraph_update, quick_notes_request, text,
 };
 use ganbaru_chat_contracts::models::ChatChannelId;
+use ganbaru_chat_services::channels::{
+    ChatDefaultsScope, ensure_chat_defaults, read_channel as read_channel_row,
+    read_channels_for_plan_guard,
+};
+use ganbaru_chat_services::organization::{
+    PostChatMessageCommand, notices::list_personal_notices_for_scale_guards,
+    post_message_for_scale_guards, read_channel_page_for_plan_guard,
+    read_reply_thread_page_for_plan_guard,
+};
 use ganbaru_navigation::NavigationSessions;
 use ganbaru_notes::{NoteBlockHydrationRequest, project_history, reads, search, writes};
 use serde_json::Value;
@@ -503,7 +503,7 @@ pub(super) async fn quick_note_save(run: &mut Run) -> u64 {
 }
 
 /// Writes the history checkpoint of one project after an edit in it: the timer of
-/// `notes/history/project-history-scheduler.ts` asks for the checkpoints that are due. The
+/// `notes/history_timer.rs` asks for the checkpoints that are due. The
 /// project is the one nearest to [`CHECKPOINT_PROJECT_BLOCKS`], so both profiles checkpoint about
 /// the same content.
 pub(super) async fn project_checkpoint(run: &mut Run) -> u64 {
@@ -555,7 +555,7 @@ pub(super) async fn project_checkpoint(run: &mut Run) -> u64 {
         .call(
             &pool,
             "notes_flush_due_project_history",
-            project_history::schedule::notes_flush_due_project_history(&pool),
+            ganbaru_notes::project_history::schedule::notes_flush_due_project_history(&pool),
         )
         .await;
     let created = version_count(run, &project_id).await - versions;
@@ -588,7 +588,7 @@ pub(super) async fn search_tab_open(run: &mut Run) -> u64 {
             NavigationSessions::default()
                 .open(
                     "action-contracts",
-                    crate::navigation::notes_places(rows, String::new()),
+                    ganbaru_notes::navigation_places::notes_places(rows, String::new()),
                     Vec::new(),
                     Vec::new(),
                 )

@@ -255,6 +255,8 @@
     if (showUpload) tabs.push("upload");
     return tabs;
   });
+  /** A single kind of icon without a Remove action leaves nothing to choose in the header. */
+  const showHeader = $derived(visibleTabs.length > 1 || showRemove);
   const customEmojiIds = $derived(new Set(projects.customEmojis.map((emoji) => emoji.id)));
   $effect(() => {
     if (!visibleTabs.includes("emoji")) return;
@@ -598,8 +600,13 @@
     const tab = panelElement?.querySelector<HTMLButtonElement>(
       `[data-icon-picker-tab="${activeTab}"]`,
     );
-    if (tab) tab.focus();
-    else panelElement?.focus();
+    if (tab) {
+      tab.focus();
+      return;
+    }
+    // Without tabs the filter comes first, except on touch, where its focus would open the screen keyboard.
+    const filter = touchSwatches ? null : panelElement?.querySelector<HTMLInputElement>("input");
+    (filter ?? panelElement)?.focus();
   }
 
   async function openPicker(): Promise<void> {
@@ -1199,46 +1206,48 @@
     onpaste={activeTab === "upload" ? handleUploadPaste : undefined}
     onpointerdown={handlePanelPointerDown}
   >
-    <div class="flex h-12 shrink-0 items-center justify-between border-b border-border/70 px-3">
-      <div class="flex min-w-0 items-center gap-3" role="tablist" aria-label={ariaLabel}>
-        {#each visibleTabs as tab, index}
+    {#if showHeader}
+      <div class="flex h-12 shrink-0 items-center justify-between border-b border-border/70 px-3">
+        <div class="flex min-w-0 items-center gap-3" role="tablist" aria-label={ariaLabel}>
+          {#each visibleTabs as tab, index}
+            <button
+              type="button"
+              id={`${pickerId}-tab-${tab}`}
+              role="tab"
+              aria-selected={activeTab === tab}
+              aria-controls={`${pickerId}-tabpanel-${tab}`}
+              tabindex={activeTab === tab ? 0 : -1}
+              data-icon-picker-tab={tab}
+              class={cn(
+                "h-10 border-b-2 px-0.5 text-[0.866667rem] transition-colors",
+                activeTab === tab
+                  ? "border-foreground text-foreground"
+                  : "border-transparent text-muted-foreground hover:text-foreground",
+              )}
+              onclick={() => void setTab(tab)}
+              onkeydown={(event) => handleTabKeydown(event, index)}
+            >
+              {tabLabel(tab)}
+            </button>
+          {/each}
+        </div>
+        {#if showRemove}
           <button
             type="button"
-            id={`${pickerId}-tab-${tab}`}
-            role="tab"
-            aria-selected={activeTab === tab}
-            aria-controls={`${pickerId}-tabpanel-${tab}`}
-            tabindex={activeTab === tab ? 0 : -1}
-            data-icon-picker-tab={tab}
-            class={cn(
-              "h-10 border-b-2 px-0.5 text-[0.866667rem] transition-colors",
-              activeTab === tab
-                ? "border-foreground text-foreground"
-                : "border-transparent text-muted-foreground hover:text-foreground",
-            )}
-            onclick={() => void setTab(tab)}
-            onkeydown={(event) => handleTabKeydown(event, index)}
+            class="h-9 px-1 text-[0.866667rem] text-muted-foreground hover:text-foreground"
+            onclick={removeIcon}
           >
-            {tabLabel(tab)}
+            {t("projects.iconPicker.remove")}
           </button>
-        {/each}
+        {/if}
       </div>
-      {#if showRemove}
-        <button
-          type="button"
-          class="h-9 px-1 text-[0.866667rem] text-muted-foreground hover:text-foreground"
-          onclick={removeIcon}
-        >
-          {t("projects.iconPicker.remove")}
-        </button>
-      {/if}
-    </div>
+    {/if}
 
     {#each visibleTabs as tab}
       <div
         id={`${pickerId}-tabpanel-${tab}`}
-        role="tabpanel"
-        aria-labelledby={`${pickerId}-tab-${tab}`}
+        role={showHeader ? "tabpanel" : undefined}
+        aria-labelledby={showHeader ? `${pickerId}-tab-${tab}` : undefined}
         hidden={activeTab !== tab}
         class={cn(
           "min-h-0 flex-1 flex-col overflow-hidden",

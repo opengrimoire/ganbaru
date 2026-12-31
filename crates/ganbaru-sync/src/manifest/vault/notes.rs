@@ -57,18 +57,21 @@ pub const ADAPTER: &str = "notes";
 pub const PAGE_ICONS_CLASS: AssetClass = AssetClass {
     name: "notes/page-icons",
     max_bytes: MAX_PAGE_ICON_BYTES,
+    bulk: false,
 };
 
 /// Page and database cover images, at most 8 MiB each.
 pub const PAGE_COVERS_CLASS: AssetClass = AssetClass {
     name: "notes/page-covers",
     max_bytes: MAX_PAGE_COVER_BYTES,
+    bulk: false,
 };
 
 /// Files attached to blocks, file property values, and comments, at most 50 MiB each.
 pub const FILES_CLASS: AssetClass = AssetClass {
     name: "notes/files",
     max_bytes: MAX_FILE_BYTES,
+    bulk: false,
 };
 
 /// Names of every Notes asset class, which an asset id `{class}:{sha256}` may name.

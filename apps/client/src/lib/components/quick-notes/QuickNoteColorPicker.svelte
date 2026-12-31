@@ -8,7 +8,8 @@
   import { setSheetSurface } from "$lib/components/ui/sheet-surface";
   import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { activateModalFocus } from "$lib/modal-focus";
+  import { formatShortcut } from "$lib/keyboard-shortcuts";
+  import { activateModalFocus, captureFocusOrigin } from "$lib/modal-focus";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
   import type { QuickNoteBackground } from "$lib/quick-notes/types";
   import { resolveCalendarTokens, type Theme } from "$lib/themes";
@@ -29,6 +30,7 @@
     background = null,
     onSelectBackground,
     label,
+    shortcut,
     buttonClass = "",
     mobileLayout = false,
     side = "below",
@@ -45,6 +47,8 @@
     onSelectBackground?: (background: QuickNoteBackground | null) => void;
     /** Names the button and the palette; defaults to the note color label, or the color and background label. */
     label?: string;
+    /** The shortcut that opens the palette, which the tooltip shows. */
+    shortcut?: string;
     buttonClass?: string;
     mobileLayout?: boolean;
     /** The side of the button the floating panel opens on while it fits there. */
@@ -60,6 +64,7 @@
   const { t } = getLocalization();
   let button = $state<HTMLButtonElement | null>(null);
   let palette = $state<HTMLDivElement | null>(null);
+  let returnToOrigin: (() => void) | null = null;
   let palettePosition = $state({ left: PALETTE_EDGE_PX, top: PALETTE_EDGE_PX });
   const withBackgrounds = $derived(onSelectBackground !== undefined);
   const resolvedLabel = $derived(
@@ -120,10 +125,20 @@
     computePalettePosition();
   }
 
+  /** Opens the palette for its shortcut; closing it gives the keyboard back to what had it. */
+  export function openFromShortcut(): void {
+    if (open) return;
+    returnToOrigin = captureFocusOrigin();
+    void openPicker();
+  }
+
   function closePicker(): void {
     open = false;
+    const returnFocus = returnToOrigin;
+    returnToOrigin = null;
     void tick().then(() => {
-      if (onClosed) onClosed();
+      if (returnFocus) returnFocus();
+      else if (onClosed) onClosed();
       else button?.focus();
     });
   }
@@ -153,7 +168,7 @@
   $effect(() => {
     if (!open || mobileLayout) return;
     const deactivateFocus = palette
-      ? activateModalFocus(palette)
+      ? activateModalFocus(palette, null, returnToOrigin !== null)
       : () => undefined;
     window.addEventListener("keydown", handlePickerKeydown, true);
     return () => {
@@ -168,7 +183,7 @@
   type="button"
   class={buttonClass}
   aria-label={resolvedLabel}
-  title={resolvedLabel}
+  title={shortcut ? t("common.withShortcut", resolvedLabel, formatShortcut(shortcut)) : resolvedLabel}
   aria-haspopup="dialog"
   aria-expanded={open}
   onclick={() => { if (open) closePicker(); else void openPicker(); }}

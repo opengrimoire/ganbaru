@@ -4,6 +4,7 @@ import { ensureDbUrl } from "$lib/api/db";
 import type { CalendarEvent } from "$lib/calendar/types";
 import { mapWindowRows, type CalendarWindowRows } from "./event-hydration";
 import { normalizeEventColor } from "$lib/calendar/utils";
+import { isMusicOutputDevice } from "$lib/music/output-device";
 import { toCalendarDate, type DbCalendarEvent, type DbOverride, type DbWindowAttendee } from "$lib/calendar/db-rows";
 
 /**
@@ -120,7 +121,7 @@ export function parseNativeCalendarWindow(value: unknown): NativeCalendarWindow 
   const event = record<DbCalendarEvent>({
     id: text, title: text, start_time: text, end_time: text, timezone: text, calendar_id: text,
     project_id: nullableText, project_group_id: nullableText, environment_id: nullableText,
-    playlist_id: nullableText, color: nullableNumber,
+    playlist_id: nullableText, music_output_device: nullable(isMusicOutputDevice), color: nullableNumber,
     rrule: nullableText, notifications: nullableText, exceptions: nullableText, repeat_until: nullableText,
     all_day: flag, location: text, has_call_link: optional(flag), meeting_enabled: flag,
     has_music_playlist: optional(flag), has_soundscape: optional(flag), transparency, status,

@@ -141,6 +141,7 @@ pub fn mailbox_body_is_newer(message: &MailboxMessage) -> bool {
         MailboxMessageKind::ChildCheckpointGrant => {
             crate::child_enroll::CHILD_CHECKPOINT_GRANT_VERSION
         }
+        MailboxMessageKind::ChildEnrollRefusal => crate::child_enroll::CHILD_ENROLL_REFUSAL_VERSION,
         MailboxMessageKind::ContactRequest
         | MailboxMessageKind::ContactResponse
         | MailboxMessageKind::EnrollmentRequest

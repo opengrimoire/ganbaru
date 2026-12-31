@@ -26,8 +26,12 @@
 //! already lived in its parent carries them once its baseline restates them in its own log, see
 //! [`crate::seal::baseline`]; while a live row holds versions only the parent's log carries, it
 //! builds none and fails with [`CheckpointRefusal::ForeignVersions`]. A row the baseline judged
-//! unrestatable stays out of the checkpoint, as it stays out of the space log. A child space
-//! comes as its own checkpoint, which [`CheckpointImport::child_spaces`] lists from the imported log.
+//! unrestatable stays out of the checkpoint, as it stays out of the space log. A private channel
+//! made from a channel of its project carries only what its own log wrote since: the joiner
+//! reads the rest from the project's log, which it holds, see [`crate::bind::kept_base`].
+//!
+//! A child space comes as its own checkpoint, which [`CheckpointImport::child_spaces`] lists
+//! from the imported log.
 //!
 //! It also carries the space key of the log's current epoch, which lets a joiner no direct link
 //! reaches use the space's relay, see [`key`].
@@ -45,7 +49,7 @@ use ganbaru_sync_contracts::{
 use sqlx::{Connection, SqliteConnection};
 
 use crate::authorization::{self, Selection};
-use crate::bind::JoinedRootRefusal;
+use crate::bind::{JoinedRootRefusal, Restored};
 use crate::error::{SyncError, SyncResult, corrupt};
 use crate::log;
 use crate::merge;
@@ -111,6 +115,13 @@ pub enum CheckpointRefusal {
         /// Key of the row.
         key: String,
     },
+    /// The parent's log binds the space and has not settled that here: rows of the space still
+    /// live in the parent, and the space's operations write over them. The import succeeds once
+    /// this device applied the parent's log through the bind.
+    BindPending,
+    /// Edits of this device that are not sealed yet stand where the rows of the space return
+    /// from the parent's log. The import succeeds once they seal.
+    EditsPending,
     /// An operation was refused as a peer's would be.
     Store(StoreRefusal),
     /// Operations remain that could not apply: the checkpoint left out what they depend on.
@@ -144,6 +155,12 @@ impl fmt::Display for CheckpointRefusal {
                 "row {key} of table {} holds versions the space log does not carry",
                 table.0
             ),
+            Self::BindPending => {
+                formatter.write_str("the parent space has not settled the checkpoint's bind here")
+            }
+            Self::EditsPending => {
+                formatter.write_str("edits of this device wait to be sealed before the import")
+            }
             Self::Store(refusal) => write!(formatter, "checkpoint operation refused: {refusal:?}"),
             Self::Incomplete => formatter.write_str("checkpoint operations could not all apply"),
             Self::Builder => formatter.write_str("checkpoint builder may not build checkpoints"),
@@ -285,13 +302,19 @@ pub(crate) fn decode_operations(mut bytes: &[u8]) -> Option<Vec<&[u8]>> {
 /// a bind re-homed the row, until the space's baseline restates the row, see
 /// [`crate::seal::baseline`]. A row the bind re-homed already tombstoned stays behind, since
 /// the space log never carries it and no change of the space may name it, and so does a row
-/// the baseline judged unrestatable.
+/// the baseline judged unrestatable. A version of the log that keeps the space's base, see
+/// [`crate::bind::kept_base`], reaches the joiner from that log.
 async fn foreign_version(
     conn: &mut SqliteConnection,
     space: SpaceId,
 ) -> SyncResult<Option<(TableId, String)>> {
     let row: Option<(i64, String)> = sqlx::query_as(
-        "SELECT r.table_id, r.row_key FROM sync_rows r
+        "WITH carried AS (
+            SELECT writer_id FROM sync_writers WHERE space_id = ?1
+            UNION SELECT w.writer_id FROM sync_binds b JOIN sync_writers w ON w.space_id = b.space_id
+             WHERE b.child_space_id = ?1 AND b.outcome = 'applied' AND b.base = 'kept'
+         )
+         SELECT r.table_id, r.row_key FROM sync_rows r
          WHERE r.space_id = ?1 AND r.state = 'live'
            AND NOT EXISTS (SELECT 1 FROM sync_baseline_verdicts b
              WHERE b.space_id = ?1 AND b.table_id = r.table_id AND b.row_key = r.row_key
@@ -299,10 +322,10 @@ async fn foreign_version(
            AND (
            (r.creation_pending = 0 AND NOT EXISTS (SELECT 1 FROM sync_row_creations c
              WHERE c.table_id = r.table_id AND c.row_key = r.row_key AND c.writer_id IN
-               (SELECT writer_id FROM sync_writers WHERE space_id = ?1)))
+               (SELECT writer_id FROM carried)))
            OR EXISTS (SELECT 1 FROM sync_register_versions v
              WHERE v.table_id = r.table_id AND v.row_key = r.row_key AND v.writer_id NOT IN
-               (SELECT writer_id FROM sync_writers WHERE space_id = ?1))
+               (SELECT writer_id FROM carried))
          )
          ORDER BY r.table_id, r.row_key LIMIT 1",
     )
@@ -498,6 +521,7 @@ impl Engine {
         };
         let mut tx = conn.begin().await?;
         record_space(&mut tx, &charter, invited).await?;
+        let mut changes = self.settle_base(&mut tx, space, now_ms).await?;
         self.refuse_collisions(&mut tx, &ops).await?;
         authorization::record_charter(&mut tx, space, &charter).await?;
         let SpaceKind::Shared { root, .. } = &charter.charter.kind else {
@@ -515,12 +539,20 @@ impl Engine {
                     JoinedRootRefusal::Taken => CheckpointRefusal::ScopeTaken,
                 })?;
         }
-        let changes = self.store_and_apply(&mut tx, &ctx, chains, now_ms).await?;
+        changes.merge(self.store_and_apply(&mut tx, &ctx, chains, now_ms).await?);
         self.accept(&mut tx, &ctx, &opened, joiner).await?;
         if let Some(carried) = &carried {
             key::receive(self, &mut tx, &ctx, carried, recipient).await?;
         }
         joining::record_joining(&mut tx, space).await?;
+        // The log brought every row a private channel took from the project. This device belongs
+        // to none of those channels yet: joining one restores its rows. A row that something
+        // here still names keeps the drop for later, which the enrollment of the channel does.
+        for child in bind::uncharted_kept(&mut tx, space).await? {
+            if let Some(Ok(report)) = self.drop_kept_base(&mut tx, child).await? {
+                changes.tables.extend(report.tables);
+            }
+        }
         let applied = log::applied_vector(&mut tx, space).await?;
         let child_spaces = child_spaces(&mut tx, space).await?;
         tx.commit().await?;
@@ -530,6 +562,27 @@ impl Engine {
             child_spaces,
             changes,
         })
+    }
+
+    /// Brings the rows `space` keeps from its parent's log into it before its own operations
+    /// apply over them, see [`bind::restore_dropped`].
+    async fn settle_base(
+        &self,
+        conn: &mut SqliteConnection,
+        space: SpaceId,
+        now_ms: u64,
+    ) -> SyncResult<DomainChanges> {
+        if bind::has_pending_bind(conn, space).await? {
+            return Err(CheckpointRefusal::BindPending.into());
+        }
+        match bind::restore_dropped(self, conn, space, now_ms).await? {
+            Restored::Done(materialized) => Ok(DomainChanges {
+                tables: materialized.tables.into_iter().collect(),
+                notices: materialized.notices.into_iter().collect(),
+            }),
+            Restored::EditsPending => Err(CheckpointRefusal::EditsPending.into()),
+            Restored::ScopeTaken => Err(CheckpointRefusal::ScopeTaken.into()),
+        }
     }
 
     /// Refuses the import when an operation names a row that already lives here: under another

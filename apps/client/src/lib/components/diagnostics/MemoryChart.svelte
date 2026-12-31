@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { MemorySample } from "$lib/diagnostics/memory-samples";
   import { formatElapsed, pickTicks } from "$lib/diagnostics/memory-samples";
+  import { MEMORY_SERIES, MEMORY_SERIES_COLOR_CLASS, memorySeriesPoints } from "$lib/diagnostics/memory-series";
 
   let {
     samples,
@@ -19,6 +21,7 @@
     onHover?: (sample: MemorySample | null) => void;
   } = $props();
 
+  const { t } = getLocalization();
   const PAD_X = 2;
   const PAD_TOP = 4;
   const PAD_BOTTOM = 14;
@@ -28,22 +31,15 @@
   const innerWidth = $derived(width - PAD_X * 2);
   const innerHeight = $derived(height - PAD_TOP - PAD_BOTTOM);
 
+  const points = $derived(memorySeriesPoints(samples));
   const tMin = $derived(samples.length > 0 ? samples[0].t : 0);
   const tMax = $derived(samples.length > 0 ? samples[samples.length - 1].t : 1);
 
   const yBounds = $derived.by(() => {
     if (samples.length === 0) return { min: 0, max: 1 };
-    let min = Infinity;
-    let max = 0;
-    for (const s of samples) {
-      if (s.totalMb < min) min = s.totalMb;
-      if (s.totalMb > max) max = s.totalMb;
-    }
-    // Pad the visible range so the line never sits exactly on the top or
-    // bottom edge. Floor at 0 to keep the chart anchored when memory is low.
-    const span = max - min;
-    const pad = Math.max(5, span * 0.15);
-    return { min: Math.max(0, min - pad), max: max + pad };
+    // The scale starts at 0 because the lines show parts of the total, and the padding keeps the total off the top edge.
+    const max = Math.max(...points.map(({ mb }) => mb.Total));
+    return { min: 0, max: max + Math.max(5, max * 0.08) };
   });
 
   function xOf(t: number): number {
@@ -56,19 +52,16 @@
     return PAD_TOP + innerHeight - ((mb - yBounds.min) / span) * innerHeight;
   }
 
-  const path = $derived.by(() => {
-    if (samples.length < 2) return "";
-    const parts: string[] = [];
-    for (let i = 0; i < samples.length; i++) {
-      const s = samples[i];
-      parts.push(`${i === 0 ? "M" : "L"} ${xOf(s.t).toFixed(1)} ${yOf(s.totalMb).toFixed(1)}`);
-    }
-    return parts.join(" ");
-  });
+  const lines = $derived(MEMORY_SERIES.map((label) => ({
+    label,
+    path: points
+      .map(({ t, mb }, index) => `${index === 0 ? "M" : "L"} ${xOf(t).toFixed(1)} ${yOf(mb[label]).toFixed(1)}`)
+      .join(" "),
+  })));
 
   const xTicks = $derived.by(() => {
     if (samples.length < 2) return [];
-    return pickTicks(tMin, tMax, innerWidth).map((t) => ({ t, label: formatElapsed(t) }));
+    return pickTicks(tMin, tMax, innerWidth).map((tick) => ({ t: tick, label: formatElapsed(tick) }));
   });
 
   const hoverSample = $derived.by(() => {
@@ -86,6 +79,7 @@
     }
     return nearest;
   });
+  const hoverPoint = $derived(hoverSample ? memorySeriesPoints([hoverSample])[0] : null);
 
   /**
    * First and last x-axis ticks anchor to the chart edge so their labels
@@ -128,7 +122,7 @@
       class="flex w-full items-center justify-center text-[0.666667rem] text-muted-foreground"
       style="height: {height}px;"
     >
-      Collecting samples...
+      {t("diagnostics.collectingSamples")}
     </div>
   {:else}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -139,14 +133,16 @@
       onpointerleave={onLeave}
       class="block"
     >
-      <path
-        d={path}
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.25"
-        stroke-linejoin="round"
-        class="text-foreground"
-      />
+      {#each lines as line (line.label)}
+        <path
+          d={line.path}
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linejoin="round"
+          class={MEMORY_SERIES_COLOR_CLASS[line.label]}
+        />
+      {/each}
       {#each xTicks as tick, i}
         <line
           x1={xOf(tick.t)}
@@ -174,12 +170,18 @@
           stroke-width="1"
           stroke-dasharray="2 2"
         />
-        <circle
-          cx={xOf(hoverSample.t)}
-          cy={yOf(hoverSample.totalMb)}
-          r="2.5"
-          class="fill-foreground"
-        />
+        {#if hoverPoint}
+          {#each MEMORY_SERIES as label (label)}
+            <circle
+              cx={xOf(hoverPoint.t)}
+              cy={yOf(hoverPoint.mb[label])}
+              r="3"
+              fill="currentColor"
+              stroke-width="1"
+              class={["stroke-popover", MEMORY_SERIES_COLOR_CLASS[label]]}
+            />
+          {/each}
+        {/if}
         <!--
           Time chip pinned to the x-axis. Drawn after the regular ticks so
           its filled background covers the closest one cleanly without

@@ -1,4 +1,5 @@
 import rawDistractionsCategoryDefinitions from "./categories.json";
+import protectedDesktopApps from "./protected-desktop-apps.json";
 import { PALETTE_SIZE, type EventColor } from "$lib/calendar/types";
 
 export type DistractionsMode = "blacklist" | "whitelist";
@@ -34,186 +35,10 @@ interface DistractionsCategoryDefinition {
   redditSubredditKeywords?: readonly string[];
 }
 
-export const DISTRACTIONS_PROTECTED_DESKTOP_APP_NAMES = [
-  "Ganbaru",
-  "ganbaru",
-  "ganbaru-dev",
-  "Ganbaru Dev",
-  "Ganbaru (dev)",
-  "org.opengrimoire.ganbaru",
-  "org.opengrimoire.ganbaru.dev",
-  "Activity Monitor",
-  "Advanced Network Configuration",
-  "Calculator",
-  "Characters",
-  "Clocks",
-  "Command Prompt",
-  "Console",
-  "Control Panel",
-  "Disk Utility",
-  "Disk Usage Analyzer",
-  "Disks",
-  "Event Viewer",
-  "Extension Manager",
-  "Extensions",
-  "File Explorer",
-  "Files",
-  "Finder",
-  "Fonts",
-  "GDebi Package Installer",
-  "GNOME System Monitor",
-  "Help",
-  "Htop",
-  "IBus Preferences",
-  "Input Method",
-  "Keychain Access",
-  "Language Support",
-  "Logs",
-  "Notepad",
-  "Passwords and Keys",
-  "Power Statistics",
-  "PowerShell",
-  "Settings",
-  "Startup Applications",
-  "System Monitor",
-  "System Preferences",
-  "System Settings",
-  "Task Manager",
-  "Terminal",
-  "Text Editor",
-  "UXTerm",
-  "Windows Explorer",
-  "Windows PowerShell",
-  "XTerm",
-] as const;
-
-export const DISTRACTIONS_PROTECTED_DESKTOP_PROCESS_NAMES = [
-  "Activity Monitor",
-  "alacritty",
-  "awesome",
-  "bash",
-  "bspwm",
-  "cinnamon",
-  "cinnamon-session",
-  "cmd",
-  "cmd.exe",
-  "conhost.exe",
-  "ControlCenter",
-  "csrss.exe",
-  "dash",
-  "dbus-broker",
-  "dbus-daemon",
-  "dllhost.exe",
-  "Dock",
-  "dwm",
-  "dwm.exe",
-  "electron",
-  "explorer.exe",
-  "Finder",
-  "fish",
-  "flatpak",
-  "fluxbox",
-  "foot",
-  "fvwm",
-  "fvwm3",
-  "ghostty",
-  "gnome-control-center",
-  "gnome-keyring-daemon",
-  "gnome-session-binary",
-  "gnome-shell",
-  "gnome-terminal",
-  "gnome-terminal-server",
-  "gpg-agent",
-  "herbstluftwm",
-  "Hyprland",
-  "i3",
-  "ibus-daemon",
-  "icewm",
-  "icewm-session",
-  "java",
-  "javaw",
-  "javaw.exe",
-  "kgx",
-  "kitty",
-  "konsole",
-  "kwin_wayland",
-  "kwin_x11",
-  "labwc",
-  "launchd",
-  "loginwindow",
-  "lxqt-session",
-  "lxsession",
-  "marco",
-  "mate-session",
-  "mate-terminal",
-  "mmc.exe",
-  "mutter",
-  "niri",
-  "node",
-  "openbox",
-  "pipewire",
-  "pipewire-pulse",
-  "plasmashell",
-  "PowerShell",
-  "powershell.exe",
-  "ptyxis",
-  "pulseaudio",
-  "pwsh",
-  "pwsh.exe",
-  "python",
-  "python3",
-  "python3.11",
-  "python3.12",
-  "pythonw.exe",
-  "qtile",
-  "regedit.exe",
-  "river",
-  "rundll32.exe",
-  "screen",
-  "services.exe",
-  "sh",
-  "ShellExperienceHost.exe",
-  "sihost.exe",
-  "snap",
-  "ssh-agent",
-  "sshd",
-  "StartMenuExperienceHost.exe",
-  "svchost.exe",
-  "sway",
-  "System Settings",
-  "systemd",
-  "SystemUIServer",
-  "taskmgr.exe",
-  "Terminal",
-  "terminator",
-  "tilix",
-  "tmux",
-  "wayfire",
-  "weston",
-  "wezterm",
-  "WindowServer",
-  "WindowsTerminal.exe",
-  "winlogon.exe",
-  "wireplumber",
-  "wscript.exe",
-  "wt.exe",
-  "xdg-desktop-portal",
-  "xdg-desktop-portal-gnome",
-  "xdg-desktop-portal-gtk",
-  "xfce4-session",
-  "xfce4-terminal",
-  "xfdesktop",
-  "xfwm4",
-  "xmonad",
-  "Xorg",
-  "XTerm",
-  "Xwayland",
-  "zsh",
-] as const;
-
 const DISTRACTIONS_CATEGORY_ID_SET = new Set<string>(DISTRACTIONS_CATEGORY_IDS);
 
-function isKnownDistractionsCategoryId(value: string): value is DistractionsCategoryId {
+/** Whether `value` names a built-in category. */
+export function isKnownDistractionsCategoryId(value: string): value is DistractionsCategoryId {
   return DISTRACTIONS_CATEGORY_ID_SET.has(value);
 }
 
@@ -318,11 +143,25 @@ export interface DistractionsCategoryRule {
   enabled: boolean;
 }
 
+/** Where an app of a list runs. */
+export type DistractionsAppPlatform = "desktop" | "mobile";
+
+/** An app of a custom category, or one that no category covers. */
+export interface DistractionsListedApp {
+  platform: DistractionsAppPlatform;
+  /** The Android package, or the lowercase name of a desktop app. */
+  identity: string;
+  name: string;
+  /** Process names of a desktop app. */
+  matchNames: string[];
+}
+
 export interface DistractionsCustomCategory {
   id: string;
   name: string;
   enabled: boolean;
   hosts: DistractionsHostRule[];
+  apps: DistractionsListedApp[];
 }
 
 export interface DistractionsDesktopConfig {
@@ -361,6 +200,13 @@ export interface DistractionsUsageLimit {
   minutesPerDay: number | null;
   minutesPerWeek?: number | null;
   entries: DistractionsLimitEntry[];
+  /** Built-in and custom categories whose sites and apps all count. */
+  categories: string[];
+  /**
+   * The category that the limit belongs to, when it is the limit of a category. Such a limit shows the name of its
+   * category and cannot be renamed, removed, or stop counting that category.
+   */
+  ownerCategory?: string | null;
 }
 
 export interface DistractionsUsageLimitsConfig {
@@ -375,20 +221,19 @@ export interface DistractionsConfig {
   blockDuringShortBreaks: boolean;
   blockDuringLongBreaks: boolean;
   pauseDuringFocusPause: boolean;
+  /** Categories of websites that blocking covers. */
   blockedCategories: DistractionsCategoryRule[];
+  /** Categories of phone and desktop apps that blocking covers. */
+  blockedAppCategories: DistractionsCategoryRule[];
   customCategoryStacks: DistractionsCustomCategory[];
   blockedHosts: DistractionsHostRule[];
   exceptionHosts: DistractionsHostRule[];
+  /** Apps that stay open while a category that covers them is blocked. */
+  exceptionApps: DistractionsListedApp[];
   allowedHosts: DistractionsHostRule[];
   mobile: DistractionsMobileConfig;
   desktop: DistractionsDesktopConfig;
   limits: DistractionsUsageLimitsConfig;
-}
-
-export interface DistractionsDecision {
-  blocked: boolean;
-  host: string | null;
-  matchedRule: string | null;
 }
 
 export type DistractionsLimitPeriod = "day" | "week";
@@ -404,19 +249,42 @@ export interface DistractionsLimitTotal {
   exhausted: boolean;
 }
 
-export interface DistractionsDailyLimitEntryTotal {
-  entryId: string;
+/** Where usage comes from: a site in a browser, an app on a phone, or an app on a computer. */
+export type DistractionsUsageSourceType = "website" | "mobile-app" | "desktop-app";
+
+/** Time that one website, phone app, or desktop app added to an entry or a category of a limit. */
+export interface DistractionsLimitSourceTotal {
+  sourceType: DistractionsUsageSourceType;
+  /** The host, the Android package, or the desktop app name that the usage was recorded under. */
+  sourceKey: string;
   usedSeconds: number;
 }
 
-const MAX_DAILY_LIMIT_MINUTES = 24 * 60;
-const MAX_WEEKLY_LIMIT_MINUTES = 7 * 24 * 60;
+export interface DistractionsDailyLimitEntryTotal {
+  entryId: string;
+  usedSeconds: number;
+  /** The sources that used the most time; the rest only count in `usedSeconds`. */
+  sources: DistractionsLimitSourceTotal[];
+}
+
+/** What the sites and apps of one category used of a limit, without the ones an entry of the limit names. */
+export interface DistractionsLimitCategoryTotal {
+  categoryId: string;
+  usedSeconds: number;
+  /** The sources that used the most time; the rest only count in `usedSeconds`. */
+  sources: DistractionsLimitSourceTotal[];
+}
 
 function defaultCategoryRules(): DistractionsCategoryRule[] {
   return DISTRACTIONS_CATEGORY_DEFINITIONS.map((category) => ({
     id: category.id,
     enabled: category.defaultEnabled,
   }));
+}
+
+/** Every category blocks its apps until the vault records a choice, as the native defaults do. */
+function defaultAppCategoryRules(): DistractionsCategoryRule[] {
+  return DISTRACTIONS_CATEGORY_IDS.map((id) => ({ id, enabled: true }));
 }
 
 function defaultDesktopConfig(): DistractionsDesktopConfig {
@@ -448,17 +316,6 @@ function defaultUsageLimitsConfig(): DistractionsUsageLimitsConfig {
   };
 }
 
-function protectedDesktopAppKeys(): Set<string> {
-  const keys = new Set<string>();
-  for (const name of DISTRACTIONS_PROTECTED_DESKTOP_APP_NAMES) {
-    keys.add(appRuleKey(name));
-  }
-  for (const name of DISTRACTIONS_PROTECTED_DESKTOP_PROCESS_NAMES) {
-    keys.add(appRuleKey(name));
-  }
-  return keys;
-}
-
 export const DEFAULT_DISTRACTIONS_CONFIG: DistractionsConfig = Object.freeze({
   mode: "blacklist",
   enabled: true,
@@ -467,18 +324,16 @@ export const DEFAULT_DISTRACTIONS_CONFIG: DistractionsConfig = Object.freeze({
   blockDuringLongBreaks: true,
   pauseDuringFocusPause: true,
   blockedCategories: defaultCategoryRules(),
+  blockedAppCategories: defaultAppCategoryRules(),
   customCategoryStacks: [],
   blockedHosts: [],
   exceptionHosts: [],
+  exceptionApps: [],
   allowedHosts: [],
   mobile: defaultMobileConfig(),
   desktop: defaultDesktopConfig(),
   limits: defaultUsageLimitsConfig(),
 });
-
-export function isDistractionsCategoryId(value: string): value is DistractionsCategoryId {
-  return isKnownDistractionsCategoryId(value);
-}
 
 export function getDistractionsCategoryDefinition(
   id: DistractionsCategoryId,
@@ -486,518 +341,22 @@ export function getDistractionsCategoryDefinition(
   return DISTRACTIONS_CATEGORY_DEFINITIONS.find((category) => category.id === id);
 }
 
-function stripUrlParts(input: string): string {
-  const trimmed = input.trim();
-  if (trimmed.length === 0) return "";
-  try {
-    const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
-      ? trimmed
-      : `https://${trimmed}`;
-    return new URL(withScheme).hostname;
-  } catch {
-    return trimmed.split(/[/?#]/, 1)[0] ?? "";
-  }
-}
+/** Lowercase names of desktop software that no rule may close, from the table the native rules read. */
+const PROTECTED_DESKTOP_APP_KEYS: ReadonlySet<string> = new Set(
+  [...protectedDesktopApps.appNames, ...protectedDesktopApps.processNames].map((name) => name.toLowerCase()),
+);
 
 /**
- * Normalize user-entered host rules into lowercase domain names.
+ * Whether a desktop app is protected, so the app picker leaves it out and its rule cannot be turned on.
  *
- * @param input - A domain, host, or URL copied from the browser.
- * @returns The normalized host, or null when the input is not a valid host rule.
+ * @param name Display or process name.
  */
-export function normalizeDistractionsHost(input: string): string | null {
-  if (input.includes("@")) return null;
-  const withoutProtocol = stripUrlParts(input).toLowerCase();
-  const withoutWildcard = withoutProtocol.startsWith("*.") ? withoutProtocol.slice(2) : withoutProtocol;
-  const withoutPort = withoutWildcard.replace(/:\d+$/, "");
-  const host = withoutPort.replace(/\.+$/, "");
-  if (host.length === 0) return null;
-  if (host.includes("*") || host.includes(" ") || host.includes("@")) return null;
-  if (host === "localhost") return host;
-  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return host;
-  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(host)) {
-    return null;
-  }
-  return host;
-}
-
-/**
- * Parse a textarea-style list of host rules.
- *
- * @param input - Hosts separated by newlines, commas, semicolons, or spaces.
- * @returns Deduplicated normalized hosts in first-seen order.
- */
-export function parseDistractionsHosts(input: string): string[] {
-  const seen = new Set<string>();
-  const hosts: string[] = [];
-  for (const part of input.split(/[\s,;]+/)) {
-    const host = normalizeDistractionsHost(part);
-    if (!host || seen.has(host)) continue;
-    seen.add(host);
-    hosts.push(host);
-  }
-  return hosts;
-}
-
-/**
- * Normalize user-entered desktop app names.
- *
- * @param input - A visible app name or executable name entered by the user.
- * @returns The normalized app name, or null when the input is empty.
- */
-export function normalizeDistractionsAppName(input: string): string | null {
-  const name = input.trim().replace(/\s+/g, " ").slice(0, 80);
-  if (name.length === 0) return null;
-  if (/[\u0000-\u001f]/.test(name)) return null;
-  return name;
-}
-
-/** Normalize a stable Android application package identifier. */
-export function normalizeDistractionsMobilePackage(input: string): string | null {
-  const packageName = input.trim();
-  if (packageName.length === 0 || packageName.length > 255) return null;
-  if (!/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/.test(packageName)) return null;
-  return packageName;
-}
-
-export function isProtectedDistractionsDesktopAppName(input: string): boolean {
-  const name = normalizeDistractionsAppName(input);
-  return name ? protectedDesktopAppKeys().has(appRuleKey(name)) : false;
-}
-
-export function normalizeDistractionsDesktopAppMatchNames(
-  displayName: string,
-  matchNames: readonly string[] = [],
-): string[] {
-  const seen = new Set<string>();
-  const normalized: string[] = [];
-  for (const rawName of [displayName, ...matchNames]) {
-    const name = normalizeDistractionsAppName(rawName);
-    if (!name || isProtectedDistractionsDesktopAppName(name)) continue;
-    const key = appRuleKey(name);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    normalized.push(name);
-  }
-  return normalized;
-}
-
-function normalizeHostRuleValue(value: unknown): DistractionsHostRule | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  if (typeof record.host !== "string") return null;
-  const host = normalizeDistractionsHost(record.host);
-  if (!host) return null;
-  return {
-    host,
-    enabled: record.enabled !== false,
-  };
-}
-
-function normalizeHostRules(value: unknown): DistractionsHostRule[] {
-  if (!Array.isArray(value)) return [];
-  const seen = new Set<string>();
-  const rules: DistractionsHostRule[] = [];
-  for (const item of value) {
-    const rule = normalizeHostRuleValue(item);
-    if (!rule || seen.has(rule.host)) continue;
-    seen.add(rule.host);
-    rules.push(rule);
-  }
-  return rules;
-}
-
-function appRuleKey(name: string): string {
-  return name.toLowerCase();
-}
-
-function normalizeAppRuleValue(value: unknown): DistractionsAppRule | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  if (typeof record.name !== "string") return null;
-  // Only an empty identity is dropped, matching native enforcement, which skips only empty
-  // identities. Every enforced row therefore stays visible and removable in Settings.
-  if (typeof record.identity !== "string" || record.identity === "") return null;
-  const name = normalizeDistractionsAppName(record.name);
-  if (!name) return null;
-  const matchNames = normalizeAppRuleMatchNames(name, record.matchNames);
-  return {
-    identity: record.identity,
-    name,
-    enabled: record.enabled !== false,
-    matchNames,
-  };
-}
-
-function normalizeAppRuleMatchNames(name: string, value: unknown): string[] {
-  const seen = new Set<string>();
-  const matchNames: string[] = [];
-  const candidates = Array.isArray(value) ? [name, ...value] : [name];
-  for (const candidate of candidates) {
-    if (typeof candidate !== "string") continue;
-    const matchName = normalizeDistractionsAppName(candidate);
-    if (!matchName) continue;
-    const key = appRuleKey(matchName);
-    if (protectedDesktopAppKeys().has(key) || seen.has(key)) continue;
-    seen.add(key);
-    matchNames.push(matchName);
-  }
-  return matchNames.length > 0 ? matchNames : [name];
-}
-
-function normalizeAppRules(value: unknown, includeProtectedApps = false): DistractionsAppRule[] {
-  if (!Array.isArray(value)) return [];
-  const seen = new Set<string>();
-  const rules: DistractionsAppRule[] = [];
-  for (const item of value) {
-    const rule = normalizeAppRuleValue(item);
-    if (!rule) continue;
-    if (!includeProtectedApps && protectedDesktopAppKeys().has(appRuleKey(rule.name))) continue;
-    if (seen.has(rule.identity)) continue;
-    seen.add(rule.identity);
-    rules.push(rule);
-  }
-  return rules;
-}
-
-function normalizeCategoryRuleValue(value: unknown): DistractionsCategoryRule | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  if (typeof record.id !== "string" || !isDistractionsCategoryId(record.id)) return null;
-  return {
-    id: record.id,
-    enabled: record.enabled === true,
-  };
-}
-
-function normalizeCategoryRules(value: unknown): DistractionsCategoryRule[] {
-  const rules = defaultCategoryRules();
-  if (!Array.isArray(value)) return rules;
-  const byId = new Map<DistractionsCategoryId, DistractionsCategoryRule>(
-    rules.map((rule) => [rule.id, rule]),
-  );
-  for (const item of value) {
-    const rule = normalizeCategoryRuleValue(item);
-    if (!rule) continue;
-    byId.set(rule.id, rule);
-  }
-  return rules.map((rule) => byId.get(rule.id) ?? rule);
-}
-
-function normalizeCustomCategoryId(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const id = value.trim();
-  if (!/^[a-z0-9][a-z0-9_-]{0,79}$/i.test(id)) return null;
-  return id;
-}
-
-export function normalizeDistractionsCustomCategoryName(input: string): string | null {
-  const name = input.trim().replace(/\s+/g, " ").slice(0, 60);
-  return name.length > 0 ? name : null;
-}
-
-function normalizeCustomCategoryValue(value: unknown): DistractionsCustomCategory | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  const id = normalizeCustomCategoryId(record.id);
-  const name = typeof record.name === "string"
-    ? normalizeDistractionsCustomCategoryName(record.name)
-    : null;
-  const hosts = normalizeHostRules(record.hosts);
-  if (!id || !name || hosts.length === 0) return null;
-  return {
-    id,
-    name,
-    enabled: record.enabled !== false,
-    hosts,
-  };
-}
-
-function normalizeCustomCategories(value: unknown): DistractionsCustomCategory[] {
-  if (!Array.isArray(value)) return [];
-  const seenIds = new Set<string>();
-  const customCategories: DistractionsCustomCategory[] = [];
-  for (const item of value) {
-    const customCategory = normalizeCustomCategoryValue(item);
-    if (!customCategory || seenIds.has(customCategory.id)) continue;
-    seenIds.add(customCategory.id);
-    customCategories.push(customCategory);
-  }
-  return customCategories;
-}
-
-function normalizeUsageLimitId(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const id = value.trim();
-  if (!/^[a-z0-9][a-z0-9_-]{0,79}$/i.test(id)) return null;
-  return id;
-}
-
-export function normalizeDistractionsUsageLimitName(input: string): string | null {
-  const name = input.trim().replace(/\s+/g, " ").slice(0, 80);
-  return name.length > 0 ? name : null;
-}
-
-export function normalizeDistractionsLimitEntryName(input: string): string | null {
-  const name = input.trim().replace(/\s+/g, " ").slice(0, 80);
-  return name.length > 0 ? name : null;
-}
-
-function normalizeLimitMinutes(value: unknown): number | null {
-  if (typeof value !== "number" || !Number.isFinite(value)) return null;
-  const minutes = Math.trunc(value);
-  if (minutes < 1 || minutes > MAX_DAILY_LIMIT_MINUTES) return null;
-  return minutes;
-}
-
-function normalizeOptionalLimitMinutes(value: unknown, maxMinutes: number): number | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value !== "number" || !Number.isFinite(value)) return null;
-  const minutes = Math.trunc(value);
-  if (minutes < 1 || minutes > maxMinutes) return null;
-  return minutes;
-}
-
-function normalizeLimitEntryId(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const id = value.trim();
-  if (!/^[a-z0-9][a-z0-9_-]{0,79}$/i.test(id)) return null;
-  return id;
-}
-
-export function normalizeDistractionsLimitEntryColor(value: unknown): EventColor | null {
-  if (typeof value !== "number" || !Number.isInteger(value)) return null;
-  if (value < 0 || value >= PALETTE_SIZE) return null;
-  return value;
-}
-
-function normalizeLimitEntryValue(value: unknown): DistractionsLimitEntry | null {
-  if (!isRecord(value)) return null;
-  const id = normalizeLimitEntryId(value.id);
-  if (!id) return null;
-  const name = typeof value.name === "string"
-    ? normalizeDistractionsLimitEntryName(value.name)
-    : null;
-  const color = normalizeDistractionsLimitEntryColor(value.color);
-  const websiteHost = typeof value.websiteHost === "string"
-    ? normalizeDistractionsHost(value.websiteHost)
-    : null;
-  const mobileAppName = typeof value.mobileAppName === "string"
-    ? normalizeDistractionsAppName(value.mobileAppName)
-    : null;
-  const mobileAppPackage = typeof value.mobileAppPackage === "string"
-    ? normalizeDistractionsMobilePackage(value.mobileAppPackage)
-    : null;
-  const desktopAppName = typeof value.desktopAppName === "string"
-    ? normalizeDistractionsAppName(value.desktopAppName)
-    : null;
-  const desktopAppMatchNames = desktopAppName
-    ? normalizeDistractionsDesktopAppMatchNames(
-      desktopAppName,
-      Array.isArray(value.desktopAppMatchNames)
-        ? value.desktopAppMatchNames.filter((item): item is string => typeof item === "string")
-        : [],
-    )
-    : [];
-  if (!websiteHost && !mobileAppName && !desktopAppName) return null;
-  if (desktopAppName && isProtectedDistractionsDesktopAppName(desktopAppName)) return null;
-  const entry: DistractionsLimitEntry = {
-    id,
-    name,
-    websiteHost,
-    mobileAppName,
-    mobileAppPackage,
-    desktopAppName,
-    desktopAppMatchNames,
-  };
-  return color === null ? entry : { ...entry, color };
+export function isProtectedDistractionsDesktopAppName(name: string): boolean {
+  return PROTECTED_DESKTOP_APP_KEYS.has(name.trim().replace(/\s+/g, " ").toLowerCase());
 }
 
 export function distractionsLimitEntryKey(entry: DistractionsLimitEntry): string {
   return entry.id;
-}
-
-export function distractionsLimitEntrySourceKeys(entry: DistractionsLimitEntry): string[] {
-  const keys: string[] = [];
-  if (entry.websiteHost) keys.push(`website:${entry.websiteHost}`);
-  if (entry.mobileAppPackage) {
-    keys.push(`mobile-app:${entry.mobileAppPackage.toLowerCase()}`);
-  } else if (entry.mobileAppName) {
-    keys.push(`mobile-app:${entry.mobileAppName.toLowerCase()}`);
-  }
-  if (entry.desktopAppName) {
-    const matchNames = entry.desktopAppMatchNames.length > 0
-      ? entry.desktopAppMatchNames
-      : [entry.desktopAppName];
-    for (const matchName of matchNames) {
-      keys.push(`desktop-app:${appRuleKey(matchName)}`);
-    }
-  }
-  return keys;
-}
-
-function normalizeLimitEntries(value: unknown): DistractionsLimitEntry[] | null {
-  if (!Array.isArray(value)) return null;
-  const seen = new Set<string>();
-  const entries: DistractionsLimitEntry[] = [];
-  const seenIds = new Set<string>();
-  for (const item of value) {
-    const entry = normalizeLimitEntryValue(item);
-    if (!entry || seenIds.has(entry.id)) return null;
-    seenIds.add(entry.id);
-    for (const key of distractionsLimitEntrySourceKeys(entry)) {
-      if (seen.has(key)) return null;
-      seen.add(key);
-    }
-    entries.push(entry);
-  }
-  return entries.length > 0 ? entries : null;
-}
-
-function normalizeUsageLimitValue(value: unknown): DistractionsUsageLimit | null {
-  if (!isRecord(value)) return null;
-  const id = normalizeUsageLimitId(value.id);
-  const name = typeof value.name === "string"
-    ? normalizeDistractionsUsageLimitName(value.name)
-    : null;
-  const minutesPerDay = normalizeLimitMinutes(value.minutesPerDay);
-  const minutesPerWeek = normalizeOptionalLimitMinutes(value.minutesPerWeek, MAX_WEEKLY_LIMIT_MINUTES);
-  const entries = normalizeLimitEntries(value.entries);
-  if (!id || !name || !entries || (minutesPerDay === null && minutesPerWeek === null)) return null;
-  const limit: DistractionsUsageLimit = {
-    id,
-    name,
-    enabled: value.enabled !== false,
-    minutesPerDay,
-    entries,
-  };
-  return minutesPerWeek === null ? limit : { ...limit, minutesPerWeek };
-}
-
-function normalizeUsageLimitsConfig(value: unknown): DistractionsUsageLimitsConfig {
-  if (!isRecord(value)) return defaultUsageLimitsConfig();
-  const itemsValue = value.items;
-  const items: DistractionsUsageLimit[] = [];
-  const seenIds = new Set<string>();
-  if (Array.isArray(itemsValue)) {
-    for (const item of itemsValue) {
-      const limit = normalizeUsageLimitValue(item);
-      if (!limit || seenIds.has(limit.id)) continue;
-      seenIds.add(limit.id);
-      items.push(limit);
-    }
-  }
-  return {
-    enabled: value.enabled !== false,
-    items,
-  };
-}
-
-function normalizeMode(value: unknown): DistractionsMode {
-  return value === "whitelist" || value === "blacklist"
-    ? value
-    : DEFAULT_DISTRACTIONS_CONFIG.mode;
-}
-
-function normalizeDesktopConfig(value: unknown): DistractionsDesktopConfig {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return defaultDesktopConfig();
-  }
-  const record = value as Record<string, unknown>;
-  return {
-    enabled: typeof record.enabled === "boolean"
-      ? record.enabled
-      : true,
-    blockDuringFocus: typeof record.blockDuringFocus === "boolean"
-      ? record.blockDuringFocus
-      : true,
-    blockDuringShortBreaks: typeof record.blockDuringShortBreaks === "boolean"
-      ? record.blockDuringShortBreaks
-      : true,
-    blockDuringLongBreaks: typeof record.blockDuringLongBreaks === "boolean"
-      ? record.blockDuringLongBreaks
-      : true,
-    pauseDuringFocusPause: typeof record.pauseDuringFocusPause === "boolean"
-      ? record.pauseDuringFocusPause
-      : true,
-    blockedApps: normalizeAppRules(record.blockedApps),
-  };
-}
-
-function normalizeMobileAppRules(value: unknown): DistractionsMobileAppRule[] {
-  if (!Array.isArray(value)) return [];
-  const rules: DistractionsMobileAppRule[] = [];
-  const seen = new Set<string>();
-  for (const item of value) {
-    if (!isRecord(item)) continue;
-    const name = typeof item.name === "string" ? normalizeDistractionsAppName(item.name) : null;
-    const packageName = typeof item.packageName === "string"
-      ? normalizeDistractionsMobilePackage(item.packageName)
-      : null;
-    if (!name || !packageName) continue;
-    const key = packageName.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    rules.push({ name, packageName, enabled: item.enabled !== false });
-  }
-  return rules;
-}
-
-function normalizeMobileConfig(value: unknown): DistractionsMobileConfig {
-  if (!isRecord(value)) return defaultMobileConfig();
-  return {
-    enabled: typeof value.enabled === "boolean" ? value.enabled : true,
-    blockDuringFocus: typeof value.blockDuringFocus === "boolean" ? value.blockDuringFocus : true,
-    blockDuringShortBreaks: typeof value.blockDuringShortBreaks === "boolean"
-      ? value.blockDuringShortBreaks
-      : true,
-    blockDuringLongBreaks: typeof value.blockDuringLongBreaks === "boolean"
-      ? value.blockDuringLongBreaks
-      : true,
-    pauseDuringFocusPause: typeof value.pauseDuringFocusPause === "boolean"
-      ? value.pauseDuringFocusPause
-      : true,
-    blockedApps: normalizeMobileAppRules(value.blockedApps),
-  };
-}
-
-export function normalizeDistractionsConfig(value: unknown): DistractionsConfig {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return {
-      ...DEFAULT_DISTRACTIONS_CONFIG,
-      blockedCategories: defaultCategoryRules(),
-      mobile: defaultMobileConfig(),
-      desktop: defaultDesktopConfig(),
-      limits: defaultUsageLimitsConfig(),
-    };
-  }
-  const record = value as Record<string, unknown>;
-  return {
-    mode: normalizeMode(record.mode),
-    enabled: typeof record.enabled === "boolean"
-      ? record.enabled
-      : DEFAULT_DISTRACTIONS_CONFIG.enabled,
-    blockDuringFocus: typeof record.blockDuringFocus === "boolean"
-      ? record.blockDuringFocus
-      : DEFAULT_DISTRACTIONS_CONFIG.blockDuringFocus,
-    blockDuringShortBreaks: typeof record.blockDuringShortBreaks === "boolean"
-      ? record.blockDuringShortBreaks
-      : DEFAULT_DISTRACTIONS_CONFIG.blockDuringShortBreaks,
-    blockDuringLongBreaks: typeof record.blockDuringLongBreaks === "boolean"
-      ? record.blockDuringLongBreaks
-      : DEFAULT_DISTRACTIONS_CONFIG.blockDuringLongBreaks,
-    pauseDuringFocusPause: typeof record.pauseDuringFocusPause === "boolean"
-      ? record.pauseDuringFocusPause
-      : DEFAULT_DISTRACTIONS_CONFIG.pauseDuringFocusPause,
-    blockedCategories: normalizeCategoryRules(record.blockedCategories),
-    customCategoryStacks: normalizeCustomCategories(record.customCategoryStacks),
-    blockedHosts: normalizeHostRules(record.blockedHosts),
-    exceptionHosts: normalizeHostRules(record.exceptionHosts),
-    allowedHosts: normalizeHostRules(record.allowedHosts),
-    mobile: normalizeMobileConfig(record.mobile),
-    desktop: normalizeDesktopConfig(record.desktop),
-    limits: normalizeUsageLimitsConfig(record.limits),
-  };
 }
 
 /** A switch of the rules settings, as the native rule commands name it. */
@@ -1026,10 +385,12 @@ export type DistractionsHostList = "blocked" | "exception" | "allowed";
 export type DistractionsRuleTarget =
   | { kind: "setting"; setting: DistractionsSettingFlag }
   | { kind: "category"; id: DistractionsCategoryId }
+  | { kind: "appCategory"; id: DistractionsCategoryId }
   | { kind: "customCategory"; id: string }
   | { kind: "host"; list: DistractionsHostList; host: string }
   | { kind: "desktopApp"; identity: string }
   | { kind: "mobileApp"; packageName: string }
+  | { kind: "exceptionApp"; platform: DistractionsAppPlatform; identity: string }
   | { kind: "usageLimit"; id: string };
 
 /** Why the native rules refused an edit without changing anything. */
@@ -1075,41 +436,204 @@ function requireBooleans(record: Record<string, unknown>, keys: readonly string[
   }
 }
 
-function requireArrays(record: Record<string, unknown>, keys: readonly string[], label: string): void {
+function requireStrings(record: Record<string, unknown>, keys: readonly string[], label: string): void {
   for (const key of keys) {
-    if (!Array.isArray(record[key])) throw new Error(`Invalid native Distractions ${label}.${key}`);
+    if (typeof record[key] !== "string") throw new Error(`Invalid native Distractions ${label}.${key}`);
   }
 }
 
+function parseRows<T>(value: unknown, label: string, parse: (row: Record<string, unknown>) => T): T[] {
+  if (!Array.isArray(value)) throw new Error(`Invalid native Distractions ${label}`);
+  return value.map((row) => parse(requireRecord(row, label)));
+}
+
+function parseNames(value: unknown, label: string): string[] {
+  if (!Array.isArray(value) || !value.every((name) => typeof name === "string")) {
+    throw new Error(`Invalid native Distractions ${label}`);
+  }
+  return value;
+}
+
+function parseOptionalText(value: unknown, label: string): string | null {
+  if (value === null || typeof value === "string") return value;
+  throw new Error(`Invalid native Distractions ${label}`);
+}
+
+function parseOptionalMinutes(value: unknown, label: string): number | null {
+  if (value === null || (typeof value === "number" && Number.isInteger(value))) return value;
+  throw new Error(`Invalid native Distractions ${label}`);
+}
+
+function parseHostRules(value: unknown, label: string): DistractionsHostRule[] {
+  return parseRows(value, label, (row) => {
+    requireStrings(row, ["host"], label);
+    requireBooleans(row, ["enabled"], label);
+    return { host: row.host as string, enabled: row.enabled as boolean };
+  });
+}
+
+function parseCategoryRules(value: unknown, label: string): DistractionsCategoryRule[] {
+  return parseRows(value, label, (row) => {
+    requireBooleans(row, ["enabled"], label);
+    if (typeof row.id !== "string" || !isKnownDistractionsCategoryId(row.id)) {
+      throw new Error(`Invalid native Distractions ${label}.id`);
+    }
+    return { id: row.id, enabled: row.enabled as boolean };
+  });
+}
+
+/** Apps with an empty identity are left out: no action can address them and enforcement skips them. */
+function parseListedApps(value: unknown, label: string): DistractionsListedApp[] {
+  return parseRows(value, label, (row): DistractionsListedApp => {
+    requireStrings(row, ["identity", "name"], label);
+    if (row.platform !== "desktop" && row.platform !== "mobile") {
+      throw new Error(`Invalid native Distractions ${label}.platform`);
+    }
+    return {
+      platform: row.platform,
+      identity: row.identity as string,
+      name: row.name as string,
+      matchNames: parseNames(row.matchNames, `${label}.matchNames`),
+    };
+  }).filter((app) => app.identity !== "");
+}
+
+function parseCustomCategories(value: unknown): DistractionsCustomCategory[] {
+  const label = "customCategoryStacks";
+  return parseRows(value, label, (row) => {
+    requireStrings(row, ["id", "name"], label);
+    requireBooleans(row, ["enabled"], label);
+    return {
+      id: row.id as string,
+      name: row.name as string,
+      enabled: row.enabled as boolean,
+      hosts: parseHostRules(row.hosts, `${label}.hosts`),
+      apps: parseListedApps(row.apps, `${label}.apps`),
+    };
+  });
+}
+
+/** Desktop rows with an empty identity are left out: no action can address them and enforcement skips them. */
+function parseDesktopAppRules(value: unknown): DistractionsAppRule[] {
+  const label = "desktop.blockedApps";
+  return parseRows(value, label, (row) => {
+    requireStrings(row, ["identity", "name"], label);
+    requireBooleans(row, ["enabled"], label);
+    return {
+      identity: row.identity as string,
+      name: row.name as string,
+      enabled: row.enabled as boolean,
+      matchNames: parseNames(row.matchNames, `${label}.matchNames`),
+    };
+  }).filter((rule) => rule.identity !== "");
+}
+
+function parseMobileAppRules(value: unknown): DistractionsMobileAppRule[] {
+  const label = "mobile.blockedApps";
+  return parseRows(value, label, (row) => {
+    requireStrings(row, ["name", "packageName"], label);
+    requireBooleans(row, ["enabled"], label);
+    return {
+      name: row.name as string,
+      packageName: row.packageName as string,
+      enabled: row.enabled as boolean,
+    };
+  });
+}
+
+/** A color outside the palette shows as no color, because it is only decoration. */
+function parseEntryColor(value: unknown): EventColor | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value < PALETTE_SIZE ? value : null;
+}
+
+function parseLimitEntries(value: unknown): DistractionsLimitEntry[] {
+  const label = "limits.items.entries";
+  return parseRows(value, label, (row) => {
+    requireStrings(row, ["id"], label);
+    return {
+      id: row.id as string,
+      name: parseOptionalText(row.name, `${label}.name`),
+      color: parseEntryColor(row.color),
+      websiteHost: parseOptionalText(row.websiteHost, `${label}.websiteHost`),
+      mobileAppName: parseOptionalText(row.mobileAppName, `${label}.mobileAppName`),
+      mobileAppPackage: parseOptionalText(row.mobileAppPackage, `${label}.mobileAppPackage`),
+      desktopAppName: parseOptionalText(row.desktopAppName, `${label}.desktopAppName`),
+      desktopAppMatchNames: parseNames(row.desktopAppMatchNames, `${label}.desktopAppMatchNames`),
+    };
+  });
+}
+
+function parseUsageLimits(value: unknown): DistractionsUsageLimit[] {
+  const label = "limits.items";
+  return parseRows(value, label, (row) => {
+    requireStrings(row, ["id", "name"], label);
+    requireBooleans(row, ["enabled"], label);
+    return {
+      id: row.id as string,
+      name: row.name as string,
+      enabled: row.enabled as boolean,
+      minutesPerDay: parseOptionalMinutes(row.minutesPerDay, `${label}.minutesPerDay`),
+      minutesPerWeek: parseOptionalMinutes(row.minutesPerWeek, `${label}.minutesPerWeek`),
+      entries: parseLimitEntries(row.entries),
+      categories: parseNames(row.categories, `${label}.categories`),
+      ownerCategory: parseOptionalText(row.ownerCategory, `${label}.ownerCategory`),
+    };
+  });
+}
+
+type DistractionsSwitches = Record<(typeof DISTRACTIONS_SETTINGS_SHAPE)[number], boolean>;
+
+function parseSwitches(record: Record<string, unknown>, label: string): DistractionsSwitches {
+  requireBooleans(record, DISTRACTIONS_SETTINGS_SHAPE, label);
+  return {
+    enabled: record.enabled as boolean,
+    blockDuringFocus: record.blockDuringFocus as boolean,
+    blockDuringShortBreaks: record.blockDuringShortBreaks as boolean,
+    blockDuringLongBreaks: record.blockDuringLongBreaks as boolean,
+    pauseDuringFocusPause: record.pauseDuringFocusPause as boolean,
+  };
+}
+
 /**
- * Validate the assembled rules a native command returned. The top-level shape must match exactly, so a broken
- * response fails instead of silently showing defaults; rows inside the lists then go through the same normalization
- * as every other reader.
+ * Validate the shape of the assembled rules a native command returned. The rules arrive normalized, so values are
+ * kept as they are, and a broken response fails instead of silently showing defaults.
  *
  * @param value Untrusted command response.
- * @returns The normalized rules.
- * @throws Error when a required section or switch is missing or has the wrong type.
+ * @returns The rules.
+ * @throws Error when a section, switch, or row is missing or has the wrong type.
  */
 export function parseDistractionsConfig(value: unknown): DistractionsConfig {
   const record = requireRecord(value, "rules");
   if (record.mode !== "blacklist" && record.mode !== "whitelist") {
     throw new Error("Invalid native Distractions rules.mode");
   }
-  requireBooleans(record, DISTRACTIONS_SETTINGS_SHAPE, "rules");
-  requireArrays(
-    record,
-    ["blockedCategories", "customCategoryStacks", "blockedHosts", "exceptionHosts", "allowedHosts"],
-    "rules",
-  );
-  for (const section of ["desktop", "mobile"] as const) {
-    const platform = requireRecord(record[section], section);
-    requireBooleans(platform, DISTRACTIONS_SETTINGS_SHAPE, section);
-    requireArrays(platform, ["blockedApps"], section);
-  }
+  const mobile = requireRecord(record.mobile, "mobile");
+  const desktop = requireRecord(record.desktop, "desktop");
   const limits = requireRecord(record.limits, "limits");
   requireBooleans(limits, ["enabled"], "limits");
-  requireArrays(limits, ["items"], "limits");
-  return normalizeDistractionsConfig(record);
+  return {
+    mode: record.mode,
+    ...parseSwitches(record, "rules"),
+    blockedCategories: parseCategoryRules(record.blockedCategories, "blockedCategories"),
+    blockedAppCategories: parseCategoryRules(record.blockedAppCategories, "blockedAppCategories"),
+    customCategoryStacks: parseCustomCategories(record.customCategoryStacks),
+    blockedHosts: parseHostRules(record.blockedHosts, "blockedHosts"),
+    exceptionHosts: parseHostRules(record.exceptionHosts, "exceptionHosts"),
+    exceptionApps: parseListedApps(record.exceptionApps, "exceptionApps"),
+    allowedHosts: parseHostRules(record.allowedHosts, "allowedHosts"),
+    mobile: { ...parseSwitches(mobile, "mobile"), blockedApps: parseMobileAppRules(mobile.blockedApps) },
+    desktop: { ...parseSwitches(desktop, "desktop"), blockedApps: parseDesktopAppRules(desktop.blockedApps) },
+    limits: { enabled: limits.enabled as boolean, items: parseUsageLimits(limits.items) },
+  };
+}
+
+/**
+ * Tell listed apps apart, since a phone app and a desktop app can share an identity.
+ *
+ * @param app App of a custom category or exception list.
+ */
+export function distractionsListedAppKey(app: Pick<DistractionsListedApp, "platform" | "identity">): string {
+  return `${app.platform}:${app.identity.toLowerCase()}`;
 }
 
 function isDistractionsRuleRefusal(value: unknown): value is DistractionsRuleRefusal {
@@ -1130,117 +654,4 @@ export function parseDistractionsRulesEditOutcome(value: unknown): DistractionsR
     return { status: "refused", reason: record.reason };
   }
   throw new Error("Invalid native Distractions edit outcome");
-}
-
-export function distractionsHostMatchesRule(host: string, ruleHost: string): boolean {
-  return host === ruleHost || host.endsWith(`.${ruleHost}`);
-}
-
-function redditSubredditFromUrl(parsedUrl: URL): string | null {
-  if (!distractionsHostMatchesRule(parsedUrl.hostname.toLowerCase(), "reddit.com")) return null;
-  const match = /^\/r\/([^/]+)/i.exec(parsedUrl.pathname);
-  if (!match) return null;
-  try {
-    return decodeURIComponent(match[1]).toLowerCase();
-  } catch {
-    return match[1].toLowerCase();
-  }
-}
-
-function categoryRuleMatchesUrl(
-  parsedUrl: URL,
-  host: string,
-  categoryId: DistractionsCategoryId,
-): boolean {
-  const category = getDistractionsCategoryDefinition(categoryId);
-  if (!category) return false;
-  if (category.allowedHosts.some((allowedHost) => distractionsHostMatchesRule(host, allowedHost))) {
-    return false;
-  }
-  if (category.hosts.some((ruleHost) => distractionsHostMatchesRule(host, ruleHost))) {
-    return true;
-  }
-  // The space keeps the text around a removed word from joining into a new keyword.
-  const searchedHost = category.allowedDomainWords.reduce(
-    (text, word) => text.replaceAll(word, " "),
-    host,
-  );
-  if (category.domainKeywords?.some((keyword) => searchedHost.includes(keyword))) {
-    return true;
-  }
-  const subreddit = redditSubredditFromUrl(parsedUrl);
-  if (subreddit === null) return false;
-  return category.redditSubreddits.includes(subreddit)
-    || (category.redditSubredditKeywords?.some((keyword) => subreddit.includes(keyword)) ?? false);
-}
-
-/**
- * Evaluate a URL against the current host-only distraction rules.
- *
- * @param url - Browser URL to evaluate.
- * @param config - Distractions configuration.
- * @returns A decision that explains the matching host rule.
- */
-export function evaluateDistractionsUrl(
-  url: string,
-  config: DistractionsConfig,
-): DistractionsDecision {
-  let parsed: URL;
-  let host: string;
-  try {
-    parsed = new URL(url);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return { blocked: false, host: null, matchedRule: null };
-    }
-    host = parsed.hostname.toLowerCase();
-  } catch {
-    return { blocked: false, host: null, matchedRule: null };
-  }
-
-  if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".localhost")) {
-    return { blocked: false, host, matchedRule: "browser safety allowlist" };
-  }
-
-  if (config.mode === "whitelist") {
-    for (const allowedRule of config.allowedHosts) {
-      if (!allowedRule.enabled) continue;
-      const allowedHost = allowedRule.host;
-      if (distractionsHostMatchesRule(host, allowedHost)) {
-        return { blocked: false, host, matchedRule: `whitelist: ${allowedHost}` };
-      }
-    }
-    return { blocked: true, host, matchedRule: "not in whitelist" };
-  }
-
-  for (const exceptionRule of config.exceptionHosts) {
-    if (!exceptionRule.enabled) continue;
-    const exceptionHost = exceptionRule.host;
-    if (distractionsHostMatchesRule(host, exceptionHost)) {
-      return { blocked: false, host, matchedRule: `exception: ${exceptionHost}` };
-    }
-  }
-  for (const blockedRule of config.blockedHosts) {
-    if (!blockedRule.enabled) continue;
-    const blockedHost = blockedRule.host;
-    if (distractionsHostMatchesRule(host, blockedHost)) {
-      return { blocked: true, host, matchedRule: `blocked host: ${blockedHost}` };
-    }
-  }
-  for (const customCategory of config.customCategoryStacks) {
-    if (!customCategory.enabled) continue;
-    for (const hostRule of customCategory.hosts) {
-      if (!hostRule.enabled) continue;
-      if (distractionsHostMatchesRule(host, hostRule.host)) {
-        return { blocked: true, host, matchedRule: `custom stack: ${customCategory.name}` };
-      }
-    }
-  }
-  for (const categoryRule of config.blockedCategories) {
-    if (!categoryRule.enabled) continue;
-    if (categoryRuleMatchesUrl(parsed, host, categoryRule.id)) {
-      const category = getDistractionsCategoryDefinition(categoryRule.id);
-      return { blocked: true, host, matchedRule: `category: ${category?.label ?? categoryRule.id}` };
-    }
-  }
-  return { blocked: false, host, matchedRule: null };
 }

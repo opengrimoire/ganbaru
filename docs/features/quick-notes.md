@@ -19,12 +19,12 @@ Ctrl+Q opens a new note from anywhere in the app. With the collection closed, on
 A note has at most one tag. Tag names are unique without regard to case. Each tag has an event-palette color and an optional background design.
 
 - A new vault starts with three ordinary tags in the app language: Ideas, Quotes, and Journal. They are created once, so deleting or renaming them sticks. Restored or copied vaults never get them.
-- A device can create tags only while fewer than nine exist. Merges from other devices can leave more than nine, and all stay reachable.
+- A device can create tags only while fewer than 100 exist. Merges from other devices can leave more, and all stay reachable.
 - A new tag starts with a random color that no other tag uses and that is never the default note color.
 - Tags can be renamed, recolored, given another background, reordered, or deleted after confirmation.
 - Deleting a tag keeps its notes and clears the tag from them.
 
-The view row shows All first, then each tag in its color. On desktop, a button after the last tag adds one. Tags that do not fit the row collapse into a button that lists every tag and adds new ones. Tags reorder by drag or from their menu. The All menu sets the default color and background for new untagged notes. These defaults sync as portable preferences.
+The view row shows All first, then each tag in its color. On desktop, the row ends in a button that adds a tag. Tags that do not fit the row collapse into a button that lists every tag and also adds new ones. Tags reorder by drag. The All menu sets the default color and background for new untagged notes. These defaults sync as portable preferences.
 
 The tag picker on a card or in the editor can also create a tag and assign it at once. Tag colors apply as follows:
 
@@ -45,21 +45,25 @@ Active notes have a durable manual order, with separate pinned and unpinned grou
 
 ### Cards and selection
 
-Cards use a responsive masonry layout, in two compact columns on phones. Pointer users drag a card to reorder it, and keyboard movement gives an equivalent path.
+Cards use a responsive masonry layout, in two compact columns on phones. Pointer users drag a card to reorder it, and Alt with an arrow key gives an equivalent path.
 
 Several notes can be selected to act on them together, with a touch hold on phones. A bar can select every note of the current view. Its actions are pin, color, tag, archive, and Trash, or restore and permanent delete in Trash.
+
+On desktop, the collection works from the keyboard. The first arrow key selects the first note, and later ones move the selection to the note a person sees in that direction. Up and Down keep to the same column, and Left and Right go to the note beside, so cards of different heights do not lose the line of travel. Shift with an arrow key widens the selection to every card between the start and the current note, and moving back gives cards up again. A right click also selects a note, and the arrow keys continue from it. Enter opens the note while only one is selected. Ctrl+A selects every note, Ctrl+D archives, Delete moves to Trash, and Ctrl+C copies the text. Ctrl+P pins, Ctrl+K opens the colors, and Ctrl+T opens the tags. In Archive and Trash, Ctrl+D brings the notes back, and in Trash, Delete asks to delete them permanently. The tooltips of the selection bar name these shortcuts.
 
 ### Search
 
 Search uses a local, rebuildable full-text index of titles, bodies, and checklist items. A note matches when every typed word starts a word in it, ignoring case and accents.
 
-On desktop, typing in the open collection starts a search without opening the field first, except for digits, which select views. Ctrl+F also opens the search. While the search field is open, it takes the room of the Archive, Trash, and close buttons, and Escape closes it.
+On desktop, typing in the open collection starts a search without opening the field first, except for digits, which select views. Ctrl+F also opens the search. While the search field is open, it takes the room of the Archive, Trash, and close buttons, and Escape closes it. Down moves from the search field to the results.
 
 ## Editor
 
 The editor has an optional title and one multiline body. The body supports two heading sizes, bold, italic, underline, and clear formatting. Headings apply to whole lines. Paste keeps supported text and formatting, and flattens or drops links, lists, media, and raw HTML.
 
 On phones the editor fills the screen in the note color, with a toolbar above the keyboard. On desktop the editor is a dialog with the same actions in its footer. Duplicate saves the note first, then continues editing an unpinned copy. Copy text puts the body and checklist text on the clipboard, without the title. Cards and the selection bar have the same action; several notes are separated by a blank line.
+
+On desktop, the open note has the same shortcuts for pin, color, tag, and archive. Ctrl+R opens the reminders, and Ctrl+Shift+8 shows or hides the checkboxes. Ctrl+Shift+Delete moves the note to Trash, because Delete, Ctrl+A, and Ctrl+C belong to the text. The tag and reminder pickers work with Up, Down, and Enter. A choice in a picker that its shortcut opened closes the picker, and the caret returns to the text.
 
 ### Checklists
 
@@ -76,7 +80,7 @@ Titles are limited to 200 characters and bodies to 65,536 characters. Empty new 
 
 The note color is a theme-aware event-palette slot, so theme changes recolor notes without rewriting them. Text uses black or white, whichever contrasts more.
 
-A note can also have a background design, chosen in the same picker as the color. The designs are patterns (clouds, leaves) and scenes (night sky, mountains, beach, city, food, groceries, study, science, mind, art, music, celebration). A design uses only tones of the note color and keeps text readable. An unknown design name shows no background.
+A note can also have a background design, chosen in the same picker as the color. The designs are patterns (clouds, leaves) and scenes (night sky, mountains, beach, city, cooking, writing, study, science, mind, art, music, celebration). A design uses only tones of the note color and keeps text readable. An unknown design name shows no background.
 
 ### Saving and conflicts
 
@@ -123,7 +127,7 @@ A note holds up to 10 voice recordings. Each lasts at most 30 minutes and holds 
 
 The microphone is used only while the recorder is open. Android asks for its permission at the first recording, and Windows shows its own prompt. Linux records natively through GStreamer, because WebKitGTK writes empty recordings on common distributions. Every platform removes low rumble and steady background noise.
 
-There is no transcription, because it would need a network service or a large local model.
+Each recording gets a transcription on the device, and the user can dictate into a note. See [Dictation](dictation.md).
 
 ## Reminders
 
@@ -134,7 +138,7 @@ A note can have up to 32 reminders. The bell in the editor, and on a pointed car
 - Next Monday at 8:00 AM.
 - A custom date and time.
 
-Each choice adds or removes that time at once, so several can be set. Cards show the next upcoming reminder and how many more there are. Times that have passed cannot be added. A fired reminder stays on the note until it is removed.
+Each choice adds or removes that time at once. A panel that the bell opened stays open, so a person can set several times. On desktop, the custom choice shows the times beside the calendar. There, Enter on a day moves to the times, and Enter on a time adds the reminder. Cards show the next upcoming reminder and how many more there are. Times that have passed cannot be added. A fired reminder stays on the note until it is removed.
 
 A reminder shows a notification with the note's title and the start of its text. Selecting the notification opens the note.
 
@@ -146,7 +150,7 @@ A reminder shows a notification with the note's title and the start of its text.
 
 ## Lifecycle
 
-Active notes can be pinned, archived, or moved to Trash. Archive and Trash clear pin state. Restore returns a note to active or Archive, wherever it came from.
+Active notes can be pinned, archived, or moved to Trash. Archive and Trash clear pin state. Restore returns a note to active or Archive, wherever it came from. While a message offers Undo, the undo shortcut (Ctrl+Z) does the same from anywhere in the app. In a text field, text typed after the message appeared is undone first.
 
 Trashed notes are read-only and are permanently deleted after seven days. Manual permanent deletion and Empty Trash require confirmation.
 
@@ -163,10 +167,10 @@ Quick notes and their tags are editable on every device, online or offline. Chan
 
 ## Data ownership
 
-All Quick notes data is SQLite-canonical, apart from image and recording bytes. Those bytes are content-addressed files under the vault's `assets/quick-notes/images/` and `assets/quick-notes/recordings/`. Every read verifies a file against its name.
+All Quick notes data is SQLite-canonical, apart from image and recording bytes. Those bytes are content-addressed files under the vault's `assets/quick-notes/images/` and `assets/quick-notes/recordings/`. Every read verifies a file against its name. Transcriptions of recordings are derived from the audio, so each device keeps its own and they do not sync.
 
 Quick notes creates no Markdown files and does not take part in Notes search, history, backlinks, exports, or collaboration.
 
 ## Accessibility
 
-The panel and editor manage focus, close with Escape or Android Back, and restore prior focus. DOM order stays canonical even when masonry changes visual placement. Reorder, tags, lifecycle, formatting, color, and close actions are keyboard reachable and have touch equivalents. Reduced motion disables displacement animation. At recovery-size windows, close, restore, and delete actions stay reachable.
+The panel and editor manage focus, close with Escape or Android Back, and restore prior focus. DOM order stays canonical even when masonry changes visual placement. Note reorder, tags, lifecycle, formatting, color, and close actions are keyboard reachable and have touch equivalents. Tag reorder is drag only. Reduced motion disables displacement animation. At recovery-size windows, close, restore, and delete actions stay reachable.

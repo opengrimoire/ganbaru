@@ -3,6 +3,8 @@
   import { slide } from "svelte/transition";
   import { eventPanelSectionSlide } from "./section-motion";
   import Music from "@lucide/svelte/icons/eighth-notes";
+  import Monitor from "@lucide/svelte/icons/monitor";
+  import Smartphone from "@lucide/svelte/icons/smartphone";
   import MusicPlaylistSelect from "$lib/components/music/MusicPlaylistSelect.svelte";
   import MusicSoundSelect from "$lib/components/music/soundscape/MusicSoundSelect.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -21,20 +23,24 @@
   import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
   import type { MusicActivityPhase, MusicContextAssignmentDraft } from "$lib/music/context-assignment";
   import type { MusicSoundChoice } from "$lib/music/sound-choice";
+  import { MUSIC_OUTPUT_DEVICES, musicOutputDeviceLabelKey, type MusicOutputDevice } from "$lib/music/output-device";
   import { presetDisplayName } from "$lib/music/soundscape/presets";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { getSoundscapeStore } from "$lib/stores/soundscape.svelte";
+  import { cn } from "$lib/utils";
 
   let {
     overrides,
     snapshots,
     playlists,
+    outputDevice,
     pomodoroEnabled,
     expanded,
     disabled = false,
     loading = false,
     error = null,
     onOverridesChange,
+    onOutputDeviceChange,
     onExpand,
     allowReadOnlyExpand = false,
     onRetry,
@@ -42,17 +48,21 @@
     overrides: readonly MusicContextAssignmentDraft[];
     snapshots: readonly MusicContextAssignmentDraft[];
     playlists: readonly MusicPlaylistSummary[];
+    /** Kind of device that plays the music of the event. */
+    outputDevice: MusicOutputDevice;
     pomodoroEnabled: boolean;
     expanded: boolean;
     disabled?: boolean;
     loading?: boolean;
     error?: string | null;
     onOverridesChange: (overrides: MusicContextAssignmentDraft[]) => void;
+    onOutputDeviceChange: (device: MusicOutputDevice) => void;
     onExpand: () => void;
     /** Lets a read-only panel open the section to show its details, which stay unchangeable. */
     allowReadOnlyExpand?: boolean;
     onRetry: () => void;
   } = $props();
+  const panelId = $props.id();
   const sectionSlide = eventPanelSectionSlide();
 
   const { t } = getLocalization();
@@ -147,6 +157,28 @@
         {#if error}
           <Notice class="col-span-full px-1 text-[0.65rem]" message={t("calendar.eventPanel.musicLoadFailed")} copy={error} {onRetry} />
         {/if}
+        <span id="{panelId}-output" class="col-span-full truncate text-[0.8rem] text-foreground">{t("calendar.eventPanel.musicPlaysOn")}</span>
+        <div role="group" aria-labelledby="{panelId}-output" class="col-span-full grid grid-cols-2 gap-2">
+          {#each MUSIC_OUTPUT_DEVICES as device (device)}
+            {@const DeviceIcon = device === "mobile" ? Smartphone : Monitor}
+            {@const selected = device === outputDevice}
+            <button
+              type="button"
+              class={cn(
+                "flex h-(--control-height) min-w-0 items-center gap-2 rounded px-2.5 text-left text-[0.8rem] transition-colors disabled:cursor-not-allowed",
+                selected
+                  ? "bg-black/5 text-event-panel-input-text dark:bg-black/15"
+                  : "bg-black/2.5 text-muted-foreground hover:bg-black/5 disabled:hover:bg-black/2.5 dark:bg-black/7.5 dark:hover:bg-black/15 dark:disabled:hover:bg-black/7.5",
+              )}
+              aria-pressed={selected}
+              {disabled}
+              onclick={() => { if (!selected) onOutputDeviceChange(device); }}
+            >
+              <DeviceIcon size={14} strokeWidth={1.5} class="shrink-0 text-muted-foreground" />
+              <span class="min-w-0 flex-1 truncate">{t(musicOutputDeviceLabelKey(device))}</span>
+            </button>
+          {/each}
+        </div>
         {#each rows as row (row.phase)}
           <span class="music-label truncate text-[0.8rem] text-foreground">{row.label}</span>
           <MusicPlaylistSelect

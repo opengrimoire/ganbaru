@@ -1006,6 +1006,7 @@ mod tests {
             role: DeviceRole::Member,
             enrolled_revision: 2,
             removed_revision: removed.then_some(3),
+            may_return: false,
             held: false,
             encryption_key: None,
         }

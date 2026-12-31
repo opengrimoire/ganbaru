@@ -23,6 +23,7 @@ fn app(name: &str, package_name: &str) -> DeviceApp {
     DeviceApp {
         name: name.to_string(),
         package_name: package_name.to_string(),
+        kind: None,
     }
 }
 
@@ -214,4 +215,19 @@ fn a_failed_listing_waits_before_the_next_attempt() {
     schedule.request();
     assert!(!schedule.is_due(VAULT, start + RETRY_INTERVAL / 2));
     assert!(schedule.is_due(VAULT, start + RETRY_INTERVAL));
+}
+
+#[test]
+fn a_phone_app_carries_the_category_that_covers_it() {
+    let mut game = app("Tiny Tower", "com.example.tower");
+    game.kind = Some(GAME_APP_KIND.to_string());
+    let categories: Vec<_> = [
+        app("Instagram", "com.instagram.android"),
+        game,
+        app("Notes", "com.example.notes"),
+    ]
+    .into_iter()
+    .map(|app| PhoneApp::from(app).category)
+    .collect();
+    assert_eq!(categories, [Some("social-media"), Some("gaming"), None]);
 }

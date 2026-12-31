@@ -23,7 +23,7 @@ export const notifications = {
   noteMentionUnknown: "Alguien te mencionó",
   inProject: (place: string, project: string) => `${place} (${project})`,
   withReason: (place: string, reason: string) => `${place}: ${reason}`,
-  agentModel: (name: string) => `${name} ya no se ofrece`,
+  agentModel: (name: string) => `${name} no está disponible en tu cuenta`,
   agentModelDetail: "Sus canales necesitan otro agente",
   syncConflicts: "Tus dispositivos hicieron cambios distintos",
   lateChanges: (count: number) => (count === 1 ? "1 cambio tardío por revisar" : `${count} cambios tardíos por revisar`),
@@ -51,6 +51,10 @@ export const notifications = {
     summary: (count: number) => `${count} notificaciones nuevas`,
     hidden: "Notificación nueva",
     open: "Abrir",
+  },
+  updateChannel: {
+    name: "Actualizaciones de la app",
+    description: "Nuevas versiones de Ganbaru",
   },
   phoneChannel: {
     name: "Mensajes y menciones",

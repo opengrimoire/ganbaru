@@ -6,13 +6,33 @@ use crate::online::{
 };
 use ganbaru_sync::domains::music::{is_spotify_id, is_spotify_image_id};
 use sqlx::SqlitePool;
-use std::collections::HashSet;
+use std::{borrow::Cow, collections::HashSet};
 
 use super::*;
 
 const MAX_SPOTIFY_PLAYLIST_ITEMS: usize = 5_000;
 const MAX_SPOTIFY_TITLE_CHARS: usize = 500;
 const MAX_SPOTIFY_ARTIST_CHARS: usize = 300;
+/// How the ids of all album covers start, before four digits that name the size and the format.
+const ALBUM_COVER_KIND: &str = "ab67616d0000";
+/// The digits of the 300 pixel JPEG.
+const MEDIUM_COVER_SIZE: &str = "1e02";
+
+/// Names the medium JPEG of an album cover, whichever size and format `image_id` names.
+///
+/// Spotify's page also shows small WebP covers, which the app does not load. The ids of other
+/// pictures, such as the ones of playlists, stay as they are.
+pub fn medium_cover_id(image_id: &str) -> Cow<'_, str> {
+    match image_id
+        .strip_prefix(ALBUM_COVER_KIND)
+        .and_then(|rest| rest.get(MEDIUM_COVER_SIZE.len()..))
+    {
+        Some(cover) if is_spotify_image_id(image_id) => {
+            Cow::Owned(format!("{ALBUM_COVER_KIND}{MEDIUM_COVER_SIZE}{cover}"))
+        }
+        _ => Cow::Borrowed(image_id),
+    }
+}
 
 /// Counts the songs among `track_ids` that the library already has.
 ///
@@ -104,7 +124,7 @@ pub async fn apply_playlist_snapshot(
             title: &track.title,
             artist: &track.artist,
             duration_ms: track.duration_ms,
-            cover_id: track.image_id.as_deref(),
+            cover_id: track.image_id.as_deref().map(medium_cover_id),
             resolution_state: MusicYouTubeResolutionState::Ready,
         })
         .collect();
@@ -114,7 +134,7 @@ pub async fn apply_playlist_snapshot(
         &OnlineSnapshot {
             playlist_id: &request.playlist_id,
             name: &request.name,
-            cover_id: request.image_id.as_deref(),
+            cover_id: request.image_id.as_deref().map(medium_cover_id),
             media,
             partial: request.partial,
             resolved_at_ms: request.resolved_at_ms,
@@ -136,7 +156,7 @@ fn track_media(request: &MusicSpotifyTrackWrite) -> OnlineMedia<'_> {
         title: &request.title,
         artist: &request.artist,
         duration_ms: request.duration_ms,
-        cover_id: request.image_id.as_deref(),
+        cover_id: request.image_id.as_deref().map(medium_cover_id),
         resolution_state: request.resolution_state,
     }
 }
@@ -299,6 +319,33 @@ mod tests {
                 Some(COVER_B)
             );
         });
+    }
+
+    #[test]
+    fn a_song_keeps_its_medium_cover_whichever_size_playback_reports() {
+        crate::test_support::block_on(async {
+            let pool = pool().await;
+            let added = upsert_track(&pool, song(SONG_A, "First")).await.unwrap();
+            for size in ["4851", "b273", "11eb"] {
+                let played = MusicSpotifyTrackWrite {
+                    image_id: Some(COVER_A.replace("1e02", size)),
+                    ..song(SONG_A, "First")
+                };
+                assert!(!update_track(&pool, played).await.unwrap());
+            }
+            assert_eq!(
+                item(&pool, &added.id).await.spotify_image_id.as_deref(),
+                Some(COVER_A)
+            );
+        });
+    }
+
+    #[test]
+    fn only_album_covers_have_a_medium_id() {
+        let playlist = "ab67706c0000da84ffffffffffffffffffffffff";
+        assert_eq!(medium_cover_id(playlist), playlist);
+        assert_eq!(medium_cover_id("ab67616d0000"), "ab67616d0000");
+        assert_eq!(medium_cover_id(COVER_A), COVER_A);
     }
 
     #[test]

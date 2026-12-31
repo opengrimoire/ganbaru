@@ -204,6 +204,11 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
+    /*
+     * WebKit scales every bitmap at low quality for half a second after any image on the page changes size, then
+     * paints them again, which shows as avatars turning sharper. This value opts a scaled-down picture out of that.
+     */
+    image-rendering: optimizeQuality;
   }
 
   .picture-avatar img.cropped {

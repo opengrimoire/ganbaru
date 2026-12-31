@@ -249,7 +249,7 @@ describe("Chat notifications", () => {
 describe("agents whose model is gone", () => {
   it("names the agent, opens Settings > Agents, and keeps one key per agent", () => {
     const [row] = agentModelItems(t, [{ agentId: "agent-catalog:1", name: "Argon 4", iconFamilyId: "google" }]);
-    expect(plain(row!.title)).toBe("Argon 4 is no longer offered");
+    expect(plain(row!.title)).toBe("Argon 4 isn't available on your account");
     expect(row).toMatchObject({
       source: "agentModel",
       agent: { name: "Argon 4", iconFamilyId: "google" },
@@ -358,6 +358,7 @@ describe("vault notifications", () => {
     expect(later!.keys).toEqual(first!.keys);
     expect(other!.keys).not.toEqual(first!.keys);
     expect(appUpdateItems(t, "1.1.0")[0]!.keys).not.toEqual(appUpdateItems(t, "1.2.0")[0]!.keys);
+    expect(appUpdateItems(t, "1.2.0")[0]!.target).toEqual({ kind: "appUpdate" });
   });
 });
 

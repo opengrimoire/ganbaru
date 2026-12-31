@@ -2,6 +2,7 @@ package org.opengrimoire.ganbaru.mobile.notifications
 
 import android.app.Activity
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -12,7 +13,9 @@ import app.tauri.plugin.Channel
 import app.tauri.plugin.JSObject
 
 internal const val FOCUS_NOTIFICATION_RESUME_ACTION = "resume"
+internal const val FOCUS_NOTIFICATION_RETURN_ACTION = "return"
 private const val FOCUS_ACTION_REQUEST_CODE = 1_500_000_004
+private const val FOCUS_RETURN_REQUEST_CODE = 1_500_000_006
 private const val FOCUS_ACTION_STORE = "GANBARU_FOCUS_NOTIFICATION_ACTION_STORE"
 private const val PENDING_ACTION = "action"
 private const val PENDING_RUN_ID = "runId"
@@ -32,7 +35,8 @@ internal data class FocusNotificationAction(
   val phaseId: String,
 ) {
   /** Whether the action names a known command and bounded identifiers. */
-  fun isValid(): Boolean = action == FOCUS_NOTIFICATION_RESUME_ACTION
+  fun isValid(): Boolean =
+    (action == FOCUS_NOTIFICATION_RESUME_ACTION || action == FOCUS_NOTIFICATION_RETURN_ACTION)
     && runId.isNotBlank() && runId.length <= 128
     && phaseId.isNotBlank() && phaseId.length <= 128
 }
@@ -44,15 +48,39 @@ internal fun focusResumeAction(
   icon: Int,
   runId: String,
   phaseId: String,
+): Notification.Action = focusAction(
+  context, FOCUS_NOTIFICATION_RESUME_ACTION, FOCUS_ACTION_REQUEST_CODE, label, icon, runId, phaseId,
+)
+
+/** Build the immutable action that returns to focus from the alert of a finished break. */
+internal fun focusReturnAction(
+  context: Context,
+  label: String,
+  icon: Int,
+  runId: String,
+  phaseId: String,
+): Notification.Action = focusAction(
+  context, FOCUS_NOTIFICATION_RETURN_ACTION, FOCUS_RETURN_REQUEST_CODE, label, icon, runId, phaseId,
+)
+
+/** Each action kind keeps its own request code, so one pending intent never replaces the other. */
+private fun focusAction(
+  context: Context,
+  action: String,
+  requestCode: Int,
+  label: String,
+  icon: Int,
+  runId: String,
+  phaseId: String,
 ): Notification.Action {
   val intent = Intent(context, FocusNotificationActionActivity::class.java).apply {
-    putExtra(EXTRA_ACTION, FOCUS_NOTIFICATION_RESUME_ACTION)
+    putExtra(EXTRA_ACTION, action)
     putExtra(EXTRA_RUN_ID, runId)
     putExtra(EXTRA_PHASE_ID, phaseId)
   }
   val pendingIntent = PendingIntent.getActivity(
     context,
-    FOCUS_ACTION_REQUEST_CODE,
+    requestCode,
     intent,
     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
   )
@@ -118,7 +146,7 @@ internal object FocusNotificationActionBridge {
 }
 
 /**
- * Non-exported target of ongoing Focus notification actions. Only the app's own immutable
+ * Non-exported target of Focus notification actions. Only the app's own immutable
  * PendingIntents can start it. It runs in the main process, where the Rust Focus owner lives,
  * and opens the app only when that owner is not running yet.
  */
@@ -131,6 +159,16 @@ class FocusNotificationActionActivity : Activity() {
         runId = intent?.getStringExtra(EXTRA_RUN_ID) ?: "",
         phaseId = intent?.getStringExtra(EXTRA_PHASE_ID) ?: "",
       )
+      if (action.isValid() && action.action == FOCUS_NOTIFICATION_RETURN_ACTION) {
+        // An action button does not dismiss its notification, and the alert is answered now.
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+          .cancel(POMODORO_RETURN_NOTIFICATION_ID)
+      }
+      if (action.isValid() && action.action == FOCUS_NOTIFICATION_RESUME_ACTION) {
+        // A resume that does not take effect leaves the reminder armed, so it appears again.
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+          .cancel(PAUSED_REMINDER_NOTIFICATION_ID)
+      }
       if (action.isValid() && !FocusNotificationActionBridge.deliver(applicationContext, action)) {
         packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
           launch.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP

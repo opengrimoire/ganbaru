@@ -21,11 +21,11 @@
 
   let {
     source,
-    shipped = [],
+    shipped,
   }: {
     source: SoftwareSource;
-    /** The software of this source that ships, with its license texts. Without it, only the direct packages show. */
-    shipped?: readonly ShippedSoftware[];
+    /** The software of this source that ships, with its license texts. */
+    shipped: readonly ShippedSoftware[];
   } = $props();
   const localization = getLocalization();
   const { t } = localization;

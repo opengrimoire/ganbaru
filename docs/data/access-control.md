@@ -69,6 +69,7 @@ Founding:
 - Any active member founds one from their desktop. A private channel also needs `manage_channels`. The founding desktop anchors the child.
 - The project's owner and anchor receive nothing of the child unless the founder lists the owner. No row reaches the project's people before the child is bound.
 - The child admits a listed person only while they are an active project member, at no more than `comment`, and never past their project access end.
+- The project's owner also founds one from an open channel of the project, with the people who stay ([Making a channel private](../features/chat/conversations.md#making-a-channel-private)).
 
 Admins of a private channel:
 

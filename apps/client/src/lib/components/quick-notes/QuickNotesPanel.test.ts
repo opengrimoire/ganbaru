@@ -2,7 +2,7 @@
 
 import { mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { deleteQuickNotePermanently, getQuickNote, listQuickNotes, listQuickNoteTags, setQuickNotePinned } from "$lib/api/quick-notes";
+import { archiveQuickNote, deleteQuickNotePermanently, getQuickNote, listQuickNotes, listQuickNoteTags, setQuickNotePinned, trashQuickNote } from "$lib/api/quick-notes";
 import { invalidateQuickNotesInitialSnapshot } from "$lib/quick-notes/initial-snapshot";
 import type { QuickNote } from "$lib/quick-notes/types";
 import QuickNotesPanel from "./QuickNotesPanel.svelte";
@@ -10,6 +10,8 @@ import QuickNotesPanel from "./QuickNotesPanel.svelte";
 vi.mock("$lib/api/quick-notes", async (importOriginal) => ({
   ...await importOriginal<typeof import("$lib/api/quick-notes")>(),
   getQuickNote: vi.fn(),
+  archiveQuickNote: vi.fn(),
+  trashQuickNote: vi.fn(),
   listQuickNotes: vi.fn(),
   listQuickNoteTags: vi.fn(),
   setQuickNotePinned: vi.fn(),
@@ -137,6 +139,122 @@ describe("QuickNotesPanel", () => {
       element.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: at.x, clientY: at.y, pointerType: "mouse" }));
       element.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: release.x, clientY: release.y }));
     }
+
+    describe("from the keyboard", () => {
+      const third: QuickNote = { ...note, id: "note-c", title: "Ideas", revision: 5 };
+
+      beforeEach(() => {
+        Element.prototype.scrollTo = vi.fn();
+        vi.mocked(getQuickNote).mockResolvedValue(note);
+        vi.mocked(archiveQuickNote).mockImplementation((request) => Promise.resolve({ ...note, id: request.id, archived: true }));
+        vi.mocked(trashQuickNote).mockImplementation((request) => Promise.resolve({ ...note, id: request.id, trashedAt: note.updatedAt }));
+      });
+
+      function selectedIds(): string[] {
+        return [...document.querySelectorAll<HTMLElement>("[data-quick-note-id]")]
+          .filter((element) => element.querySelector('.quick-note-select[aria-pressed="true"]') !== null)
+          .map((element) => element.dataset.quickNoteId ?? "");
+      }
+
+      async function key(name: string, modifiers: KeyboardEventInit = {}): Promise<KeyboardEvent> {
+        const event = new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...modifiers });
+        (document.activeElement ?? document.body).dispatchEvent(event);
+        await tick();
+        return event;
+      }
+
+      it("selects the first note and then moves from note to note", async () => {
+        await mountWith([note, second, third]);
+
+        await key("ArrowDown");
+        expect(selectedIds()).toEqual([note.id]);
+        expect(document.activeElement).toBe(card(note.id));
+
+        await key("ArrowDown");
+        expect(selectedIds()).toEqual([second.id]);
+        await key("ArrowUp");
+        expect(selectedIds()).toEqual([note.id]);
+      });
+
+      it("widens and narrows the selection with Shift", async () => {
+        await mountWith([note, second, third]);
+        await key("ArrowDown");
+
+        await key("ArrowDown", { shiftKey: true });
+        await key("ArrowDown", { shiftKey: true });
+        expect(selectedIds()).toEqual([note.id, second.id, third.id]);
+
+        await key("ArrowUp", { shiftKey: true });
+        expect(selectedIds()).toEqual([note.id, second.id]);
+      });
+
+      it("opens the selected note only while it is the only one", async () => {
+        await mountWith([note, second]);
+        await key("ArrowDown");
+        await key("ArrowDown", { shiftKey: true });
+        await key("Enter");
+        expect(getQuickNote).not.toHaveBeenCalled();
+
+        await key("ArrowUp");
+        await key("Enter");
+        expect(getQuickNote).toHaveBeenCalledWith(note.id);
+      });
+
+      it("selects every note, and does not clear them when pressed again", async () => {
+        await mountWith([note, second]);
+
+        await key("a", { ctrlKey: true });
+        await vi.waitFor(() => expect(selectionCount()).toBe("2 notes selected"));
+        await key("a", { ctrlKey: true });
+        expect(selectionCount()).toBe("2 notes selected");
+      });
+
+      it("archives and trashes the selected notes", async () => {
+        await mountWith([note, second]);
+        await key("ArrowDown");
+        await key("d", { ctrlKey: true });
+        await vi.waitFor(() => expect(archiveQuickNote).toHaveBeenCalledWith(expect.objectContaining({ id: note.id })));
+
+        selectCircle(second.id)?.click();
+        await tick();
+        await key("Delete");
+        await vi.waitFor(() => expect(trashQuickNote).toHaveBeenCalledWith(expect.objectContaining({ id: second.id })));
+      });
+
+      it("leaves the keys of the search to its text, except down, which enters the results", async () => {
+        await mountWith([note, second]);
+        await key("f", { ctrlKey: true });
+        const search = document.activeElement;
+        expect(search).toBeInstanceOf(HTMLInputElement);
+
+        expect((await key("a", { ctrlKey: true })).defaultPrevented).toBe(false);
+        expect((await key("ArrowLeft")).defaultPrevented).toBe(false);
+        expect(selectedIds()).toEqual([]);
+
+        await key("ArrowDown");
+        expect(selectedIds()).toEqual([note.id]);
+      });
+
+      it("shows the shortcuts in the bar", async () => {
+        await mountWith([note]);
+        await key("ArrowDown");
+
+        expect(barButton("Archive note")?.title).toBe("Archive note (Ctrl + D)");
+      });
+
+      it("continues from a note that a right click selected", async () => {
+        await mountWith([note, second, third]);
+
+        const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+        card(second.id)?.dispatchEvent(event);
+        await tick();
+        expect(event.defaultPrevented).toBe(true);
+        expect(selectedIds()).toEqual([second.id]);
+
+        await key("ArrowDown");
+        expect(selectedIds()).toEqual([third.id]);
+      });
+    });
 
     it("toggles cards in and out of the selection instead of opening them", async () => {
       await mountWith([note, second]);

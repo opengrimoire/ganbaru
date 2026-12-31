@@ -7,7 +7,7 @@ const idle: ComposerCollapseState = {
   hasContent: false,
   optionSet: false,
   menuOpen: false,
-  showsStatus: false,
+  editing: false,
 };
 
 describe("composerCollapsed", () => {
@@ -24,7 +24,7 @@ describe("composerCollapsed", () => {
     ["the draft has content", { hasContent: true }],
     ["a send option is set", { optionSet: true }],
     ["a menu is open", { menuOpen: true }],
-    ["it shows a status", { showsStatus: true }],
+    ["it edits a message", { editing: true }],
   ] satisfies [string, Partial<ComposerCollapseState>][])("stays open while %s", (_reason, change) => {
     expect(composerCollapsed({ ...idle, ...change })).toBe(false);
   });

@@ -1437,6 +1437,7 @@ fn asset_tables_name_the_rows_that_hold_a_class() {
     let unregistered = crate::assets::AssetClass {
         name: "unregistered",
         max_bytes: 1,
+        bulk: false,
     };
     assert!(engine.asset_tables(&unregistered).is_empty());
 }

@@ -18,7 +18,7 @@ Values: `yes` (implemented with direct test evidence), `partial` (implemented fo
 
 Audit date: 2026-08-30. Recurrence entries were rechecked against the native recurrence engine on 2026-10-04.
 
-The audit covers the frontend parser, serializer, rule conversion, and import and export stores. It also covers native import, preservation, export snapshots, and the recurrence engine. The schema migrations and the fixtures in `apps/client/test-fixtures/ics/` complete the evidence.
+The audit covers the parser, serializer, rule conversion, native import, preservation, export snapshots, and the recurrence engine. The schema migrations and the fixtures in `apps/client/test-fixtures/ics/` complete the evidence.
 
 This is a source and test audit. It does not claim that every legal RFC 5545 form has a fixture. [Preservation and export](../preservation-and-export.md) describes the audited storage, import, and export behavior.
 

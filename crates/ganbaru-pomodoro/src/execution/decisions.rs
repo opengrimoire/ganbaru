@@ -23,6 +23,14 @@ pub(super) fn validate_command(command: &FocusCommand) -> Result<(), FocusExecut
             FocusErrorCode::InvalidIntent,
             "Focus occurrence identity is invalid",
         )),
+        FocusIntent::TakeOver { run_id, .. }
+            if run_id.trim().is_empty() || run_id.len() > FOCUS_MAX_RUN_ID_BYTES =>
+        {
+            Err(execution_error(
+                FocusErrorCode::InvalidIntent,
+                "Focus run identity is invalid",
+            ))
+        }
         FocusIntent::ExtendFocus { seconds }
             if *seconds <= 0 || *seconds > FOCUS_EXTENSION_MS / 1000 =>
         {

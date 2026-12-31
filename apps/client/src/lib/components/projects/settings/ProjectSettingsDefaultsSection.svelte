@@ -1,5 +1,10 @@
 <script lang="ts">
+  import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
+  import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import { commitIntegerDraft, panelInputKeydown } from "$lib/calendar/event-panel-utils";
+  import type { EventColor } from "$lib/calendar/types";
+  import EventColorPicker from "$lib/components/calendar/EventColorPicker.svelte";
+  import { getTheme } from "$lib/stores/theme.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
     COUNT_PRESET_RHYTHMS,
@@ -48,6 +53,11 @@
     pomodoroOptions,
     pomodoroPresetLabel,
     projectDefaultEventNameDraft = $bindable<string>(),
+    eventNamePlaceholder,
+    eventColor,
+    avatarEventColor,
+    eventColorResetLabel,
+    onEventColorChange,
     projectEventTimeModeDraft = $bindable<ProjectDefaultEventTimeMode>(),
     projectDurationDraft = $bindable<string>(),
     projectPomodoroModeDraft = $bindable<ProjectDefaultPomodoroMode>(),
@@ -67,12 +77,22 @@
     onRetryMusicAssignments,
     musicAssignmentsDisabled = false,
     musicAssignmentsAvailable = true,
+    groupMusic,
+    onOpenIdleSettings,
     idleDetectionAvailable = true,
     projectEditable = true,
   }: {
     pomodoroOptions: readonly PomodoroPresetKey[];
     pomodoroPresetLabel: (preset: PomodoroPresetKey) => string;
     projectDefaultEventNameDraft: string;
+    /** The name an event starts with while no default name is set: the name of the project or group, or none. */
+    eventNamePlaceholder?: string;
+    /** The event color the viewer chose for this place, or undefined while its events follow the avatar color. */
+    eventColor: EventColor | undefined;
+    /** The color of the avatar of the place, which events without a project do not have. */
+    avatarEventColor: EventColor | undefined;
+    eventColorResetLabel: string;
+    onEventColorChange: (color: EventColor | undefined) => void;
     projectEventTimeModeDraft: ProjectDefaultEventTimeMode;
     projectDurationDraft: string;
     projectPomodoroModeDraft: ProjectDefaultPomodoroMode;
@@ -92,6 +112,17 @@
     onRetryMusicAssignments: () => Promise<void> | void;
     musicAssignmentsDisabled?: boolean;
     musicAssignmentsAvailable?: boolean;
+    /** The music of the group of a project, which its new events take while `followed`. Absent outside a group. */
+    groupMusic?: {
+      followed: boolean;
+      groupName: string;
+      assignments: readonly MusicContextAssignmentDraft[];
+      onChange: (followed: boolean) => void;
+      /** Opens the event defaults of the group, where its music is changed. The shortcut shows only with it. */
+      onOpen?: () => void;
+    };
+    /** Opens the global idle settings. The shortcut to them shows only with it. */
+    onOpenIdleSettings?: () => void;
     idleDetectionAvailable?: boolean;
     /** Whether the viewer may change the project's own defaults; music assignments stay personal. */
     projectEditable?: boolean;
@@ -99,6 +130,7 @@
 
   const { t } = getLocalization();
   const preferences = getPreferences();
+  const theme = getTheme();
 
   const usesGlobalIdleSettings = $derived(projectIdleSettingsSourceDraft === "global");
   /** The idle values the project follows: the global Focus settings, or its own. */
@@ -470,6 +502,29 @@
   }
 </script>
 
+<!-- A small button after the label of a switch, which opens the place where the followed values are changed. -->
+{#snippet shortcut(label: string, onOpen: () => void)}
+  <button
+    type="button"
+    class="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+    aria-label={label}
+    data-app-tooltip={label}
+    onclick={onOpen}
+  >
+    <ArrowUpRight size={14} strokeWidth={1.75} />
+  </button>
+{/snippet}
+
+{#snippet idleSettingsShortcut()}
+  {#if onOpenIdleSettings}{@render shortcut(t("projects.settings.openIdleSettings"), onOpenIdleSettings)}{/if}
+{/snippet}
+
+{#snippet groupDefaultsShortcut()}
+  {#if groupMusic?.onOpen}
+    {@render shortcut(t("projects.settings.openGroupEventDefaults", groupMusic.groupName), groupMusic.onOpen)}
+  {/if}
+{/snippet}
+
 <section class="flex flex-col gap-1.5">
   <div class="flex flex-col gap-1.5">
     <fieldset class="contents" disabled={!projectEditable}>
@@ -477,13 +532,41 @@
       <span class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.defaultEventName")}</span>
       <input
         bind:value={projectDefaultEventNameDraft}
-        placeholder={t("common.none")}
+        placeholder={eventNamePlaceholder ?? t("common.none")}
         aria-label={t("projects.settings.defaultEventName")}
         class="field w-44 min-w-0 px-2.5 text-left font-medium text-foreground max-[480px]:w-full"
         onpointerdown={moveTextInputCaretToPointer}
       />
     </div>
+    </fieldset>
 
+    <div class="flex items-center justify-between gap-4 px-1 py-1 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2">
+      <span class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.defaultEventColor")}</span>
+      <div class="flex w-44 min-w-0 items-center gap-1.5 max-[480px]:w-full">
+        {#if eventColor !== undefined}
+          <button
+            type="button"
+            class="flex size-(--control-height) shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+            aria-label={eventColorResetLabel}
+            data-app-tooltip={eventColorResetLabel}
+            onclick={() => onEventColorChange(undefined)}
+          >
+            <RotateCcw size={14} strokeWidth={1.75} />
+          </button>
+        {/if}
+        <EventColorPicker
+          closeOnPick
+          displayLabel
+          color={eventColor ?? avatarEventColor}
+          theme={theme.current}
+          ariaLabel={t("projects.settings.defaultEventColor")}
+          class="min-w-0 flex-1"
+          onSelect={onEventColorChange}
+        />
+      </div>
+    </div>
+
+    <fieldset class="contents" disabled={!projectEditable}>
     <Select
       label={t("projects.settings.defaultDuration")}
       value={durationPreset}
@@ -560,6 +643,7 @@
       label={t("projects.settings.useGlobalIdleSettings")}
       checked={projectIdleSettingsSourceDraft === "global"}
       onChange={setUseGlobalIdleSettings}
+      afterLabel={onOpenIdleSettings ? idleSettingsShortcut : undefined}
     />
 
     <!-- Global idle settings stay visible but off, so the person can see what the project follows. -->
@@ -586,16 +670,27 @@
     </fieldset>
 
     {#if musicAssignmentsAvailable}
-      <div class="flex min-w-0 flex-col gap-1.5">
-        {#if musicAssignmentsError}
-          <Notice class="px-1 py-1 text-xs" message={t("projects.settings.musicLoadFailed")} copy={musicAssignmentsError} onRetry={onRetryMusicAssignments} />
-        {/if}
+      {#if groupMusic}
+        <SwitchField
+          label={t("projects.settings.useGroupMusic")}
+          checked={groupMusic.followed}
+          disabled={musicAssignmentsDisabled}
+          onChange={groupMusic.onChange}
+          afterLabel={groupMusic.onOpen ? groupDefaultsShortcut : undefined}
+        />
+      {/if}
+
+      {#if musicAssignmentsError}
+        <Notice class="px-1 py-1 text-xs" message={t("projects.settings.musicLoadFailed")} copy={musicAssignmentsError} onRetry={onRetryMusicAssignments} />
+      {/if}
+      <!-- The music of the group stays visible but off, so the person can see what the project follows. -->
+      <div class={cn("flex min-w-0 flex-col gap-1.5", groupMusic?.followed && "cursor-not-allowed opacity-50")}>
         <ProjectSettingsPlaylistRows
-          assignments={musicAssignments}
+          assignments={groupMusic?.followed ? groupMusic.assignments : musicAssignments}
           playlists={musicPlaylists}
           onChange={onMusicAssignmentsChange}
           loadingPlaylists={loadingMusicPlaylists}
-          disabled={musicAssignmentsDisabled}
+          disabled={musicAssignmentsDisabled || groupMusic?.followed === true}
         />
       </div>
     {/if}

@@ -20,6 +20,8 @@ Current code uses the network only for these feature-owned purposes:
 
 Each adapter owns its own request rules ([URL and request rules](#url-and-request-rules)). No generic command fetches an arbitrary URL with application credentials. YouTube and Spotify lookups refuse redirects and stop reading a body past its size cap. Icon requests use HTTPS only: an `http` URL, typed or reached by redirect, is upgraded before any request.
 
+On Android, requests to public websites trust the certificate files of the system. They leave out the certificates that the user turned off, and never trust the ones that the user added. This path has no revocation checks.
+
 Provider network behavior follows the selected provider and its own policy. Ganbaru constrains the process, workspace, environment, host tools, and context it supplies. It cannot promise that an external provider does not keep submitted content. The UI must make provider choice and data transfer understandable.
 
 ### Local network address policy

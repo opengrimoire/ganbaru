@@ -174,11 +174,15 @@ fn schema_normalizes_domain_storage_with_explicit_receipt_and_runtime_envelopes(
             // Desktop process names replicate with the app name they belong to as one value,
             // a bounded list of plain strings with no identity of its own.
             ("distractions_app_rules", "match_names_json"),
+            ("distractions_app_list_rules", "match_names_json"),
             // The app list one phone shares replicates as one value the phone alone writes.
             ("distractions_device_apps", "apps_json"),
             // The phases of the open run of one device replicate as one value that device alone
             // writes. The normalized history replaces it once the run closes.
             ("pomodoro_device_activity", "segments_json"),
+            // The facts other devices need to follow that run, versioned as one document by the
+            // same single writer.
+            ("pomodoro_device_activity", "companion_json"),
             (
                 "distractions_usage_limit_entries",
                 "desktop_app_match_names_json",

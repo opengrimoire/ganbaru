@@ -187,6 +187,18 @@ impl Engine {
         selected_head(conn, space).await
     }
 
+    /// Whether the log this device selects for `space` holds `head`. A device that joins again
+    /// over the confirmed copy of an earlier join checks the head its anchor reported with this,
+    /// since that copy has no gate left for [`Engine::confirm_join`] to lift.
+    pub async fn selects_head(
+        &self,
+        conn: &mut SqliteConnection,
+        space: SpaceId,
+        head: &SelectedHead,
+    ) -> SyncResult<bool> {
+        selects(conn, space, head.revision, &head.entry_hash).await
+    }
+
     /// Confirms the join of `space` once the head `reported` by the anchor the imported log
     /// names extends the imported head: this device selects `reported`, at a revision no lower
     /// than the imported one, and still selects the imported entry at its revision, so both lie

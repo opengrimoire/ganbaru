@@ -11,7 +11,7 @@ Collaboration tables fall into three groups by where they travel. [Contacts and 
   - `collaboration_regrants` and `collaboration_acceptances`: resend schedules of joins in flight.
   - `collaboration_code_offers`: what an approved code redemption grants, and when the code stops working.
   - `collaboration_transfer_offers` and `collaboration_declined_transfer_offers`: ownership offers, and the newest declined offer per space.
-  - `collaboration_private_admissions`: the people the founding device still means to admit to a private channel or direct conversation it created.
+  - `collaboration_private_admissions`: the people the founding device still means to admit to a private channel or direct conversation it created, or to a channel it made private.
   - `collaboration_shells`: places in the tree for shared roots whose project or folder this person cannot see, derived from the space context.
 
 `collaboration_placements` is each person's own arrangement of a project or shared root in their sidebar. Its key is the root's id with no reference to the root, so a root of any kind fits.

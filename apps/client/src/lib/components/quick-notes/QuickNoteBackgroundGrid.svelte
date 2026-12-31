@@ -4,6 +4,7 @@
   import { moveRovingIndex } from "$lib/calendar/event-panel-utils";
   import type { ColorEntry } from "$lib/calendar/utils";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { focusFromKeyboard } from "$lib/modal-focus";
   import { QUICK_NOTE_BACKGROUNDS, type QuickNoteBackground } from "$lib/quick-notes/types";
   import QuickNoteBackgroundArt from "./QuickNoteBackgroundArt.svelte";
 
@@ -54,7 +55,7 @@
     event.preventDefault();
     event.stopPropagation();
     focusIndex = next;
-    grid?.querySelector<HTMLButtonElement>(`[data-background-index="${next}"]`)?.focus();
+    focusFromKeyboard(grid?.querySelector<HTMLButtonElement>(`[data-background-index="${next}"]`));
   }
 </script>
 

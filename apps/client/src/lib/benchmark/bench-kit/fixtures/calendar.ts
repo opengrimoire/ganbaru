@@ -87,6 +87,7 @@ function templateRow(series: FixtureSeries, anchor: Temporal.PlainDate): DbCalen
     end_time: `${anchor.toPlainDateTime(end).toString({ smallestUnit: "second" })}Z`,
     timezone: "UTC", calendar_id: "bench-calendar", project_id: null, project_group_id: null, environment_id: null,
     playlist_id: null,
+    music_output_device: null,
     color: null, rrule: series.rrule, notifications: series.notifications ? JSON.stringify(series.notifications) : null,
     exceptions: null, repeat_until: null, all_day: 0, location: "", has_call_link: 0, meeting_enabled: 0,
     transparency: "opaque", status: "confirmed", local_rsvp_status: null, created_at: "2026-01-01T00:00:00Z",

@@ -61,6 +61,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   use:portal
+  data-music-builder-dialog
   class="fixed z-90 flex items-center justify-center"
   style="left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height); padding: calc(var(--safe-area-top) + 1rem) calc(var(--safe-area-right) + 1rem) calc(var(--safe-area-bottom) + 1rem) calc(var(--safe-area-left) + 1rem);"
   onpointerdown={backdropPress.start}
@@ -81,6 +82,7 @@
     aria-modal="true"
     aria-labelledby={titleId}
     tabindex="-1"
+    data-floating-root
     onclick={(event) => event.stopPropagation()}
   >
     <header class="flex shrink-0 items-start gap-3 px-5 pb-3 pt-5 sm:px-8 sm:pt-6">

@@ -314,6 +314,127 @@ fn native_music_executes_skip_and_membership_end_without_frontend_polling() {
     );
 }
 
+fn skip(start_ms: u64, end_ms: u64) -> SessionSkipRange {
+    SessionSkipRange { start_ms, end_ms }
+}
+
+#[test]
+fn native_music_starts_past_a_skipped_intro_and_joins_touching_parts() {
+    let mut state = session(2);
+    Arc::make_mut(&mut state.queue)[0].skip_ranges = vec![skip(0, 5_000), skip(5_000, 8_000)];
+    let started = state.initial(Some("item-0"), None, true, 100);
+    assert_eq!(state.position_ms, 8_000);
+    assert!(started.effects.iter().any(|effect| matches!(
+        effect,
+        SessionEffect::Load {
+            position_ms: 8_000,
+            ..
+        }
+    )));
+    let playing = state.apply(observe(&state, 1, SessionStatus::Playing, 8_000), 200);
+    assert!(playing.effects.is_empty());
+}
+
+/// Plays the first track of 200 seconds, of which 60 to 90 and everything from 180 seconds are skipped.
+fn playing_with_skips(position_ms: u64) -> SessionPolicy {
+    let mut state = session(2);
+    Arc::make_mut(&mut state.queue)[0].skip_ranges =
+        vec![skip(60_000, 90_000), skip(180_000, SKIP_TO_END_MS)];
+    state.initial(Some("item-0"), None, true, 100);
+    let SessionIntent::Observe { mut observation } =
+        observe(&state, 1, SessionStatus::Playing, position_ms)
+    else {
+        unreachable!("observe builds an observation");
+    };
+    observation.duration_ms = Some(200_000);
+    state.apply(SessionIntent::Observe { observation }, 200);
+    state
+}
+
+#[test]
+fn a_seek_into_a_skipped_part_goes_to_the_nearest_position_that_plays() {
+    for (target, expected) in [
+        (59_900, 59_900),
+        (60_000, 59_000),
+        (70_000, 59_000),
+        (80_000, 90_000),
+        (90_000, 90_000),
+        (195_000, 179_000),
+    ] {
+        let mut state = playing_with_skips(10_000);
+        let sought = state.apply(
+            SessionIntent::Seek {
+                position_ms: target,
+            },
+            300,
+        );
+        assert_eq!(state.position_ms, expected, "seek to {target}");
+        assert!(sought.effects.iter().any(|effect| matches!(
+            effect,
+            SessionEffect::Seek { position_ms, .. } if *position_ms == expected
+        )));
+        assert_eq!(state.current, Some(0));
+    }
+}
+
+#[test]
+fn a_relative_seek_counts_only_the_time_that_plays() {
+    for (from, delta_ms, expected) in [
+        (58_000, 5_000, 93_000),
+        (93_000, -5_000, 58_000),
+        (20_000, 10_000, 30_000),
+        (5_000, -10_000, 0),
+        (175_000, 10_000, 179_000),
+        (179_500, 10_000, 179_500),
+    ] {
+        let mut state = playing_with_skips(from);
+        state.apply(SessionIntent::SeekBy { delta_ms }, 300);
+        assert_eq!(state.position_ms, expected, "{delta_ms} from {from}");
+    }
+}
+
+#[test]
+fn a_seek_ignores_skips_that_leave_nothing_to_play() {
+    let mut state = session(1);
+    Arc::make_mut(&mut state.queue)[0].skip_ranges = vec![skip(0, SKIP_TO_END_MS)];
+    state.initial(Some("item-0"), None, true, 100);
+    state.apply(
+        SessionIntent::Seek {
+            position_ms: 70_000,
+        },
+        200,
+    );
+    assert_eq!(state.position_ms, 70_000);
+}
+
+#[test]
+fn native_music_completes_a_track_when_a_skipped_part_reaches_its_end() {
+    // The first end is one shown second short of the 100 second track, the second has no known length.
+    for (range, duration_ms) in [
+        (skip(90_000, 99_400), Some(100_000)),
+        (skip(90_000, SKIP_TO_END_MS), Some(100_000)),
+        (skip(90_000, SKIP_TO_END_MS), None),
+    ] {
+        let mut state = session(2);
+        Arc::make_mut(&mut state.queue)[0].skip_ranges = vec![range];
+        state.initial(Some("item-0"), None, true, 100);
+        let SessionIntent::Observe { mut observation } =
+            observe(&state, 1, SessionStatus::Playing, 90_100)
+        else {
+            unreachable!("observe builds an observation");
+        };
+        observation.duration_ms = duration_ms;
+        let completed = state.apply(SessionIntent::Observe { observation }, 200);
+        assert_eq!(state.current, Some(1));
+        assert!(
+            completed
+                .listening
+                .iter()
+                .any(|update| update.outcome == MusicListeningOutcome::Completed)
+        );
+    }
+}
+
 #[test]
 fn native_music_snooze_expiry_and_explicit_selection_keep_disabled_protection() {
     let mut state = session(2);
@@ -339,6 +460,54 @@ fn native_music_shuffle_pass_never_repeats_and_respects_repeat_off() {
     state.apply(SessionIntent::Next, 300);
     assert_eq!(state.status, SessionStatus::Paused);
     assert_eq!(seen.len(), 5);
+}
+
+#[test]
+fn a_shuffle_pass_starts_with_the_tracks_not_heard_for_longest() {
+    let mut firsts = std::collections::HashSet::new();
+    for seed in 1..40 {
+        let mut state = session(8);
+        state.random_state = seed * 7_919;
+        state.order = PlaybackOrder::Shuffle;
+        // Tracks 0 and 1 never played, and the others played in order.
+        state.heard = Arc::new(
+            (2..8)
+                .map(|index| (format!("item-{index}"), index))
+                .collect(),
+        );
+        state.initial(None, None, true, 100);
+        let mut played = vec![state.current.unwrap()];
+        for _ in 0..7 {
+            state.apply(SessionIntent::Next, 200);
+            played.push(state.current.unwrap());
+        }
+        firsts.insert(played[0]);
+        played[..4].sort_unstable();
+        played[4..].sort_unstable();
+        assert_eq!(played, [0, 1, 2, 3, 4, 5, 6, 7]);
+    }
+    assert_eq!(firsts.len(), 4, "the order inside a half stays random");
+}
+
+#[test]
+fn a_shuffled_queue_that_keeps_starting_over_reaches_every_track() {
+    let mut heard = Arc::default();
+    let mut plays = [0_u32; 20];
+    for start in 0..60 {
+        let mut state = session(20);
+        state.random_state = start * 104_729 + 1;
+        state.order = PlaybackOrder::Shuffle;
+        state.heard = heard;
+        let now = 1_000 + start as i64 * 100;
+        state.initial(None, None, true, now);
+        state.apply(observe(&state, 1, SessionStatus::Playing, 10), now + 1);
+        plays[state.current.unwrap()] += 1;
+        heard = state.heard;
+    }
+    assert!(
+        plays.iter().all(|count| (2..=5).contains(count)),
+        "{plays:?}"
+    );
 }
 
 #[test]
@@ -825,4 +994,82 @@ fn a_spotify_entry_needs_a_track_and_plays_at_its_own_speed() {
             "{track_id:?}"
         );
     }
+}
+
+#[test]
+fn a_queue_without_a_playable_entry_stops_the_player_instead_of_pausing_a_missing_source() {
+    for autoplay in [true, false] {
+        let mut state = session(1);
+        std::sync::Arc::make_mut(&mut state.queue)[0].bound = false;
+        let transition = state.initial(None, None, autoplay, 100);
+        assert_eq!(state.current, None);
+        assert_eq!(state.queue.len(), 1);
+        assert_eq!(
+            transition.effects,
+            vec![SessionEffect::Stop {
+                generation: state.generation
+            }]
+        );
+    }
+}
+
+#[test]
+fn changed_skip_ranges_reach_the_playing_track_without_a_reload() {
+    let mut state = session(2);
+    state.initial(Some("item-0"), None, true, 100);
+    state.apply(observe(&state, 1, SessionStatus::Playing, 12_000), 200);
+    let (generation, queue_revision) = (state.generation, state.queue_revision);
+
+    let changed = state.set_item_skip_ranges("item-0", &[skip(10_000, 15_000)]);
+    assert!(changed.changed);
+    assert!(changed.effects.is_empty());
+    assert_eq!(state.position_ms, 12_000);
+    assert_eq!(state.generation, generation);
+    assert_eq!(state.queue_revision, queue_revision + 1);
+    let skipped = state.apply(observe(&state, 2, SessionStatus::Playing, 12_000), 300);
+    assert!(skipped.effects.iter().any(|effect| matches!(
+        effect,
+        SessionEffect::Seek {
+            position_ms: 15_000,
+            ..
+        }
+    )));
+
+    assert!(
+        !state
+            .set_item_skip_ranges("item-0", &[skip(10_000, 15_000)])
+            .changed
+    );
+    assert!(
+        !state
+            .set_item_skip_ranges("other", &[skip(10_000, 15_000)])
+            .changed
+    );
+    assert!(state.set_item_skip_ranges("item-0", &[]).changed);
+    assert!(state.queue[0].skip_ranges.is_empty());
+}
+
+#[test]
+fn review_plays_the_whole_track_and_hands_changed_skip_ranges_to_the_restored_queue() {
+    let mut state = session(2);
+    state.initial(Some("item-0"), None, true, 100);
+    state.apply(SessionIntent::SuspendReview, 200);
+    let checkpoint_id = state.review_checkpoint_id.clone().unwrap();
+    state.queue = Arc::new(vec![entry(0)]);
+    state.current = Some(0);
+    state.queue_revision += 1;
+    let review_revision = state.queue_revision;
+
+    assert!(state.holds_item("item-1"));
+    let changed = state.set_item_skip_ranges("item-0", &[skip(10_000, 15_000)]);
+    assert!(!changed.changed);
+    assert!(state.queue[0].skip_ranges.is_empty());
+
+    state.apply(SessionIntent::RestoreReview { checkpoint_id }, 300);
+    assert_eq!(state.queue.len(), 2);
+    assert_eq!(state.queue[0].skip_ranges, [skip(10_000, 15_000)]);
+    assert!(
+        state.queue_revision > review_revision,
+        "subscribers must take the restored queue"
+    );
 }

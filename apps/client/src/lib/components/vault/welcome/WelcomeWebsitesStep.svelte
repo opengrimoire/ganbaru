@@ -27,7 +27,7 @@
         {#if distractions.editProblem}
           <Notice message={t(distractionsEditProblemMessageKey(distractions.editProblem))} />
         {/if}
-        <DistractionsBlockedCategories />
+        <DistractionsBlockedCategories kind="websites" />
         <div class="grid min-w-0 gap-6 @min-[760px]:grid-cols-2 @min-[760px]:gap-12">
           <DistractionsWebsiteList list="blocked" />
           <DistractionsWebsiteList list="exception" />

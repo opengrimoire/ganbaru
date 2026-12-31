@@ -4,12 +4,19 @@ Usage limits are independent daily or weekly budgets. They apply whenever a loca
 
 ## Limit model
 
-A limit has a stable identity, an optional display name, an enabled state, at least one daily or weekly budget, and one or more linked entries. Entries can represent the same habit across platforms, such as a website host, an Android package, and a desktop application. Overlapping sources count once per limit.
+A limit has a stable identity, an optional display name, an enabled state, at least one daily or weekly budget, and at least one linked entry or category. Entries can represent the same habit across platforms, such as a website host, an Android package, and a desktop application. Overlapping sources count once per limit.
 
 - A single-entry limit can take its name from the entry. A multi-entry limit needs a group name.
 - New limits default to one hour daily and no weekly budget.
 - Each linked source uses an event-palette color, always paired with a label.
-- Browser categories are rule presets, not limit entries. Limits target explicit hosts and apps.
+- The usage bar of a category shows one part for each service that used it. A service joins its website, its phone app, and its computer app under one color when their names match. A service of a built-in category shows its usual name, such as YouTube, whether the site or an app was used.
+- The details of a bar list each part with its time and with the place it was used from: a website, a phone app, or a computer app. They open when the pointer rests on the bar, or on a press on a touch screen.
+- Totals keep the twelve longest used sources of each category and entry. The category shows the rest under its own name.
+- A category counts its websites, phone apps, and computer apps together. It can be built-in or custom.
+- A category limit counts the category even when the category is not blocked during Focus, because the two choices are independent. It leaves out the website and app exceptions.
+- A gaming limit counts the games and not their launcher, such as Steam or Epic Games, because a launcher stays open to download and update games. A user who wants to limit a launcher adds it to the limit as an app or to a custom category. Blocking the gaming category still closes the launchers.
+- A limit that names one category and nothing else takes the name of that category. The welcome tour gives every category one limit of its own, switched on with 90 minutes a day and seven hours a week. A vault gets these limits once, so a limit that the user changed or switched off stays that way.
+- The limit of a category shows the name of its category in the current language. The user can switch it off, change its budgets, and add other sites, apps, and categories. The user cannot rename it, remove it, or take its own category out of it. A limit that the user made stays fully editable and removable.
 - Disabled limits stay visible but never authorize enforcement.
 
 ## Time windows
@@ -41,7 +48,8 @@ A read counts only the sources a budget can count, and cannot fail because of wh
 
 One bad row cannot switch off every budget.
 
-- Sync admission refuses a limit with no entries or an oversized name. It refuses an entry whose id is not a rule id or repeats another, or that has no usable source (none set, blank or oversized text, or an invalid package).
+- Load skips a limit with no entries and no categories, because its categories are separate rows that can arrive later.
+- Sync admission refuses a limit with an oversized name. It refuses an entry whose id is not a rule id or repeats another, or that has no usable source (none set, blank or oversized text, or an invalid package).
 - Load skips any such row that arrives another way. The limit count and entry caps count only the limits that load assembles, so skipped rows never block saving a new limit.
 - Sync admission refuses a usage total dated off the calendar, and the usage read skips any such row.
 - If the configuration still fails to parse, desktop and Android turn limits off, log it once, and keep phase enforcement and valid rules running. Desktop closes for a budget stay refused meanwhile.
@@ -74,7 +82,7 @@ On Wayland sessions without foreground visibility, a selected app may count whil
 
 ## Enforcement
 
-- **Browser:** matching top-level pages redirect to the block page, which says whether the daily or weekly limit was reached and offers no bypass.
+- **Browser:** matching top-level pages redirect to the block page, which names the limit, says whether its daily or weekly time was reached and when the site returns, and offers no bypass.
 - **Android:** an exhausted package returns the user Home and posts a rate-limited notification that links to the limit settings.
 - **Desktop:** apps close only where a safe close adapter exists, after the backend revalidates the exact enabled limit, linked entry, current total, app identity, protected-app policy, and observation freshness. Anything stale, removed, disabled, mismatched, or no longer exhausted performs no close.
 

@@ -15,6 +15,8 @@ pub mod credentials;
 pub mod derived_keys;
 #[cfg(feature = "native-runtime")]
 pub mod driver_operations;
+#[cfg(feature = "test-support")]
+pub mod fake_driver;
 #[cfg(feature = "native-runtime")]
 pub mod git;
 pub mod ids;

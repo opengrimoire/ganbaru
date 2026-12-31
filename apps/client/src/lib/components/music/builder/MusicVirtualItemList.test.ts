@@ -34,6 +34,7 @@ const item: MusicItemListEntry = {
   membershipWeight: "normal",
   membershipEnabled: true,
   membershipVersion: 1,
+  fileReceived: false, skipRangeCount: 0,
 };
 
 describe("MusicVirtualItemList", () => {
@@ -75,6 +76,7 @@ describe("MusicVirtualItemList", () => {
         onSnooze: vi.fn(async () => undefined),
         onRemoveSnooze: vi.fn(async () => undefined),
         onWeight: vi.fn(async () => undefined),
+        onSkipParts: vi.fn(),
         onRemove: vi.fn(async () => undefined),
       },
     });
@@ -118,7 +120,7 @@ describe("MusicVirtualItemList", () => {
       bindings: [{ rootId: "root-1", folderPath: "/Music", status: "available" }],
       playlistName: "Work (focus)", onTogglePlayback,
       onShowLocation: vi.fn(async () => undefined), onSnooze: vi.fn(async () => undefined),
-      onRemoveSnooze, onWeight: vi.fn(async () => undefined), onRemove: vi.fn(async () => undefined),
+      onRemoveSnooze, onWeight: vi.fn(async () => undefined), onSkipParts: vi.fn(), onRemove: vi.fn(async () => undefined),
     } });
     await tick();
 

@@ -17,6 +17,7 @@
   import type { EventDefaultsTarget } from "$lib/projects/event-defaults";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
+  import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { CALENDAR_OPTIONS_DIALOG } from "./calendar-options-dialog";
   import CalendarOptionsRows from "./CalendarOptionsRows.svelte";
 
@@ -36,16 +37,31 @@
     onClose: () => void;
   } = $props();
 
+  /** One open editor of event defaults and whether its draft holds unsaved changes. */
+  type DefaultsEditor = { target: EventDefaultsTarget; dirty: boolean };
+
   type DefaultsState =
     | { phase: "closed" }
-    | { phase: "editing"; target: EventDefaultsTarget; dirty: boolean; confirmingDiscard: boolean };
+    | {
+        phase: "open";
+        /** The editor the options opened. */
+        editor: DefaultsEditor;
+        /**
+         * The editor of the group of that project, opened from it to change the music of the group. It covers the
+         * editor of the project, which keeps its draft and learns through `onReturn` that the person is back.
+         */
+        over: (DefaultsEditor & { onReturn: () => void }) | null;
+        /** What covers the shown editor: nothing, the question about its unsaved draft, or Settings. */
+        cover: "none" | "confirming-discard" | "settings";
+      };
 
   const { t } = getLocalization();
   const projects = useProjects();
   const mobileBackStack = getMobileBackStack();
+  const settingsLauncher = getSettingsLauncher();
 
   let defaults = $state.raw<DefaultsState>({ phase: "closed" });
-  const editingDefaults = $derived(defaults.phase === "editing");
+  const editingDefaults = $derived(defaults.phase === "open");
 
   // The editor is as tall as its content, so its code loads ahead and it opens at its final height.
   onMount(() => {
@@ -56,7 +72,9 @@
 
   // A project or group deleted elsewhere takes its editor with it.
   $effect(() => {
-    if (defaults.phase === "editing" && !targetExists(defaults.target)) defaults = { phase: "closed" };
+    if (defaults.phase !== "open") return;
+    if (!targetExists(defaults.editor.target)) defaults = { phase: "closed" };
+    else if (defaults.over && !targetExists(defaults.over.target)) untrack(leaveShownEditor);
   });
 
   $effect(() => {
@@ -75,16 +93,51 @@
     }
   }
 
-  /** Closes the defaults editor, asking first when its draft holds unsaved changes. */
+  /** Closes the shown editor, asking first when its draft holds unsaved changes. */
   function requestCloseDefaults(): void {
-    if (defaults.phase !== "editing") return;
-    defaults = defaults.dirty ? { ...defaults, confirmingDiscard: true } : { phase: "closed" };
+    if (defaults.phase !== "open" || defaults.cover !== "none") return;
+    if ((defaults.over ?? defaults.editor).dirty) defaults = { ...defaults, cover: "confirming-discard" };
+    else leaveShownEditor();
   }
 
-  /** Records whether the draft holds unsaved changes, replacing the state only when that changes. */
-  function setDirty(dirty: boolean): void {
+  /** Closes the shown editor. The editor of a group gives the screen back to the editor of its project. */
+  function leaveShownEditor(): void {
+    if (defaults.phase !== "open") return;
+    const over = defaults.over;
+    if (!over) {
+      defaults = { phase: "closed" };
+      return;
+    }
+    defaults = { ...defaults, over: null, cover: "none" };
+    over.onReturn();
+  }
+
+  /** Records whether a draft holds unsaved changes, replacing the state only when that changes. */
+  function setDirty(of: "editor" | "over", dirty: boolean): void {
     untrack(() => {
-      if (defaults.phase === "editing" && defaults.dirty !== dirty) defaults = { ...defaults, dirty };
+      if (defaults.phase !== "open") return;
+      if (of === "editor") {
+        if (defaults.editor.dirty !== dirty) defaults = { ...defaults, editor: { ...defaults.editor, dirty } };
+      } else if (defaults.over && defaults.over.dirty !== dirty) {
+        defaults = { ...defaults, over: { ...defaults.over, dirty } };
+      }
+    });
+  }
+
+  /** Opens the event defaults of a group over those of its project, whose draft stays as it is. */
+  function openGroupDefaults(groupId: string, onReturn: () => void): void {
+    if (defaults.phase !== "open" || defaults.over || defaults.cover !== "none") return;
+    defaults = { ...defaults, over: { target: { kind: "group", id: groupId }, dirty: false, onReturn } };
+  }
+
+  /** Opens the global idle settings. The editors wait hidden with their drafts until Settings closes. */
+  function openIdleSettings(): void {
+    if (defaults.phase !== "open" || defaults.cover !== "none") return;
+    defaults = { ...defaults, cover: "settings" };
+    settingsLauncher.open("focus", {
+      onClosed: () => {
+        if (defaults.phase === "open" && defaults.cover === "settings") defaults = { ...defaults, cover: "none" };
+      },
     });
   }
 </script>
@@ -95,7 +148,7 @@
     {calendarImport}
     covered={editingDefaults}
     onOpenDefaults={(target) => {
-      defaults = { phase: "editing", target, dirty: false, confirmingDiscard: false };
+      defaults = { phase: "open", editor: { target, dirty: false }, over: null, cover: "none" };
     }}
   />
 {/snippet}
@@ -118,26 +171,38 @@
   </CollectionSettings>
 {/if}
 
-{#if defaults.phase === "editing"}
-  {#key eventPlaceId(defaults.target)}
+{#if defaults.phase === "open"}
+  {@const open = defaults}
+  {#key eventPlaceId(open.editor.target)}
     <ProjectSettingsDialog
-      subject={{ scope: "calendar", place: defaults.target }}
+      subject={{ scope: "calendar", place: open.editor.target }}
       {mobileLayout}
+      suspended={open.over !== null || open.cover === "settings"}
       onClose={requestCloseDefaults}
-      onDirtyChange={setDirty}
+      onDirtyChange={(dirty) => setDirty("editor", dirty)}
+      onOpenIdleSettings={openIdleSettings}
+      onOpenGroupDefaults={openGroupDefaults}
     />
   {/key}
-  {#if defaults.confirmingDiscard}
+  {#if open.over}
+    <ProjectSettingsDialog
+      subject={{ scope: "calendar", place: open.over.target }}
+      {mobileLayout}
+      suspended={open.cover === "settings"}
+      onClose={requestCloseDefaults}
+      onDirtyChange={(dirty) => setDirty("over", dirty)}
+      onOpenIdleSettings={openIdleSettings}
+    />
+  {/if}
+  {#if open.cover === "confirming-discard"}
     <ConfirmDialog
       title={t("calendar.view.discardUnsavedTitle")}
       message={t("calendar.view.changesLost")}
       confirmLabel={t("calendar.view.discard")}
       cancelLabel={t("common.cancel")}
-      onConfirm={() => {
-        defaults = { phase: "closed" };
-      }}
+      onConfirm={leaveShownEditor}
       onCancel={() => {
-        if (defaults.phase === "editing") defaults = { ...defaults, confirmingDiscard: false };
+        if (defaults.phase === "open") defaults = { ...defaults, cover: "none" };
       }}
     />
   {/if}

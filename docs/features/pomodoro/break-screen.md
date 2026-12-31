@@ -22,6 +22,12 @@ A native Rust guard keeps the overlay on top, follows display changes, holds pow
 - On GNOME, a watcher process runs while shortcuts are suppressed. It restores them if the app ends first, for example after a crash or a forced kill. If the watcher cannot restore them, the next launch does.
 - The app removes the restore file only after the live shortcuts match it. The app reuses a pending record instead of recapturing it, and keeps an unreadable record aside for manual recovery, so a crash never loses the original shortcuts.
 
+## Android
+
+On Android, the break screen is a layer inside the app that covers every other surface. It uses the same visibility rules, settings, and committed native state as the desktop screen. It uses the colors of the desktop screen in each state, and it shows no time after the break ends. Its touch buttons extend the break, end it early after the configured number of taps, or return to focus. The Back gesture does nothing while the layer shows. The layer does not block anything outside the app, so the user can still go to the home screen or to other apps. The layer plays no sound, because the Focus notification alerts the user at each phase end.
+
+The layer also shows a break that another device runs, while this phone has no run of its own. The user can end that break early or return to focus from the phone, and the layer closes at once when the user does so. An extension of that break stays on the device that runs it.
+
 ## Deadline
 
 The countdown uses the persisted absolute phase deadline, so a slow WebView does not restart it. The break-start sound plays when the screen is visible.

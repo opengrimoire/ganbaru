@@ -31,7 +31,7 @@
   import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
   import ImagePlus from "@lucide/svelte/icons/image-plus";
   import ListChecks from "@lucide/svelte/icons/list-checks";
-  import Mic from "@lucide/svelte/icons/mic";
+  import AudioLines from "@lucide/svelte/icons/audio-lines";
   import Palette from "@lucide/svelte/icons/palette";
   import Pin from "@lucide/svelte/icons/pin";
   import PinOff from "@lucide/svelte/icons/pin-off";
@@ -724,7 +724,7 @@
     <span class="menu-item"><Camera strokeWidth={1.5} /><span class="min-w-0 flex-1 truncate">{t("quickNotes.images.takePhoto")}</span></span>
     <span class="menu-item"><ImagePlus strokeWidth={1.5} /><span class="min-w-0 flex-1 truncate">{t("quickNotes.images.add")}</span></span>
     <span class="menu-item" data-cursor="quick-notes-add-drawing"><Brush strokeWidth={1.5} /><span class="min-w-0 flex-1 truncate">{t("quickNotes.drawing.add")}</span></span>
-    <span class="menu-item" data-cursor="quick-notes-add-recording"><Mic strokeWidth={1.5} /><span class="min-w-0 flex-1 truncate">{t("quickNotes.recordings.add")}</span></span>
+    <span class="menu-item" data-cursor="quick-notes-add-recording"><AudioLines strokeWidth={1.5} /><span class="min-w-0 flex-1 truncate">{t("quickNotes.recordings.add")}</span></span>
     <span class="menu-item"><ListChecks strokeWidth={1.5} /><span class="min-w-0 flex-1 truncate">{t("quickNotes.checklist.show")}</span></span>
   </div>
 {/snippet}
@@ -1039,7 +1039,7 @@
                 <Brush class="size-4" strokeWidth={1.5} />
               </span>
               <span data-cursor="quick-notes-editor-record" data-scene-hover="editor-record" class={cn(EDITOR_BUTTON_CLASS, hovered("editor-record") && ACTION_ACTIVE_CLASS)}>
-                <Mic class="size-4" strokeWidth={1.5} />
+                <AudioLines class="size-4" strokeWidth={1.5} />
               </span>
               <span class={EDITOR_BUTTON_CLASS}><ListChecks class="size-4" strokeWidth={1.5} /></span>
               <span class={EDITOR_BUTTON_CLASS}><Archive class="size-4" strokeWidth={1.5} /></span>
@@ -1067,7 +1067,7 @@
       <div
         bind:this={picker}
         data-scene-cover
-        class="surface-floating absolute z-40 flex max-h-75 w-floating-sm flex-col overflow-hidden"
+        class="surface-floating absolute z-40 flex w-floating-sm flex-col overflow-hidden"
         style:left={`${pickerPlace?.left ?? 0}px`}
         style:top={`${pickerPlace?.top ?? 0}px`}
         style:visibility={pickerPlace ? undefined : "hidden"}

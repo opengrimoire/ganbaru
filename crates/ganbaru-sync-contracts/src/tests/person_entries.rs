@@ -356,6 +356,7 @@ fn malformed_person_entries_are_refused() {
         "authorization-person-device-remove",
         "authorization-space-parent",
         "authorization-space-close",
+        "authorization-space-membership",
     ] {
         let (kind, bytes) = entry_bytes(name);
         assert!(device_signed_raw(kind, &bytes).is_ok(), "{name}");
@@ -378,6 +379,13 @@ fn malformed_person_entries_are_refused() {
     parent[16] = 0xff;
     assert_eq!(
         device_signed_raw(kind, &parent),
+        Err(AuthorizationError::Codec(CodecError::Malformed(
+            "space membership"
+        )))
+    );
+    let (kind, _) = entry_bytes("authorization-space-membership");
+    assert_eq!(
+        device_signed_raw(kind, &[2]),
         Err(AuthorizationError::Codec(CodecError::Malformed(
             "space membership"
         )))

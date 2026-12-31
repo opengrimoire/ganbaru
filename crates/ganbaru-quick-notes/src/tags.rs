@@ -7,8 +7,8 @@ use sqlx::{FromRow, Sqlite, SqlitePool, Transaction};
 use super::order::{OrderedRow, placement, take_key};
 use super::{validate_background, validate_color, validate_id};
 
-/// Local create rule; synchronized devices can hold more tags.
-const MAX_TAGS: usize = 9;
+/// Local create rule far above real use; synchronized devices can hold more tags.
+pub(crate) const MAX_TAGS: usize = 100;
 const MAX_TAG_NAME_CHARS: usize = 40;
 
 /// Stable tag write outcomes, independent of diagnostic wording.

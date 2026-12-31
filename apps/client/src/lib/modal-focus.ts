@@ -145,10 +145,50 @@ export function captureFocusReturn(): (surface?: HTMLElement | null) => void {
   };
 }
 
-/** Focus a modal, contain Tab navigation, and return focus when it closes. */
+/**
+ * Remember what has the keyboard, with the caret of rich text, before a shortcut opens a surface over it.
+ *
+ * Text fields keep their own caret. Rich text loses it once another field takes the selection, so it is put back.
+ *
+ * @returns A function that gives the keyboard back when the surface closes.
+ */
+export function captureFocusOrigin(): () => void {
+  const active = document.activeElement;
+  const origin = active instanceof HTMLElement && active !== document.body ? active : null;
+  const selection = document.getSelection();
+  const caret = origin?.isContentEditable && selection && selection.rangeCount > 0
+    ? selection.getRangeAt(0).cloneRange()
+    : null;
+
+  return () => {
+    if (!origin?.isConnected) return;
+    origin.focus({ preventScroll: true });
+    const current = document.getSelection();
+    if (!caret || !current || !origin.contains(caret.commonAncestorContainer)) return;
+    current.removeAllRanges();
+    current.addRange(caret);
+  };
+}
+
+/**
+ * Focus an element for a key press, so its `:focus-visible` highlight shows.
+ *
+ * Focus that a script moves away from an element focused with the pointer, such as a text field a person clicked into,
+ * does not match `:focus-visible` by itself. A browser that ignores the option focuses as usual.
+ */
+export function focusFromKeyboard(element: HTMLElement | null | undefined): void {
+  element?.focus({ focusVisible: true });
+}
+
+/**
+ * Focus a modal, contain Tab navigation, and return focus when it closes.
+ *
+ * `fromKeyboard` shows the focus highlight at once, for a modal that a shortcut opened.
+ */
 export function activateModalFocus(
   container: HTMLElement,
   initialFocus: HTMLElement | null = null,
+  fromKeyboard = false,
 ): () => void {
   const returnFocus = captureFocusReturn();
   const handleKeydown = (event: KeyboardEvent): void => {
@@ -157,7 +197,8 @@ export function activateModalFocus(
   document.addEventListener("keydown", handleKeydown, true);
   queueMicrotask(() => {
     const target = initialFocus ?? visibleFocusableElements(container)[0] ?? container;
-    target.focus();
+    if (fromKeyboard) focusFromKeyboard(target);
+    else target.focus();
   });
 
   return () => {

@@ -109,6 +109,7 @@ GANBARU_SERVER_BINARY="$PWD/target/debug/ganbaru-server" cargo test --locked -p 
 | CH9 | Needs C. On B, create a private channel listing A and C. Try Leave channel on B. Name C as the next admin. On C, remove A from the channel. | B cannot leave without naming C. After B leaves, C is admin and C's computer hosts the channel. A loses the channel. | | |
 | CH10 | Needs C. On B, create a private channel listing nobody. Choose Leave channel and name C. Create another listing nobody. Choose Leave channel, then Delete channel, and confirm. | C becomes admin of the first channel, and C's computer hosts it. The second stops being shared and moves to B's archived channels. | | |
 | CH11 | Close B's desktop. On P, start a direct message with A from Project 1's rail. Open B's desktop, then close it. On P, start a private channel listing A, and discard it. Reopen B's desktop. | P shows the first as starting until B's desktop creates it, then as created until it arrives. The conversation then replaces it. The discarded one is never created. | | |
+| CH12 | Needs C in Project 1. In an open channel, post from A, B, and C. On A, open the channel's edit dialog, turn Private on, and keep only B. Post again from A and B. | B keeps the channel and every message, with a lock. The channel leaves C's sidebar, and C gets none of the new messages. A and B still see C's name on C's earlier messages. | | |
 
 ## Levels by kind
 

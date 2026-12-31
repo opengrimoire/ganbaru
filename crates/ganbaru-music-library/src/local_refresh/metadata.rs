@@ -1,3 +1,5 @@
+mod matroska;
+
 use crate::validation::bounded_item_description;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -5,7 +7,9 @@ use std::path::Path;
 
 const MAX_TAG_BYTES: usize = 16 * 1024 * 1024;
 const MAX_COMMENT_SCAN_BYTES: usize = 2 * 1024 * 1024;
-const MAX_MP4_METADATA_BYTES: usize = 32 * 1024 * 1024;
+const MAX_MP4_METADATA_BYTES: u64 = 32 * 1024 * 1024;
+/// Atoms read at the top level before an MP4 file counts as malformed.
+const MAX_MP4_TOP_LEVEL_ATOMS: usize = 4_096;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct LocalTags {
@@ -41,24 +45,26 @@ pub(super) fn read_tags(path: &Path, extension: &str) -> Result<LocalTags, Strin
     Ok(LocalTags::default())
 }
 
+/// Reads the length that the container of a file names, without decoding any media. Returns
+/// `None` when it names none or the container has no reader here.
 pub(super) fn read_container_duration_ms(
     path: &Path,
     extension: &str,
 ) -> Result<Option<i64>, String> {
-    if !matches!(extension, "m4a" | "m4v" | "mov" | "mp4") {
+    let is_matroska = matches!(extension, "mkv" | "webm");
+    if !is_matroska && !matches!(extension, "m4a" | "m4v" | "mov" | "mp4") {
         return Ok(None);
     }
-    let mut file =
-        File::open(path).map_err(|error| format!("MP4 duration open failed: {error}"))?;
-    let length = file
-        .metadata()
-        .map_err(|error| format!("MP4 duration inspection failed: {error}"))?
-        .len()
-        .min(MAX_MP4_METADATA_BYTES as u64) as usize;
-    let mut bytes = vec![0_u8; length];
-    file.read_exact(&mut bytes)
-        .map_err(|error| format!("MP4 duration read failed: {error}"))?;
-    find_mp4_duration(&bytes, 0, bytes.len(), 0)
+    let mut file = File::open(path).map_err(|error| format!("duration open failed: {error}"))?;
+    if is_matroska {
+        return matroska::read_duration_ms(&mut file);
+    }
+    let Some(movie) = read_mp4_movie(&mut file)? else {
+        return Ok(None);
+    };
+    // A fragmented file can name no length here, as zero.
+    let duration = find_mp4_duration(&movie, 0, movie.len(), 1)?;
+    Ok(duration.filter(|duration| *duration > 0))
 }
 
 fn read_id3v2(file: &mut File) -> Result<LocalTags, String> {
@@ -252,17 +258,58 @@ fn parse_wav_info_entries(bytes: &[u8], tags: &mut LocalTags) -> Result<(), Stri
 }
 
 fn read_mp4(file: &mut File) -> Result<LocalTags, String> {
+    let mut tags = LocalTags::default();
+    if let Some(movie) = read_mp4_movie(file)? {
+        parse_mp4_atoms(&movie, 0, movie.len(), 1, &mut tags)?;
+    }
+    Ok(tags)
+}
+
+/// Reads the content of the `moov` atom, which holds the tags and the length. Many files keep it
+/// after the media data, so the search steps over the atoms before it without reading them.
+fn read_mp4_movie(file: &mut File) -> Result<Option<Vec<u8>>, String> {
     let length = file
         .metadata()
         .map_err(|error| format!("MP4 metadata inspection failed: {error}"))?
-        .len()
-        .min(MAX_MP4_METADATA_BYTES as u64) as usize;
-    let mut bytes = vec![0_u8; length];
-    file.read_exact(&mut bytes)
-        .map_err(|error| format!("MP4 metadata read failed: {error}"))?;
-    let mut tags = LocalTags::default();
-    parse_mp4_atoms(&bytes, 0, bytes.len(), 0, &mut tags)?;
-    Ok(tags)
+        .len();
+    let failed = |error: std::io::Error| format!("MP4 metadata read failed: {error}");
+    let mut position = 0_u64;
+    for _ in 0..MAX_MP4_TOP_LEVEL_ATOMS {
+        let mut header = [0_u8; 8];
+        let mut header_size = header.len() as u64;
+        if position.saturating_add(header_size) > length {
+            return Ok(None);
+        }
+        file.seek(SeekFrom::Start(position)).map_err(failed)?;
+        file.read_exact(&mut header).map_err(failed)?;
+        let size = match u32::from_be_bytes(header[..4].try_into().unwrap()) {
+            // The atom reaches the end of the file.
+            0 => length - position,
+            // A larger number follows the name.
+            1 => {
+                let mut large_size = [0_u8; 8];
+                header_size += large_size.len() as u64;
+                file.read_exact(&mut large_size).map_err(failed)?;
+                u64::from_be_bytes(large_size)
+            }
+            size => u64::from(size),
+        };
+        let end = position.saturating_add(size);
+        if size < header_size || end > length {
+            return Ok(None);
+        }
+        if &header[4..] == b"moov" {
+            let movie_size = size - header_size;
+            if movie_size > MAX_MP4_METADATA_BYTES {
+                return Err("MP4 metadata exceeds the safe read limit".to_string());
+            }
+            let mut movie = vec![0_u8; movie_size as usize];
+            file.read_exact(&mut movie).map_err(failed)?;
+            return Ok(Some(movie));
+        }
+        position = end;
+    }
+    Err("MP4 file has too many atoms before its metadata".to_string())
 }
 
 fn parse_mp4_atoms(
@@ -579,6 +626,55 @@ mod tests {
             Some(95_000)
         );
         std::fs::remove_file(path).unwrap();
+    }
+
+    fn mp4_movie(milliseconds: u32) -> Vec<u8> {
+        let mut mvhd = vec![0; 20];
+        mvhd[12..16].copy_from_slice(&1_000_u32.to_be_bytes());
+        mvhd[16..20].copy_from_slice(&milliseconds.to_be_bytes());
+        let title = mp4_atom(b"\xa9nam", &mp4_data(b"Ending"));
+        let meta = [vec![0; 4], mp4_atom(b"ilst", &title)].concat();
+        let udta = mp4_atom(b"udta", &mp4_atom(b"meta", &meta));
+        mp4_atom(b"moov", &[mp4_atom(b"mvhd", &mvhd), udta].concat())
+    }
+
+    #[test]
+    fn finds_the_mp4_details_after_media_data_of_any_size() {
+        let path = fixture_file("late.mp4", &mp4_atom(b"ftyp", b"isom\0\0\0\0"));
+        let media_size = MAX_MP4_METADATA_BYTES + 1_000;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        std::io::Write::write_all(
+            &mut file,
+            &[
+                1_u32.to_be_bytes().as_slice(),
+                b"mdat",
+                &media_size.to_be_bytes(),
+            ]
+            .concat(),
+        )
+        .unwrap();
+        // A sparse file holds the media data without its bytes.
+        file.set_len(16 + media_size).unwrap();
+        std::io::Write::write_all(&mut file, &mp4_movie(95_000)).unwrap();
+        drop(file);
+        let duration = read_container_duration_ms(&path, "mp4");
+        let tags = read_tags(&path, "mp4");
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(duration, Ok(Some(95_000)));
+        assert_eq!(tags.unwrap().title.as_deref(), Some("Ending"));
+    }
+
+    #[test]
+    fn an_mp4_length_of_zero_or_a_cut_file_is_unknown() {
+        let whole = mp4_movie(95_000);
+        for bytes in [&mp4_movie(0), &whole[..whole.len() - 1]] {
+            let path = fixture_file("unknown.mp4", bytes);
+            assert_eq!(read_container_duration_ms(&path, "mp4"), Ok(None));
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]

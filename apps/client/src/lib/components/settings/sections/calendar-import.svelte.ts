@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { importPickedCalendarFile, pickCalendarFiles } from "$lib/api/calendar-import";
 import {
   isPreservedDataOmissionMessage,
   timingTooLargeImportLabel,
@@ -12,10 +12,8 @@ import {
   EMPTY_CALENDAR_IMPORT_TOTALS,
   isCalendarImportBusy,
   runCalendarImport,
-  type CalendarImportEntry,
   type CalendarImportEntryResult,
   type CalendarImportPhase,
-  type CalendarImportSourceKind,
   type CalendarImportTotals,
 } from "./calendar-import-flow";
 
@@ -76,32 +74,19 @@ export function createCalendarImport(onMessage: (message: string) => void): Cale
     return visible;
   }
 
-  /**
-   * Parse a single `.ics` payload and upsert it into a calendar grouping keyed by `entry.name`. Same code path for
-   * plain `.ics` files and individual entries inside `.zip` bundles.
-   */
-  async function importEntry(
-    entry: CalendarImportEntry,
-    sourceKind: CalendarImportSourceKind,
-  ): Promise<CalendarImportEntryResult> {
-    const { parseIcs } = await import("$lib/calendar/ics/parser");
-    const parsed = parseIcs(entry.contents);
-    const hasPreservation = (parsed.preservation?.objects.length ?? 0) > 0;
-    if (parsed.events.length === 0 && !hasPreservation) {
-      return { ...EMPTY_CALENDAR_IMPORT_TOTALS, warnings: parsed.warnings };
-    }
-    const target = await calendars.findOrCreateImported(entry.name);
-    const summary = await calendar.bulkImport(parsed.events, target.id, {
-      preservation: parsed.preservation,
-      sourceName: entry.name,
-      sourceKind,
-    });
+  /** Imports one picked file and shows its calendar and events. */
+  async function importEntry(position: number): Promise<CalendarImportEntryResult> {
+    const { imported, fileWarnings } = await importPickedCalendarFile(position);
+    if (!imported) return { ...EMPTY_CALENDAR_IMPORT_TOTALS, warnings: fileWarnings };
+    const { calendar: target, summary } = imported;
+    calendars.addImported(target);
+    await calendar.showImported(summary);
     return {
       added: summary.added,
       updated: summary.updated,
       skippedOlder: summary.skippedOlder,
       calendars: 1,
-      warnings: [...summary.warnings, ...parsed.warnings],
+      warnings: [...summary.warnings, ...fileWarnings],
     };
   }
 
@@ -163,7 +148,7 @@ export function createCalendarImport(onMessage: (message: string) => void): Cale
       if (isCalendarImportBusy(phase)) return false;
       warnings = [];
       const outcome = await runCalendarImport({
-        pick: () => invoke<CalendarImportEntry[] | null>("vault_pick_and_read_ics_import"),
+        pick: pickCalendarFiles,
         importEntry,
         onPhase: (next) => {
           phase = next;

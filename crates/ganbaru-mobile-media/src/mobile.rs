@@ -104,6 +104,34 @@ pub struct MobileAudioDocument {
     pub size_bytes: Option<u64>,
 }
 
+/// Where the installed package holds a file it stores without compression.
+#[derive(Clone, Debug, Deserialize)]
+pub struct MobileAsset {
+    path: String,
+    offset: u64,
+    length: u64,
+}
+
+impl MobileAsset {
+    /// Reads the file.
+    pub fn read(&self) -> Result<Vec<u8>, String> {
+        use std::io::{Read as _, Seek as _, SeekFrom};
+        let read = || {
+            let mut package = std::fs::File::open(&self.path)?;
+            package.seek(SeekFrom::Start(self.offset))?;
+            let mut bytes = Vec::new();
+            package.take(self.length).read_to_end(&mut bytes)?;
+            Ok::<_, std::io::Error>(bytes)
+        };
+        let bytes = read().map_err(|error| format!("read a file of the app package: {error}"))?;
+        if bytes.len() as u64 == self.length {
+            Ok(bytes)
+        } else {
+            Err("a file of the app package is incomplete".into())
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct PickAudioDocumentResponse {
     document: Option<MobileAudioDocument>,
@@ -201,6 +229,15 @@ impl<R: Runtime> MobileMedia<R> {
         .await
     }
 
+    /// Finds a file of the installed package that is stored without compression.
+    pub async fn asset_location(&self, name: &str) -> Result<MobileAsset, String> {
+        #[derive(Serialize)]
+        struct AssetRequest<'a> {
+            name: &'a str,
+        }
+        self.command("assetLocation", AssetRequest { name }).await
+    }
+
     pub async fn pick_artwork_file(&self) -> Result<Option<String>, String> {
         self.command::<PickArtworkFileResponse>("pickArtworkFile", ())
             .await
@@ -233,7 +270,7 @@ impl<R: Runtime> MobileMedia<R> {
             .map(|response| response.document)
     }
 
-    /// Copies a picked audio document to `path` inside the app's private storage, reading at most
+    /// Copies a picked audio document, or one of a selected library folder, to `path` inside the app's private storage, reading at most
     /// `max_bytes`. The copy replaces an earlier file at `path` only once it is complete.
     pub async fn copy_audio_document(
         &self,

@@ -532,10 +532,26 @@ export async function sendScheduledChatMessageNow(
   }));
 }
 
-export async function dispatchDueScheduledChatMessages(): Promise<ChatScheduledMessageDispatchRead> {
-  return parseChatScheduledMessageDispatch(await invoke<unknown>("chat_dispatch_due_scheduled_messages", {
-    dbUrl: await ensureDbUrl(),
-  }));
+/**
+ * Calls back with every pass of the native dispatcher that sent or failed scheduled messages. The event also
+ * carries `null` for other organizational changes, which this ignores. Android dispatches nothing, so its build
+ * listens for nothing and keeps the Tauri event module out of its bundle.
+ */
+export async function listenForScheduledChatDispatch(
+  onDispatch: (dispatch: ChatScheduledMessageDispatchRead) => void,
+): Promise<() => void> {
+  if (typeof __GANBARU_BUILD_PLATFORM__ !== "undefined" && __GANBARU_BUILD_PLATFORM__ === "android") {
+    return () => undefined;
+  }
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<unknown>("chat://organization-change", ({ payload }) => {
+    if (payload === null) return;
+    try {
+      onDispatch(parseChatScheduledMessageDispatch(payload));
+    } catch (error: unknown) {
+      console.error("Invalid scheduled Chat message notice", error);
+    }
+  });
 }
 
 export async function readChatChannelPage(

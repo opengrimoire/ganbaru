@@ -11,9 +11,9 @@
   import WelcomeMusicTabSceneFrame from "./WelcomeMusicTabSceneFrame.svelte";
 
   /**
-   * The desktop welcome screen after the browser extension: which music services the extension may play, and a scene that
-   * turns on the next one. Without the extension it says what to do once it is installed. Nothing here holds the tour
-   * back, and a person who uses one service can leave the other off.
+   * The desktop welcome screen after the browser extension: one row that says which music services the extension may
+   * play, and a scene that turns on the next one. Without the extension it says what to do once it is installed. Nothing
+   * here holds the tour back, and a person who uses one service can leave the other off.
    */
   const SERVICES: readonly MusicTabService[] = ["youtube", "spotify"];
   const { t } = getLocalization();
@@ -21,13 +21,14 @@
 
   const granted = $derived(SERVICES.filter((service) => access.view(service) === "granted"));
   const missing = $derived(SERVICES.find((service) => access.view(service) !== "granted") ?? null);
-
-  function missingMessage(service: MusicTabService): string {
-    const view = access.view(service);
+  const message = $derived.by(() => {
+    if (!missing) return t("vaultSetup.musicTabs.on");
+    const view = access.view(missing);
     if (view === "reload") return t("music.tabAccess.reload");
-    if (view !== "turn-on") return t("vaultSetup.musicTabs.installFirst");
-    return granted.length === 0 ? t("vaultSetup.musicTabs.turnOn") : t(`music.tabAccess.${service}.turnOn`);
-  }
+    const [on] = granted;
+    if (on) return t(`vaultSetup.musicTabs.onlyOn.${on}`);
+    return view === "turn-on" ? t("vaultSetup.musicTabs.turnOn") : t("vaultSetup.musicTabs.installFirst");
+  });
 
   async function checkAgain(): Promise<boolean> {
     const before = granted.length;
@@ -44,20 +45,15 @@
       {#if missing && access.view(missing) === "checking"}
         <Loading layout="inline" showLabel label={t("settings.distractions.extension.checking")} />
       {:else}
-        <!-- Success offers nothing to retry, and the screen keeps looking by itself. -->
-        {#each granted as service (service)}
-          <Notice icon={CircleCheck} role="status" copy={false} message={t(`music.tabAccess.${service}.on`)} />
-        {/each}
-        {#if missing}
-          <Notice
-            icon={CircleDashed}
-            role="status"
-            copy={false}
-            message={missingMessage(missing)}
-            onRetry={checkAgain}
-            retryLabel={t("vaultSetup.extension.checkAgain")}
-          />
-        {/if}
+        <!-- With both services on there is nothing to retry, and the screen keeps looking by itself. -->
+        <Notice
+          icon={granted.length > 0 ? CircleCheck : CircleDashed}
+          role="status"
+          copy={false}
+          {message}
+          onRetry={missing ? checkAgain : undefined}
+          retryLabel={t("vaultSetup.extension.checkAgain")}
+        />
       {/if}
     </div>
   {/snippet}

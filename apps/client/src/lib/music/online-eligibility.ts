@@ -1,4 +1,5 @@
 import type { MusicItemAvailability, MusicLibrarySourceKind, MusicYouTubeResolutionState } from "$lib/music/library/contracts";
+import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
 
 /** Whether a library item plays in a browser tab instead of from a local file. */
 export function isOnlineMusicSourceKind(kind: MusicLibrarySourceKind): boolean {
@@ -28,4 +29,10 @@ export interface MusicPlayableItemFields {
  */
 export function musicItemCountsAsPlayable(item: MusicPlayableItemFields): boolean {
   return isOnlineMusicSourceKind(item.sourceKind) ? onlineResolutionAllowsPlayback(item.youtubeResolutionState) : item.availability === "available";
+}
+
+/** Whether an item can play on this device, which has no players for online items on some platforms. */
+export function musicItemPlaysHere(item: MusicPlayableItemFields): boolean {
+  return musicItemCountsAsPlayable(item)
+    && (!isOnlineMusicSourceKind(item.sourceKind) || platformHasCapability(BUILD_PLATFORM_PROFILE, "music.youtube"));
 }

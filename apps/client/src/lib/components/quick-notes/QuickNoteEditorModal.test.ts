@@ -2,9 +2,13 @@
 
 import { flushSync, mount, unmount, type ComponentProps } from "svelte";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createQuickNote, getQuickNote, QuickNoteWriteError, updateQuickNote } from "$lib/api/quick-notes";
+import { createQuickNote, getQuickNote, QuickNoteWriteError, readQuickNoteRecording, updateQuickNote } from "$lib/api/quick-notes";
+import { startDictation, transcribeRecording } from "$lib/api/dictation";
+import { readRecordingTranscript, saveRecordingTranscript } from "$lib/api/recording-transcripts";
+import { DictationError, type DictationMessage, type DictationWord } from "$lib/dictation/types";
 import type { Drawing } from "$lib/quick-notes/drawing";
-import { QUICK_NOTE_IMAGE_LIMIT, type QuickNote, type QuickNoteImage } from "$lib/quick-notes/types";
+import { getDictation } from "$lib/stores/dictation.svelte";
+import { QUICK_NOTE_IMAGE_LIMIT, type QuickNote, type QuickNoteImage, type QuickNoteRecording } from "$lib/quick-notes/types";
 import { lightTheme } from "$lib/themes";
 import QuickNoteEditorModal from "./QuickNoteEditorModal.svelte";
 
@@ -12,8 +16,14 @@ vi.mock("$lib/api/quick-notes", async (importOriginal) => ({
   ...await importOriginal<typeof import("$lib/api/quick-notes")>(),
   createQuickNote: vi.fn(),
   getQuickNote: vi.fn(),
+  readQuickNoteRecording: vi.fn(),
   updateQuickNote: vi.fn(),
+  saveQuickNoteChecklist: vi.fn(async (_noteId: string, _base: unknown, items: unknown) => items),
 }));
+
+vi.mock("$lib/api/dictation", () => ({ startDictation: vi.fn(), transcribeRecording: vi.fn() }));
+
+vi.mock("$lib/api/recording-transcripts", () => ({ readRecordingTranscript: vi.fn(), saveRecordingTranscript: vi.fn() }));
 
 const { readDrawing } = vi.hoisted(() => ({ readDrawing: vi.fn() }));
 
@@ -328,6 +338,50 @@ describe("QuickNoteEditorModal", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("runs its shortcuts while the title or the body is being edited, and leaves the text keys to them", async () => {
+    mountEditor();
+    const press = (key: string, modifiers: KeyboardEventInit = { ctrlKey: true }): KeyboardEvent => {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...modifiers });
+      titleInput().dispatchEvent(event);
+      flushSync();
+      return event;
+    };
+    titleInput().focus();
+
+    press("p");
+    expect(buttonWithLabel("Unpin note").title).toBe("Unpin note (Ctrl + P)");
+
+    press("t");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.activeElement?.textContent).toContain("No tag");
+    document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.activeElement).toBe(titleInput());
+
+    press("r");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.activeElement?.closest("[role='dialog']")?.getAttribute("aria-label")).toBe("Remind me");
+    document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.activeElement).toBe(titleInput());
+
+    expect(press("a").defaultPrevented).toBe(false);
+    expect(press("c").defaultPrevented).toBe(false);
+    expect(press("Delete", {}).defaultPrevented).toBe(false);
+    expect(press("d").defaultPrevented).toBe(true);
+  });
+
+  it("restores or deletes a note in Trash with the shortcuts that archive or trash another", () => {
+    const onRestore = vi.fn();
+    const onDelete = vi.fn();
+    mountEditor({ note: { ...note, trashedAt: "2026-11-21T10:00:00.000Z" }, onRestore, onDelete });
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "d", ctrlKey: true, cancelable: true }));
+    expect(onRestore).toHaveBeenCalledOnce();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", ctrlKey: true, shiftKey: true, cancelable: true }));
+    expect(onDelete).toHaveBeenCalledOnce();
+  });
+
   it("shows restore and permanent deletion for a note in Trash, without editing tools", () => {
     const onRestore = vi.fn();
     mountEditor({ note: { ...note, trashedAt: "2026-11-21T10:00:00.000Z" }, mobileLayout: true, onRestore });
@@ -337,6 +391,26 @@ describe("QuickNoteEditorModal", () => {
     expect(buttonWithLabel("Delete note permanently")).toBeTruthy();
     buttonWithLabel("Restore note").click();
     expect(onRestore).toHaveBeenCalledOnce();
+  });
+
+  it("shows the look of a tag while it is created, and the note's own again once that is canceled", async () => {
+    mountEditor();
+    const surface = (): string => target.querySelector<HTMLElement>("[style*='--quick-editor-bg']")?.style.getPropertyValue("--quick-editor-bg") ?? "";
+    const own = surface();
+    expect(own).not.toBe("");
+
+    buttonWithLabel("Note tag").click();
+    await vi.advanceTimersByTimeAsync(0);
+    buttonWithText("New tag").click();
+    await vi.advanceTimersByTimeAsync(0);
+    flushSync();
+    expect(surface()).not.toBe(own);
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    flushSync();
+    expect(surface()).toBe(own);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(updateQuickNote).not.toHaveBeenCalled();
   });
 
   describe("drawings", () => {
@@ -455,5 +529,175 @@ describe("QuickNoteEditorModal", () => {
       await settle();
       expect(drawingEditor()).not.toBeNull();
     });
+  });
+});
+
+describe("QuickNoteEditorModal voice", () => {
+  beforeEach(() => vi.stubGlobal("CSS", { escape: (value: string) => value }));
+
+  const recording: QuickNoteRecording = { sha256: "b".repeat(64), contentType: "audio/ogg", byteSize: 20, durationMs: 4_000 };
+
+  function words(...texts: string[]): DictationWord[] {
+    return texts.map((text, index) => ({ text, join: false, start: index * 0.4, end: index * 0.4 + 0.3 }));
+  }
+
+  async function settle(): Promise<void> {
+    await vi.advanceTimersByTimeAsync(0);
+    flushSync();
+  }
+
+  async function press(label: string): Promise<void> {
+    buttonWithLabel(label).click();
+    await settle();
+  }
+
+  function transcript(): HTMLElement | null {
+    return target.querySelector(".quick-note-transcript");
+  }
+
+  /** Plays audio the test moves by hand. */
+  function stubAudio(): EventTarget & { currentTime: number } {
+    const audio = Object.assign(new EventTarget(), {
+      currentTime: 0,
+      src: "",
+      preload: "",
+      play: async () => { audio.dispatchEvent(new Event("play")); },
+      pause: () => { audio.dispatchEvent(new Event("pause")); },
+      load: () => undefined,
+      removeAttribute: () => undefined,
+    });
+    vi.stubGlobal("Audio", function Audio() { return audio; });
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:recording");
+    vi.spyOn(URL, "revokeObjectURL").mockReturnValue(undefined);
+    return audio;
+  }
+
+  beforeEach(() => {
+    vi.mocked(readRecordingTranscript).mockResolvedValue(null);
+    vi.mocked(saveRecordingTranscript).mockResolvedValue(undefined);
+  });
+
+  it("shows and hides the words of a recording below it and leaves the text of the note alone", async () => {
+    vi.mocked(transcribeRecording).mockResolvedValue(words("Comprar", "pan."));
+    mountEditor({ note: { ...note, recordings: [recording], runs: [{ content: "Hoy", bold: false, italic: false, underline: false }] } });
+    expect(transcribeRecording).not.toHaveBeenCalled();
+    await press("Show transcription");
+    expect(vi.mocked(transcribeRecording).mock.calls[0]?.slice(0, 2)).toEqual([recording, ["en", "es", "it", "pt"]]);
+    expect(saveRecordingTranscript).toHaveBeenCalledWith(recording.sha256, words("Comprar", "pan."));
+    expect(transcript()?.textContent).toBe("Comprar pan.");
+    expect(body().textContent).not.toContain("Comprar");
+
+    await press("Hide transcription");
+    expect(transcript()).toBeNull();
+  });
+
+  it("copies the words of a recording", async () => {
+    const writeText = vi.fn(async () => undefined);
+    const clipboard: Clipboard = Object.assign(new EventTarget(), {
+      writeText,
+      write: async () => undefined,
+      read: async () => [],
+      readText: async () => "",
+    });
+    vi.spyOn(navigator, "clipboard", "get").mockReturnValue(clipboard);
+    vi.mocked(readRecordingTranscript).mockResolvedValue(words("Comprar", "pan."));
+    mountEditor({ note: { ...note, recordings: [recording] } });
+    await press("Show transcription");
+    expect(transcribeRecording).not.toHaveBeenCalled();
+    await press("Copy transcription");
+    expect(writeText).toHaveBeenCalledWith("Comprar pan.");
+  });
+
+  it("shows the words of a recording in a note in Trash", async () => {
+    vi.mocked(readRecordingTranscript).mockResolvedValue(words("Hola."));
+    mountEditor({ note: { ...note, trashedAt: "2026-11-21T10:00:00.000Z", recordings: [recording] } });
+    await press("Show transcription");
+    expect(transcript()?.textContent).toBe("Hola.");
+  });
+
+  it("says that a recording has no speech, and offers another try after a failure", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.mocked(transcribeRecording).mockRejectedValueOnce(new DictationError("failed", "broken"));
+    mountEditor({ note: { ...note, recordings: [recording] } });
+    await press("Show transcription");
+    expect(target.textContent).toContain("This recording could not be transcribed");
+    vi.mocked(transcribeRecording).mockResolvedValueOnce([]);
+    await press("Retry");
+    expect(target.textContent).toContain("No speech was heard in this recording");
+  });
+
+  it("marks the word being said and plays from a pressed word", async () => {
+    const audio = stubAudio();
+    vi.mocked(readQuickNoteRecording).mockResolvedValue(new ArrayBuffer(4));
+    vi.mocked(readRecordingTranscript).mockResolvedValue(words("Uno", "dos", "tres."));
+    mountEditor({ note: { ...note, recordings: [recording] } });
+    await press("Show transcription");
+    const marked = (): (string | null)[] =>
+      [...target.querySelectorAll(".quick-note-transcript [data-current]")].map((word) => word.textContent);
+    expect(marked()).toEqual([]);
+
+    target.querySelector<HTMLElement>('[data-word="1"]')?.click();
+    await settle();
+    expect(audio.currentTime).toBe(0.4);
+    expect(marked()).toEqual(["dos"]);
+
+    audio.currentTime = 0.9;
+    await press("Pause recording");
+    expect(marked()).toEqual(["tres."]);
+  });
+
+  it("dictates into a new item of a checklist and stops on Escape before the note closes", async () => {
+    let send: (message: DictationMessage) => void = () => undefined;
+    vi.mocked(startDictation).mockImplementation(async (_languages, _web, onMessage) => {
+      send = onMessage;
+      return { setLanguage: async () => undefined, finish: async () => { onMessage({ kind: "finished" }); }, cancel: () => undefined };
+    });
+    const onClose = vi.fn();
+    mountEditor({ onClose, note: { ...note, checklist: [{ id: "a", text: "Milk", checked: true }] } });
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    buttonWithLabel("Dictate").click();
+    await settle();
+    await vi.advanceTimersByTimeAsync(300);
+    flushSync();
+    expect(getDictation().phase.kind).toBe("listening");
+    const items = [...document.querySelectorAll<HTMLTextAreaElement>("[data-checklist-item] textarea")];
+    expect(items.map((item) => item.value).sort()).toEqual(["", "Milk"]);
+    expect(document.activeElement).toBe(items.find((item) => item.value === ""));
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(getDictation().phase.kind).toBe("idle");
+    expect(onClose).not.toHaveBeenCalled();
+    send({ kind: "level", level: 0 });
+  });
+
+  it("keeps the footer buttons in place while it dictates, with the pill above them", async () => {
+    vi.mocked(startDictation).mockImplementation(async (_languages, _web, onMessage) => ({
+      setLanguage: async () => undefined,
+      finish: async () => { onMessage({ kind: "finished" }); },
+      cancel: () => undefined,
+    }));
+    mountEditor({ note });
+    const footer = document.querySelector("footer");
+    const buttons = [...footer?.querySelectorAll("button") ?? []];
+    const microphone = buttonWithLabel("Dictate");
+    expect(buttons).toContain(microphone);
+    microphone.click();
+    await settle();
+    await vi.advanceTimersByTimeAsync(300);
+    flushSync();
+
+    expect(getDictation().phase.kind).toBe("listening");
+    expect([...footer?.querySelectorAll("button") ?? []]).toEqual(buttons);
+    expect(microphone.getAttribute("aria-pressed")).toBe("true");
+    const pill = document.querySelector("[role='group'][data-dictation-control]");
+    expect(pill).not.toBeNull();
+    expect(footer?.contains(pill)).toBe(false);
+
+    microphone.click();
+    await vi.advanceTimersByTimeAsync(300);
+    flushSync();
+    expect(getDictation().phase.kind).toBe("idle");
+    expect(document.querySelector("[role='group'][data-dictation-control]")).toBeNull();
   });
 });

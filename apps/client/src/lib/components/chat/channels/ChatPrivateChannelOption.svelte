@@ -2,9 +2,9 @@
   import type { CollaborationErrorCode, ShareBlock } from "$lib/api/collaboration";
   import { startsOnEnrolledDesktop } from "$lib/chat/private-conversations";
   import Notice from "$lib/components/ui/Notice.svelte";
-  import Switch from "$lib/components/ui/Switch.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getPrivateConversations, privateConversationsView } from "$lib/stores/private-conversations.svelte";
+  import ChatPrivateChannelRow from "./ChatPrivateChannelRow.svelte";
 
   /**
    * The private choice of a new channel, turned off with the reason when the project is not shared or this device may
@@ -74,16 +74,5 @@
 {#if availability.phase === "failed"}
   <Notice class="text-panel-detail" title={t("collaboration.privateChat.privateOption")} message={t(`collaboration.share.error.${availability.code}`)} onRetry={() => privateConversations.reload(projectId)} retryLabel={t("collaboration.privateChat.retry")} />
 {:else}
-  <div class="private-option">
-    <span class="grid min-w-0 gap-0.5">
-      <span class="text-sm">{t("collaboration.privateChat.privateOption")}</span>
-      {#if hint}<span class="private-hint">{hint}</span>{/if}
-    </span>
-    <Switch checked={enabled} ariaLabel={t("collaboration.privateChat.privateOption")} disabled={disabled || availability.phase !== "open"} onChange={(next) => { enabled = next; }} />
-  </div>
+  <ChatPrivateChannelRow checked={enabled} {hint} disabled={disabled || availability.phase !== "open"} onChange={(next) => { enabled = next; }} />
 {/if}
-
-<style>
-  .private-option { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 0.75rem; }
-  .private-hint { color: var(--muted-foreground); font-size: var(--panel-detail-font-size); line-height: 1.4; }
-</style>

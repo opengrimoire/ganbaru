@@ -48,7 +48,7 @@
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import NotesHierarchyPickerPanel from "$lib/components/notes/navigation/NotesHierarchyPickerPanel.svelte";
   import NotesPageIcon from "$lib/components/notes/pages/NotesPageIcon.svelte";
-  import NotesProjectNavigator from "$lib/components/notes/navigation/NotesProjectNavigator.svelte";
+  import ProjectNavigator from "$lib/components/projects/ProjectNavigator.svelte";
   import MobileContextSwitcher from "$lib/components/mobile/MobileContextSwitcher.svelte";
   import { getMobileTopBarLeading } from "$lib/stores/mobile-top-bar.svelte";
 
@@ -62,7 +62,6 @@
     selectedPage,
     creationFolderId,
     showInactiveProjects,
-    onShowInactiveProjectsChange,
     onProjectSelected,
     onShowHome,
     onOpenExplorer = undefined,
@@ -79,7 +78,6 @@
     selectedPage: NotesPage | null;
     creationFolderId: string | null;
     showInactiveProjects: boolean;
-    onShowInactiveProjectsChange: (value: boolean) => void;
     onProjectSelected: () => void;
     onShowHome: () => void;
     /** Opens the phone explorer panel over an open note. */
@@ -804,20 +802,19 @@
               />
             {/if}
           {:else}
-            <NotesProjectNavigator
+            <ProjectNavigator
               {selectedProjectId}
               selectedGroupId={selectedGroup?.id ?? null}
               {showInactiveProjects}
               panelMode={navigatorMode}
               panelMaxHeight={navigatorPanelMaxHeight}
-              onShowInactiveProjectsChange={onShowInactiveProjectsChange}
               onProjectSelected={() => {
                 navigatorOpen = false;
                 onProjectSelected();
               }}
-              onPageSelected={() => {
-                navigatorOpen = false;
-              }}
+              boundsSelector=".notes-view-root"
+              inProject={onSelectProjectView !== undefined}
+              onClose={() => { navigatorOpen = false; }}
             />
           {/if}
         </div>

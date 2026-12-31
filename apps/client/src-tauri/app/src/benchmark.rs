@@ -66,7 +66,7 @@ fn write_benchmark_state_file(path: &Path, json: &str) -> Result<(), String> {
 /// is closed.
 fn benchmark_db_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let mut path = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    path.push(db::BENCHMARK_SQLITE_FILE);
+    path.push(ganbaru_vault::db::BENCHMARK_SQLITE_FILE);
     Ok(path)
 }
 
@@ -91,7 +91,7 @@ fn delete_benchmark_db_files(app: &tauri::AppHandle) -> Result<(), String> {
 /// previous run does not feed stale data into Phase A.
 #[tauri::command]
 pub(crate) async fn prepare_benchmark_db(app: tauri::AppHandle) -> Result<(), String> {
-    db::close_sqlite_pool(&app, &db::DatabaseTarget::Benchmark.url()).await?;
+    db::close_benchmark_database(&app).await?;
     delete_benchmark_db_files(&app)
 }
 
@@ -99,7 +99,7 @@ pub(crate) async fn prepare_benchmark_db(app: tauri::AppHandle) -> Result<(), St
 /// distinguish run-finished cleanup from run-starting cleanup.
 #[tauri::command]
 pub(crate) async fn teardown_benchmark_db(app: tauri::AppHandle) -> Result<(), String> {
-    db::close_sqlite_pool(&app, &db::DatabaseTarget::Benchmark.url()).await?;
+    db::close_benchmark_database(&app).await?;
     delete_benchmark_db_files(&app)
 }
 
@@ -168,7 +168,7 @@ fn benchmark_relaunch_pending(app: &tauri::AppHandle) -> bool {
 /// requested and the persisted state names a pending benchmark relaunch.
 #[tauri::command]
 pub(crate) fn select_database_target(app: tauri::AppHandle, benchmark: bool) -> String {
-    db::select_database_target(benchmark, || benchmark_relaunch_pending(&app)).url()
+    ganbaru_vault::db::select_database_target(benchmark, || benchmark_relaunch_pending(&app)).url()
 }
 
 #[cfg(test)]

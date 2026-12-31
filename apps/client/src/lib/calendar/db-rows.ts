@@ -9,6 +9,7 @@ import type {
   PomodoroRhythmSource,
   SequencePomodoroRhythmStep,
 } from "$lib/pomodoro/rhythm";
+import type { MusicOutputDevice } from "$lib/music/output-device";
 import { rruleToRecurrence } from "$lib/calendar/rrule";
 import {
   isUtcIso,
@@ -45,6 +46,7 @@ export interface DbCalendarEvent {
   project_group_id: string | null;
   environment_id: string | null;
   playlist_id: string | null;
+  music_output_device: MusicOutputDevice | null;
   color: number | null;
   rrule: string | null;
   notifications: string | null;
@@ -267,6 +269,7 @@ export function mapRow(r: DbCalendarEvent, renderZone: string): CalendarEvent {
   if (r.project_group_id) slim.projectGroupId = r.project_group_id;
   if (r.environment_id) slim.environmentId = r.environment_id;
   if (r.playlist_id) slim.playlistId = r.playlist_id;
+  if (r.music_output_device) slim.musicOutputDevice = r.music_output_device;
   const color = normalizeEventColor(r.color);
   if (color !== undefined) slim.color = color;
   if (r.rrule) {

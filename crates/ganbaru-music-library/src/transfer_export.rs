@@ -66,7 +66,7 @@ pub(super) async fn snapshot_with_budget(
     let signals = budget.read::<(String, String)>(transaction,
         "SELECT item_id, signal FROM music_item_signals WHERE item_id IN (SELECT value FROM json_each(?)) ORDER BY item_id, signal", &["item_id", "signal"], &[&item_ids], MAX_CHILD_ROWS).await?;
     let ranges = budget.read::<(String, i64, i64)>(transaction,
-        "SELECT membership_id, start_ms, end_ms FROM music_membership_skip_ranges WHERE membership_id IN (SELECT id FROM music_playlist_memberships WHERE playlist_id IN (SELECT value FROM json_each(?))) ORDER BY membership_id, ordinal", &["membership_id"], &[&selected], MAX_CHILD_ROWS).await?;
+        "SELECT item_id, start_ms, end_ms FROM music_item_skip_ranges WHERE item_id IN (SELECT value FROM json_each(?)) ORDER BY item_id, ordinal", &["item_id"], &[&item_ids], MAX_CHILD_ROWS).await?;
     let snoozes = budget.read::<MusicSnoozeRow>(transaction,
         "SELECT * FROM music_snoozes WHERE item_id IN (SELECT value FROM json_each(?)) AND (scope = 'all-playlists' OR playlist_id IN (SELECT value FROM json_each(?))) ORDER BY item_id, starts_at_ms, id", &["id", "item_id", "scope", "playlist_id", "reason"], &[&item_ids, &selected], MAX_CHILD_ROWS).await?;
     let roots = budget.read::<(String, String)>(transaction,
@@ -109,10 +109,10 @@ pub(super) async fn snapshot_with_budget(
                 .push(MusicItemSignal::try_from(signal.as_str()).map_err(validation)?);
         }
     }
-    let mut ranges_by_membership: HashMap<String, Vec<MusicInterchangeRange>> = HashMap::new();
-    for (membership, start_ms, end_ms) in ranges {
-        ranges_by_membership
-            .entry(membership)
+    let mut ranges_by_item: HashMap<String, Vec<MusicInterchangeRange>> = HashMap::new();
+    for (item_id, start_ms, end_ms) in ranges {
+        ranges_by_item
+            .entry(item_id)
             .or_default()
             .push(MusicInterchangeRange { start_ms, end_ms });
     }
@@ -154,8 +154,9 @@ pub(super) async fn snapshot_with_budget(
             end_ms: membership.end_ms,
             volume_milli: membership.volume_milli,
             rate_milli: membership.rate_milli,
-            skip_ranges: ranges_by_membership
-                .remove(&membership.id)
+            skip_ranges: ranges_by_item
+                .get(&membership.item_id)
+                .cloned()
                 .unwrap_or_default(),
             snoozes,
         };

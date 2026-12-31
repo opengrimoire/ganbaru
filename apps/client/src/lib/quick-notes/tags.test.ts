@@ -7,6 +7,7 @@ import {
   quickNoteTagVisibleCount,
   quickNoteViewIndexForKey,
   quickNoteViewShortcut,
+  withQuickNoteTagLook,
 } from "$lib/quick-notes/tags";
 
 describe("Quick notes tag shortcuts", () => {
@@ -96,6 +97,19 @@ describe("Quick notes tag colors", () => {
   });
 });
 
+describe("Quick notes tag looks", () => {
+  const note = { color: 3, background: "mountains" } as const;
+
+  it("gives a note the color and background of its tag", () => {
+    expect(withQuickNoteTagLook(note, { color: 5, background: "music" })).toEqual({ color: 5, background: "music" });
+  });
+
+  it("keeps the background of the note when the tag has none, and its whole look without a tag", () => {
+    expect(withQuickNoteTagLook(note, { color: 5, background: null })).toEqual({ color: 5, background: "mountains" });
+    expect(withQuickNoteTagLook(note, null)).toEqual(note);
+  });
+});
+
 describe("Quick notes tag moves", () => {
   const ids = ["a", "b", "c", "d"];
 
@@ -126,11 +140,8 @@ describe("Quick notes tag row overflow", () => {
   it("keeps room for the add button beside tags that all fit", () => {
     expect(quickNoteTagVisibleCount([40, 40, 40], 160, 4, 30, 28)).toBe(3);
     expect(quickNoteTagVisibleCount([40, 40, 40], 159, 4, 30, 28)).toBe(2);
+    expect(quickNoteTagVisibleCount([40, 40, 40], 149, 4, 30, 28)).toBe(1);
     expect(quickNoteTagVisibleCount([], 0, 4, 30, 28)).toBe(0);
-  });
-
-  it("hides at least one tag when only the narrower overflow button fits", () => {
-    expect(quickNoteTagVisibleCount([40, 40, 40], 155, 4, 20, 28)).toBe(2);
   });
 
   it("stops at the first tag that does not fit, so shown tags stay a prefix", () => {

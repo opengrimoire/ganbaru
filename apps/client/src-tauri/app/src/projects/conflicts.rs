@@ -17,7 +17,7 @@ pub async fn projects_conflicts<R: Runtime>(
     project_id: String,
 ) -> Result<ProjectsConflictRead, ProjectsConflictError> {
     let vault_id = crate::vault::active_vault_id(&app)?;
-    let devices = crate::sync::devices::read(&app)?;
+    let devices = crate::vault::devices::read(&app)?;
     let pool = connect_sqlite(app, db_url).await?;
     ganbaru_projects::conflicts::conflicts_from_pool(&pool, &vault_id, &devices, &project_id).await
 }
@@ -31,8 +31,8 @@ pub async fn projects_resolve_conflict<R: Runtime>(
     resolution: ProjectsConflictResolution,
 ) -> Result<ProjectsMutationRows, ProjectsConflictError> {
     let vault_id = crate::vault::active_vault_id(&app)?;
-    let now_ms = crate::sync::now_ms()?;
+    let now_ms = ganbaru_sync_replica::now_ms()?;
     let pool = connect_sqlite(app, db_url).await?;
-    super::guard::require_request(&pool, &resolution).await?;
-    ganbaru_projects::conflicts::resolve_from_pool(&pool, &vault_id, resolution, now_ms).await
+    ganbaru_projects::guarded::projects::resolve_conflict(&pool, &vault_id, resolution, now_ms)
+        .await
 }

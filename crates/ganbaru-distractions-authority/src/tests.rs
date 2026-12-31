@@ -20,11 +20,24 @@ fn active(phase: BlockingPhase, pause_reason: Option<PauseReason>) -> RuntimeAut
     })
 }
 
-/// Every representable authority: inactive, and each phase running or paused for each reason.
+/// A phase that ended while its run waits for the user.
+fn ended(phase: BlockingPhase) -> RuntimeAuthority {
+    RuntimeAuthority::Active(ActivePhase {
+        phase,
+        clock: PhaseClock::Ended {},
+        run_id: "run-1".into(),
+        occurrence_id: None,
+        total_ms: 1_500_000,
+    })
+}
+
+/// Every representable authority: inactive, and each phase running, paused for each reason, or
+/// ended.
 fn every_authority() -> Vec<RuntimeAuthority> {
     let mut states = vec![RuntimeAuthority::Inactive {}];
     for phase in BlockingPhase::ALL {
         states.push(active(phase, None));
+        states.push(ended(phase));
         for reason in PauseReason::ALL {
             states.push(active(phase, Some(reason)));
         }
@@ -62,7 +75,7 @@ fn valid_file() -> Value {
 fn enforcement_covers_every_state_and_setting_combination() {
     let states = every_authority();
     let settings = every_setting();
-    assert_eq!(states.len(), 13);
+    assert_eq!(states.len(), 16);
     assert_eq!(settings.len(), 16);
     for state in &states {
         for setting in &settings {
@@ -107,6 +120,16 @@ fn strict_pauses_keep_blocking_and_manual_pause_respects_the_setting() {
             .enforces_blocking(keep_blocking_on_pause)
     );
     assert!(!RuntimeAuthority::Inactive {}.enforces_blocking(defaults));
+    for phase in BlockingPhase::ALL {
+        assert!(ended(phase).enforces_blocking(keep_blocking_on_pause));
+        assert!(ended(phase).enforces_blocking(defaults));
+    }
+    let breaks_open = PhaseBlockingSettings {
+        block_during_short_breaks: false,
+        ..defaults
+    };
+    assert!(!ended(BlockingPhase::ShortBreak).enforces_blocking(breaks_open));
+    assert!(ended(BlockingPhase::Focus).enforces_blocking(breaks_open));
 }
 
 #[test]
@@ -156,6 +179,10 @@ fn block_event_phase_names_the_phase_or_the_pause() {
         active(BlockingPhase::Focus, Some(PauseReason::Suspend)).block_event_phase(),
         Some("suspend_pause")
     );
+    assert_eq!(
+        ended(BlockingPhase::ShortBreak).block_event_phase(),
+        Some("short_break")
+    );
 }
 
 #[test]
@@ -185,7 +212,10 @@ fn every_state_round_trips_through_the_file_format() {
 
 #[test]
 fn rejects_malformed_state_files() {
-    let mutations: [StateFileMutation; 18] = [
+    let mutations: [StateFileMutation; 19] = [
+        ("ended clock with a time", |file| {
+            file["authority"]["clock"] = json!({ "status": "ended", "remainingMs": 1 })
+        }),
         ("unknown status", |file| {
             file["authority"]["status"] = json!("running")
         }),
@@ -279,6 +309,13 @@ fn validity_ends_at_the_deadline_or_when_a_running_phase_elapses() {
     };
     assert!(!inactive.validity_expired(99_999));
     assert!(inactive.validity_expired(100_000));
+    let waiting = DistractionsRuntimeState {
+        authority: ended(BlockingPhase::ShortBreak),
+        updated_at: "2026-05-26T00:00:00.000Z".into(),
+        valid_until_ms: 100_000,
+    };
+    assert!(!waiting.validity_expired(99_999));
+    assert!(waiting.validity_expired(100_000));
 }
 
 #[test]
@@ -292,6 +329,7 @@ fn a_running_clock_counts_to_its_end_and_a_paused_one_holds() {
     };
     assert_eq!(paused.remaining_ms_at(1_500), 42_000);
     assert_eq!(paused.remaining_ms_at(70_000), 42_000);
+    assert_eq!(PhaseClock::Ended {}.remaining_ms_at(1_500), 0);
 }
 
 #[test]

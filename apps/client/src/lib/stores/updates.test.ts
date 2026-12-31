@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const tauri = vi.hoisted(() => ({
   invoke: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(),
@@ -73,5 +73,107 @@ describe("update manager install", () => {
 
     expect(updates.status).toBe("available");
     expect(tauri.invoke.mock.calls.some(([command]) => command === "updates_install")).toBe(false);
+  });
+
+  it("keeps the offer when an install fails, so it can be retried", async () => {
+    const updates = await updateManager({
+      updater_install_context: selfUpdater,
+      updates_check: offered,
+      updates_install: async () => { throw new Error("disk full"); },
+    });
+    await updates.checkForUpdates();
+
+    await updates.installUpdate();
+
+    expect(updates.status).toBe("available");
+    expect(updates.latestVersion).toBe("0.3.0");
+    expect(updates.errorMessage).not.toBeNull();
+    expect(updates.showPrompt).toBe(true);
+  });
+});
+
+describe("offered update", () => {
+  const DAY_MS = 24 * 60 * 60 * 1_000;
+
+  beforeEach(() => {
+    vi.resetModules();
+    vi.clearAllMocks();
+    vi.stubEnv("DEV", false);
+    vi.stubGlobal("__GANBARU_BUILD_REF__", "0.2.0+abc123");
+    vi.stubGlobal("__GANBARU_GITHUB_REPOSITORY__", "opengrimoire/ganbaru");
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2026, 11, 1) });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  /** A manager that offers 0.3.0 and whose next daily check answers through `recheck`. */
+  async function offeringManager(recheck: () => Promise<unknown>, install: () => Promise<unknown> = async () => undefined) {
+    let check: () => Promise<unknown> = offered;
+    const updates = await updateManager({
+      updater_install_context: selfUpdater,
+      updates_check: () => check(),
+      updates_install: install,
+      restart_app: async () => undefined,
+    });
+    await updates.checkForUpdates();
+    check = recheck;
+    vi.setSystemTime(Date.now() + 2 * DAY_MS);
+    return updates;
+  }
+
+  it("stays while a daily check runs and when it fails", async () => {
+    const answer = deferred<unknown>();
+    const updates = await offeringManager(async () => {
+      await answer.promise;
+      throw new Error("offline");
+    });
+
+    const check = updates.checkAutomatically();
+    expect(updates.status).toBe("available");
+    answer.resolve(undefined);
+    await check;
+
+    expect(updates.status).toBe("available");
+    expect(updates.latestVersion).toBe("0.3.0");
+    expect(updates.errorMessage).toBeNull();
+  });
+
+  it("is replaced by a newer release", async () => {
+    const updates = await offeringManager(async () => ({ version: "0.4.0", currentVersion: "0.2.0", body: null }));
+    await updates.checkAutomatically();
+    expect(updates.status).toBe("available");
+    expect(updates.latestVersion).toBe("0.4.0");
+  });
+
+  it("stays closed for the same release and shows again for a newer one", async () => {
+    let version = "0.3.0";
+    const updates = await offeringManager(async () => ({ version, currentVersion: "0.2.0", body: null }));
+    updates.dismissPrompt();
+    await updates.checkAutomatically();
+    expect(updates.showPrompt).toBe(false);
+
+    version = "0.4.0";
+    vi.setSystemTime(Date.now() + 2 * DAY_MS);
+    await updates.checkAutomatically();
+    expect(updates.showPrompt).toBe(true);
+  });
+
+  it("ignores a daily check that lands after an install started", async () => {
+    const answer = deferred<unknown>();
+    const install = deferred<undefined>();
+    const updates = await offeringManager(() => answer.promise, () => install.promise);
+
+    const check = updates.checkAutomatically();
+    const installing = updates.installUpdate();
+    answer.resolve({ version: "0.4.0", currentVersion: "0.2.0", body: null });
+    await check;
+
+    expect(updates.latestVersion).toBe("0.3.0");
+    expect(updates.status).toBe("downloading");
+    install.resolve(undefined);
+    await installing;
   });
 });

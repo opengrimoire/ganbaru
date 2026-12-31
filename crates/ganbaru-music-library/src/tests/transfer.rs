@@ -1,3 +1,4 @@
+use super::super::source_link::LinkedMedia;
 use super::super::transfer::{self, MusicTransferCommit, MusicTransferSource, TransferBinding};
 use super::super::transfer_codec as codec;
 use super::*;
@@ -49,7 +50,7 @@ fn music_transfer_m3u_preserves_titles_unicode_and_rejects_external_urls() {
     assert_eq!(entries[0].value, "Álbum/Rain.flac");
     assert_eq!(
         entries[1].link,
-        Some(codec::M3uLink::YouTubeVideo("abcdefghi01".to_string()))
+        Some(LinkedMedia::YouTubeVideo("abcdefghi01".to_string()))
     );
     assert!(entries[2].unsupported);
     assert_eq!(
@@ -64,7 +65,7 @@ fn music_transfer_m3u_preserves_titles_unicode_and_rejects_external_urls() {
 
 #[test]
 fn music_transfer_m3u_reads_song_links_of_spotify_and_refuses_its_other_pages() {
-    let song = codec::M3uLink::SpotifyTrack("4uLU6hMCjMI75M1A2tKUQC".to_string());
+    let song = LinkedMedia::SpotifyTrack("4uLU6hMCjMI75M1A2tKUQC".to_string());
     for line in [
         "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC",
         "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC?si=0123456789abcdef",

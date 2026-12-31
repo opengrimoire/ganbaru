@@ -41,11 +41,10 @@ export async function openMobileDistractionsAccessibilitySettings(): Promise<voi
 
 /**
  * List launchable Android applications that are safe to select for blocking: the phone's own on Android, and the
- * ones the phones in sync share anywhere else.
+ * ones the phones in sync share anywhere else. The native owner tells them apart.
  */
 export async function listMobileDistractionsApps(): Promise<MobileDistractionsAppCandidate[]> {
-  if (__GANBARU_BUILD_PLATFORM__ !== "android") return await listDistractionsPhoneApps();
-  return await invoke<MobileDistractionsAppCandidate[]>(`${PLUGIN_COMMAND}|listLaunchableApps`);
+  return await listDistractionsPhoneApps();
 }
 
 /** Consume a notification deep-link target captured by the Android plugin. */

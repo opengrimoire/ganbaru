@@ -4,7 +4,7 @@ import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EventColor } from "$lib/calendar/types";
 import { EVENT_COLOR_OPTIONS } from "$lib/calendar/utils";
-import type { QuickNoteTag } from "$lib/quick-notes/types";
+import { QUICK_NOTE_BACKGROUNDS, type QuickNoteTag, type QuickNoteTagLook } from "$lib/quick-notes/types";
 import { lightTheme } from "$lib/themes";
 import QuickNoteTagPicker from "./QuickNoteTagPicker.svelte";
 
@@ -48,6 +48,7 @@ describe("QuickNoteTagPicker", () => {
   function mountPicker(props: {
     onSelect: (tagId: string | null) => void;
     onCreate: (name: string, color: EventColor, background: QuickNoteTag["background"]) => Promise<QuickNoteTag>;
+    onPreview?: (look: QuickNoteTagLook | null) => void;
     mobileLayout?: boolean;
   }): HTMLDivElement {
     const host = document.createElement("div");
@@ -78,6 +79,31 @@ describe("QuickNoteTagPicker", () => {
     document.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     flushSync();
   }
+
+  it("opens for its shortcut, picks with the arrows, and gives the keyboard back", async () => {
+    const onSelect = vi.fn();
+    const field = document.createElement("input");
+    document.body.append(field);
+    mountPicker({ onSelect, onCreate: vi.fn() });
+    field.focus();
+
+    const picker = component as unknown as { openFromShortcut: () => void };
+    picker.openFromShortcut();
+    await vi.waitFor(() => expect(document.activeElement).toBe(buttonWithText("No tag")));
+
+    const press = (key: string): void => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    };
+    press("ArrowDown");
+    expect(document.activeElement).toBe(buttonWithText("Work"));
+    press("ArrowDown");
+    expect(document.activeElement).toBe(buttonWithText("New tag"));
+    press("ArrowUp");
+    (document.activeElement as HTMLButtonElement).click();
+
+    expect(onSelect).toHaveBeenCalledWith("work");
+    await vi.waitFor(() => expect(document.activeElement).toBe(field));
+  });
 
   it("on phones, names a new tag in a dialog above the sheet, which Escape closes first", async () => {
     const host = mountPicker({ onSelect: vi.fn(), onCreate: vi.fn(), mobileLayout: true });
@@ -172,6 +198,29 @@ describe("QuickNoteTagPicker", () => {
     expect(document.querySelector("[role='dialog']")).not.toBeNull();
     escape();
     expect(document.querySelector("[role='dialog']")).toBeNull();
+  });
+
+  it("previews the look of a new tag until its creation is canceled", async () => {
+    const onPreview = vi.fn();
+    const host = mountPicker({ onSelect: vi.fn(), onCreate: vi.fn(), onPreview });
+    host.querySelector<HTMLButtonElement>("button")?.click();
+    await vi.waitFor(() => expect(buttonWithText("New tag")).toBeDefined());
+    expect(onPreview).not.toHaveBeenCalled();
+
+    buttonWithText("New tag")?.click();
+    await vi.waitFor(() => expect(document.querySelector("form input")).not.toBeNull());
+    expect(onPreview).toHaveBeenLastCalledWith({ color: expect.any(Number), background: null });
+
+    document.querySelector<HTMLButtonElement>("form button[aria-haspopup]")?.click();
+    await vi.waitFor(() => expect(document.querySelector("[data-color-index='4']")).not.toBeNull());
+    document.querySelector<HTMLButtonElement>("[data-color-index='4']")?.click();
+    document.querySelector<HTMLButtonElement>("[data-background-index='1']")?.click();
+    flushSync();
+    expect(onPreview).toHaveBeenLastCalledWith({ color: EVENT_COLOR_OPTIONS[4], background: QUICK_NOTE_BACKGROUNDS[0] });
+
+    document.querySelector<HTMLDivElement>("div.fixed.inset-0")?.click();
+    flushSync();
+    expect(onPreview).toHaveBeenLastCalledWith(null);
   });
 
   it("does not override a tag chosen while the new tag was still saving", async () => {

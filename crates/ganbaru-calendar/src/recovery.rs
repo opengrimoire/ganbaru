@@ -103,7 +103,7 @@ impl RetainedRow {
 }
 
 /// A new random id in the form Calendar gives generated rows.
-async fn new_id(conn: &mut SqliteConnection) -> Result<String, String> {
+pub(crate) async fn new_id(conn: &mut SqliteConnection) -> Result<String, String> {
     sqlx::query_scalar("SELECT lower(hex(randomblob(16)))")
         .fetch_one(&mut *conn)
         .await

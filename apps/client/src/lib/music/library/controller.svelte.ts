@@ -475,6 +475,36 @@ export class MusicLibraryController {
     return true;
   }
 
+  /**
+   * Source collections that hold the tracks of a playlist, whatever its open list filters or has loaded so far.
+   *
+   * Returns null when the vault changed or the tracks could not be read; `error` then says why.
+   */
+  async playlistSourceCollectionIds(playlistId: string): Promise<string[] | null> {
+    const vaultId = this.vaultId;
+    if (!vaultId) return null;
+    const location = { kind: "playlist", playlistId } as const;
+    const nowMs = this.now();
+    const collectionIds = new Set<string>();
+    this.error = null;
+    try {
+      let offset = 0;
+      let totalCount = 0;
+      do {
+        const page = await this.api.itemWindow(itemWindowRequest(location, { ...defaultDestinationState(location), offset }, nowMs));
+        if (this.vaultId !== vaultId) return null;
+        if (page.items.length === 0) break;
+        for (const item of page.items) for (const id of item.sourceCollectionIds) collectionIds.add(id);
+        offset += page.items.length;
+        totalCount = page.totalCount;
+      } while (offset < totalCount);
+      return [...collectionIds];
+    } catch (error) {
+      if (this.vaultId === vaultId) this.error = localizedMusicError(error, "music.errors.libraryLoadFailed");
+      return null;
+    }
+  }
+
   async runOptimistic<T>(mutation: OptimisticMutation<T>): Promise<T> {
     const revision = (this.mutationRevisions[mutation.key] ?? 0) + 1;
     this.mutationRevisions[mutation.key] = revision;

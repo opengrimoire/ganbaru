@@ -144,7 +144,7 @@ One set of tokens and primitives keeps the app feeling like one product. A singl
 
 - Every scrollable panel body fades the edge that has more content beyond it with `scrollEdgeFadeAction`.
 - The fade is a mask. Put it on an inner scroll element, never on the bordered surface.
-- On desktop, a scroll container takes its horizontal padding from `scroll-gutter-px-*`, so a scrollbar does not narrow the content.
+- On desktop, a scroll container takes its scrolling and horizontal padding from `scroll-gutter-px-*`, so the content does not narrow or move when the scrollbar appears.
 - The mobile shell shows no scrollbars. `installMobileScrollFades` applies the fade to every vertical scroll container; use `data-mobile-scroll-fade` for containers styled in a component stylesheet.
 - The Calendar opts out with `data-mobile-scroll-fade-off`, so the fade does not mask the time grid.
 
@@ -179,6 +179,6 @@ One set of tokens and primitives keeps the app feeling like one product. A singl
 - The settings panels opened from the Projects, Notes, and Chat toolbars keep their own section order and layout inside shared chrome.
 - Quick notes tags are created and renamed in a chip-shaped input instead of a bordered `field`, so the tag row keeps its height.
 - Phone sidebar explorers (Notes, Chat) use dense 2.5rem pill rows below the touch row height, so a long list fits on screen. Row actions open from a long press in a bottom sheet. The first row of the sidebar, its toolbar or its first heading, centers on the action row of the view beside it, and toolbar icons use the same columns and size as that row. The two then read as one surface while the drawer moves.
-- The Quick notes editor's formatting panel paints with the note color, so it reads as part of the note it formats.
+- The Quick notes editor's formatting panel and floating dictation pill paint with the note color, so they read as part of the note.
 
 New exceptions need a product reason recorded here.

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { editAsDictation } from "$lib/dictation/editing-run";
 import { blockPlainText, createBlockWrite } from "$lib/notes/blocks/factory";
 import { buildNotesChildIdsByParent, type NotesTreeState } from "$lib/notes/blocks/tree";
 import {
@@ -173,6 +174,23 @@ describe("notes undo history", () => {
     expect(before.childIdsByParentId).toEqual({});
     expect(notesUndoSnapshotOperations(before, after).map((operation) => operation.type)).toEqual(["update"]);
     expect(notesUndoSnapshotOperations(after, before).map((operation) => operation.type)).toEqual(["update"]);
+  });
+
+  it("groups the words of one dictated run however slowly they arrive", () => {
+    const typed = (from: string, to: string, at: number) => ({
+      id: to,
+      kind: "typing" as const,
+      groupKey: `typing:${blockA}`,
+      before: pageSnapshot(from),
+      after: pageSnapshot(to),
+      now: at,
+    });
+    let history = recordNotesUndoEntry({ undo: [], redo: [] }, typed("", "a", 1_000));
+    history = editAsDictation(60_000, () => recordNotesUndoEntry(history, typed("a", "a b", 60_000)));
+    history = editAsDictation(60_000, () => recordNotesUndoEntry(history, typed("a b", "a b c", 90_000)));
+    expect(history.undo).toHaveLength(2);
+    expect(blockPlainText(history.undo[1].before.blocks[0])).toBe("a");
+    expect(blockPlainText(history.undo[1].after.blocks[0])).toBe("a b c");
   });
 
   it("groups typing by block within the typing window", () => {

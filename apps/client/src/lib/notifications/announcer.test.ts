@@ -4,6 +4,7 @@ import type { Translate } from "$lib/i18n/translator.svelte";
 import {
   LIST_ANNOUNCE_COALESCE_MS,
   announcedRows,
+  announcementGroups,
   createListAnnouncer,
   listNotificationText,
   parseListNotificationOpen,
@@ -140,6 +141,7 @@ describe("parseListNotificationTarget", () => {
   it("reads every target shape", () => {
     expect(parseListNotificationTarget({ kind: "list" })).toEqual({ kind: "list" });
     expect(parseListNotificationTarget({ kind: "contacts" })).toEqual({ kind: "contacts" });
+    expect(parseListNotificationTarget({ kind: "appUpdate" })).toEqual({ kind: "appUpdate" });
     expect(parseListNotificationTarget({ kind: "invitations", invitationId: null })).toEqual({ kind: "invitations", invitationId: null });
     expect(parseListNotificationTarget({ kind: "settings", section: "about" })).toEqual({ kind: "settings", section: "about" });
     expect(parseListNotificationTarget({ kind: "settings", section: "agents" })).toEqual({ kind: "settings", section: "agents" });
@@ -149,6 +151,22 @@ describe("parseListNotificationTarget", () => {
     expect(() => parseListNotificationTarget({ kind: "chat" })).toThrow();
     expect(() => parseListNotificationTarget({ kind: "settings", section: "contacts" })).toThrow();
     expect(() => parseListNotificationTarget("list")).toThrow();
+  });
+});
+
+describe("announcementGroups", () => {
+  it("gives an app update its own notification", () => {
+    const conflict = item("conflict", "a");
+    const update = item("appUpdate", "1.2.0", { kind: "appUpdate" });
+    const backup = item("backup", "b");
+    expect(announcementGroups([conflict, update, backup])).toEqual([[conflict, backup], [update]]);
+    expect(announcementGroups([update])).toEqual([[update]]);
+    expect(announcementGroups([conflict])).toEqual([[conflict]]);
+  });
+
+  it("opens the install from the notification of an app update", () => {
+    const update = item("appUpdate", "1.2.0", { kind: "appUpdate" });
+    expect(listNotificationText(t, [update], false).target).toEqual({ kind: "appUpdate" });
   });
 });
 

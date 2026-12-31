@@ -8,14 +8,14 @@
         "src/main-mobile.ts",
         "src/MobileApp.svelte"
       ],
-      "maxSourceModules": 222
+      "maxSourceModules": 224
     },
     {
       "name": "calendar",
       "roots": [
         "src/lib/components/calendar/CalendarView.svelte"
       ],
-      "maxSourceModules": 291
+      "maxSourceModules": 294
     },
     {
       "name": "projects",
@@ -23,21 +23,21 @@
         "src/lib/components/projects/ProjectsView.svelte",
         "src/lib/components/projects/list/ProjectListView.svelte"
       ],
-      "maxSourceModules": 437
+      "maxSourceModules": 438
     },
     {
       "name": "notes",
       "roots": [
         "src/lib/components/notes/NotesView.svelte"
       ],
-      "maxSourceModules": 611
+      "maxSourceModules": 644
     },
     {
       "name": "quick-notes",
       "roots": [
         "src/lib/components/quick-notes/QuickNotesPanel.svelte"
       ],
-      "maxSourceModules": 223
+      "maxSourceModules": 257
     },
     {
       "name": "music",
@@ -45,18 +45,18 @@
         "src/lib/components/music/MusicPanel.svelte",
         "src/lib/components/music/MusicPlaybackHost.svelte"
       ],
-      "maxSourceModules": 288
+      "maxSourceModules": 294
     },
     {
       "name": "chat",
       "roots": [
         "src/lib/components/chat/ChatWorkspace.svelte"
       ],
-      "maxSourceModules": 577
+      "maxSourceModules": 610
     }
   ],
-  "maxTotalSourceModules": 2031,
-  "moduleLimitsNote": "Module counts and the startup byte budget are set to the measured build. Shell gained the side drawers, the phone notification text, and the page copies for tab previews, and Calendar gained the bottom sheets of its pickers. Shell gained the kept views with their hiding, portals, and memory trim handling, Calendar gained the now-line clock, and Projects gained kept task pages and the incremental index, which the startup closure carries because they serve the first screen. Shell gained the deferred surface queue and resume gate, projects gained the route selection memory, and preloading the Calendar from main-mobile moved the shared Calendar and Focus stores into a chunk that Notes, Chat, and Projects import statically; those stores load at startup anyway, so the byte budgets stay unchanged. Calendar gained the project visibility that its first screen applies to events, and the build gained the Calendar options panel, the provider model lines, and the channel members and sharing surfaces, which load on demand. Calendar gained the calendar import of its options, Projects, Notes, and Music gained the pictures drawn in the first frame of a project, and Music gained selects that stay in place while the page scrolls. The build gained the Contacts page, the server setup steps, the software credits, the distraction categories with their website list, and the focus access guide, which load on demand. The server setup steps gained the questions about where the server runs, what it runs with, where the devices sync, and which mesh VPN connects them, with a help mark. Music gained the shared cover selection of its player and the empty phone stand-in of the YouTube access guide. The build gained the text copy of quick notes.",
+  "maxTotalSourceModules": 2130,
+  "moduleLimitsNote": "Module counts and the startup byte budget are set to the measured build. Shell gained the side drawers, the phone notification text, and the page copies for tab previews, and Calendar gained the bottom sheets of its pickers. Shell gained the kept views with their hiding, portals, and memory trim handling, Calendar gained the now-line clock, and Projects gained kept task pages and the incremental index, which the startup closure carries because they serve the first screen. Shell gained the deferred surface queue and resume gate, projects gained the route selection memory, and preloading the Calendar from main-mobile moved the shared Calendar and Focus stores into a chunk that Notes, Chat, and Projects import statically; those stores load at startup anyway, so the byte budgets stay unchanged. Calendar gained the project visibility that its first screen applies to events, and the build gained the Calendar options panel, the provider model lines, and the channel members and sharing surfaces, which load on demand. Calendar gained the calendar import of its options, Projects, Notes, and Music gained the pictures drawn in the first frame of a project, and Music gained selects that stay in place while the page scrolls. The build gained the Contacts page, the server setup steps, the software credits, the distraction categories with their website list, and the focus access guide, which load on demand. The server setup steps gained the questions about where the server runs, what it runs with, where the devices sync, and which mesh VPN connects them, with a help mark. Music gained the shared cover selection of its player and the empty phone stand-in of the YouTube access guide. The build gained the text copy of quick notes. The build gained the update prompt, which the shell draws when a newer release is out. Music gained the table of Focus rhythm limits, one small file that the interface and the Rust validation both read, so the limits cannot differ. The build gained one module for the Focus session of any device, which the title bar, the Focus square, and the Focus menu show with one set of controls; the phone loads it after the first screen, and the desktop routes carry it because the title bar draws it at once. Notes, Quick notes, and Chat gained the dictation control of their editors with its microphone capture and speech model states, Quick notes gained the transcripts of recordings and card navigation, and Music gained the skip marks and the video stills of its review. The entry gained the English text of dictation, music, blocking, and vault features, which raised the byte budgets.",
   "requiredMobileModules": [
     "src/main.ts",
     "src/main-mobile.ts",
@@ -133,6 +133,7 @@
     "src/lib/chat/review/diff-loader.mobile.ts",
     "src/lib/api/chat/index.ts",
     "src/lib/stores/chat.svelte.ts",
+    "src/lib/notifications/device-updates.mobile.ts",
     "src/lib/music/session/platform-controls.mobile.ts",
     "src/lib/music/platform-library.mobile.ts",
     "src/lib/music/platform-paths.mobile.ts",
@@ -147,6 +148,7 @@
     "src/App.svelte",
     "src/main-desktop.ts",
     "src/lib/api/db.ts",
+    "src/lib/notifications/device-updates.ts",
     "src/lib/music/session/platform-controls.ts",
     "src/lib/music/platform-library.ts",
     "src/lib/music/platform-paths.ts",
@@ -220,8 +222,8 @@
     {
       "name": "entry",
       "roots": ["src/main.ts"],
-      "maxRawBytes": 743155,
-      "maxGzipBytes": 229274
+      "maxRawBytes": 769321,
+      "maxGzipBytes": 238146
     },
     {
       "name": "startup",
@@ -230,8 +232,8 @@
         "src/MobileApp.svelte",
         "src/lib/components/calendar/CalendarView.svelte"
       ],
-      "maxRawBytes": 1650070,
-      "maxGzipBytes": 512134
+      "maxRawBytes": 1675189,
+      "maxGzipBytes": 523114
     }
   ]
 }

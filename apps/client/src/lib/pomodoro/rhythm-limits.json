@@ -1,0 +1,6 @@
+{
+  "focusMinutes": { "min": 1, "max": 120 },
+  "shortBreakMinutes": { "min": 1, "max": 30 },
+  "longBreakMinutes": { "min": 1, "max": 60 },
+  "rhythmPositions": { "min": 1, "max": 12 }
+}

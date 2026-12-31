@@ -1,5 +1,5 @@
 import { getMusicInspectorDetail } from "$lib/api/music-library";
-import type { MusicInspectorDetail } from "$lib/music/library/contracts";
+import type { MusicInspectorDetail, MusicSkipRange } from "$lib/music/library/contracts";
 
 export interface MusicBuilderInspectorApi {
   detail(itemId: string): Promise<MusicInspectorDetail>;
@@ -46,7 +46,7 @@ export class MusicBuilderInspectorController {
     }
     this.busy = true;
     try {
-      const detail = await this.loadDetail(itemId);
+      const detail = await this.load(itemId);
       if (generation !== this.generation || this.itemId !== itemId) return false;
       this.detail = detail;
       return true;
@@ -76,7 +76,7 @@ export class MusicBuilderInspectorController {
   async prefetch(itemIds: readonly string[]): Promise<MusicInspectorDetail[]> {
     const uniqueIds = [...new Set(itemIds.filter((itemId) => itemId.trim()))]
       .slice(0, MAX_PREFETCH_BATCH);
-    const results = await Promise.allSettled(uniqueIds.map((itemId) => this.loadDetail(itemId)));
+    const results = await Promise.allSettled(uniqueIds.map((itemId) => this.load(itemId)));
     return results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
   }
 
@@ -98,6 +98,13 @@ export class MusicBuilderInspectorController {
 
   invalidate(itemId: string): void {
     this.detailCache.delete(itemId);
+  }
+
+  /** Replaces the skipped parts of a loaded or cached track after they are saved. */
+  setSkipRanges(itemId: string, skipRanges: readonly MusicSkipRange[]): void {
+    const cached = this.detailCache.get(itemId);
+    if (cached) this.detailCache.set(itemId, { ...cached, skipRanges: [...skipRanges] });
+    if (this.detail?.item.id === itemId) this.detail = { ...this.detail, skipRanges: [...skipRanges] };
   }
 
   toggleSection(section: string): void {
@@ -125,7 +132,8 @@ export class MusicBuilderInspectorController {
     }
   }
 
-  private loadDetail(itemId: string): Promise<MusicInspectorDetail> {
+  /** Loads a track without changing the selection. */
+  load(itemId: string): Promise<MusicInspectorDetail> {
     const cached = this.readCachedDetail(itemId);
     if (cached) return Promise.resolve(cached);
     const pending = this.pendingDetails.get(itemId);

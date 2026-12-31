@@ -85,25 +85,6 @@
       </button>
     </div>
     <div class="flex flex-col gap-1.5">
-      <div class="flex items-center justify-between gap-4 px-1 py-1 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2">
-        <span class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.name")}</span>
-        <input
-          bind:value={projectNameDraft}
-          disabled={!projectEditable}
-          aria-label={t("projects.settings.name")}
-          class="field w-44 min-w-0 px-2.5 text-left font-medium text-foreground disabled:opacity-100 max-[480px]:w-full"
-          onpointerdown={moveTextInputCaretToPointer}
-        />
-      </div>
-
-      <ProjectFieldConflict
-        {projectId}
-        target="project"
-        id={projectId}
-        field="name"
-        onResolved={(text) => { projectNameDraft = text; }}
-      />
-
       <div class="flex items-center justify-between gap-4 px-1 py-1">
         <span class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.picture")}</span>
         <ProjectPicturePicker
@@ -124,6 +105,25 @@
       {#if pictureError}
         <Notice class="px-1 text-[0.8rem]" message={pictureError} onDismiss={() => { pictureError = null; }} />
       {/if}
+
+      <div class="flex items-center justify-between gap-4 px-1 py-1 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2">
+        <span class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.name")}</span>
+        <input
+          bind:value={projectNameDraft}
+          disabled={!projectEditable}
+          aria-label={t("projects.settings.name")}
+          class="field w-44 min-w-0 px-2.5 text-left font-medium text-foreground disabled:opacity-100 max-[480px]:w-full"
+          onpointerdown={moveTextInputCaretToPointer}
+        />
+      </div>
+
+      <ProjectFieldConflict
+        {projectId}
+        target="project"
+        id={projectId}
+        field="name"
+        onResolved={(text) => { projectNameDraft = text; }}
+      />
 
       <Select
         label={t("projects.settings.group")}

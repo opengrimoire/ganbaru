@@ -49,6 +49,7 @@ function locationStores(
         const view = projects.viewsForProject(projectId).find((candidate) => candidate.id === viewId);
         return view && isProjectContentViewType(view.viewType) ? view.viewType : null;
       },
+      prepareProject: (projectId) => projects.ensureProjectData(projectId),
       selectProject: (projectId) => projects.selectProject(projectId),
       selectView: (view) => projects.selectView(view),
     },
@@ -56,7 +57,7 @@ function locationStores(
       get selectedPageId() {
         return notesMainPaneStore()?.selectedPageId ?? null;
       },
-      selectPage: (pageId) => notes.selectPage(pageId, { openMode: "full" }),
+      selectPage: (pageId, onSelected) => notes.selectPage(pageId, { openMode: "full", onSelected }),
       pageTitle: (pageId) => {
         const page = notesMainPaneStore()?.navigationPages.find((candidate) => candidate.id === pageId);
         return page ? notesPageTitle(page, t("notes.untitled")) : null;
@@ -65,8 +66,10 @@ function locationStores(
     chat: {
       get selectedChannelId() { return chat.selectedChannelId; },
       get replyThreadTabId() { return chat.replyThreadTabId; },
-      selectChannel: (channelId) => chat.selectChannel(channelId),
-      showReplyThreadTab: (channelId, replyThreadId) => chat.showReplyThreadTab(channelId, replyThreadId),
+      selectChannel: (channelId, onSelected) => chat.selectChannel(channelId, onSelected),
+      showReplyThreadTab: (channelId, replyThreadId, onSelected) => (
+        chat.showReplyThreadTab(channelId, replyThreadId, onSelected)
+      ),
       channelName,
       replyThreadTitle: (projectId, channelId) => {
         const name = channelName(projectId, channelId);

@@ -27,6 +27,9 @@ pub struct AccessStatus {
 pub struct LaunchableApp {
     pub name: String,
     pub package_name: String,
+    /// `game` for an app that declares itself one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

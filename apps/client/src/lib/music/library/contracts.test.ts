@@ -4,6 +4,7 @@ import {
   parseInspectorDetail,
   parseIssues,
   parseItemWindow,
+  parsePlaylistFileSyncSize,
   parsePlaylistSummaries,
   parseRefreshJobProgress,
   parseRelinkPlanSummary,
@@ -45,6 +46,7 @@ const item = {
   membershipWeight: null,
   membershipEnabled: null,
   membershipVersion: null,
+  fileReceived: false, skipRangeCount: 0,
 };
 
 describe("music library contracts", () => {
@@ -82,10 +84,16 @@ describe("music library contracts", () => {
       icon: "lucide:list-music",
       shuffleEnabled: false,
       mixEnabled: false,
-      repeatMode: "all",
+      repeatMode: "all", syncFiles: false,
       orderKey: "a0",
       totalCount: 1,
     }])).toThrow("eligibleCount must be a safe integer");
+  });
+
+  it("rejects a file sync size with a missing count", () => {
+    const size = { trackCount: 2, totalBytes: 10, sharedBytes: 4, unknownSizeCount: 0, excludedCount: 1 };
+    expect(parsePlaylistFileSyncSize(size)).toEqual(size);
+    expect(() => parsePlaylistFileSyncSize({ ...size, sharedBytes: undefined })).toThrow("sharedBytes must be a safe integer");
   });
 
   it("validates nested inspector rows", () => {
@@ -98,7 +106,7 @@ describe("music library contracts", () => {
         durationMs: null, availability: "available", reviewState: "reviewed", reviewChangedAtMs: null, reviewDeferredUntilMs: null,
         discoveredAtMs: 1, updatedAtMs: 1, version: 1,
       },
-      locations: [], memberships: [], membershipSkipRanges: [], snoozes: [], signals: ["invented"],
+      locations: [], memberships: [], skipRanges: [], snoozes: [], signals: ["invented"],
       statistics: null, sourceCollectionIds: [],
     })).toThrow("signals[0] is not supported");
   });

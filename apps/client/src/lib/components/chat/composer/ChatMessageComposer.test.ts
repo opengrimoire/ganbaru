@@ -13,9 +13,11 @@ import type {
   PostChatMessageResult,
 } from "$lib/chat/contracts";
 import * as chatApi from "$lib/api/chat";
+import * as dictationApi from "$lib/api/dictation";
 import { en } from "$lib/i18n/messages/en";
 import { chatPaneEvents } from "$lib/chat/pane-events";
 import { getChat } from "$lib/stores/chat.svelte";
+import { getDictation } from "$lib/stores/dictation.svelte";
 import ChatMessageComposer from "./ChatMessageComposer.svelte";
 import { openSlashMenu } from "./composer-test-store";
 
@@ -152,6 +154,8 @@ describe("ChatMessageComposer", () => {
     await vi.waitFor(() => {
       expect(document.activeElement).toBe(target?.querySelector(".composer-blocker"));
     });
+    expect(target.querySelector(".composer-blocker")?.textContent).toContain(en.chat.organization.messageTooLarge);
+    expect(target.querySelector("[data-chat-composer-container] .composer-blocker")).toBeNull();
   });
 
   /** A post result for a reply that became an input of active work. */
@@ -258,9 +262,9 @@ describe("ChatMessageComposer", () => {
     await tick();
 
     expect(root.querySelector("button[data-chat-followup-routing]")).toBeNull();
-    expect(root.querySelector(".send-button")?.getAttribute("data-app-tooltip")).toBe("Queue (Enter)\nSteer (Ctrl + Enter)");
 
     await typeReply(root, "Then update the docs");
+    expect(root.querySelector(".send-button")?.getAttribute("data-app-tooltip")).toBe("Queue (Enter)\nSteer (Ctrl + Enter)");
     expect((await pressEnter(root, false)).defaultPrevented).toBe(true);
     await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
     expect(post.mock.calls[0]?.[1]).toMatchObject({ followupRouting: "queue" });
@@ -273,6 +277,38 @@ describe("ChatMessageComposer", () => {
     await vi.waitFor(() => expect(root.textContent).toContain("Queued, because the agent was not in the middle of a turn"));
   });
 
+  it("dictates from its main button while it is empty, and sends only when the user presses Send", async () => {
+    vi.spyOn(chatApi, "listChatAssignmentInputs").mockResolvedValue([]);
+    const post = vi.spyOn(chat, "postOrganizationalMessage").mockResolvedValue(routedResult(workingReplyThread(), null));
+    const start = vi.spyOn(dictationApi, "startDictation").mockImplementation(async (_languages, _web, send) => ({
+      setLanguage: async () => undefined,
+      finish: async () => { send({ kind: "finished" }); },
+      cancel: () => undefined,
+    }));
+    onTestFinished(() => getDictation().finish());
+    const root = mountActiveWork();
+    await tick();
+
+    const primary = root.querySelector<HTMLButtonElement>(".send-button");
+    expect(primary?.getAttribute("aria-label")).toBe(en.dictation.start);
+    primary?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+    expect(getDictation().phase.kind).toBe("idle");
+    primary?.click();
+    await vi.waitFor(() => expect(getDictation().phase.kind).toBe("listening"));
+    await tick();
+    expect(start).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(root.querySelector("[data-chat-composer]"));
+    expect(primary?.getAttribute("aria-label")).toBe(en.dictation.stop);
+
+    await typeReply(root, "Dictated words");
+    expect(root.querySelector(".send-button")).toBe(primary);
+    expect(primary?.dataset.action).toBe("send");
+    expect(post).not.toHaveBeenCalled();
+    primary?.click();
+    await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
+    expect(getDictation().phase.kind).toBe("idle");
+  });
+
   it("sends on Enter and Mod+Enter without routing when no work runs", async () => {
     const page = workingReplyThread();
     const idle = { ...page, assignment: page.assignment ? { ...page.assignment, state: "completed" as const } : null };
@@ -281,8 +317,8 @@ describe("ChatMessageComposer", () => {
     const root = mountActiveWork(idle);
     await tick();
 
-    expect(root.querySelector(".send-button")?.getAttribute("data-app-tooltip")).toBe("Send (Enter)");
     await typeReply(root, "Thanks");
+    expect(root.querySelector(".send-button")?.getAttribute("data-app-tooltip")).toBe("Send (Enter)");
     await pressEnter(root, false);
     await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
     await typeReply(root, "One more thing");
@@ -311,7 +347,7 @@ describe("ChatMessageComposer", () => {
     await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
     await tick();
     expect(root.querySelector("[data-chat-composer]")?.textContent).not.toContain("Thanks");
-    expect(root.querySelector<HTMLButtonElement>(".send-button")?.disabled).toBe(true);
+    expect(root.querySelector(".send-button")?.getAttribute("data-action")).toBe("dictate");
 
     await typeReply(root, "One more thing");
     expect(root.querySelector<HTMLButtonElement>(".send-button")?.disabled).toBe(false);
@@ -545,7 +581,12 @@ describe("ChatMessageComposer", () => {
     imageTool?.click();
 
     await vi.waitFor(() => expect(pick).toHaveBeenCalledOnce());
-    await vi.waitFor(() => expect(root.querySelector(".composer-error")?.textContent).toContain(en.chatErrors.actions.fileAction));
+    await vi.waitFor(() => expect(root.querySelector(".composer-notice")?.textContent).toContain(en.chatErrors.actions.fileAction));
+    expect(root.querySelector("[data-chat-composer-container] .composer-notice")).toBeNull();
+
+    root.querySelector<HTMLButtonElement>(".composer-notice [data-notice-dismiss]")?.click();
+    await tick();
+    expect(root.querySelector(".composer-notice")).toBeNull();
   });
 
   it("summarizes the running work's latest plan above the composer until every step is done", async () => {
@@ -592,7 +633,7 @@ describe("ChatMessageComposer", () => {
     root.querySelector<HTMLButtonElement>('[data-pending-action="save"]')?.click();
 
     await vi.waitFor(() => expect(root.textContent).toContain("This reply already reached the agent"));
-    expect(root.querySelector('.send-button[data-action="send"]')).not.toBeNull();
+    expect(root.querySelector('.send-button[data-action="dictate"]')).not.toBeNull();
   });
 
   it("offers the agent commands on a line-start slash and runs the chosen one", async () => {

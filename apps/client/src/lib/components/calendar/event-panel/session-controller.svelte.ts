@@ -12,7 +12,8 @@ import type {
   RecurringScope,
 } from "$lib/calendar/types";
 import { eventPlace, eventPlaceIds, NO_EVENT_PLACE, sameEventPlace, type EventPlace } from "$lib/calendar/event-place";
-import { eventDefaultsForPlace } from "$lib/projects/event-defaults";
+import { personalEventColor } from "$lib/projects/event-default-color";
+import { defaultEventNameForPlace, eventDefaultsForPlace } from "$lib/projects/event-defaults";
 import type { EventDefaults, EventDefaultValues, Project, ProjectGroup } from "$lib/projects/types";
 import type { CalendarTimeFormat } from "$lib/stores/preference-options";
 import {
@@ -34,6 +35,7 @@ import {
   type PanelSaveData,
 } from "./payloads";
 import { hasMeetingState } from "$lib/calendar/meeting-state";
+import { UNSET_MUSIC_OUTPUT_DEVICE, type MusicOutputDevice } from "$lib/music/output-device";
 import {
   COUNT_PRESET_RHYTHMS,
   DEFAULT_POMODORO_PRESET_KEY,
@@ -87,6 +89,8 @@ export class EventPanelSessionController {
   place = $state.raw<EventPlace>(NO_EVENT_PLACE);
   environmentId = $state<string>();
   playlistId = $state<string>();
+  /** Kind of device that plays the music of the event. */
+  musicOutputDevice = $state<MusicOutputDevice>(UNSET_MUSIC_OUTPUT_DEVICE);
   description = $state("");
   scope = $state<RecurringScope>("this");
   allDay = $state(false);
@@ -252,6 +256,7 @@ export class EventPanelSessionController {
     this.place = eventPlace(event);
     this.environmentId = event.environmentId;
     this.playlistId = event.playlistId;
+    this.musicOutputDevice = event.musicOutputDevice ?? UNSET_MUSIC_OUTPUT_DEVICE;
     this.recurrence = event.recurrence ? { ...event.recurrence } : undefined;
     this.allDay = event.allDay ?? false;
     this.dateTime.resetAllDayStash();
@@ -294,6 +299,7 @@ export class EventPanelSessionController {
     this.place = eventPlace(createData);
     this.environmentId = createData.environmentId;
     this.playlistId = createData.playlistId;
+    this.musicOutputDevice = createData.musicOutputDevice ?? UNSET_MUSIC_OUTPUT_DEVICE;
     this.description = createData.description ?? "";
     this.recurrence = createData.recurrence ? { ...createData.recurrence } : undefined;
     // A present key without a config means the defaults of the event turn Focus off.
@@ -411,27 +417,32 @@ export class EventPanelSessionController {
    */
   handlePlaceSelect(place: EventPlace): void {
     const previousDefaultName = this.options.mode() === "create"
-      ? eventDefaultsForPlace(this.options.projects, this.place)?.defaultEventName
-      : undefined;
+      ? defaultEventNameForPlace(this.options.projects, this.place)
+      : null;
     this.place = place;
     const project = place.kind === "project" ? this.options.projects.projectById(place.id) : undefined;
     this.environmentId = project?.workEnvironmentId;
     this.playlistId = project?.focusPlaylistId;
     const owner = place.kind === "group" ? this.options.projects.groupById(place.id) : project;
-    if (owner) this.color = owner.color;
     const appliesDefaults = place.kind !== "none" || this.options.mode() === "create";
+    // The color the person chose for the place wins over the color of its avatar.
+    const personalColor = appliesDefaults ? personalEventColor(place) : undefined;
+    if (personalColor !== undefined) this.color = personalColor;
+    else if (owner) this.color = owner.color;
+    // A name the previous place filled in was not typed, so it leaves with that place.
+    if (previousDefaultName !== null && this.title === previousDefaultName) this.title = "";
+    if (appliesDefaults) {
+      this.title = projectDefaultEventTitleForSelection({
+        currentTitle: this.title,
+        defaultEventName: defaultEventNameForPlace(this.options.projects, place),
+      });
+    }
     const defaults = appliesDefaults ? eventDefaultsForPlace(this.options.projects, place) : undefined;
-    // A name the previous place filled in was not typed, so the name of the new place takes over.
-    if (defaults?.defaultEventName && this.title === previousDefaultName) this.title = "";
     if (defaults) this.applyEventDefaults(defaults);
     this.emitChange();
   }
 
   private applyEventDefaults(defaults: EventDefaultValues): void {
-    this.title = projectDefaultEventTitleForSelection({
-      currentTitle: this.title,
-      defaultEventName: defaults.defaultEventName,
-    });
     const activeEdit = this.options.mode() === "edit" && this.options.lockStartControls();
     if (projectAllDayDefaultForSelection({
       mode: this.options.mode(),
@@ -469,6 +480,7 @@ export class EventPanelSessionController {
       linkedTaskIds: [],
       environmentId: this.environmentId,
       playlistId: this.playlistId,
+      musicOutputDevice: this.musicOutputDevice,
       description: this.description,
       recurrence: this.recurrence,
       notifications: collectEventPanelNotifications({

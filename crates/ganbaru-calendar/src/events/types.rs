@@ -1,3 +1,4 @@
+use ganbaru_music::assignments::MusicOutputDevice;
 use serde::{Deserialize, Serialize};
 
 pub(super) struct CalendarEventMutationTarget {
@@ -140,6 +141,8 @@ pub(super) enum CalendarEventUpdateField {
     EnvironmentId(Option<String>),
     #[serde(rename = "playlistId")]
     PlaylistId(Option<String>),
+    #[serde(rename = "musicOutputDevice")]
+    MusicOutputDevice(Option<MusicOutputDevice>),
     #[serde(rename = "color")]
     Color(Option<i64>),
     #[serde(rename = "description")]
@@ -204,6 +207,7 @@ impl CalendarEventUpdateField {
             CalendarEventUpdateField::ProjectGroupId(_) => "projectGroupId",
             CalendarEventUpdateField::EnvironmentId(_) => "environmentId",
             CalendarEventUpdateField::PlaylistId(_) => "playlistId",
+            CalendarEventUpdateField::MusicOutputDevice(_) => "musicOutputDevice",
             CalendarEventUpdateField::Color(_) => "color",
             CalendarEventUpdateField::Description(_) => "description",
             CalendarEventUpdateField::Rrule(_) => "rrule",

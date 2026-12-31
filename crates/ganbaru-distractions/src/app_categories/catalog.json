@@ -1,0 +1,4616 @@
+{
+  "sharedProcessNames": [
+    "bash",
+    "bottles",
+    "brave",
+    "bwrap",
+    "chrome",
+    "chromium",
+    "cmd",
+    "cmd.exe",
+    "electron",
+    "env",
+    "explorer",
+    "explorer.exe",
+    "firefox",
+    "flatpak",
+    "gamemoderun",
+    "gamescope",
+    "google-chrome",
+    "heroic",
+    "java",
+    "javaw",
+    "legendary",
+    "lutris",
+    "mangohud",
+    "mono",
+    "msedge",
+    "node",
+    "prime-run",
+    "proton",
+    "python",
+    "python3",
+    "retroarch",
+    "sh",
+    "snap",
+    "start",
+    "steam",
+    "wine",
+    "wine-preloader",
+    "wine64",
+    "wine64-preloader",
+    "xdg-open"
+  ],
+  "launcherNames": [
+    "app.twintaillauncher.ttl",
+    "battle.net",
+    "battle.net launcher",
+    "com.epicgames.eglv2",
+    "com.epicgames.launcher",
+    "com.github.tkashkin.gamehub",
+    "com.heroicgameslauncher.hgl",
+    "com.overwolf.curseforge",
+    "com.valvesoftware.steam",
+    "curseforge",
+    "dev.goats.xivlauncher",
+    "ea",
+    "ea app",
+    "ea desktop",
+    "eabackgroundservice",
+    "eadesktop",
+    "ealauncher",
+    "emulationstation",
+    "epic games launcher",
+    "epicgameslauncher",
+    "epicwebhelper",
+    "es-de",
+    "evelauncher",
+    "faugus launcher",
+    "faugus-launcher",
+    "ffxivlauncher",
+    "ffxivlauncher64",
+    "fortnitelauncher",
+    "galaxyclient",
+    "galaxyclient helper",
+    "gamehub",
+    "gog galaxy",
+    "heroic",
+    "heroic games launcher",
+    "hytale-launcher",
+    "io.github.faugus.faugus-launcher",
+    "io.itch.itch",
+    "itch",
+    "itch.io",
+    "jagexlauncher",
+    "lutris",
+    "marvelrivals_launcher",
+    "moe.launcher.an-anime-game-launcher",
+    "moe.launcher.sleepy-launcher",
+    "moe.launcher.the-honkers-railway-launcher",
+    "net.lutris.lutris",
+    "nikke_launcher",
+    "riot client",
+    "riot client services",
+    "riotclientcrashhandler",
+    "riotclientservices",
+    "riotclientux",
+    "robloxplayerlauncher",
+    "steam",
+    "steam (runtime)",
+    "steam-native",
+    "steam-runtime",
+    "steamwebhelper",
+    "twintail launcher",
+    "ubisoft connect",
+    "ubisoftconnect",
+    "upc",
+    "uplaywebcore"
+  ],
+  "steamSoftwareIds": [
+    220700,
+    223850,
+    227260,
+    228980,
+    235900,
+    248170,
+    250820,
+    280680,
+    363890,
+    365670,
+    382110,
+    388080,
+    404790,
+    431730,
+    431960,
+    458750,
+    464170,
+    524390,
+    571890,
+    616720,
+    629520,
+    665300,
+    721090,
+    857320,
+    861590,
+    920490,
+    993090,
+    1009850,
+    1036640,
+    1068820,
+    1070560,
+    1096900,
+    1173510,
+    1174860,
+    1234730,
+    1244040,
+    1283970,
+    1325860,
+    1364390,
+    1366800,
+    1391110,
+    1463740,
+    1477830,
+    1628350,
+    1692080,
+    1745780,
+    1787090,
+    1812620,
+    1898830,
+    1905180,
+    2370570,
+    2375780,
+    2485190,
+    2888120,
+    2987180,
+    3046550,
+    3056390,
+    3116010,
+    3138960,
+    3165690,
+    3174550,
+    3301060,
+    3326890,
+    3474900,
+    3477300,
+    3625270,
+    3832010,
+    3882070,
+    3911020,
+    3990740,
+    4006040,
+    4036790,
+    4055380,
+    4059160,
+    4255580,
+    4301100,
+    4329260,
+    4329280,
+    4484970,
+    4505440,
+    4544470,
+    4601350,
+    4776250,
+    4818300,
+    4940750,
+    4989960,
+    5493950
+  ],
+  "systemPackagePrefixes": [
+    "android",
+    "com.android.",
+    "com.google.android.",
+    "com.huawei.",
+    "com.miui.",
+    "com.motorola.",
+    "com.oneplus.",
+    "com.oppo.",
+    "com.samsung.",
+    "com.sec.android.",
+    "com.sonymobile.",
+    "com.vivo.",
+    "com.xiaomi.",
+    "org.opengrimoire.ganbaru"
+  ],
+  "categories": [
+    {
+      "id": "social-media",
+      "packages": [
+        "ai.masto",
+        "allen.town.focus.mastodon",
+        "app.fedilab.android",
+        "app.vger.voyager",
+        "blue.tokimeki.tokimeki",
+        "cc.honista.app",
+        "co.vero.app",
+        "co.yellw.yellowapp",
+        "com.aeroinsta.android",
+        "com.aginsta.android",
+        "com.amberfog.vkfree",
+        "com.andrewshu.android.reddit",
+        "com.andrewshu.android.redditdonation",
+        "com.atom.reddit.reader",
+        "com.baidu.tieba",
+        "com.bd.nproject",
+        "com.bereal.ft",
+        "com.clubhouse.app",
+        "com.cosmos.unreddit",
+        "com.danvelazco.fbwrapper",
+        "com.dfinstagram.android",
+        "com.douban.frodo",
+        "com.eterno.shortvideos",
+        "com.eterno.shortvideos.lite",
+        "com.facebook.katana",
+        "com.facebook.lite",
+        "com.fedibird",
+        "com.gbinsta.android",
+        "com.gettr.gettr",
+        "com.github.adamantcheese.chan",
+        "com.github.diegoberaldin.raccoonforlemmy.android",
+        "com.github.k1rakishou.chan",
+        "com.github.k1rakishou.chan.fdroid",
+        "com.hjiangsu.thunder",
+        "com.huanchengfly.tieba.post",
+        "com.imgur.mobile",
+        "com.instaflow.android",
+        "com.instagold.android",
+        "com.instagram.android",
+        "com.instagram.android.piko",
+        "com.instagram.barcelona",
+        "com.instagram.lite",
+        "com.instagram.moonshot",
+        "com.instander.android",
+        "com.instaplus.android",
+        "com.instaprime.android",
+        "com.instapro.android",
+        "com.instapro2.android",
+        "com.instapro3.android",
+        "com.instathunder.android",
+        "com.instazen.android",
+        "com.jerboa",
+        "com.kakao.story",
+        "com.keylesspalace.tusky",
+        "com.klinker.android.twitter_l",
+        "com.kuaishou.nebula",
+        "com.kuroneko.lemmy_connect",
+        "com.kwai.bulldog",
+        "com.kwai.prolite",
+        "com.kwai.video",
+        "com.laurencedawson.reddit_sync",
+        "com.laurencedawson.reddit_sync.dev",
+        "com.laurencedawson.reddit_sync.pro",
+        "com.letterboxd.letterboxd",
+        "com.linkedin.android",
+        "com.livefast.eattrash.raccoonforlemmy.android",
+        "com.locket.locket",
+        "com.mewe",
+        "com.minds.mobile",
+        "com.myinsta.android",
+        "com.narvii.amino.master",
+        "com.newsclapper.video",
+        "com.next.innovation.takatak",
+        "com.nextdoor",
+        "com.nglreactnative",
+        "com.nhn.android.blog",
+        "com.nhn.android.navercafe",
+        "com.ninegag.android.app",
+        "com.onelouder.baconreader",
+        "com.onelouder.baconreader.premium",
+        "com.parler.parler",
+        "com.perm.kate_new_6",
+        "com.pinterest",
+        "com.pinterest.twa",
+        "com.pitchedapps.frost",
+        "com.pixelfed",
+        "com.pixelfed.loops",
+        "com.plexer0.nitter",
+        "com.quora.android",
+        "com.reddit.frontpage",
+        "com.reddit.frontpage.morphe",
+        "com.reddit.frontpage.rvx",
+        "com.rubenmayayo.lemmy",
+        "com.rubenmayayo.reddit",
+        "com.rvx.reddit",
+        "com.samruston.twitter",
+        "com.sina.weibo",
+        "com.sina.weibolite",
+        "com.smile.gifmaker",
+        "com.snapchat.android",
+        "com.sparkslab.dcardreader",
+        "com.ss.android.ugc.aweme",
+        "com.ss.android.ugc.aweme.lite",
+        "com.ss.android.ugc.now",
+        "com.ss.android.ugc.tiktok.lite",
+        "com.ss.android.ugc.trill",
+        "com.ss.android.yumme.video",
+        "com.tellm.android.app",
+        "com.thehcj.quacker",
+        "com.tiktok.lite.go",
+        "com.truthsocial.android.app",
+        "com.tumblr",
+        "com.twidere.twiderex",
+        "com.twitter.android",
+        "com.twitter.android.lite",
+        "com.upscrolled.app",
+        "com.vitorpamplona.amethyst",
+        "com.vkontakte.android",
+        "com.weico.international",
+        "com.xingin.xhs",
+        "com.xmflsct.app.tooot",
+        "com.yik.yak",
+        "com.yy.hiyo",
+        "com.zee5.hipi",
+        "com.zhihu.android",
+        "com.zhiliaoapp.musically",
+        "com.zhiliaoapp.musically.go",
+        "com.zhiliaoapp.musicallylite",
+        "eu.toldi.infinityforlemmy",
+        "fr.gouv.etalab.mastodon",
+        "free.reddit.news",
+        "in.mohalla.sharechat",
+        "in.mohalla.sharechatlite",
+        "in.mohalla.video",
+        "io.chingari.app",
+        "io.friendly",
+        "io.syncapps.lemmy_sync",
+        "it.rignanese.leo.slimfacebook",
+        "jp.ameba",
+        "jp.mstdn",
+        "jp.panta.misskeyandroidclient",
+        "kwai.lite.video",
+        "me.austinhuang.instagrabber",
+        "me.ccrama.redditslide",
+        "me.edgan.redditslide",
+        "ml.docilealligator.infinityforreddit",
+        "ml.docilealligator.infinityforreddit.patreon",
+        "ml.docilealligator.infinityforreddit.plus",
+        "ml.docilealligator.redditforinfinity",
+        "mobi.ifunny",
+        "net.daum.android.cafe",
+        "net.primal.android",
+        "o.o.joey",
+        "online.mastodon",
+        "org.ca.squawker",
+        "org.floens.chan",
+        "org.indywidualni.fblite",
+        "org.joinmastodon.android",
+        "org.joinmastodon.android.moshinda",
+        "org.joinmastodon.android.moshinda.nightly",
+        "org.joinmastodon.android.sk",
+        "org.mariotaku.twidere",
+        "org.quantumbadger.redreader",
+        "party.mstdn",
+        "reddit.news",
+        "ru.ok.android",
+        "sg.bigo.live",
+        "sg.bigo.live.lite",
+        "social.mastodon",
+        "social.mstdn",
+        "video.like",
+        "video.like.lite",
+        "xyz.blueskyweb.app"
+      ],
+      "packagePrefixes": [
+        "com.reddit.frontpage",
+        "ml.docilealligator.infinityforreddit",
+        "org.joinmastodon.android"
+      ],
+      "keywords": [
+        "9gag",
+        "instagram",
+        "lemmy",
+        "mastodon",
+        "reddit",
+        "tiktok",
+        "weibo"
+      ],
+      "keywordExceptions": [
+        "appstore",
+        "download",
+        "followcop",
+        "follower",
+        "followmeter",
+        "fonts",
+        "for instagram",
+        "for.instagram",
+        "friendly",
+        "grid",
+        "insave",
+        "instagram.android.apps",
+        "instagram.basel",
+        "instagram.boomerang",
+        "instagram.layout",
+        "instameter",
+        "lite.tiktok",
+        "ninecut",
+        "nosurf",
+        "panocut",
+        "panorama",
+        "photo.editor",
+        "photoeditor",
+        "redditoria",
+        "redditwall",
+        "redirect",
+        "repost",
+        "saver",
+        "savetik",
+        "savevid",
+        "shreddit",
+        "sticker",
+        "tiktok.editor",
+        "tiktok.pro",
+        "tiktokshop.seller",
+        "tt.creator",
+        "wallpaper",
+        "watermark",
+        "weibocare"
+      ],
+      "desktopApps": [
+        {
+          "name": "Tuba",
+          "matchNames": [
+            "dev.geopjr.tuba"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "streaming",
+      "packages": [
+        "air.itvmobileplayer",
+        "anddea.youtube",
+        "ani.dantotsu",
+        "ani.dantotsu.beta",
+        "ani.saikou",
+        "ani.saikou.beta",
+        "app.anikku",
+        "app.blaze.spofficial",
+        "app.blaze.sportzfy",
+        "app.komikku",
+        "app.mihon",
+        "app.mihon.debug",
+        "app.mihon.foss",
+        "app.morphe.android.youtube",
+        "app.revanced.android.youtube",
+        "app.rex.android.youtube",
+        "app.rvx.android.youtube",
+        "app.smarttube.fdroid",
+        "ar.com.cablevision.attv.android.myminerva",
+        "bbc.iplayer.android",
+        "cl.movistarplay",
+        "co.movistar.go",
+        "com.a3.sgt",
+        "com.amazon.amazonvideo.livingroom",
+        "com.amazon.avod.thirdpartyclient",
+        "com.android.mgstv",
+        "com.android.youtube.premium",
+        "com.anilab.anime",
+        "com.anime.witcher",
+        "com.animebrasil",
+        "com.anslayer",
+        "com.apple.atve.androidtv.appletv",
+        "com.aytech.flextv",
+        "com.azteca.live",
+        "com.betteranimev3",
+        "com.bilibili.app.in",
+        "com.bilibili.comic",
+        "com.bilibili.comic.intl",
+        "com.biomes.vanced",
+        "com.blaze.sportzfy",
+        "com.blockdeal.xupertv",
+        "com.boxhdo.android.mobile",
+        "com.bskyb.nowtv.beta",
+        "com.bstar.intl",
+        "com.busydev.audiocutter",
+        "com.bvanced.android.youtube",
+        "com.canal.android.canal",
+        "com.caracol.streaming",
+        "com.cbs.app",
+        "com.cbs.ca",
+        "com.changdu.mobovideo",
+        "com.channel4.ondemand",
+        "com.cinehd",
+        "com.codat.yacinetv",
+        "com.collegehumor.chdropout",
+        "com.community.mbox.in",
+        "com.community.mbox.mb",
+        "com.community.mbox.ng",
+        "com.community.moviebox",
+        "com.community.newroom",
+        "com.community.oneroom",
+        "com.contentsfirst.tappytoon",
+        "com.coupang.mobile.play",
+        "com.crunchyroll.crunchyroid",
+        "com.dailymotion.dailymotion",
+        "com.dark.animetailv2",
+        "com.dashtoon.video.reels",
+        "com.directv.dtvlatam",
+        "com.discovery.discoveryplus.mobile",
+        "com.discovery.dplay",
+        "com.discoveryplus.mobile.android",
+        "com.disney.disneyplus",
+        "com.disneyplus.mea",
+        "com.disneyplus.ph",
+        "com.dla.android",
+        "com.dpsteam.filmplus",
+        "com.drama.free",
+        "com.dramawave.app",
+        "com.duowan.kiwi",
+        "com.enjoy.moviebox",
+        "com.fongmi.android.tv",
+        "com.freereels.app",
+        "com.frograms.wplay",
+        "com.frontesque.youtube",
+        "com.fubo.firetv.screen",
+        "com.fuevana.live.pro",
+        "com.funimation.funimationnow",
+        "com.futo.platformplayer",
+        "com.futo.platformplayer.playstore",
+        "com.github.bravenewpipe",
+        "com.github.lamarios.clipious",
+        "com.github.libretube",
+        "com.globo.globotv",
+        "com.gold.android.youtube",
+        "com.gooddrama.idrama",
+        "com.google.android.apps.youtube.kids",
+        "com.google.android.apps.youtube.mango",
+        "com.google.android.apps.youtube.unplugged",
+        "com.google.android.apps.youtube.vr",
+        "com.google.android.youtube",
+        "com.google.android.youtube.ninja",
+        "com.google.android.youtube.pro",
+        "com.google.android.youtube.tv",
+        "com.google.android.youtube.tvunplugged",
+        "com.graymatrix.did",
+        "com.hbo.broadband",
+        "com.hbo.hbonow",
+        "com.hdobox",
+        "com.hidive.android",
+        "com.hulu.plus",
+        "com.huya.nimo",
+        "com.iqiyi.i18n",
+        "com.jio.jioplay.tv",
+        "com.jio.media.ondemand",
+        "com.kakao.page",
+        "com.kakaoent.kakaowebtoon",
+        "com.kick.mobile",
+        "com.kodjodevf.mangayomi",
+        "com.lagradost.cloudstream3",
+        "com.lagradost.cloudstream3.prerelease",
+        "com.litvibes",
+        "com.maertsno.m",
+        "com.mangadex.online",
+        "com.megogo.application",
+        "com.mitelelite",
+        "com.morphe.youtube",
+        "com.movieblast",
+        "com.movieboxpro.android",
+        "com.moviesbox.app",
+        "com.msandroid.mobile",
+        "com.mubi",
+        "com.nathnetwork.xciptv",
+        "com.naver.linewebtoon",
+        "com.netflix.mediaclient",
+        "com.netflix.mediaclient.revanced",
+        "com.netflix.ninja",
+        "com.netshort.abroad",
+        "com.newleaf.app.android.victor",
+        "com.newreading.goodreels",
+        "com.nhn.android.webtoon",
+        "com.nst.iptvsmarterstvbox",
+        "com.nttdocomo.android.danimeapp",
+        "com.nuvio.app",
+        "com.odysee.app",
+        "com.onstream.android",
+        "com.ottplay.ottplay",
+        "com.peacocktv.peacockandroid",
+        "com.pecana.iptvextreme",
+        "com.pecana.iptvextremepro",
+        "com.pelisbox.guideapp",
+        "com.philo.philo.google",
+        "com.plexapp.android",
+        "com.qiyi.video",
+        "com.rapid.short.tv",
+        "com.redbox.android.activity",
+        "com.rumble.battles",
+        "com.rve.android.youtube",
+        "com.rvx.android.youtube",
+        "com.shdj.test",
+        "com.showtime.standalone",
+        "com.sling",
+        "com.sonyliv",
+        "com.square_enix.android_googleplay.mangaup_global",
+        "com.square_enix.android_googleplay.mangaup_jp",
+        "com.ss.android.ttmd.video",
+        "com.storm.cloudstream3",
+        "com.storymatrix.drama",
+        "com.stream.neoanimex",
+        "com.stremio.beta",
+        "com.stremio.one",
+        "com.suntv.sunnxt",
+        "com.tapastic",
+        "com.teamsmart.videomanager.tv",
+        "com.tencent.qqlive",
+        "com.tencent.qqlivei18n",
+        "com.tlive.madcat",
+        "com.toast.comico",
+        "com.toolboxott.winplay",
+        "com.totalplay.totalplay",
+        "com.trovo.streamerapp",
+        "com.tubitv",
+        "com.tv.hdobox",
+        "com.tv.loklok",
+        "com.tv.v18.viola",
+        "com.univision.prendetv",
+        "com.vanced.android.youtube",
+        "com.viaplay.android",
+        "com.vidio.android",
+        "com.viewlift.hoichoi",
+        "com.viki.android",
+        "com.vimeo.android.videoapp",
+        "com.vizmanga.android",
+        "com.vlv.aravali.reels",
+        "com.vuclip.viu",
+        "com.wbd.hbomax",
+        "com.wbd.stream",
+        "com.webtoons.yonder",
+        "com.wemesh.android",
+        "com.win.playfutbolvivo",
+        "com.worldance.drama",
+        "com.xumo.xumo",
+        "com.yoku.marumovie",
+        "com.youku.phone",
+        "com.zdf.android.mediathek",
+        "com.zyhwplatform.shortplay",
+        "de.prosiebensat1digital.seventv",
+        "de.rtli.tvnow",
+        "dp.ws.popcorntime",
+        "es.plus.yomvi",
+        "eu.kanade.tachiyomi",
+        "eu.kanade.tachiyomi.az",
+        "eu.kanade.tachiyomi.j2k",
+        "eu.kanade.tachiyomi.sy",
+        "eu.kanade.tachiyomi.yokai",
+        "fr.francetv.pluzz",
+        "fr.m6.m6replay",
+        "fr.tf1.mytf1",
+        "free.rm.skytube.extra",
+        "free.rm.skytube.oss",
+        "in.mohalla.quicktv",
+        "in.startv.hotstar",
+        "infinityloop1309.newpipeenhanced",
+        "io.freetubeapp.freetube",
+        "io.github.kotatsuredo.kotatsu",
+        "it.fabbricadigitale.android.videomediaset",
+        "it.mediaset.infinitytv",
+        "it.rainet",
+        "jp.co.shueisha.mangaplus",
+        "jp.kakao.piccoma",
+        "jp.naver.linemanga.android",
+        "jp.nicovideo.android",
+        "jp.unext.mediaplayer",
+        "kr.co.captv.pooqv2",
+        "kr.co.nowcom.mobile.afreeca",
+        "live.shorttv.apps",
+        "mobi.mangatoon.comics.aphone",
+        "mobi.mangatoon.comics.aphone.spanish",
+        "net.cj.cjhv.gs.tving",
+        "net.daum.android.webtoon",
+        "net.fptplay.ottbox",
+        "net.manta.comic",
+        "org.koitharu.kotatsu",
+        "org.nekomanga.neko",
+        "org.polymorphicshade.newpipe",
+        "org.polymorphicshade.tubular",
+        "org.schabi.newpipe",
+        "org.schabi.newpipe.nightly",
+        "org.smarttube.beta",
+        "org.smarttube.stable",
+        "pct.droid",
+        "pe.movistar.go",
+        "rtve.tablet.android",
+        "ru.iptvremote.android.iptv",
+        "ru.iptvremote.android.iptv.pro",
+        "ru.ivi.client",
+        "ru.kinopoisk",
+        "ru.libapp",
+        "ru.reyohoho.retwitch",
+        "ru.rutube.app",
+        "se.svt.android.svtplay",
+        "tachiyomi.mangadex",
+        "tv.abema",
+        "tv.danmaku.bili",
+        "tv.danmaku.bilibilihd",
+        "tv.flareflow.drama",
+        "tv.fubo.mobile",
+        "tv.pluto.android",
+        "tv.standard.nebula",
+        "tv.twitch.android.app",
+        "tv.twitch.android.app.revanced",
+        "tv.twitchmod.android.app",
+        "tv.wuaki",
+        "ver3.ycntivi.off",
+        "xyz.ar.animebox",
+        "xyz.jmir.tachiyomi.mi",
+        "xyz.luft.tachiyomi.mi",
+        "xyz.quickdev.animiru.mi"
+      ],
+      "packagePrefixes": [
+        "app.mihon",
+        "app.revanced.android.youtube",
+        "com.community.mbox.",
+        "com.disneyplus.",
+        "eu.kanade.tachiyomi",
+        "org.schabi.newpipe",
+        "xyz.jmir.tachiyomi"
+      ],
+      "keywords": [
+        "cloudstream",
+        "cuevana",
+        "disneyplus",
+        "dramabox",
+        "futbollibre",
+        "hbomax",
+        "iptv",
+        "magistv",
+        "mangadex",
+        "manhwa",
+        "moviebox",
+        "netflix",
+        "newpipe",
+        "peliculas",
+        "pelisplus",
+        "reelshort",
+        "shortmax",
+        "smarttube",
+        "stremio",
+        "tachiyomi",
+        "twitch",
+        "webtoon",
+        "xupertv",
+        "youtube"
+      ],
+      "keywordExceptions": [
+        "adaway",
+        "cloudstream3xxx",
+        "conv.axs",
+        "dislikes",
+        "download",
+        "editor",
+        "freeyoutubemusic",
+        "iptvremote",
+        "kapp.youtube",
+        "netflix.ngp",
+        "netflix.speedtest",
+        "netflixtoimdb",
+        "skip ads",
+        "soundcloud",
+        "sticker",
+        "subscriptionmanager",
+        "summar",
+        "tube.music",
+        "ymusic",
+        "youtube music",
+        "youtube.creator",
+        "youtube.music",
+        "youtube.producer",
+        "youtube_dl",
+        "youtubemusic",
+        "ytmusic"
+      ],
+      "desktopApps": [
+        {
+          "name": "FreeTube",
+          "matchNames": [
+            "freetube",
+            "io.freetubeapp.freetube"
+          ]
+        },
+        {
+          "name": "Stremio",
+          "matchNames": [
+            "com.stremio.service",
+            "com.stremio.stremio",
+            "stremio",
+            "stremio-runtime"
+          ]
+        },
+        {
+          "name": "Popcorn Time",
+          "matchNames": [
+            "popcorn-time"
+          ]
+        },
+        {
+          "name": "Netflix",
+          "matchNames": [
+            "netflix"
+          ]
+        },
+        {
+          "name": "Plex",
+          "matchNames": [
+            "plex",
+            "tv.plex.plexdesktop",
+            "tv.plex.plexhtpc"
+          ]
+        },
+        {
+          "name": "Jellyfin",
+          "matchNames": [
+            "jellyfinmediaplayer",
+            "org.jellyfin.jellyfindesktop"
+          ]
+        },
+        {
+          "name": "VacuumTube",
+          "matchNames": [
+            "rocks.shy.vacuumtube",
+            "vacuumtube"
+          ]
+        },
+        {
+          "name": "Pipeline",
+          "matchNames": [
+            "de.schmidhuberj.tubefeeder"
+          ]
+        },
+        {
+          "name": "PlasmaTube",
+          "matchNames": [
+            "org.kde.plasmatube",
+            "plasmatube"
+          ]
+        },
+        {
+          "name": "noutube",
+          "matchNames": [
+            "jp.nonbili.noutube"
+          ]
+        },
+        {
+          "name": "Chatterino",
+          "matchNames": [
+            "chatterino",
+            "com.chatterino.chatterino"
+          ]
+        },
+        {
+          "name": "MangaReader",
+          "matchNames": [
+            "com.georgefb.mangareader"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "news",
+      "packages": [
+        "android.abcapplication",
+        "app.lanacion.activity",
+        "ar.com.pagina12.app",
+        "bbc.mobile.news.uk",
+        "bbc.mobile.news.ww",
+        "br.com.folha.app",
+        "br.uol.noticias",
+        "ca.bellmedia.ctvnews",
+        "ca.cbc.mobile.android.cbcnewsandroidwebview",
+        "ch.iagentur.i20min",
+        "ch.nzz.mobile",
+        "co.squidapp.squid",
+        "com.abc.abcnews",
+        "com.abp.aroanandaapp",
+        "com.adelinolobao.periodicosdeespana",
+        "com.agens.android.vgsnarvei",
+        "com.ak.ta.dainikbhaskar.activity",
+        "com.aljazeera.mobile",
+        "com.backelite.vingtminutes",
+        "com.barisefe.argentinanewspapers",
+        "com.barisefe.chilenewspapers",
+        "com.barisefe.colombianewspapers",
+        "com.barisefe.mexiconewspapers",
+        "com.barisefe.spainnewspapers",
+        "com.bestonlinenews.newsargentina",
+        "com.bestonlinenews.newsmexico",
+        "com.bestonlinenews.newsspain",
+        "com.bloomberg.android.plus",
+        "com.bskyb.skynews.android",
+        "com.channelnewsasia",
+        "com.checkitt",
+        "com.clicrbs.jornais",
+        "com.cnn.indonesia",
+        "com.cnn.mobile.android.phone",
+        "com.dailymail.online",
+        "com.dailywire.thedailywire",
+        "com.dci.magzter",
+        "com.devhd.feedly",
+        "com.direction",
+        "com.divum.ibn",
+        "com.dwarfplanet.bundle",
+        "com.economist.lamarr",
+        "com.elconfidencial.rss",
+        "com.elpais.elpais",
+        "com.epi",
+        "com.ertanto.kompas.official",
+        "com.et.market",
+        "com.et.reader.activities",
+        "com.eterno",
+        "com.euronews.express",
+        "com.excelsior",
+        "com.fli.android.newsmaxapp",
+        "com.foxnews.android",
+        "com.france24.androidapp",
+        "com.freerange360.mpp.businessinsider",
+        "com.ft.news",
+        "com.geekorum.ttrss.free",
+        "com.gi.elmundo.main",
+        "com.globo.g1.app",
+        "com.goldtouch.ynet",
+        "com.google.android.apps.magazines",
+        "com.grapplemobile.skynewsarabia",
+        "com.gruporpp.rpp",
+        "com.gsmarena.android",
+        "com.guardian",
+        "com.gunosy.android",
+        "com.haystack.android",
+        "com.hespress.android",
+        "com.hindi.jagran.android.activity",
+        "com.hk01.news_app",
+        "com.ht.news",
+        "com.htmedia.mint",
+        "com.huffingtonpost.android",
+        "com.icck.elespectador",
+        "com.idmedia.android.newsportal",
+        "com.indianexpress.android",
+        "com.indiatoday",
+        "com.indiatv.livetv",
+        "com.infobae.androidar",
+        "com.infobae.androidla",
+        "com.infobae.androidpe",
+        "com.infobae.arc_infobae_android",
+        "com.innologica.inoreader",
+        "com.july.ndtv",
+        "com.kreactive.leparisienrssplayer",
+        "com.kubo.web",
+        "com.latinus.latinus",
+        "com.lemonde.androidapp",
+        "com.mcc.prothomalo",
+        "com.mdstrm.caracoltv",
+        "com.mediapart.app",
+        "com.medium.reader",
+        "com.microsoft.amp.apps.bingnews",
+        "com.milenio.milenio",
+        "com.milenio.milenioplay",
+        "com.mobstac.thehindu",
+        "com.msi.eluniversal",
+        "com.mx.grupolauman.elfinanciero",
+        "com.mynet.android.mynetapp",
+        "com.naij.android",
+        "com.netbiscuits.bild.android",
+        "com.netease.newsreader.activity",
+        "com.news24.ui.core",
+        "com.newspaperdirect.kioscoclarin.android",
+        "com.newspaperdirect.pressreader.android",
+        "com.newswav.android",
+        "com.nextradiotv.bfmtvandroid",
+        "com.nis.app",
+        "com.noticias.caracol.app",
+        "com.noticias.caracoltv.app",
+        "com.nytimes.android",
+        "com.onedio.androidside",
+        "com.online.androidmanorama",
+        "com.opera.app.news",
+        "com.opera.app.newslite",
+        "com.org.amarujala.news",
+        "com.ouest.france",
+        "com.pagesuite.latercera",
+        "com.particlenews.newsbreak",
+        "com.readly.client",
+        "com.rfi.androidapp",
+        "com.rhythmnewmedia.android.e",
+        "com.rhythmnewmedia.tmz",
+        "com.rpp.noticias.movil",
+        "com.snr",
+        "com.sony.nfx.app.sfrc",
+        "com.ss.android.article.news",
+        "com.substack.app",
+        "com.theepochtimes.news",
+        "com.thomsonreuters.reuters",
+        "com.til.timesnews",
+        "com.timesnowmobile.timesnow",
+        "com.tn",
+        "com.toi.reader.activities",
+        "com.treemolabs.apps.cbsnews",
+        "com.trt.trthaber",
+        "com.tv9news",
+        "com.twipemobile.nbmobile",
+        "com.univision.noticias",
+        "com.usatoday.android.news",
+        "com.vanniktech.rssreader",
+        "com.vinsonguo.flutter_rss_reader",
+        "com.washingtonpost.android",
+        "com.waveline.nabd",
+        "com.winit.starnews.hin",
+        "com.woi.liputan6.android",
+        "com.yahoo.mobile.client.android.yahoo",
+        "com.youm7.news",
+        "com.zeenews.hindinews",
+        "com.zumobi.msnbc",
+        "de.axelspringer.yana",
+        "de.br.sep.news.br24",
+        "de.cellular.focus",
+        "de.cellular.n24hybrid",
+        "de.cellular.stern",
+        "de.heute.mobile",
+        "de.lineas.lit.ntv.android",
+        "de.sde.mobile",
+        "de.spiegel.android.app.spon",
+        "de.tagesschau",
+        "de.zeit.online",
+        "dev.sasikanth.rss.reader",
+        "es.eldiario.app",
+        "esselgroup.zeemedia.wionews",
+        "fi.hs.android",
+        "fi.iltalehti.iltalehti",
+        "fi.iltasanomat",
+        "flipboard.app",
+        "flipboard.boxer.app",
+        "fr.chenry.android.freshrss",
+        "fr.francetv.apps.info",
+        "fr.playsoft.lefigarov3",
+        "fr.playsoft.vnexpress",
+        "gov.bbg.voa",
+        "hurriyet.mobil.android",
+        "in.aajtak.headlines",
+        "it.froggy.tgcom",
+        "it.rcs.corriere",
+        "jp.co.yahoo.android.news",
+        "jp.gocro.smartnews.android",
+        "livio.rssreader",
+        "ma.safe.bn",
+        "ma.safe.bnus",
+        "mnn.android",
+        "mobile.android.tribun",
+        "mx.com.vanguarida.apps.android",
+        "net.alarabiya.android.bo.activity",
+        "net.aljazeera.english",
+        "net.ettoday.phone",
+        "net.etuldan.sparss.floss",
+        "net.faz.faz",
+        "nl.nos.app",
+        "nl.sanomamedia.android.nu",
+        "nl.telegraaf",
+        "org.decsync.sparss.floss",
+        "org.detikcom.rss",
+        "org.fox.ttrss",
+        "org.fox.tttrss",
+        "org.freshrss.easyrss",
+        "org.npr.android.news",
+        "org.ttrssreader",
+        "pl.tvn.android.tvn24",
+        "pl.wyborcza.android.google",
+        "pt.sapo.mobile.android.newsstand",
+        "ru.rbc.news.starter",
+        "ru.zen.android",
+        "se.aftonbladet.start",
+        "sun.way2sms.hyd.com",
+        "uk.co.thesun.mobile",
+        "wsj.reader_sp"
+      ],
+      "packagePrefixes": [],
+      "keywords": [
+        "breakingnews",
+        "newspaper",
+        "noticias"
+      ],
+      "keywordExceptions": [
+        "iphonedroid.marca",
+        "prendetv",
+        "thepopeapp"
+      ],
+      "desktopApps": [
+        {
+          "name": "NewsFlash",
+          "matchNames": [
+            "io.gitlab.news_flash.newsflash"
+          ]
+        },
+        {
+          "name": "RSS Guard",
+          "matchNames": [
+            "io.github.martinrotter.rssguard",
+            "rssguard"
+          ]
+        },
+        {
+          "name": "FeedDeck",
+          "matchNames": [
+            "app.feeddeck.feeddeck"
+          ]
+        },
+        {
+          "name": "FeedFlow",
+          "matchNames": [
+            "com.prof18.feedflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sports",
+      "packages": [
+        "air.com.nbcuni.com.nbcsports.liveextra",
+        "air.watchespn",
+        "ar.com.kinetia.ligaargentina",
+        "au.com.cricket",
+        "au.com.kayosports",
+        "bbc.mobile.sport.ww",
+        "br.com.golmobile.placaruol",
+        "br.com.mobits.cartolafc",
+        "br.com.parciais.parciais",
+        "br.tv.horizonte.android.premierefc",
+        "ca.tsn.mobile.android",
+        "com.activaweb.matchendirect",
+        "com.allfootball.news",
+        "com.app.cricketapp",
+        "com.arsenal.official",
+        "com.aso.tdf2012int",
+        "com.bamnetworks.mobile.android.ballpark",
+        "com.bamnetworks.mobile.android.gameday.atbat",
+        "com.beinsports.andcontent",
+        "com.beinsports.connect.apac",
+        "com.betway.scores.android",
+        "com.bleacherreport.android.teamstream",
+        "com.bskyb.fbscore",
+        "com.bskyb.sportnews",
+        "com.bt.btsport",
+        "com.bundesliga",
+        "com.calientetv",
+        "com.cbs.sports.fantasy",
+        "com.chelseafc.the5thstand",
+        "com.codehaha.football",
+        "com.cricbuzz.android",
+        "com.dazn",
+        "com.digiturk.ligtv",
+        "com.dogus.ntvspor",
+        "com.dorna.officialmotogp",
+        "com.dream11sportsguru",
+        "com.eisterhues_media_2",
+        "com.espn.droid.bracket_bound",
+        "com.espn.fantasy.lm.football",
+        "com.espn.score_center",
+        "com.eurosport",
+        "com.fifa.fifaapp.android",
+        "com.fifa.tournament",
+        "com.fivemobile.thescore",
+        "com.football.livescores.liveupdates",
+        "com.formulaone.production",
+        "com.fourtaps.brpro",
+        "com.foxsports.android",
+        "com.freerange360.mpp.goal",
+        "com.futbolx.ligamx",
+        "com.globo.ge.app",
+        "com.gluak.f24",
+        "com.gotv.nflgamecenter.us.lite",
+        "com.grupogodo.mundodeportivo",
+        "com.grupozeta.sportes",
+        "com.gtvlivesportsbd.gtvlive",
+        "com.handmark.sportcaster",
+        "com.homemade.ffm2",
+        "com.inventivotech.yallakora",
+        "com.iphonedroid.marca",
+        "com.jappit.calcio",
+        "com.july.cricinfo",
+        "com.july.univision",
+        "com.juventus.app.android",
+        "com.kokteyl.goal",
+        "com.kokteyl.mackolik",
+        "com.kokteyl.sahadan",
+        "com.livescore",
+        "com.livesoccertv",
+        "com.mancity",
+        "com.mcentric.mcclient.fcbworld",
+        "com.mcentric.mcclient.mymadrid",
+        "com.mobilefootie.fotmobpro",
+        "com.mobilefootie.wc2010",
+        "com.mu.muclubapp",
+        "com.mumbaiindians",
+        "com.mustmobile.tycmundial",
+        "com.nascar.nascarmobile",
+        "com.nbaimd.gametime.nba2011",
+        "com.ncaa.mmlive.app",
+        "com.netbiscuits.kicker",
+        "com.neulion.smartphone.ufc.android",
+        "com.nextradiotv.rmcsport",
+        "com.nhl.gc1112.free",
+        "com.ole.mobile",
+        "com.onefc.android.app",
+        "com.onesports.livescore",
+        "com.onesports.score",
+        "com.pl.cwc_2015",
+        "com.pl.premierleague",
+        "com.premierbet.scorerepublic",
+        "com.pulselive.bcci.android",
+        "com.quadronica.fantacalcio",
+        "com.resultadosfutbol.mobile",
+        "com.rogers.sportsnet.sportsnet",
+        "com.rojadirecta.futbolenvivo",
+        "com.sarmady.filgoal",
+        "com.scores365",
+        "com.setanta.app",
+        "com.sfr.android.sfrsport",
+        "com.sikooora",
+        "com.sleeperbot",
+        "com.sofascore.results",
+        "com.softpauer.f1timingapp2014.basic",
+        "com.sosscores.livefootball",
+        "com.sports.live.football.tv",
+        "com.sportskeeda.topic",
+        "com.sporty.android",
+        "com.sporx",
+        "com.strafe.android",
+        "com.supersport.android.phone",
+        "com.talksport.tsliveen",
+        "com.tapgoal.football.livescore.stats",
+        "com.tcc.android.tmw",
+        "com.telstra.android.afl",
+        "com.telstra.nrl",
+        "com.theathletic",
+        "com.threesixteen.app",
+        "com.todtv.tod",
+        "com.tour.pgatour",
+        "com.tvazteca.deportes",
+        "com.twothumbsapp.futbolligamexicana",
+        "com.tycsportsplay.app",
+        "com.uefa.euro2016",
+        "com.uefa.ucl",
+        "com.uefa.uefatv",
+        "com.uefa.uel",
+        "com.wisetoto",
+        "com.wnba.centercourt",
+        "com.wsl.android",
+        "com.wwe.universe",
+        "com.yahoo.mobile.client.android.fantasyfootball",
+        "com.yahoo.mobile.client.android.sportacular",
+        "com.yalla.korascore",
+        "com.yallagroup.yallashoot",
+        "com.yinzcam.nfl.cowboys",
+        "dce.fivb.volleyballtv",
+        "de.apptelligence.sportschau.android",
+        "de.fcbayern.android",
+        "de.motain.iliga",
+        "de.telekom.basketball",
+        "es.lfp.gi.main",
+        "es.mmip.prisacom.as",
+        "eu.livesport.flashscore_com",
+        "eu.livesport.flashscore_com_plus",
+        "fr.airweb.psg",
+        "holoduke.soccer_gen",
+        "in.cricketexchange.app.cricketexchange",
+        "it.froggymedia.sportmediaset",
+        "it.quadronica.leghe",
+        "it.sky.skysport",
+        "jp.co.yahoo.android.sports.sportsnavi",
+        "kr.co.psynet",
+        "lequipe.fr",
+        "net.footmercato.mobile",
+        "one.cricket.app",
+        "org.olympic.app.mobile",
+        "pt.sporttv.app",
+        "ptv.bein.mena",
+        "se.footballaddicts.livescore",
+        "tv.liverpoolfc",
+        "tv.obs.ovp.android.amxgen",
+        "uk.co.bbc.android.sportdomestic"
+      ],
+      "packagePrefixes": [],
+      "keywords": [
+        "bundesliga",
+        "flashscore",
+        "fotmob",
+        "laliga",
+        "livescore",
+        "onefootball",
+        "resultadosdefutbol",
+        "sofascore"
+      ],
+      "keywordExceptions": [],
+      "desktopApps": []
+    },
+    {
+      "id": "nsfw",
+      "packages": [
+        "ai.crushon.app",
+        "ai.nextday.mobile.android.spicychat",
+        "ai.nomi.twa",
+        "ai.replika.app",
+        "ai.socialapps.speakmaster",
+        "air.com.pornoapk.succubustgd",
+        "androidadult.com.atownuncovered",
+        "androidadult.com.catgirlanddoggirlcafe",
+        "androidadult.com.lactomancer",
+        "androidadult.com.milfsplaza",
+        "androidadult.com.womanizer",
+        "cmw_rus.pornoisland.site",
+        "com.aigc.ushow.ichat",
+        "com.app.milfyleoo",
+        "com.app.pornhub",
+        "com.appcollection.xporn145741",
+        "com.avmovie",
+        "com.beauchamp.messenger.external",
+        "com.bisimplex.firebooru",
+        "com.caribdis.eternum",
+        "com.cibbon.succubuskingdom",
+        "com.cl.newt66y",
+        "com.crushonai.aifriendchat",
+        "com.cryoxxx.oppaiodyssey",
+        "com.degenk.boorusama",
+        "com.dmf.thelewdesthouse",
+        "com.fapfapgames.jumpharem",
+        "com.fapfapgames.myfutafamily",
+        "com.flexiblemedia.paradiselost",
+        "com.flow.mobile",
+        "com.github.damontecres.stashapp",
+        "com.haanimes.tarilleranimeshfd",
+        "com.hanimestream.moviestvshow",
+        "com.hentaitvvlik.awdlkerchek",
+        "com.himikos.hentai.game.waifuhubss5",
+        "com.himikos.insexualawakening.game",
+        "com.hippo.ehviewer",
+        "com.hiwaifu.app",
+        "com.honeylust.hotwifehotline",
+        "com.honeylust.onlymodsworld",
+        "com.isekaigames.isekaibrothel",
+        "com.janitor.ai",
+        "com.javdb.javrocket",
+        "com.jiaohua_browser",
+        "com.jollychatter.ai",
+        "com.kindroid.app",
+        "com.koga3.milfycity",
+        "com.kompasproductions.summertimesaga",
+        "com.kompasproductions.summertimesaga.v20",
+        "com.krushaichat.roleplay2025",
+        "com.milfsplaza",
+        "com.myhentaifantasy.program",
+        "com.nika.lustybuccaneers",
+        "com.nkl.xnxx.nativeapp",
+        "com.org.milfyday",
+        "com.picacomic.fregata",
+        "com.pinktea.genshinnsfw",
+        "com.pornoapk.dreamsofdesire",
+        "com.project.nutaku",
+        "com.rerere.iwara4a",
+        "com.soulmate.ai.chat.virtual.friend.companion",
+        "com.succudev.virtualsuccubus",
+        "com.texic.milfplaza2",
+        "com.tinysecretgames.lewdshores",
+        "com.u91porn",
+        "com.u9porn",
+        "com.vnadults.hardays",
+        "com.vrelnir.degreesoflewdity",
+        "com.weaver.app.prod",
+        "com.wg.xvideos.app",
+        "com.withfeelingai.test",
+        "com.xjs.ehviewer",
+        "com.xvideos.app",
+        "com.xvideos.zsq.app",
+        "eu.ctwoon.lewdfi",
+        "foss.jacekun.cloudstream3xxx",
+        "gr.pornoisland.site",
+        "horny.craft",
+        "io.candy.android.app",
+        "io.chaldeaprjkt.boorusphere",
+        "io.github.nekoinverter.ehviewer",
+        "isekai_brothel_rus.pornoisland.site",
+        "jp.co.eisys.dlsitesound",
+        "lewd.souls",
+        "mc.pornoisland.site",
+        "moe.apex.rule34",
+        "moe.feng.nhentai",
+        "moe.tarsin.ehviewer",
+        "moe.tarsin.ehviewer.cc",
+        "moe.tarsin.ehviewer.m",
+        "mystic_valley_rus.pornoisland.site",
+        "onlymash.flexbooru.play",
+        "oppai_odyssey_rus.pornoisland.site",
+        "org.moedog.ehviewer",
+        "randel_tales_eng.pornoisland.site",
+        "red.hiro.hitomi_search_plus",
+        "restaurant_rus.pornoisland.site",
+        "site.tfgames.potionlab",
+        "ssa_rus.pornoisland.site",
+        "summer.time.saga",
+        "thelewdesthouse.tioeroge.com",
+        "utu_rus.pornoisland.site"
+      ],
+      "packagePrefixes": [
+        "androidadult.com.",
+        "moe.tarsin.ehviewer"
+      ],
+      "keywords": [
+        "androidadult",
+        "booru",
+        "brazzers",
+        "chaturbate",
+        "doujin",
+        "ehviewer",
+        "hentai",
+        "lewd",
+        "nsfw",
+        "nutaku",
+        "onlyfans",
+        "porn",
+        "redtube",
+        "rule34",
+        "spankbang",
+        "stripchat",
+        "xhamster",
+        "xnxx",
+        "xvideos",
+        "youporn"
+      ],
+      "keywordExceptions": [
+        "addiction",
+        "anti-porn",
+        "antiporn",
+        "blocker",
+        "blocksite",
+        "browser.proxy",
+        "downloader",
+        "nofap",
+        "noporn",
+        "quit porn",
+        "quitporn",
+        "stopporn",
+        "tamilf",
+        "xvideostudio"
+      ],
+      "desktopApps": [
+        {
+          "name": "Hydrus Network",
+          "matchNames": [
+            "io.github.hydrusnetwork.hydrus"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gambling",
+      "packages": [
+        "air.com.bitrhymes.bingo",
+        "air.com.buffalo_studios.newflashbingo",
+        "air.com.playtika.slotomania",
+        "air.ru.crazypanda.wpcm",
+        "air.ru.mail.games.pokerarena",
+        "be.loterienationaleloterij",
+        "br.bet.superbet.games",
+        "br.bet.superbet.sport",
+        "br.gov.caixa.loterias.apostas",
+        "bwin.mx.sports",
+        "co.codere.casino",
+        "co.infinum.mloterija",
+        "com.aaagame.slots777",
+        "com.appeak.poker",
+        "com.az.betway",
+        "com.bagelcode.slots1",
+        "com.bclc.lotto",
+        "com.bet365sportsbr.bet365_application",
+        "com.bet365sportsca.bet365_application",
+        "com.bet365sportsnj.bet365_applicationnj",
+        "com.bet365wrapper.bet365_application",
+        "com.betfair.sportsbook",
+        "com.betfanatics.sportsbook.android",
+        "com.betfred.mobilecontainer",
+        "com.betplay.betplayapp",
+        "com.betsson.android.betssonco.play",
+        "com.betsson.android.play",
+        "com.betway.sports",
+        "com.betwayafrica.za",
+        "com.betwayusa.betwaynj",
+        "com.betwayusa.betwayohio",
+        "com.betwayusa.betwaypennsylvania",
+        "com.bigblueparrot.pokerfriends",
+        "com.bilyoner.app",
+        "com.borgatapoker.casino.wrapper",
+        "com.boyaa.androidmarketar",
+        "com.boyaa.androidmarketid",
+        "com.boyaa.androidmarketsp",
+        "com.boyaa.fben",
+        "com.boyaa.fbglobal",
+        "com.caliente.sportslite",
+        "com.dabblesports.us_fantasy",
+        "com.draftkings.dknativermggp",
+        "com.draftkings.sportsbook",
+        "com.dream11.fantasy.cricket.football.kabaddi",
+        "com.espn.bet",
+        "com.fanduel.android.self",
+        "com.fanduel.casino",
+        "com.fanduel.sportsbook",
+        "com.fanduel.sportsbook.ca",
+        "com.fdj.parionssport",
+        "com.fliff.fapp",
+        "com.galacoral.android",
+        "com.games24x7.my11circle.fantasycricket",
+        "com.games24x7.rummycircle.rummy",
+        "com.geaxgame.pokerkingpro",
+        "com.goldennugget.casino",
+        "com.grandegames.slots.dafu.casino",
+        "com.hardrockdigital.client",
+        "com.huuuge.casino.slots",
+        "com.kaizengaming.betano",
+        "com.kamagames.blackjack",
+        "com.kamagames.durak",
+        "com.kamagames.pokerist",
+        "com.kamagames.slotist",
+        "com.kanily.chipsoffury",
+        "com.lottery.georgia",
+        "com.lottoland.app",
+        "com.luckyjackpotcasino.blackjack21",
+        "com.misli.com",
+        "com.mobenga.ladbrokes",
+        "com.murka.slotsera",
+        "com.myprizepicks.myprizepicks",
+        "com.neowiz.texasholdem.poker",
+        "com.offsuit.offline",
+        "com.pacificinteractive.houseoffun",
+        "com.paddypower.sportsbook.u.inhouse",
+        "com.parimatch.russia",
+        "com.partners1x.application_1xbet",
+        "com.playmgm.nj.sports",
+        "com.playmgmcasino.nj",
+        "com.playtika.caesarscasino",
+        "com.playtika.select.caesarscasino",
+        "com.playtika.wsop.gp",
+        "com.pokercity.durak",
+        "com.pokerstars.caon",
+        "com.pokerstars.cebo.psp",
+        "com.pokerstars.de",
+        "com.pokerstars.es",
+        "com.postjung.lotto",
+        "com.productmadness.cashmancasino",
+        "com.productmadness.fafafagold",
+        "com.productmadness.lightninglink",
+        "com.pyrsoftware.pokerstars.com",
+        "com.pyrsoftware.pokerstars.net",
+        "com.rush.co.rb",
+        "com.rush.mx.rb",
+        "com.rush.ri",
+        "com.scientificgames.monopolyslots",
+        "com.skybet.app.skybet",
+        "com.slot.casino.games.win.jackpot.zeusslots.free",
+        "com.slotegrator.bitz.io",
+        "com.slots678.ow",
+        "com.sportingbet.sportsbook.br",
+        "com.sportsbet.sportsbetweb",
+        "com.stake.stake",
+        "com.teenpatti.hd.gold",
+        "com.tongitsgo.play",
+        "com.unibet.unibetpro",
+        "com.williamhill.sports.android",
+        "com.williamhill.us.nj.sports",
+        "com.winamax.winajs",
+        "com.winamax.winajses",
+        "com.winning.jackpot.slots.casino.mania.slotmachines.free",
+        "com.winzo.gold",
+        "com.wonderpeople.megahitpoker.global",
+        "com.wplay.sports",
+        "com.xbet.betafrica.gh",
+        "com.xbet.betindia.in",
+        "com.yono.ssseven.game",
+        "com.youdagames.monopolypoker",
+        "com.zynga.gotslots",
+        "com.zynga.livepoker",
+        "cz.fortuna.sport.sazky.bet",
+        "de.tipico.games",
+        "de.westlotto.app",
+        "es.sportium.online.apuestas",
+        "fr.fdj.enligne",
+        "fr.pmu.hippique",
+        "fr.pmu.mypmu",
+        "gov.ca.lot.calotteryapp",
+        "it.cartalis",
+        "mx.codere.casino",
+        "mx.sportium.online.apuestas",
+        "net.flysher.rockncash",
+        "org.xbet.client.bf",
+        "org.xbet.client.bitcoin",
+        "org.xbet.client.eg",
+        "org.xbet.client.ke",
+        "org.xbet.client.kz",
+        "org.xbet.client.ma",
+        "org.xbet.client.ng",
+        "org.xbet.client1",
+        "org.xbet.vac.cm",
+        "poker888.android.de",
+        "ro.superbet.sport",
+        "slots.pcg.casino.games.free.android",
+        "spain.codere.apuestas",
+        "sport.android.betclic.fr",
+        "sports.caliente.mx.calientedeportes",
+        "th.or.glo.glolotteryapp",
+        "tipico.sports",
+        "uk.co.theofficialnationallotteryapp.android.play"
+      ],
+      "packagePrefixes": [
+        "com.betwayusa.",
+        "com.huuuge.",
+        "com.kamagames.",
+        "com.playtika.",
+        "com.pokerstars.",
+        "com.productmadness.",
+        "org.xbet.client."
+      ],
+      "keywords": [
+        "apostas",
+        "apuestas",
+        "bet365",
+        "betano",
+        "betfair",
+        "betplay",
+        "betsson",
+        "betway",
+        "blackjack",
+        "casino",
+        "codere.apuestas",
+        "codere.casino",
+        "jackpot",
+        "loteria",
+        "lottery",
+        "melbet",
+        "mostbet",
+        "parimatch",
+        "poker",
+        "rushbet",
+        "slotmachine",
+        "sportingbet",
+        "sportsbook",
+        "superbet",
+        "teenpatti",
+        "xbet"
+      ],
+      "keywordExceptions": [
+        "alphabetplay",
+        "betway.scores",
+        "casino max",
+        "casinomax",
+        "dbcasino",
+        "digitalpokerchips",
+        "fr.casino",
+        "groupe-casino",
+        "lionbridge",
+        "lottery_result",
+        "planning",
+        "pokeraid",
+        "pokerogue",
+        "pokerpayout",
+        "pokertracker",
+        "saschpe.poker",
+        "scrum",
+        "superbetter",
+        "xbetano"
+      ],
+      "desktopApps": [
+        {
+          "name": "PokerTH",
+          "matchNames": [
+            "net.pokerth.pokerth",
+            "pokerth"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gaming",
+      "packages": [
+        "aenu.aps3e",
+        "air.com.hypah.io.slither",
+        "bruenor.magicbox",
+        "bruenor.magicbox.free",
+        "com.activision.callofduty.shooter",
+        "com.activision.callofduty.warzone",
+        "com.aim.racing",
+        "com.airconsole.controller",
+        "com.aiwu.dolphinemu",
+        "com.aiwu.java",
+        "com.aiwu.market",
+        "com.amanotes.beathopper",
+        "com.amanotes.pamadancingroad",
+        "com.amazon.spiderpork",
+        "com.and.games505.terrariapaid",
+        "com.and.riseofthekings",
+        "com.aniplex.fategrandorder",
+        "com.aniplex.fategrandorder.en",
+        "com.ansangha.drdriving",
+        "com.aptoide.android.aptoidegames",
+        "com.armsx2",
+        "com.axlebolt.standoff2",
+        "com.azurgames.stackball",
+        "com.bandainamcoent.dblegends_ww",
+        "com.bandainamcoent.opbrww",
+        "com.bandainamcogames.dbzdokkanww",
+        "com.bethsoft.blade",
+        "com.bethsoft.falloutshelter",
+        "com.bethsoft.ubu",
+        "com.bigduckgames.flow",
+        "com.blade.shadowcloudgaming",
+        "com.blizzard.arc",
+        "com.blizzard.diablo.immortal",
+        "com.blizzard.messenger",
+        "com.blizzard.wtcg.hearthstone",
+        "com.block.juggle",
+        "com.bluepoch.m.en.reverse1999",
+        "com.boosteroid.streaming",
+        "com.bushiroad.en.bangdreamgbp",
+        "com.camelgames.aoz",
+        "com.camelgames.superking",
+        "com.carxtech.carxdr2",
+        "com.carxtech.sr",
+        "com.catdaddy.nba2km",
+        "com.chess",
+        "com.chucklefish.stardewvalley",
+        "com.com2us.smon.normal.freefull.google.kr.android.common",
+        "com.crazylabs.amaze.game",
+        "com.creativemobile.dragracing",
+        "com.criticalforceentertainment.criticalops",
+        "com.cygames.umamusume",
+        "com.devolver.reigns",
+        "com.devsisters.ck",
+        "com.devsisters.gb",
+        "com.diandian.gog",
+        "com.dmm.app.store",
+        "com.dotgears.flappybird",
+        "com.dreamgames.royalkingdom",
+        "com.dreamgames.royalmatch",
+        "com.dreamotion.roadtovalor",
+        "com.dsemu.drastic",
+        "com.dts.freefireadv",
+        "com.dts.freefiremax",
+        "com.dts.freefireth",
+        "com.dvloper.granny",
+        "com.dvloper.grannychaptertwo",
+        "com.dxx.firenow",
+        "com.ea.game.nfs14_row",
+        "com.ea.game.pvz2_na",
+        "com.ea.game.pvz2_row",
+        "com.ea.game.pvzfree_row",
+        "com.ea.game.simcitymobile_row",
+        "com.ea.game.simpsons4_row",
+        "com.ea.game.starwarscapital_row",
+        "com.ea.games.r3_row",
+        "com.ea.games.simsfreeplay_row",
+        "com.ea.gp.apexlegendsmobilefps",
+        "com.ea.gp.fifamobile",
+        "com.ea.gp.fifaultimate",
+        "com.ea.gp.maddennfl21mobile",
+        "com.ea.gp.nbamobile",
+        "com.ea.gp.pvzheroes",
+        "com.ea.gp.pvzn3xt",
+        "com.ea.gp.simsmobile",
+        "com.easybrain.block.puzzle.games",
+        "com.easybrain.jigsaw.puzzles",
+        "com.easybrain.number.puzzle.game",
+        "com.easybrain.solitaire.klondike.free",
+        "com.easybrain.sudoku.android",
+        "com.edkongames.mobs",
+        "com.emulator.box.aio",
+        "com.epicgames.ega",
+        "com.epicgames.fortnite",
+        "com.epicgames.portal",
+        "com.epsxe.epsxe",
+        "com.etermax.apalabrados.lite",
+        "com.etermax.preguntados.lite",
+        "com.etermax.preguntados.pro",
+        "com.everywear.game5",
+        "com.explusalpha.gbaemu",
+        "com.explusalpha.gbcemu",
+        "com.explusalpha.nesemu",
+        "com.explusalpha.snes9xplus",
+        "com.farlightgames.igame.gp",
+        "com.farlightgames.samo.gp.kr",
+        "com.fastemulator.gba",
+        "com.fastemulator.gbafree",
+        "com.fastemulator.gbc",
+        "com.fastemulator.gbcfree",
+        "com.fatmerge.global",
+        "com.fgol.hungrysharkevolution",
+        "com.fingersoft.benjibananas",
+        "com.fingersoft.hcr2",
+        "com.fingersoft.hillclimb",
+        "com.firsttouchgames.dls7",
+        "com.firsttouchgames.hero2",
+        "com.firsttouchgames.story",
+        "com.flycast.emulator",
+        "com.fugo.wow",
+        "com.fugo.wowguru",
+        "com.fun.lastwar.gp",
+        "com.g5e.secretsociety",
+        "com.g5e.sherlock.android",
+        "com.gaijingames.wtm",
+        "com.gamebeartech.nova",
+        "com.gamegos.mobile.manorcafe",
+        "com.gameinsight.gobandroid",
+        "com.gamejolt.app",
+        "com.gameloft.android.anmp.glofta8hm",
+        "com.gameloft.android.anmp.glofta9hm",
+        "com.gameloft.android.anmp.gloftaghm",
+        "com.gameloft.android.anmp.gloftdmhm",
+        "com.gameloft.android.anmp.gloftdohm",
+        "com.gameloft.android.anmp.gloftm5hm",
+        "com.gameloft.android.gand.gloftan2p",
+        "com.gamepass",
+        "com.gamepass.beta",
+        "com.garena.game.codm",
+        "com.garena.game.df",
+        "com.garena.game.kgid",
+        "com.garena.game.kgsam",
+        "com.garena.game.kgth",
+        "com.garena.game.kgtw",
+        "com.garena.game.kgvn",
+        "com.garena.game.nfsm",
+        "com.garena.gaslite",
+        "com.gartic.gartic",
+        "com.github.stenzek.duckstation",
+        "com.global.ztmslg",
+        "com.gof.global",
+        "com.google.android.play.games",
+        "com.gramgames.mergedragons",
+        "com.gravity.romg",
+        "com.gtarcade.lod",
+        "com.h8games.helixjump",
+        "com.habby.archero",
+        "com.habby.capybara",
+        "com.habby.souls",
+        "com.halfbrick.dantheman",
+        "com.halfbrick.fruitninjafree",
+        "com.halfbrick.jetpackjoyride",
+        "com.halfbrick.mainhub",
+        "com.hoyoverse.cloudgames.genshinimpact",
+        "com.hoyoverse.hkrpgoversea",
+        "com.hoyoverse.nap",
+        "com.humble.slaythespire",
+        "com.hutchgames.formularacing",
+        "com.hutchgames.rebelracing",
+        "com.hypergryph.arknights",
+        "com.hypergryph.endfield",
+        "com.igg.android.doomsdaylastsurvivors",
+        "com.igg.android.lordsmobile",
+        "com.im30.roe.gp",
+        "com.imangi.templerun",
+        "com.imangi.templerun2",
+        "com.innersloth.spacemafia",
+        "com.innogames.foeandroid",
+        "com.jio.jiogames",
+        "com.johnemulators.johngba",
+        "com.johnemulators.johngbalite",
+        "com.johnemulators.johngbclite",
+        "com.joyark.cloudgames.community",
+        "com.jundroo.simpleplanes",
+        "com.kabam.marvelbattle",
+        "com.kakaogames.bangdreamkr",
+        "com.kakaogames.gdts",
+        "com.kakaogames.umamusume",
+        "com.katawashoujo.renpy",
+        "com.keplerians.evilnun",
+        "com.ketchapp.ballz",
+        "com.ketchapp.dunkshot",
+        "com.ketchapp.knifehit",
+        "com.ketchapp.stack",
+        "com.kiloo.subwaysurf",
+        "com.king.apps.candysolitaire",
+        "com.king.bubblewitch3",
+        "com.king.candycrush4",
+        "com.king.candycrushjellysaga",
+        "com.king.candycrushsaga",
+        "com.king.candycrushsodasaga",
+        "com.king.crash",
+        "com.king.farmheroessaga",
+        "com.king.petrescuesaga",
+        "com.kingsgroup.sos",
+        "com.kitkagames.fallbuddies",
+        "com.klab.lovelive.allstars",
+        "com.kleientertainment.donotstarvepocket",
+        "com.kog.grandchaseglobal",
+        "com.kurogame.gplay.punishing.grayraven.en",
+        "com.kurogame.mingchao",
+        "com.kurogame.wutheringwaves.global",
+        "com.leftover.coindozer",
+        "com.levelinfinite.hotta.gp",
+        "com.levelinfinite.sgameglobal",
+        "com.lilithgame.hgame.gp",
+        "com.lilithgame.roc.gp",
+        "com.lilithgames.xgame.gp",
+        "com.limelight",
+        "com.limelight.noir",
+        "com.linecorp.lgrgs",
+        "com.lotum.quizplanet",
+        "com.ludia.dragons",
+        "com.ludia.jurassicworld",
+        "com.ludia.jw2",
+        "com.ludo.king",
+        "com.machinezone.gow",
+        "com.madfingergames.legends",
+        "com.magneticchen.daijishou",
+        "com.maleo.bussimulatorid",
+        "com.matteljv.uno",
+        "com.microsoft.microsoftsolitairecollection",
+        "com.microsoft.xboxone.smartglass",
+        "com.microsoft.xboxone.smartglass.beta",
+        "com.microsoft.xcloud",
+        "com.mihoyo.bh3global",
+        "com.mihoyo.bh3oversea",
+        "com.mihoyo.genshinimpact",
+        "com.mihoyo.hkrpg",
+        "com.mihoyo.nap",
+        "com.mihoyo.yuanshen",
+        "com.miniclip.agar.io",
+        "com.miniclip.basketballstars",
+        "com.miniclip.bowmasters",
+        "com.miniclip.carrom",
+        "com.miniclip.eightballpool",
+        "com.miniclip.footballstrike",
+        "com.miniclip.minifootball",
+        "com.miniclip.plagueinc",
+        "com.miniclip.realsniper",
+        "com.miniclip.soccerstars",
+        "com.miniworldgame.creata.vn",
+        "com.miraclegames.farlight84",
+        "com.mistplay.mistplay",
+        "com.mobgames.poppymobilechap1",
+        "com.mobiin.gp",
+        "com.mobile.cloudgames",
+        "com.mobile.legends",
+        "com.mobile.legends.usa",
+        "com.mobilityware.freecell",
+        "com.mobilityware.solitaire",
+        "com.mobilityware.spider",
+        "com.mobirix.towerking",
+        "com.mojang.minecraftpe",
+        "com.mojang.minecraftpe.patch",
+        "com.mojang.minecrafttrialpe",
+        "com.moonactive.coinmaster",
+        "com.moonton.mobilehero",
+        "com.movtery.zalithlauncher",
+        "com.my.hc.rpg.kingdom.simulator",
+        "com.mytona.cookingdiary.android",
+        "com.naturalmotion.csrracing",
+        "com.naturalmotion.customstreetracer2",
+        "com.ncsoft.lineagem19",
+        "com.ncsoft.lineagew",
+        "com.nekki.shadowfight",
+        "com.nekki.shadowfight3",
+        "com.nekki.shadowfightarena",
+        "com.nekki.vector",
+        "com.nekki.vector2",
+        "com.neptune.domino",
+        "com.netboom.cloudgaming.vortex_stadia_shadow_geforce",
+        "com.netease.dbdena",
+        "com.netease.dunkcd",
+        "com.netease.eve.en",
+        "com.netease.g108na",
+        "com.netease.idv.googleplay",
+        "com.netease.mrzhna",
+        "com.netease.newspike",
+        "com.netease.racerna",
+        "com.netease.sky",
+        "com.netease.x19",
+        "com.netease.yysls",
+        "com.netflix.ngp.bloonstdsix",
+        "com.netflix.ngp.gtasanandreasdefinitiveedition",
+        "com.netflix.ngp.projectkraken",
+        "com.netmarble.mherosgb",
+        "com.netmarble.nanagb",
+        "com.netmarble.sololv",
+        "com.nexon.bluearchive",
+        "com.nexon.kartdrift",
+        "com.nexters.herowars",
+        "com.ngame.allstar.eu",
+        "com.nianticlabs.campfire",
+        "com.nianticlabs.monsterhunter",
+        "com.nianticlabs.pikmin",
+        "com.nianticlabs.pokemongo",
+        "com.nianticlabs.pokemongo.ares",
+        "com.nianticproject.ingress",
+        "com.ninjakiwi.bloonstd5",
+        "com.ninjakiwi.bloonstd6",
+        "com.ninjakiwi.bloonstd6epic",
+        "com.ninjakiwi.bloonstdbattles",
+        "com.ninjakiwi.bloonstdbattles2",
+        "com.nintendo.zaba",
+        "com.nintendo.zaca",
+        "com.nintendo.zaka",
+        "com.nintendo.zara",
+        "com.nintendo.znca",
+        "com.nordcurrent.canteenhd",
+        "com.nvidia.geforcenow",
+        "com.nvsgames.snap",
+        "com.nytimes.crossword",
+        "com.oakever.tiletrip",
+        "com.olzhas.carparking.multyplayer",
+        "com.olzhas.carparking.multyplayer2",
+        "com.outfit7.herodash",
+        "com.outfit7.mytalkingangela2",
+        "com.outfit7.mytalkingangelafree",
+        "com.outfit7.mytalkingtom2",
+        "com.outfit7.mytalkingtomfree",
+        "com.outfit7.mytalkingtomfriends",
+        "com.outfit7.talkingben",
+        "com.outfit7.talkingtom2free",
+        "com.outfit7.talkingtomgoldrun",
+        "com.pearlabyss.blackdesertm",
+        "com.peoplefun.wordcross",
+        "com.pixel.art.coloring.color.number",
+        "com.pixel.gun3d",
+        "com.pixonic.wwr",
+        "com.plarium.mechlegion",
+        "com.plarium.raidlegends",
+        "com.playdemic.golf.android",
+        "com.playdigious.deadcells.mobile",
+        "com.playgendary.kickthebuddy",
+        "com.playgendary.tom",
+        "com.playmini.miniworld",
+        "com.playrix.fishdomdd.gplay",
+        "com.playrix.gardenscapes",
+        "com.playrix.homescapes",
+        "com.playrix.township",
+        "com.playstack.balatro.android",
+        "com.playstation.mobile2ndscreen",
+        "com.playstation.remoteplay",
+        "com.pokemon.pokemontcgl",
+        "com.poncle.vampiresurvivors",
+        "com.ppsspp.ppssppemulator",
+        "com.projectmoon.limbuscompany",
+        "com.proxima.dfm",
+        "com.proximabeta.mf.liteuamo",
+        "com.proximabeta.mf.uamo",
+        "com.proximabeta.nikke",
+        "com.prpr.musedash",
+        "com.pubg.imobile",
+        "com.pubg.krmobile",
+        "com.pubg.newstate",
+        "com.rayark.cytus2",
+        "com.reicast.emulator",
+        "com.rekoo.pubgm",
+        "com.retroarch",
+        "com.retroarch.aarch64",
+        "com.retroarch.ra32",
+        "com.retrogame.retroemulator",
+        "com.riotgames.league.teamfighttactics",
+        "com.riotgames.league.teamfighttacticsvn",
+        "com.riotgames.league.wildrift",
+        "com.riotgames.league.wildriftvn",
+        "com.riotgames.legendsofruneterra",
+        "com.riotgames.mobile.leagueconnect",
+        "com.roblox.client",
+        "com.roblox.client.samsunggalaxy",
+        "com.roblox.client.vnggames",
+        "com.robtopx.geometrydashmeltdown",
+        "com.robtopx.geometrydashsubzero",
+        "com.robtopx.geometrydashworld",
+        "com.robtopx.geometryjump",
+        "com.robtopx.geometryjumplite",
+        "com.rockstargames.bully",
+        "com.rockstargames.gta3.de",
+        "com.rockstargames.gtalcs",
+        "com.rockstargames.gtasa",
+        "com.rockstargames.gtasa.de",
+        "com.rockstargames.gtavc",
+        "com.rockstargames.gtavc.de",
+        "com.rovio.abclassic22",
+        "com.rovio.angrybirds",
+        "com.rovio.angrybirdsfriends",
+        "com.rovio.baba",
+        "com.rovio.dream",
+        "com.sandboxol.blockymods",
+        "com.sayx.sagame",
+        "com.sbro.emucorex",
+        "com.scee.psxandroid",
+        "com.scopely.monopolygo",
+        "com.scopely.startrek",
+        "com.scopely.yux",
+        "com.scottgames.fivenightsatfreddys",
+        "com.scottgames.fnaf2",
+        "com.sega.colorfulstage.en",
+        "com.sega.pjsekai",
+        "com.sega.sonic1px",
+        "com.sega.sonicdash",
+        "com.sega.sonicrumble",
+        "com.sega.sprint",
+        "com.seleuco.mame4d2024",
+        "com.seleuco.mame4droid",
+        "com.serenityforge.dokidokiliteratureclub",
+        "com.shatteredpixel.shatteredpixeldungeon",
+        "com.skgames.trafficracer",
+        "com.skgames.trafficrider",
+        "com.square_enix.android_googleplay.chrono",
+        "com.square_enix.android_googleplay.dqwalkj",
+        "com.square_enix.android_googleplay.ffvii",
+        "com.star.union.planetant",
+        "com.supercell.boombeach",
+        "com.supercell.brawlstars",
+        "com.supercell.brawlstars.shell",
+        "com.supercell.clashmini",
+        "com.supercell.clashofclans",
+        "com.supercell.clashroyale",
+        "com.supercell.everdale",
+        "com.supercell.hayday",
+        "com.supercell.moco",
+        "com.supercell.squad",
+        "com.supersolid.honestfood",
+        "com.swordfish.lemuroid",
+        "com.sybogames.subway.surfers.game",
+        "com.t2ksports.nba2k20and",
+        "com.tankionline.mobile.production",
+        "com.tap4fun.ape.gplay",
+        "com.taptap",
+        "com.taptap.global",
+        "com.teamcherry.hollowknight",
+        "com.teamcherry.hollowknightsilksong",
+        "com.tencent.ig",
+        "com.tencent.igce",
+        "com.tencent.iglite",
+        "com.tencent.jkchess",
+        "com.tencent.nikke",
+        "com.tencent.tmgp.codev",
+        "com.tencent.tmgp.dfm",
+        "com.tencent.tmgp.pubgmhd",
+        "com.tencent.tmgp.sgame",
+        "com.tocaboca.tocalifeworld",
+        "com.topfreegames.bikeracefreeworld",
+        "com.topgamesinc.evony",
+        "com.topwar.gp",
+        "com.tripledot.blockbash",
+        "com.tripledot.solitaire",
+        "com.tripledot.woodoku",
+        "com.trueaxis.trueskate",
+        "com.tungsten.fcl",
+        "com.ubisoft.hungrysharkworld",
+        "com.ubisoft.rainbowsixmobile.r6.fps.pvp.shooter",
+        "com.ubisoft.uplay",
+        "com.unciv.app",
+        "com.valvesoftware.android.steam.community",
+        "com.valvesoftware.steamlink",
+        "com.vitastudio.mahjong",
+        "com.vng.codmvn",
+        "com.vng.pubgmobile",
+        "com.wb.goog.injustice",
+        "com.wb.goog.mkx",
+        "com.wildlife.games.battle.royale.free.zooba",
+        "com.winlator",
+        "com.winlator.cmod",
+        "com.wooga.pearlsperil",
+        "com.wordgame.words.connect",
+        "com.xd.t3.global",
+        "com.xd.tothemoon",
+        "com.xiaoji.egggame",
+        "com.xiaoji.gamesirnsemulator",
+        "com.xiaoji.gamesirnsemulator.x.google",
+        "com.xq.archeroii",
+        "com.yalla.yallagames",
+        "com.yostaren.arknights",
+        "com.yostaren.azurlane",
+        "com.yostaren.mahjongsoul",
+        "com.youmusic.magictiles",
+        "com.zeptolab.cats.google",
+        "com.zeptolab.ctr.ads",
+        "com.zeptolab.ctr2.f2p.google",
+        "com.zeptolab.thieves.google",
+        "com.zuuks.bus.simulator.ultimate",
+        "com.zuuks.truck.simulator.euro",
+        "com.zuuks.truck.simulator.ultimate",
+        "com.zynga.crosswordswithfriends",
+        "com.zynga.farmville2countryescape",
+        "com.zynga.words",
+        "com.zynga.words3",
+        "come.nanodata.armsx2",
+        "cyou.joiplay.joiplay",
+        "cyou.joiplay.renpy",
+        "daniillnull.nulls.brawlstars",
+        "dev.eden.eden_emulator",
+        "dev.suyu.suyu_emu",
+        "es.socialpoint.dragoncity",
+        "es.socialpoint.monsterlegends",
+        "gamehub.lite",
+        "git.artdeell.mojo",
+        "in.playsimple.wordtrip",
+        "io.anuke.mindustry",
+        "io.gartic.gartic",
+        "io.github.lime3ds.android",
+        "io.recompiled.redream",
+        "io.voodoo.crowdcity",
+        "io.voodoo.holeio",
+        "io.voodoo.paper2",
+        "it.dbtecno.pizzaboy",
+        "it.dbtecno.pizzaboygba",
+        "it.dbtecno.pizzaboygbapro",
+        "it.dbtecno.pizzaboypro",
+        "jp.co.cygames.princessconnectredive",
+        "jp.garud.ssimulator",
+        "jp.konami.duellinks",
+        "jp.konami.masterduel",
+        "jp.konami.pesam",
+        "jp.pokemon.pokemoncafemix",
+        "jp.pokemon.pokemonchampions",
+        "jp.pokemon.pokemonquest",
+        "jp.pokemon.pokemontcgp",
+        "jp.pokemon.pokemonunite",
+        "me.magnum.melonds",
+        "me.pou.app",
+        "moe.low.arc",
+        "net.apex_designs.payback2",
+        "net.kdt.pojavlaunch",
+        "net.kdt.pojavlaunch.firefly",
+        "net.minetest.minetest",
+        "net.peakgames.amy",
+        "net.peakgames.toonblast",
+        "net.wargaming.wot.blitz",
+        "org.angelauramc.amethyst",
+        "org.azahar_emu.azahar",
+        "org.citra.citra_emu",
+        "org.citra.citra_emu.canary",
+        "org.citra.emu",
+        "org.citron.citron_emu",
+        "org.devmiyax.yabasanshioro2",
+        "org.dolphin.mmjr",
+        "org.dolphinemu.dolphinemu",
+        "org.dolphinemu.mmjr",
+        "org.es_de.frontend",
+        "org.lichess.mobileapp",
+        "org.lichess.mobilev2",
+        "org.mm.j",
+        "org.mupen64plusae.v3.alpha",
+        "org.mupen64plusae.v3.fzurita",
+        "org.mupen64plusae.v3.fzurita.pro",
+        "org.openttd.sdl",
+        "org.pegasus_frontend.android",
+        "org.ppsspp.ppsspp",
+        "org.ppsspp.ppssppgold",
+        "org.ryujinx.android",
+        "org.scummvm.scummvm",
+        "org.stratoemu.strato",
+        "org.sudachi.sudachi_emu",
+        "org.supertuxkart.stk",
+        "org.suyu.suyu_emu",
+        "org.vita3k.emulator",
+        "org.wesnoth.wesnoth",
+        "org.yuzu.yuzu_emu",
+        "org.yuzu.yuzu_emu.ea",
+        "paulscode.android.mupen64plusae",
+        "ru.nsu.ccfit.zuev.osuplus",
+        "sh.ppy.osulazer",
+        "skyline.emu",
+        "ua.gardenapple.itchupdater",
+        "xyz.aethersx2.android",
+        "zombie.survival.craft.z"
+      ],
+      "packagePrefixes": [
+        "com.activision.callofduty.",
+        "com.amanotes.",
+        "com.bandainamcoent.",
+        "com.bandainamcogames.",
+        "com.bethsoft.",
+        "com.com2us.",
+        "com.crazylabs.",
+        "com.devolver.",
+        "com.devolverdigital.",
+        "com.dreamgames.",
+        "com.dts.freefire",
+        "com.ea.game.",
+        "com.ea.games.",
+        "com.ea.gp.",
+        "com.etermax.",
+        "com.explusalpha.",
+        "com.fastemulator.",
+        "com.fingersoft.",
+        "com.firsttouchgames.",
+        "com.gameloft.",
+        "com.garena.game.",
+        "com.habby.",
+        "com.halfbrick.",
+        "com.hoyoverse.",
+        "com.hutchgames.",
+        "com.hypergryph.",
+        "com.igg.android.",
+        "com.imangi.",
+        "com.innersloth.",
+        "com.innogames.",
+        "com.johnemulators.",
+        "com.kabam.",
+        "com.kakaogames.",
+        "com.ketchapp.",
+        "com.kiloo.",
+        "com.king.",
+        "com.kleientertainment.",
+        "com.kurogame.",
+        "com.levelinfinite.",
+        "com.lilithgame.",
+        "com.lilithgames.",
+        "com.mihoyo.",
+        "com.miniclip.",
+        "com.mobile.legends",
+        "com.mobilityware.",
+        "com.mojang.minecraftpe",
+        "com.moonactive.",
+        "com.nekki.",
+        "com.netflix.ngp.",
+        "com.netmarble.",
+        "com.nexon.",
+        "com.nianticlabs.pokemongo",
+        "com.ninjakiwi.",
+        "com.noodlecake.",
+        "com.outfit7.",
+        "com.pixonic.",
+        "com.plarium.",
+        "com.playgendary.",
+        "com.playrix.",
+        "com.proximabeta.",
+        "com.pubg.",
+        "com.retroarch",
+        "com.riotgames.",
+        "com.roblox.",
+        "com.robtopx.",
+        "com.rockstargames.",
+        "com.rovio.",
+        "com.sandboxol.",
+        "com.scopely.",
+        "com.sega.sonic",
+        "com.supercell.",
+        "com.sybogames.",
+        "com.teamcherry.",
+        "com.telltalegames.",
+        "com.tencent.ig",
+        "com.tencent.tmgp.",
+        "com.tripledot.",
+        "com.ubisoft.",
+        "com.wildlifestudios.",
+        "com.yostaren.",
+        "com.yostarjp.",
+        "com.zeptolab.",
+        "io.voodoo.",
+        "net.peakgames.",
+        "org.dolphinemu.",
+        "org.ppsspp."
+      ],
+      "keywords": [
+        "brawlstars",
+        "candycrush",
+        "clashofclans",
+        "clashroyale",
+        "dolphinemu",
+        "freefire",
+        "minecraftpe",
+        "mobilelegends",
+        "pokemongo",
+        "ppsspp",
+        "retroarch",
+        "roblox",
+        "subwaysurf"
+      ],
+      "keywordExceptions": [
+        "benchmark",
+        "vpn"
+      ],
+      "desktopApps": [
+        {
+          "name": "Steam",
+          "matchNames": [
+            "com.valvesoftware.steam",
+            "steam",
+            "steamwebhelper"
+          ]
+        },
+        {
+          "name": "Lutris",
+          "matchNames": [
+            "lutris",
+            "net.lutris.lutris"
+          ]
+        },
+        {
+          "name": "Heroic Games Launcher",
+          "matchNames": [
+            "com.heroicgameslauncher.hgl",
+            "heroic"
+          ]
+        },
+        {
+          "name": "Epic Games Launcher",
+          "matchNames": [
+            "com.epicgames.eglv2",
+            "com.epicgames.launcher",
+            "epicgameslauncher",
+            "epicwebhelper"
+          ]
+        },
+        {
+          "name": "EA app",
+          "matchNames": [
+            "eabackgroundservice",
+            "eadesktop",
+            "ealauncher"
+          ]
+        },
+        {
+          "name": "Ubisoft Connect",
+          "matchNames": [
+            "upc",
+            "uplaywebcore"
+          ]
+        },
+        {
+          "name": "GOG Galaxy",
+          "matchNames": [
+            "galaxyclient",
+            "galaxyclient helper"
+          ]
+        },
+        {
+          "name": "itch",
+          "matchNames": [
+            "io.itch.itch",
+            "itch"
+          ]
+        },
+        {
+          "name": "Battle.net",
+          "matchNames": [
+            "battle.net"
+          ]
+        },
+        {
+          "name": "Riot Client",
+          "matchNames": [
+            "riotclientcrashhandler",
+            "riotclientservices",
+            "riotclientux"
+          ]
+        },
+        {
+          "name": "GameHub",
+          "matchNames": [
+            "com.github.tkashkin.gamehub"
+          ]
+        },
+        {
+          "name": "Minecraft",
+          "matchNames": [
+            "com.mojang.minecraft",
+            "minecraft",
+            "minecraft-launcher",
+            "minecraft.windows",
+            "minecraftlauncher"
+          ]
+        },
+        {
+          "name": "Prism Launcher",
+          "matchNames": [
+            "elyprismlauncher",
+            "fjordlauncher",
+            "org.prismlauncher.prismlauncher",
+            "prismlauncher"
+          ]
+        },
+        {
+          "name": "PolyMC",
+          "matchNames": [
+            "org.polymc.polymc",
+            "polymc"
+          ]
+        },
+        {
+          "name": "Modrinth App",
+          "matchNames": [
+            "com.modrinth.modrinthapp",
+            "modrinth-app"
+          ]
+        },
+        {
+          "name": "CurseForge",
+          "matchNames": [
+            "com.overwolf.curseforge",
+            "curseforge"
+          ]
+        },
+        {
+          "name": "ATLauncher",
+          "matchNames": [
+            "atlauncher",
+            "com.atlauncher.atlauncher"
+          ]
+        },
+        {
+          "name": "Lunar Client",
+          "matchNames": [
+            "com.lunarclient.lunarclient",
+            "lunar client",
+            "lunar_launcher"
+          ]
+        },
+        {
+          "name": "TLauncher Legacy",
+          "matchNames": [
+            "ch.tlaun.tl"
+          ]
+        },
+        {
+          "name": "Minecraft Bedrock Launcher",
+          "matchNames": [
+            "io.mrarm.mcpelauncher",
+            "mcpelauncher-client",
+            "mcpelauncher-ui-qt"
+          ]
+        },
+        {
+          "name": "Roblox",
+          "matchNames": [
+            "roblox",
+            "robloxplayerbeta",
+            "robloxplayerlauncher"
+          ]
+        },
+        {
+          "name": "Sober (Roblox)",
+          "matchNames": [
+            "org.vinegarhq.sober",
+            "sober",
+            "sober_services"
+          ]
+        },
+        {
+          "name": "League of Legends",
+          "matchNames": [
+            "league of legends",
+            "leagueclient",
+            "leagueclientux"
+          ]
+        },
+        {
+          "name": "Valorant",
+          "matchNames": [
+            "valorant",
+            "valorant-win64-shipping"
+          ]
+        },
+        {
+          "name": "Teamfight Tactics",
+          "matchNames": [
+            "tftclient"
+          ]
+        },
+        {
+          "name": "2XKO",
+          "matchNames": [
+            "lion-win64-shipping"
+          ]
+        },
+        {
+          "name": "Counter-Strike",
+          "matchNames": [
+            "cs2",
+            "csgo",
+            "csgo_linux64"
+          ]
+        },
+        {
+          "name": "Dota 2",
+          "matchNames": [
+            "dota2"
+          ]
+        },
+        {
+          "name": "Half-Life 2 and Source games",
+          "matchNames": [
+            "hl2",
+            "hl2_linux",
+            "hl2_linux64",
+            "hl2_win64"
+          ]
+        },
+        {
+          "name": "Team Fortress 2",
+          "matchNames": [
+            "tf_linux64",
+            "tf_win64"
+          ]
+        },
+        {
+          "name": "Garry's Mod",
+          "matchNames": [
+            "gmod"
+          ]
+        },
+        {
+          "name": "Rust (game)",
+          "matchNames": [
+            "rustclient"
+          ]
+        },
+        {
+          "name": "Apex Legends",
+          "matchNames": [
+            "r5apex",
+            "r5apex_dx12"
+          ]
+        },
+        {
+          "name": "Fortnite",
+          "matchNames": [
+            "fortniteclient-win64-shipping",
+            "fortnitelauncher"
+          ]
+        },
+        {
+          "name": "Rocket League",
+          "matchNames": [
+            "rocketleague"
+          ]
+        },
+        {
+          "name": "Fall Guys",
+          "matchNames": [
+            "fallguys_client",
+            "fallguys_client_game"
+          ]
+        },
+        {
+          "name": "Terraria",
+          "matchNames": [
+            "terraria",
+            "terraria.bin.x86",
+            "terraria.bin.x86_64"
+          ]
+        },
+        {
+          "name": "Stardew Valley",
+          "matchNames": [
+            "stardew valley",
+            "stardewmoddingapi",
+            "stardewvalley"
+          ]
+        },
+        {
+          "name": "Among Us",
+          "matchNames": [
+            "among us"
+          ]
+        },
+        {
+          "name": "PUBG",
+          "matchNames": [
+            "tslgame"
+          ]
+        },
+        {
+          "name": "Call of Duty",
+          "matchNames": [
+            "sp24-cod"
+          ]
+        },
+        {
+          "name": "Grand Theft Auto V",
+          "matchNames": [
+            "gta5",
+            "gta5_enhanced"
+          ]
+        },
+        {
+          "name": "Grand Theft Auto San Andreas",
+          "matchNames": [
+            "gta-sa",
+            "gta_sa",
+            "samp"
+          ]
+        },
+        {
+          "name": "FiveM",
+          "matchNames": [
+            "fivem",
+            "fivem_gtaprocess"
+          ]
+        },
+        {
+          "name": "Red Dead Redemption 2",
+          "matchNames": [
+            "rdr2"
+          ]
+        },
+        {
+          "name": "Cyberpunk 2077",
+          "matchNames": [
+            "cyberpunk2077"
+          ]
+        },
+        {
+          "name": "The Witcher 3",
+          "matchNames": [
+            "witcher3"
+          ]
+        },
+        {
+          "name": "Elden Ring",
+          "matchNames": [
+            "eldenring",
+            "nightreign"
+          ]
+        },
+        {
+          "name": "Dark Souls III",
+          "matchNames": [
+            "darksoulsiii"
+          ]
+        },
+        {
+          "name": "Sekiro",
+          "matchNames": [
+            "sekiro"
+          ]
+        },
+        {
+          "name": "Baldur's Gate 3",
+          "matchNames": [
+            "bg3",
+            "bg3_dx11"
+          ]
+        },
+        {
+          "name": "Hogwarts Legacy",
+          "matchNames": [
+            "hogwartslegacy"
+          ]
+        },
+        {
+          "name": "Palworld",
+          "matchNames": [
+            "palworld-win64-shipping"
+          ]
+        },
+        {
+          "name": "Helldivers 2",
+          "matchNames": [
+            "helldivers2"
+          ]
+        },
+        {
+          "name": "Marvel Rivals",
+          "matchNames": [
+            "marvel-win64-shipping",
+            "marvelrivals_launcher"
+          ]
+        },
+        {
+          "name": "Genshin Impact",
+          "matchNames": [
+            "genshinimpact",
+            "moe.launcher.an-anime-game-launcher"
+          ]
+        },
+        {
+          "name": "Honkai: Star Rail",
+          "matchNames": [
+            "moe.launcher.the-honkers-railway-launcher",
+            "starrail"
+          ]
+        },
+        {
+          "name": "Zenless Zone Zero",
+          "matchNames": [
+            "moe.launcher.sleepy-launcher",
+            "zenlesszonezero"
+          ]
+        },
+        {
+          "name": "Honkai Impact 3rd",
+          "matchNames": [
+            "bh3"
+          ]
+        },
+        {
+          "name": "Twintail Launcher",
+          "matchNames": [
+            "app.twintaillauncher.ttl"
+          ]
+        },
+        {
+          "name": "Wuthering Waves",
+          "matchNames": [
+            "wuthering waves"
+          ]
+        },
+        {
+          "name": "Arknights: Endfield",
+          "matchNames": [
+            "endfield"
+          ]
+        },
+        {
+          "name": "Overwatch",
+          "matchNames": [
+            "overwatch"
+          ]
+        },
+        {
+          "name": "World of Warcraft",
+          "matchNames": [
+            "wow",
+            "wow-64",
+            "wowclassic"
+          ]
+        },
+        {
+          "name": "Diablo",
+          "matchNames": [
+            "d2r",
+            "diablo iii64",
+            "diablo iv"
+          ]
+        },
+        {
+          "name": "Hearthstone",
+          "matchNames": [
+            "hearthstone"
+          ]
+        },
+        {
+          "name": "StarCraft",
+          "matchNames": [
+            "sc2_x64",
+            "starcraft"
+          ]
+        },
+        {
+          "name": "Heroes of the Storm",
+          "matchNames": [
+            "heroesofthestorm_x64"
+          ]
+        },
+        {
+          "name": "Lost Ark",
+          "matchNames": [
+            "lostark"
+          ]
+        },
+        {
+          "name": "Path of Exile",
+          "matchNames": [
+            "pathofexile",
+            "pathofexile_x64",
+            "pathofexile_x64steam",
+            "pathofexileegs",
+            "pathofexilesteam"
+          ]
+        },
+        {
+          "name": "Guild Wars 2",
+          "matchNames": [
+            "gw2-64"
+          ]
+        },
+        {
+          "name": "RuneScape",
+          "matchNames": [
+            "com.adamcake.bolt",
+            "com.jagex.runescape",
+            "jagexlauncher",
+            "net.runelite.runelite",
+            "osclient",
+            "rs2client",
+            "runelite",
+            "runescape"
+          ]
+        },
+        {
+          "name": "EVE Online",
+          "matchNames": [
+            "evelauncher",
+            "exefile"
+          ]
+        },
+        {
+          "name": "Albion Online",
+          "matchNames": [
+            "albion-online",
+            "com.albiononline.albiononline"
+          ]
+        },
+        {
+          "name": "New World",
+          "matchNames": [
+            "newworld"
+          ]
+        },
+        {
+          "name": "MapleStory",
+          "matchNames": [
+            "maplestory"
+          ]
+        },
+        {
+          "name": "Dungeon Fighter Online",
+          "matchNames": [
+            "dfo"
+          ]
+        },
+        {
+          "name": "World of Tanks",
+          "matchNames": [
+            "worldoftanks"
+          ]
+        },
+        {
+          "name": "World of Warships",
+          "matchNames": [
+            "worldofwarships"
+          ]
+        },
+        {
+          "name": "Enlisted",
+          "matchNames": [
+            "enlisted"
+          ]
+        },
+        {
+          "name": "Warframe",
+          "matchNames": [
+            "warframe.x64"
+          ]
+        },
+        {
+          "name": "Destiny 2",
+          "matchNames": [
+            "destiny2"
+          ]
+        },
+        {
+          "name": "Rainbow Six Siege",
+          "matchNames": [
+            "rainbowsix",
+            "rainbowsix_vulkan"
+          ]
+        },
+        {
+          "name": "Escape from Tarkov",
+          "matchNames": [
+            "escapefromtarkov"
+          ]
+        },
+        {
+          "name": "Hunt: Showdown",
+          "matchNames": [
+            "huntgame"
+          ]
+        },
+        {
+          "name": "DayZ",
+          "matchNames": [
+            "dayz_x64"
+          ]
+        },
+        {
+          "name": "ARK",
+          "matchNames": [
+            "arkascended",
+            "shootergame"
+          ]
+        },
+        {
+          "name": "7 Days to Die",
+          "matchNames": [
+            "7daystodie",
+            "7daystodie.x86_64"
+          ]
+        },
+        {
+          "name": "Valheim",
+          "matchNames": [
+            "valheim",
+            "valheim.x86_64"
+          ]
+        },
+        {
+          "name": "Enshrouded",
+          "matchNames": [
+            "enshrouded"
+          ]
+        },
+        {
+          "name": "Satisfactory",
+          "matchNames": [
+            "factorygame-win64-shipping",
+            "factorygamesteam-win64-shipping"
+          ]
+        },
+        {
+          "name": "Factorio",
+          "matchNames": [
+            "factorio"
+          ]
+        },
+        {
+          "name": "RimWorld",
+          "matchNames": [
+            "rimworldlinux",
+            "rimworldwin",
+            "rimworldwin64"
+          ]
+        },
+        {
+          "name": "Cities: Skylines",
+          "matchNames": [
+            "cities.x64",
+            "cities2"
+          ]
+        },
+        {
+          "name": "The Sims",
+          "matchNames": [
+            "ts3w",
+            "ts4_x64"
+          ]
+        },
+        {
+          "name": "Civilization",
+          "matchNames": [
+            "civ6",
+            "civ7_linux_vulkan_finalrelease",
+            "civ7_win64_dx12_finalrelease",
+            "civilizationvi",
+            "civilizationvi_dx12"
+          ]
+        },
+        {
+          "name": "Age of Empires",
+          "matchNames": [
+            "reliccardinal"
+          ]
+        },
+        {
+          "name": "Paradox strategy games",
+          "matchNames": [
+            "ck3",
+            "eu4",
+            "eu5",
+            "hoi4",
+            "stellaris"
+          ]
+        },
+        {
+          "name": "Total War: Warhammer III",
+          "matchNames": [
+            "warhammer3"
+          ]
+        },
+        {
+          "name": "EA Sports FC",
+          "matchNames": [
+            "fc24",
+            "fc25",
+            "fc26",
+            "fifa23"
+          ]
+        },
+        {
+          "name": "eFootball",
+          "matchNames": [
+            "efootball"
+          ]
+        },
+        {
+          "name": "NBA 2K",
+          "matchNames": [
+            "nba2k24",
+            "nba2k25",
+            "nba2k26"
+          ]
+        },
+        {
+          "name": "Hollow Knight",
+          "matchNames": [
+            "hollow knight silksong",
+            "hollow_knight",
+            "hollow_knight.x86_64"
+          ]
+        },
+        {
+          "name": "Hades",
+          "matchNames": [
+            "hades",
+            "hades2"
+          ]
+        },
+        {
+          "name": "Dead Cells",
+          "matchNames": [
+            "deadcells"
+          ]
+        },
+        {
+          "name": "Slay the Spire",
+          "matchNames": [
+            "slaythespire",
+            "slaythespire2"
+          ]
+        },
+        {
+          "name": "Balatro",
+          "matchNames": [
+            "balatro"
+          ]
+        },
+        {
+          "name": "Vampire Survivors",
+          "matchNames": [
+            "vampiresurvivors"
+          ]
+        },
+        {
+          "name": "Cuphead",
+          "matchNames": [
+            "cuphead"
+          ]
+        },
+        {
+          "name": "Celeste",
+          "matchNames": [
+            "celeste",
+            "celeste.bin.x86_64"
+          ]
+        },
+        {
+          "name": "Undertale and Deltarune",
+          "matchNames": [
+            "deltarune",
+            "undertale"
+          ]
+        },
+        {
+          "name": "Phasmophobia",
+          "matchNames": [
+            "phasmophobia"
+          ]
+        },
+        {
+          "name": "Lethal Company",
+          "matchNames": [
+            "lethal company"
+          ]
+        },
+        {
+          "name": "Content Warning",
+          "matchNames": [
+            "content warning"
+          ]
+        },
+        {
+          "name": "Dead by Daylight",
+          "matchNames": [
+            "deadbydaylight-win64-shipping"
+          ]
+        },
+        {
+          "name": "Left 4 Dead 2",
+          "matchNames": [
+            "left4dead2"
+          ]
+        },
+        {
+          "name": "Portal 2",
+          "matchNames": [
+            "portal2",
+            "portal2_linux"
+          ]
+        },
+        {
+          "name": "Geometry Dash",
+          "matchNames": [
+            "geometrydash"
+          ]
+        },
+        {
+          "name": "osu!",
+          "matchNames": [
+            "osu!",
+            "sh.ppy.osu"
+          ]
+        },
+        {
+          "name": "Truck Simulator",
+          "matchNames": [
+            "amtrucks",
+            "eurotrucks2"
+          ]
+        },
+        {
+          "name": "Forza Horizon 5",
+          "matchNames": [
+            "forzahorizon5"
+          ]
+        },
+        {
+          "name": "Assetto Corsa",
+          "matchNames": [
+            "ac2-win64-shipping",
+            "assettocorsa"
+          ]
+        },
+        {
+          "name": "BeamNG.drive",
+          "matchNames": [
+            "beamng.drive.x64"
+          ]
+        },
+        {
+          "name": "iRacing",
+          "matchNames": [
+            "iracingsim64",
+            "iracingsim64dx11"
+          ]
+        },
+        {
+          "name": "Farming Simulator",
+          "matchNames": [
+            "farmingsimulator2022game",
+            "farmingsimulator2025game"
+          ]
+        },
+        {
+          "name": "The Elder Scrolls",
+          "matchNames": [
+            "eso64",
+            "skyrimse",
+            "tesv"
+          ]
+        },
+        {
+          "name": "Fallout",
+          "matchNames": [
+            "fallout4",
+            "fallout76",
+            "falloutnv"
+          ]
+        },
+        {
+          "name": "Starfield",
+          "matchNames": [
+            "starfield"
+          ]
+        },
+        {
+          "name": "Doom",
+          "matchNames": [
+            "doometernalx64vk",
+            "doomthedarkages"
+          ]
+        },
+        {
+          "name": "Subnautica",
+          "matchNames": [
+            "subnautica"
+          ]
+        },
+        {
+          "name": "The Forest",
+          "matchNames": [
+            "sonsoftheforest",
+            "theforest"
+          ]
+        },
+        {
+          "name": "Sea of Thieves",
+          "matchNames": [
+            "sotgame"
+          ]
+        },
+        {
+          "name": "Halo",
+          "matchNames": [
+            "haloinfinite",
+            "mcc-win64-shipping"
+          ]
+        },
+        {
+          "name": "Battlefield",
+          "matchNames": [
+            "bf2042",
+            "bf6"
+          ]
+        },
+        {
+          "name": "Monster Hunter",
+          "matchNames": [
+            "monsterhunterwilds",
+            "monsterhunterworld"
+          ]
+        },
+        {
+          "name": "Fighting games",
+          "matchNames": [
+            "mk12",
+            "polaris-win64-shipping",
+            "streetfighter6"
+          ]
+        },
+        {
+          "name": "Black Myth: Wukong",
+          "matchNames": [
+            "b1-win64-shipping"
+          ]
+        },
+        {
+          "name": "Clair Obscur: Expedition 33",
+          "matchNames": [
+            "sandfall-win64-shipping"
+          ]
+        },
+        {
+          "name": "Marvel's Spider-Man",
+          "matchNames": [
+            "spider-man"
+          ]
+        },
+        {
+          "name": "Resident Evil 4",
+          "matchNames": [
+            "re4"
+          ]
+        },
+        {
+          "name": "The Finals and Embark games",
+          "matchNames": [
+            "pioneergame"
+          ]
+        },
+        {
+          "name": "Brawlhalla",
+          "matchNames": [
+            "brawlhalla"
+          ]
+        },
+        {
+          "name": "Split Fiction and It Takes Two",
+          "matchNames": [
+            "ittakestwo",
+            "splitfiction"
+          ]
+        },
+        {
+          "name": "VRChat",
+          "matchNames": [
+            "vrchat"
+          ]
+        },
+        {
+          "name": "Project Zomboid",
+          "matchNames": [
+            "projectzomboid64"
+          ]
+        },
+        {
+          "name": "Kenshi",
+          "matchNames": [
+            "kenshi_x64"
+          ]
+        },
+        {
+          "name": "Mount and Blade II",
+          "matchNames": [
+            "bannerlord"
+          ]
+        },
+        {
+          "name": "Kingdom Come",
+          "matchNames": [
+            "kingdomcome"
+          ]
+        },
+        {
+          "name": "Assassin's Creed Shadows",
+          "matchNames": [
+            "acshadows"
+          ]
+        },
+        {
+          "name": "Yu-Gi-Oh! Master Duel",
+          "matchNames": [
+            "masterduel"
+          ]
+        },
+        {
+          "name": "Magic: The Gathering Arena",
+          "matchNames": [
+            "mtga"
+          ]
+        },
+        {
+          "name": "Shadowverse",
+          "matchNames": [
+            "shadowverse"
+          ]
+        },
+        {
+          "name": "Tibia",
+          "matchNames": [
+            "tibia"
+          ]
+        },
+        {
+          "name": "Ragnarok Online",
+          "matchNames": [
+            "ragexe"
+          ]
+        },
+        {
+          "name": "CrossFire",
+          "matchNames": [
+            "crossfire"
+          ]
+        },
+        {
+          "name": "Trackmania",
+          "matchNames": [
+            "trackmania"
+          ]
+        },
+        {
+          "name": "Limbus Company",
+          "matchNames": [
+            "limbuscompany"
+          ]
+        },
+        {
+          "name": "Umamusume",
+          "matchNames": [
+            "umamusumeprettyderby"
+          ]
+        },
+        {
+          "name": "Megabonk",
+          "matchNames": [
+            "megabonk"
+          ]
+        },
+        {
+          "name": "Delta Force",
+          "matchNames": [
+            "deltaforceclient-win64-shipping"
+          ]
+        },
+        {
+          "name": "Naraka: Bladepoint",
+          "matchNames": [
+            "narakabladepoint"
+          ]
+        },
+        {
+          "name": "Bloons TD 6",
+          "matchNames": [
+            "bloonstd6"
+          ]
+        },
+        {
+          "name": "Plants vs. Zombies",
+          "matchNames": [
+            "plantsvszombies"
+          ]
+        },
+        {
+          "name": "Oxygen Not Included",
+          "matchNames": [
+            "oxygennotincluded"
+          ]
+        },
+        {
+          "name": "Don't Starve",
+          "matchNames": [
+            "dontstarve",
+            "dontstarve_steam_x64"
+          ]
+        },
+        {
+          "name": "Core Keeper",
+          "matchNames": [
+            "corekeeper"
+          ]
+        },
+        {
+          "name": "Grounded",
+          "matchNames": [
+            "maine-win64-shipping"
+          ]
+        },
+        {
+          "name": "Unturned",
+          "matchNames": [
+            "unturned",
+            "unturned.x86_64"
+          ]
+        },
+        {
+          "name": "Squad",
+          "matchNames": [
+            "squadgame"
+          ]
+        },
+        {
+          "name": "Arma",
+          "matchNames": [
+            "arma3_x64",
+            "armareforgersteam"
+          ]
+        },
+        {
+          "name": "Ready or Not",
+          "matchNames": [
+            "readyornot-win64-shipping"
+          ]
+        },
+        {
+          "name": "Payday",
+          "matchNames": [
+            "payday2_win32_release",
+            "payday3client-win64-shipping"
+          ]
+        },
+        {
+          "name": "Deep Rock Galactic",
+          "matchNames": [
+            "fsd-win64-shipping"
+          ]
+        },
+        {
+          "name": "Warhammer 40,000: Darktide",
+          "matchNames": [
+            "darktide"
+          ]
+        },
+        {
+          "name": "Risk of Rain 2",
+          "matchNames": [
+            "risk of rain 2"
+          ]
+        },
+        {
+          "name": "Lies of P",
+          "matchNames": [
+            "lop-win64-shipping"
+          ]
+        },
+        {
+          "name": "Persona 5 Royal",
+          "matchNames": [
+            "p5r"
+          ]
+        },
+        {
+          "name": "The Binding of Isaac",
+          "matchNames": [
+            "isaac-ng"
+          ]
+        },
+        {
+          "name": "Kerbal Space Program",
+          "matchNames": [
+            "ksp_x64"
+          ]
+        },
+        {
+          "name": "Manor Lords",
+          "matchNames": [
+            "manorlords-win64-shipping"
+          ]
+        },
+        {
+          "name": "Anno 1800",
+          "matchNames": [
+            "anno1800"
+          ]
+        },
+        {
+          "name": "Blue Archive",
+          "matchNames": [
+            "bluearchive"
+          ]
+        },
+        {
+          "name": "Where Winds Meet",
+          "matchNames": [
+            "wwm"
+          ]
+        },
+        {
+          "name": "Borderlands 4",
+          "matchNames": [
+            "borderlands4"
+          ]
+        },
+        {
+          "name": "Hytale",
+          "matchNames": [
+            "hytale-launcher",
+            "hytaleclient"
+          ]
+        },
+        {
+          "name": "Final Fantasy XIV",
+          "matchNames": [
+            "dev.goats.xivlauncher",
+            "ffxiv_dx11",
+            "ffxivlauncher",
+            "ffxivlauncher64"
+          ]
+        },
+        {
+          "name": "Black Desert",
+          "matchNames": [
+            "blackdesert64"
+          ]
+        },
+        {
+          "name": "Goddess of Victory: Nikke",
+          "matchNames": [
+            "nikke",
+            "nikke_launcher"
+          ]
+        },
+        {
+          "name": "Dying Light",
+          "matchNames": [
+            "dyinglightgame",
+            "dyinglightgame_x64_rwdi"
+          ]
+        },
+        {
+          "name": "PokeMMO",
+          "matchNames": [
+            "com.pokemmo.pokemmo"
+          ]
+        },
+        {
+          "name": "Vintage Story",
+          "matchNames": [
+            "at.vintagestory.vintagestory"
+          ]
+        },
+        {
+          "name": "Barony",
+          "matchNames": [
+            "barony"
+          ]
+        },
+        {
+          "name": "Mindustry",
+          "matchNames": [
+            "com.github.anuken.mindustry",
+            "mindustry"
+          ]
+        },
+        {
+          "name": "DDNet and Teeworlds",
+          "matchNames": [
+            "com.teeworlds.teeworlds",
+            "ddnet",
+            "teeworlds",
+            "tw.ddnet.ddnet"
+          ]
+        },
+        {
+          "name": "SuperTuxKart",
+          "matchNames": [
+            "net.supertuxkart.supertuxkart",
+            "supertuxkart"
+          ]
+        },
+        {
+          "name": "SuperTux",
+          "matchNames": [
+            "supertux2"
+          ]
+        },
+        {
+          "name": "OpenTTD",
+          "matchNames": [
+            "openttd",
+            "org.openttd.openttd"
+          ]
+        },
+        {
+          "name": "Battle for Wesnoth",
+          "matchNames": [
+            "org.wesnoth.wesnoth",
+            "wesnoth"
+          ]
+        },
+        {
+          "name": "Xonotic",
+          "matchNames": [
+            "org.xonotic.xonotic",
+            "xonotic-glx",
+            "xonotic-sdl"
+          ]
+        },
+        {
+          "name": "Luanti",
+          "matchNames": [
+            "luanti",
+            "org.luanti.luanti"
+          ]
+        },
+        {
+          "name": "0 A.D.",
+          "matchNames": [
+            "0ad",
+            "com.play0ad.zeroad"
+          ]
+        },
+        {
+          "name": "Veloren",
+          "matchNames": [
+            "net.veloren.veloren"
+          ]
+        },
+        {
+          "name": "GNOME and KDE games",
+          "matchNames": [
+            "org.gnome.aisleriot",
+            "org.gnome.chess",
+            "org.gnome.mines",
+            "org.gnome.sudoku",
+            "org.kde.kpat"
+          ]
+        },
+        {
+          "name": "GeForce NOW",
+          "matchNames": [
+            "geforcenow",
+            "io.github.hmlendea.geforcenow-electron"
+          ]
+        },
+        {
+          "name": "Moonlight",
+          "matchNames": [
+            "com.moonlight_stream.moonlight"
+          ]
+        },
+        {
+          "name": "Chiaki",
+          "matchNames": [
+            "io.github.streetpea.chiaki4deck"
+          ]
+        },
+        {
+          "name": "RetroArch",
+          "matchNames": [
+            "org.libretro.retroarch",
+            "retroarch"
+          ]
+        },
+        {
+          "name": "Dolphin Emulator",
+          "matchNames": [
+            "dolphin-emu",
+            "org.dolphinemu.dolphin-emu"
+          ]
+        },
+        {
+          "name": "Cemu",
+          "matchNames": [
+            "cemu",
+            "info.cemu.cemu"
+          ]
+        },
+        {
+          "name": "Yuzu family (Switch)",
+          "matchNames": [
+            "app.ryujinx.ryujinx",
+            "citron",
+            "dev.eden_emu.eden",
+            "eden",
+            "ryujinx",
+            "sudachi",
+            "suyu",
+            "yuzu"
+          ]
+        },
+        {
+          "name": "Nintendo 3DS emulators",
+          "matchNames": [
+            "azahar",
+            "citra",
+            "citra-qt",
+            "lime3ds",
+            "lime3ds-gui",
+            "org.azahar_emu.azahar"
+          ]
+        },
+        {
+          "name": "PCSX2",
+          "matchNames": [
+            "net.pcsx2.pcsx2",
+            "pcsx2",
+            "pcsx2-qt"
+          ]
+        },
+        {
+          "name": "RPCS3",
+          "matchNames": [
+            "net.rpcs3.rpcs3",
+            "rpcs3"
+          ]
+        },
+        {
+          "name": "shadPS4",
+          "matchNames": [
+            "net.shadps4.shadps4",
+            "shadps4"
+          ]
+        },
+        {
+          "name": "DuckStation",
+          "matchNames": [
+            "duckstation-qt",
+            "duckstation-qt-x64-releaseltcg",
+            "duckstation-x64",
+            "org.duckstation.duckstation"
+          ]
+        },
+        {
+          "name": "PPSSPP",
+          "matchNames": [
+            "org.ppsspp.ppsspp",
+            "ppssppqt",
+            "ppssppsdl",
+            "ppssppwindows64"
+          ]
+        },
+        {
+          "name": "melonDS",
+          "matchNames": [
+            "melonds",
+            "net.kuribo64.melonds"
+          ]
+        },
+        {
+          "name": "DeSmuME",
+          "matchNames": [
+            "org.desmume.desmume"
+          ]
+        },
+        {
+          "name": "Game Boy emulators",
+          "matchNames": [
+            "com.vba_m.visualboyadvance-m",
+            "io.mgba.mgba",
+            "mgba",
+            "mgba-qt",
+            "skyemu",
+            "visualboyadvance-m"
+          ]
+        },
+        {
+          "name": "Snes9x",
+          "matchNames": [
+            "com.snes9x.snes9x",
+            "snes9x",
+            "snes9x-gtk",
+            "snes9x-x64"
+          ]
+        },
+        {
+          "name": "bsnes, higan and ares",
+          "matchNames": [
+            "bsnes",
+            "dev.ares.ares",
+            "higan"
+          ]
+        },
+        {
+          "name": "Xbox emulators",
+          "matchNames": [
+            "app.xemu.xemu",
+            "xemu",
+            "xenia",
+            "xenia_canary"
+          ]
+        },
+        {
+          "name": "Nintendo 64 emulators",
+          "matchNames": [
+            "cen64",
+            "com.github.rosalie241.rmg",
+            "gopher64",
+            "mupen64plus",
+            "mupen64plus-gui",
+            "net.sourceforge.m64py.m64py",
+            "project64",
+            "rmg",
+            "simple64-gui"
+          ]
+        },
+        {
+          "name": "Dreamcast emulators",
+          "matchNames": [
+            "flycast",
+            "org.flycast.flycast",
+            "redream"
+          ]
+        },
+        {
+          "name": "MAME",
+          "matchNames": [
+            "mame",
+            "org.mamedev.mame",
+            "sdlmame"
+          ]
+        },
+        {
+          "name": "Mednafen",
+          "matchNames": [
+            "com.github.amatcoder.mednaffe",
+            "mednafen",
+            "mednaffe"
+          ]
+        },
+        {
+          "name": "Mesen",
+          "matchNames": [
+            "mesen"
+          ]
+        },
+        {
+          "name": "FS-UAE",
+          "matchNames": [
+            "fs-uae"
+          ]
+        },
+        {
+          "name": "Fightcade",
+          "matchNames": [
+            "com.fightcade.fightcade"
+          ]
+        },
+        {
+          "name": "RetroDECK",
+          "matchNames": [
+            "net.retrodeck.retrodeck"
+          ]
+        },
+        {
+          "name": "ScummVM",
+          "matchNames": [
+            "org.scummvm.scummvm",
+            "scummvm"
+          ]
+        },
+        {
+          "name": "DOSBox",
+          "matchNames": [
+            "dosbox"
+          ]
+        },
+        {
+          "name": "EasyRPG Player",
+          "matchNames": [
+            "easyrpg-player"
+          ]
+        },
+        {
+          "name": "NES emulators",
+          "matchNames": [
+            "ca._0ldsk00l.nestopia",
+            "fceux",
+            "io.github.punesemu.punes",
+            "nestopia",
+            "punes"
+          ]
+        },
+        {
+          "name": "Sega emulators",
+          "matchNames": [
+            "blastem",
+            "com.retrodev.blastem",
+            "io.github.strikerx3.ymir",
+            "yabause",
+            "ymir-sdl3"
+          ]
+        },
+        {
+          "name": "Vita3K",
+          "matchNames": [
+            "vita3k"
+          ]
+        },
+        {
+          "name": "EmulationStation",
+          "matchNames": [
+            "emulationstation",
+            "es-de"
+          ]
+        },
+        {
+          "name": "Faugus Launcher",
+          "matchNames": [
+            "faugus-launcher",
+            "io.github.faugus.faugus-launcher"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shopping",
+      "packages": [
+        "blibli.mobile.commerce",
+        "br.com.cea.appb2c",
+        "br.com.dafiti",
+        "br.com.enjoei.app",
+        "br.com.kabum.webviewapp",
+        "br.com.lojasrenner",
+        "br.com.madeiramadeira",
+        "br.com.marisa.android",
+        "br.com.netshoes.app",
+        "br.com.riachuelo.app",
+        "br.com.sbf.centauro",
+        "cdiscount.mobile",
+        "co.tapcart.app.npqt0dxzpj",
+        "com.abtnprojects.ambatana",
+        "com.achievo.vipshop",
+        "com.adidas.app",
+        "com.alibaba.aliexpresshd",
+        "com.alibaba.intl.android.apps.poseidon",
+        "com.allgoritm.youla",
+        "com.amazon.mshop.android.shopping",
+        "com.americamovil.claroshop",
+        "com.amour.chicme",
+        "com.app.tokobagus.betterb",
+        "com.asos.app",
+        "com.b2w.americanas",
+        "com.backmarket",
+        "com.banggood.client",
+        "com.bestbuy.android",
+        "com.bewakoof.bewakoof",
+        "com.bikroy",
+        "com.bol.shop",
+        "com.bukalapak.android",
+        "com.chotot.vn",
+        "com.ciceksepeti.ciceksepeti",
+        "com.contextlogic.wish",
+        "com.coppel.coppelapp",
+        "com.coupang.mobile",
+        "com.croquis.zigzag",
+        "com.daraz.android",
+        "com.dealdash",
+        "com.decathlon.app",
+        "com.depop",
+        "com.dhgate.buyermob",
+        "com.dmall.mfandroid",
+        "com.dolap.android",
+        "com.dylvian.mango.activities",
+        "com.ebay.kijiji.ca",
+        "com.ebay.kleinanzeigen",
+        "com.ebay.kr.auction",
+        "com.ebay.kr.gmarket",
+        "com.ebay.mobile",
+        "com.einnovation.temu",
+        "com.elevenst",
+        "com.empik.empikapp",
+        "com.etsy.android",
+        "com.falabella.falabellaapp",
+        "com.flipkart.android",
+        "com.flipkart.shopsy",
+        "com.fordeal.android",
+        "com.fsn.nds",
+        "com.fsn.nykaa",
+        "com.gardrops",
+        "com.groupon",
+        "com.gumtree.android",
+        "com.haraj.app",
+        "com.hm.goe",
+        "com.hmallapp",
+        "com.homeretailgroup.argos.android",
+        "com.inditex.ecommerce.bershka",
+        "com.inditex.pullandbear",
+        "com.inditex.stradivarius",
+        "com.inditex.zara",
+        "com.ingka.ikea.app",
+        "com.interfocusllc.patpat",
+        "com.jcp",
+        "com.jd.jdsports",
+        "com.jingdong.app.mall",
+        "com.joom",
+        "com.jumia.android",
+        "com.kikuu",
+        "com.kohls.mcommerce.opal",
+        "com.kouzoh.mercari",
+        "com.lalafo",
+        "com.lamoda.lite",
+        "com.lazada.android",
+        "com.lcwaikiki.android",
+        "com.lightinthebox.android",
+        "com.lppsa.app.reserved",
+        "com.lppsa.app.sinsay",
+        "com.luizalabs.mlapp",
+        "com.macys.android",
+        "com.manash.purplle",
+        "com.meesho.supply",
+        "com.mercadolibre",
+        "com.mercariapp.mercari",
+        "com.miravia.android",
+        "com.modanisa",
+        "com.muba.anuncios",
+        "com.mudah.my",
+        "com.musinsa.store",
+        "com.myntra.android",
+        "com.namshi.android",
+        "com.nike.omega",
+        "com.nike.snkrs",
+        "com.noon.buyerapp",
+        "com.novapontocom.casasbahia",
+        "com.novapontocom.extra",
+        "com.ocito.laredoute",
+        "com.offerup",
+        "com.olx.pk",
+        "com.olx.southasia",
+        "com.olxmena.horizontal",
+        "com.oneplus.mall",
+        "com.opensooq.opensooq",
+        "com.poshmark.app",
+        "com.pozitron.hepsiburada",
+        "com.privalia.privalia",
+        "com.quikr",
+        "com.ril.ajio",
+        "com.ril.shein",
+        "com.romwe",
+        "com.sahibinden",
+        "com.schibsted.bomnegocio.androidapp",
+        "com.shopclues",
+        "com.shopee.br",
+        "com.shopee.cl",
+        "com.shopee.co",
+        "com.shopee.id",
+        "com.shopee.lite.id",
+        "com.shopee.mx",
+        "com.shopee.my",
+        "com.shopee.ph",
+        "com.shopee.sg",
+        "com.shopee.th",
+        "com.shopee.tw",
+        "com.shopee.vn",
+        "com.shopify.arrive",
+        "com.shopping.limeroad",
+        "com.shpock.android",
+        "com.snapdeal.main",
+        "com.sonyericsson.pontofrio",
+        "com.stockx.stockx",
+        "com.taobao.idlefish",
+        "com.taobao.taobao",
+        "com.target.ui",
+        "com.thecarousell.carousell",
+        "com.thesouledstore",
+        "com.tmall.wireless",
+        "com.tokopedia.tkpd",
+        "com.torg.torg",
+        "com.trendyol.milla.android",
+        "com.tul.tatacliq",
+        "com.uniqlo.ja.catalogue",
+        "com.urbanic",
+        "com.venteprivee",
+        "com.victoriassecret.vsaa",
+        "com.wallapop",
+        "com.walmart.android",
+        "com.walmart.mg",
+        "com.wayfair.wayfair",
+        "com.whatnot_mobile",
+        "com.wildberries.ru",
+        "com.xunmeng.pinduoduo",
+        "com.zaful",
+        "com.zalora.android",
+        "com.zappos.android",
+        "com.zzkko",
+        "de.aboutyou.mobile.app",
+        "de.bonprix",
+        "de.cellular.ottohybrid",
+        "de.zalando.lounge",
+        "de.zalando.mobile",
+        "de.zalando.prive",
+        "fi.android.takealot",
+        "fr.leboncoin",
+        "fr.vinted",
+        "gsshop.mobile.v2",
+        "in.amazon.mshop.android.shopping",
+        "it.subito",
+        "jp.co.rakuten.android",
+        "jp.co.yahoo.android.paypayfleamarket",
+        "jp.co.yahoo.android.yauction",
+        "jp.co.yahoo.android.yshopping",
+        "kr.co.quicket",
+        "kz.slando",
+        "mx.com.liverpool.shoppingapp",
+        "net.kilimall.shop",
+        "ng.jiji.app",
+        "nl.marktplaats.android",
+        "org.craigslist.craigslistmobile",
+        "pl.allegro",
+        "pl.eobuwie.eobuwieapp",
+        "pl.tablica",
+        "ro.emag.android",
+        "ro.mercador",
+        "ru.aliexpress.buyer",
+        "ru.beru.android",
+        "ru.ozon.app.android",
+        "shoppersstop.shoppersstop",
+        "trendyol.com",
+        "ua.com.rozetka.shop",
+        "ua.prom.b2c",
+        "ua.slando",
+        "uk.co.next.android",
+        "uz.uzum.app",
+        "vn.tiki.app.tikiandroid"
+      ],
+      "packagePrefixes": [
+        "com.shopee."
+      ],
+      "keywords": [
+        "aliexpress",
+        "amazon.mshop",
+        "lazada",
+        "mercadolibre",
+        "shopee",
+        "wallapop"
+      ],
+      "keywordExceptions": [
+        "android.business",
+        "deliverynow",
+        "lopstation",
+        "partner",
+        "sc.lazada",
+        "seller",
+        "shopee.foody",
+        "shopeefood",
+        "shopeepay"
+      ],
+      "desktopApps": []
+    },
+    {
+      "id": "dating",
+      "packages": [
+        "app.bumpy.android",
+        "br.com.coroametade.app",
+        "br.com.uol.batepapo",
+        "chat.ometv.dating",
+        "chat.roulette",
+        "co.dilmil.android",
+        "co.feeld",
+        "co.hinge.app",
+        "com.adopteunmec.androidbr",
+        "com.adopteunmec.androidco",
+        "com.adopteunmec.androides",
+        "com.adopteunmec.androidfr",
+        "com.adopteunmec.androidmx",
+        "com.affinityapps.blk",
+        "com.affinityapps.chispa",
+        "com.affinityapps.twozerofour",
+        "com.amolatina",
+        "com.amoresporadico.qc",
+        "com.antiland",
+        "com.appspot.scruffapp",
+        "com.arike.app",
+        "com.ashleymadison.mobile",
+        "com.asiandate",
+        "com.badoo.mobile",
+        "com.badoo.mobile.premium",
+        "com.badoo.twa",
+        "com.be2.android",
+        "com.bharatmatrimony",
+        "com.blued.international",
+        "com.bumble.app",
+        "com.buzzarab.buzzarab",
+        "com.cdate.android",
+        "com.coffeemeetsbagel",
+        "com.communityshaadi.android",
+        "com.cupidmedia.wrapper.afrointroductions",
+        "com.cupidmedia.wrapper.asiandating",
+        "com.cupidmedia.wrapper.brazilcupid",
+        "com.cupidmedia.wrapper.colombiancupid",
+        "com.cupidmedia.wrapper.filipinocupid",
+        "com.cupidmedia.wrapper.internationalcupid",
+        "com.cupidmedia.wrapper.latinamericancupid",
+        "com.cupidmedia.wrapper.muslima",
+        "com.cupidmedia.wrapper.thaicupid",
+        "com.datemyage",
+        "com.dating.android",
+        "com.dating.for.all",
+        "com.duaag.android",
+        "com.eden_android",
+        "com.eharmony",
+        "com.evermatch",
+        "com.exutech.chacha",
+        "com.flashgap.fruitz",
+        "com.ftw_and_co.happn",
+        "com.getpure.pure",
+        "com.grindrapp.android",
+        "com.grindrplus",
+        "com.hily.app",
+        "com.hornet.android",
+        "com.hotornot.app",
+        "com.idealmatch.idma",
+        "com.inchallah.inchmobile",
+        "com.infostream.seekingarrangement",
+        "com.initechapps.growlr",
+        "com.ipart.android",
+        "com.itonline.anastasiadate",
+        "com.jaumo",
+        "com.jaumo.casual",
+        "com.jaumo.gay",
+        "com.jaumo.lesbian",
+        "com.jaumo.mature",
+        "com.jaumo.prime",
+        "com.jeevansathi.android",
+        "com.keralamatrimony",
+        "com.kismia.app",
+        "com.lavendrapp.lavendr",
+        "com.league.theleague",
+        "com.litatom.app",
+        "com.mason.wooplus",
+        "com.match.android.matchmobile",
+        "com.match.android.stir",
+        "com.meetville.dating",
+        "com.mequeres",
+        "com.mobifriends.app",
+        "com.mutualapp",
+        "com.muzmatch.muzmatchapp",
+        "com.myyearbook.m",
+        "com.neenbo",
+        "com.noondate",
+        "com.ofotech.app",
+        "com.okcupid.okcupid",
+        "com.omiai_jp",
+        "com.p1.mobile.putong",
+        "com.paktor",
+        "com.parship.android",
+        "com.pembepanjur",
+        "com.peoplemedia.blackpeoplemeet",
+        "com.peoplemedia.ourtime",
+        "com.planetromeo.android.app",
+        "com.pof.android",
+        "com.quackquack",
+        "com.quecontactoscom.qc",
+        "com.random.chat.app",
+        "com.schmoozeapps.schmooze",
+        "com.shaadi.android",
+        "com.skout.android",
+        "com.spark.christianmingle",
+        "com.surgeapp.zoe",
+        "com.sweetringplus.android",
+        "com.taggedapp",
+        "com.takimi.android",
+        "com.tamilmatrimony",
+        "com.tantantribe.tribe",
+        "com.telugumatrimony",
+        "com.theinnercircle",
+        "com.threesome.swingers.threefun",
+        "com.tinder",
+        "com.tinder.tinderlite",
+        "com.topface.topface",
+        "com.twinby",
+        "com.udates",
+        "com.unearby.sayhi",
+        "com.veggly",
+        "com.vk.love",
+        "com.wamba.client",
+        "com.waplog.social",
+        "com.wapoapp",
+        "com.wapoapp.wapa",
+        "com.weareher.her",
+        "com.wildec.dating.meet4u",
+        "com.wildec.fastmeet",
+        "com.wildec.meet24",
+        "com.zoosk.zoosk",
+        "de.friendscout24.android.messaging",
+        "de.mobiletrend.lovidoo",
+        "enterprises.dating.boo",
+        "es.latinchat",
+        "is.with",
+        "jp.co.matchingagent.cocotsure",
+        "jp.eure.android.pairs",
+        "me.fup.joyapp",
+        "mingle.android.mingle2",
+        "mint.dating",
+        "mobi.jackd.android",
+        "net.ilius.android.lexa",
+        "net.ilius.android.match",
+        "net.ilius.android.meetic",
+        "net.lovoo.android",
+        "omegle.tv",
+        "pl.fotka.app",
+        "pl.onet.sympatia",
+        "ru.fotostrana.sweetmeet",
+        "ru.loveplanet.app",
+        "ru.mail.love",
+        "ru.mamba.client",
+        "ru.ok.dating",
+        "ru.tabor.search",
+        "ru.teamo.teamoapp",
+        "social.breeze.breeze_app",
+        "social.hunch.app"
+      ],
+      "packagePrefixes": [
+        "com.adopteunmec.",
+        "com.cupidmedia.wrapper.",
+        "com.jaumo"
+      ],
+      "keywords": [
+        "badoo",
+        "dating",
+        "grindr",
+        "hookup",
+        "matrimony",
+        "tinder"
+      ],
+      "keywordExceptions": [
+        "gostinder",
+        "liquidating",
+        "predating",
+        "updating",
+        "validating"
+      ],
+      "desktopApps": []
+    },
+    {
+      "id": "trading",
+      "packages": [
+        "apps.philstocks.ph",
+        "atws.app",
+        "br.com.brasilbitcoin",
+        "br.com.easynvest.rendafixa",
+        "br.com.mercadobitcoin.android",
+        "br.com.rico.mobile",
+        "br.com.toroinvestimentos",
+        "br.com.xp.carteira",
+        "capital.cocos.app.twa",
+        "co.mona.android",
+        "com.assetgro.stockgro.prod",
+        "com.avuscapital.trading212",
+        "com.binance.cloud.tokocrypto",
+        "com.binance.dev",
+        "com.binance.us",
+        "com.bitcoin.mwallet",
+        "com.bitget.exchange",
+        "com.bitpanda.bitpanda",
+        "com.bitrue.currency.exchange",
+        "com.bitso.alpha",
+        "com.blockfolio.blockfolio",
+        "com.buda.crypto",
+        "com.bybit.app",
+        "com.bybit.eu",
+        "com.capital.trading",
+        "com.cloud.tr",
+        "com.coinbase.android",
+        "com.coinbase.pro",
+        "com.coindcx.btc",
+        "com.coinex.trade.play",
+        "com.coingecko.coingeckoapp",
+        "com.coinmarketcap.android",
+        "com.coinstats.crypto.portfolio",
+        "com.coinswitch.kuber",
+        "com.crypto.exchange",
+        "com.cryptopanic.android",
+        "com.dhan.live",
+        "com.etoro.openbook",
+        "com.etrade.mobilepro.activity",
+        "com.exness.android.global",
+        "com.exness.android.go",
+        "com.exness.android.pa",
+        "com.exness.trader.marketing",
+        "com.exness.trader.watch",
+        "com.expertoption",
+        "com.fivepaisa.trade",
+        "com.fss.tcbs.mobiletrading",
+        "com.fusionmedia.investing",
+        "com.gaincapital.forex",
+        "com.gateio.gateio",
+        "com.gbm.app",
+        "com.gcmforex.pro",
+        "com.gemini.android.app",
+        "com.hsl.investright",
+        "com.investidor10app",
+        "com.iol.brokerarg",
+        "com.iqoption",
+        "com.itau.investimentos",
+        "com.kraken.invest.app",
+        "com.kraken.trade",
+        "com.kubi.kucoin",
+        "com.localbitcoins.app.android",
+        "com.marketly.trading",
+        "com.mexcpro.client",
+        "com.mobile.balanz.droid",
+        "com.moomoo.trade",
+        "com.msf.angelmobile",
+        "com.nextbillion.groww",
+        "com.nicehash.metallum",
+        "com.nikitadev.cryptocurrency.pro",
+        "com.nikitadev.stockspro",
+        "com.octafx",
+        "com.okinc.okex.gp",
+        "com.okx.tr",
+        "com.phonepe.stockbroking",
+        "com.pionex.client",
+        "com.plus500",
+        "com.pocketoption.broker",
+        "com.polymarket.android",
+        "com.potradeweb",
+        "com.public.app",
+        "com.questrade.questmobile",
+        "com.ripio.android",
+        "com.robinhood.android",
+        "com.robinhood.gateway",
+        "com.robinhood.global",
+        "com.saxobank.go",
+        "com.saxobank.investor",
+        "com.stash.stashinvest",
+        "com.stockbit.android",
+        "com.stockity.trading",
+        "com.stocktrainer",
+        "com.tdameritrade.mobile3",
+        "com.ticno.olymptrade",
+        "com.tigerbrokers.stock",
+        "com.tradingview.tradingviewapp",
+        "com.wealthsimple.trade",
+        "com.wrx.wazirx",
+        "com.xtb.xmobile2",
+        "com.zerodha.kite3",
+        "de.gratisbroker.android.mobileapp",
+        "de.smartbroker",
+        "de.traderepublic.app",
+        "forex.portal",
+        "id.co.bitcoin",
+        "in.niftytrader",
+        "in.stockedge.app",
+        "in.upstox.app",
+        "io.getdelta.android",
+        "io.quotex.pk",
+        "jp.coincheck.android",
+        "net.bitstamp.app",
+        "net.metaquotes.metatrader4",
+        "net.metaquotes.metatrader5",
+        "nl.degiro.trader",
+        "org.dayup.stocks",
+        "org.dayup.stocks.br",
+        "org.dayup.stocks.sg",
+        "org.dayup.stocks.uk",
+        "org.stocktwits.android.activity",
+        "pro.bingbon.app",
+        "ru.tinkoff.investing",
+        "vn.com.vndirect.protrade",
+        "vn.com.vndirect.stocks"
+      ],
+      "packagePrefixes": [],
+      "keywords": [
+        "binance",
+        "bybit",
+        "coinbase",
+        "cryptocurrency",
+        "forex",
+        "metatrader",
+        "trading"
+      ],
+      "keywordExceptions": [
+        "trading card",
+        "trading post",
+        "tradingcard",
+        "tradingpost",
+        "wallet"
+      ],
+      "desktopApps": [
+        {
+          "name": "TradingView",
+          "matchNames": [
+            "com.tradingview.tradingview",
+            "tradingview"
+          ]
+        },
+        {
+          "name": "Exodus",
+          "matchNames": [
+            "io.exodus.exodus"
+          ]
+        }
+      ]
+    }
+  ]
+}

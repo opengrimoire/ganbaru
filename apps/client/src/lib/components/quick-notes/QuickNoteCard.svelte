@@ -11,13 +11,14 @@
   import Trash2 from "@lucide/svelte/icons/trash";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
+  import { withQuickNoteTagLook } from "$lib/quick-notes/tags";
   import { quickNoteHasBodyText } from "$lib/quick-notes/body-text";
   import { partitionChecklist } from "$lib/quick-notes/checklist";
   import { formatPlaybackTime } from "$lib/music/playback";
   import type { EventColor } from "$lib/calendar/types";
   import { quickNoteReminderLabel, upcomingQuickNoteReminders } from "$lib/quick-notes/reminders";
   import { getPreferences } from "$lib/stores/preferences.svelte";
-  import type { QuickNote, QuickNotesCollection, QuickNoteTag } from "$lib/quick-notes/types";
+  import type { QuickNote, QuickNotesCollection, QuickNoteTag, QuickNoteTagLook } from "$lib/quick-notes/types";
   import type { Theme } from "$lib/themes";
   import QuickNoteBackgroundArt from "./QuickNoteBackgroundArt.svelte";
   import QuickNoteColorPicker from "./QuickNoteColorPicker.svelte";
@@ -33,9 +34,7 @@
     theme,
     tags,
     untaggedColor,
-    reorderable = false,
     onOpen,
-    onMove,
     onPin,
     onColor,
     onBackground,
@@ -58,14 +57,12 @@
     tags: readonly QuickNoteTag[];
     /** Color of untagged notes, which a new tag avoids. */
     untaggedColor: EventColor;
-    reorderable?: boolean;
     onOpen: () => void;
-    onMove: (direction: -1 | 1) => void;
     onPin: (pinned: boolean) => void;
     onColor: (color: QuickNote["color"]) => void;
     onBackground: (background: QuickNote["background"]) => void;
     onTag: (tagId: string | null) => void;
-    onCreateTag: (name: string, color: EventColor) => Promise<QuickNoteTag>;
+    onCreateTag: (name: string, color: EventColor, background: QuickNote["background"]) => Promise<QuickNoteTag>;
     onAddReminder: (remindAtMs: number) => void;
     onRemoveReminder: (remindAtMs: number) => void;
     onArchive: () => void;
@@ -83,7 +80,10 @@
   const { t } = localization;
   const preferences = getPreferences();
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const colors = $derived(getQuickNoteColor(note.color, theme));
+  /** Look of a tag being created from this card, shown until the tag is set or its creation is canceled. */
+  let newTagLook = $state.raw<QuickNoteTagLook | null>(null);
+  const look = $derived(withQuickNoteTagLook(note, newTagLook));
+  const colors = $derived(getQuickNoteColor(look.color, theme));
   const tag = $derived(tags.find((candidate) => candidate.id === note.tagId) ?? null);
   /** Reminders still ahead, which a trashed note never rings. */
   const upcoming = $derived(collection === "trash" ? [] : upcomingQuickNoteReminders(note.reminders, Date.now()));
@@ -116,25 +116,18 @@
   });
   const surfaceStyle = $derived(`--quick-card-bg: ${colors.bg}; --quick-card-fg: ${colors.text};`);
   const actionClass = "flex size-7 items-center justify-center rounded-md transition-colors hover:bg-black/10 aria-expanded:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current dark:hover:bg-white/10 dark:aria-expanded:bg-white/10";
-  function handleReorderKeydown(event: KeyboardEvent): void {
-    if (event.key !== "ArrowUp" && event.key !== "ArrowLeft" && event.key !== "ArrowDown" && event.key !== "ArrowRight") return;
-    event.preventDefault();
-    event.stopPropagation();
-    onMove(event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 1);
-  }
 </script>
 
 <article
   class="quick-note-card group relative isolate overflow-hidden rounded-xl"
   style={surfaceStyle}
 >
-  {#if note.background}<QuickNoteBackgroundArt design={note.background} {colors} />{/if}
+  {#if look.background}<QuickNoteBackgroundArt design={look.background} {colors} />{/if}
   <!-- The focus ring is drawn over the images, which would otherwise cover an inset ring. -->
   <button
     type="button"
     class={`relative block w-full text-left outline-none after:pointer-events-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-current focus-visible:after:ring-inset ${mobileLayout ? "min-h-12" : ""}`}
     onclick={onOpen}
-    onkeydown={reorderable ? handleReorderKeydown : undefined}
   >
     {#if note.images.length > 0}
       <!-- The images keep the text's inset from the card edges. -->
@@ -217,7 +210,7 @@
         {/if}
         {#if collection !== "trash"}
           <QuickNoteColorPicker color={note.color} background={note.background} {theme} onSelect={onColor} onSelectBackground={onBackground} buttonClass={actionClass} />
-          <QuickNoteTagPicker tagId={note.tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={onTag} onCreate={onCreateTag} buttonClass={actionClass} />
+          <QuickNoteTagPicker tagId={note.tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={onTag} onCreate={onCreateTag} onPreview={(next) => { newTagLook = next; }} buttonClass={actionClass} />
           <QuickNoteReminderPicker reminders={note.reminders} onAdd={onAddReminder} onRemove={onRemoveReminder} buttonClass={actionClass} />
           <button class={actionClass} type="button" aria-label={collection === "archive" ? t("quickNotes.action.unarchive") : t("quickNotes.action.archive")} title={collection === "archive" ? t("quickNotes.action.unarchive") : t("quickNotes.action.archive")} onclick={collection === "archive" ? onUnarchive : onArchive}>
             {#if collection === "archive"}<ArchiveRestore class="size-3.5" strokeWidth={1.5} />{:else}<Archive class="size-3.5" strokeWidth={1.5} />{/if}

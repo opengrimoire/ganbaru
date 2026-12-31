@@ -22,8 +22,18 @@ fn entry_id(entry: &SessionQueueEntry) -> Option<&str> {
 }
 
 /// Checkpoints contain database IDs only. Runtime source paths and raw input are excluded.
-pub fn checkpoint(state: &SessionPolicy) -> SessionCheckpoint {
-    let definition = state.definition.as_ref();
+///
+/// A Review preview is never resumed. While one is open, the checkpoint holds the queue that
+/// Review set aside, or no queue when there was none.
+pub fn checkpoint(live: &SessionPolicy) -> SessionCheckpoint {
+    let state = match (&live.definition, &live.suspended) {
+        (Some(SessionQueueIntent::ReviewItem { .. }), Some(set_aside)) => set_aside,
+        _ => live,
+    };
+    let definition = state
+        .definition
+        .as_ref()
+        .filter(|definition| definition.is_resumable());
     let id_at = |index: &usize| {
         state
             .queue
@@ -32,9 +42,9 @@ pub fn checkpoint(state: &SessionPolicy) -> SessionCheckpoint {
             .map(str::to_string)
     };
     SessionCheckpoint {
-        session_id: state.session_id.clone(),
-        revision: state.revision,
-        generation: state.generation,
+        session_id: live.session_id.clone(),
+        revision: live.revision,
+        generation: live.generation,
         queue: definition.cloned(),
         selected_entry_id: definition
             .and_then(|_| state.current_entry().and_then(entry_id))

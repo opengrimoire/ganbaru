@@ -1,11 +1,16 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
+  isKnownDistractionsCategoryId,
   parseDistractionsConfig,
   parseDistractionsRulesEditOutcome,
+  type DistractionsCategoryId,
   type DistractionsConfig,
   type DistractionsDailyLimitEntryTotal,
   type DistractionsHostList,
+  type DistractionsLimitCategoryTotal,
+  type DistractionsLimitSourceTotal,
   type DistractionsLimitTotal,
+  type DistractionsListedApp,
   type DistractionsMode,
   type DistractionsRuleTarget,
   type DistractionsRulesEditOutcome,
@@ -30,6 +35,8 @@ export interface DistractionsUsageLimitDraft {
   minutesPerDay: number | null;
   minutesPerWeek: number | null;
   entries: readonly DistractionsUsageLimitEntryDraft[];
+  /** Built-in and custom categories whose sites and apps all count. */
+  categories: readonly string[];
 }
 
 /** Read the rules of the active vault, assembled from SQLite. */
@@ -54,7 +61,16 @@ export function setDistractionsRuleEnabled(
   return editRules("distractions_rules_set_enabled", { target, enabled });
 }
 
-/** Add hosts to a global list; hosts already listed keep their state. */
+/** List the hosts that typed or pasted text names, in order and without repeats. */
+export async function parseDistractionsHostsText(text: string): Promise<string[]> {
+  const hosts = await invoke<unknown>("distractions_hosts_parse", { text });
+  if (!Array.isArray(hosts) || !hosts.every((host) => typeof host === "string")) {
+    throw new Error("Invalid native Distractions hosts");
+  }
+  return hosts;
+}
+
+/** Add the hosts that each text names to a global list; hosts already listed keep their state. */
 export function addDistractionsHosts(
   list: DistractionsHostList,
   hosts: readonly string[],
@@ -79,17 +95,25 @@ export function addDistractionsMobileApp(name: string, packageName: string): Pro
 export interface DistractionsPhoneApp {
   name: string;
   packageName: string;
+  /** Built-in category that covers the app. */
+  category: DistractionsCategoryId | null;
+}
+
+/** A category this build does not know reads as no category. */
+function parseAppCategory(value: unknown): DistractionsCategoryId | null {
+  return typeof value === "string" && isKnownDistractionsCategoryId(value) ? value : null;
 }
 
 function parsePhoneApp(value: unknown): DistractionsPhoneApp {
   if (typeof value === "object" && value !== null && "name" in value && "packageName" in value
     && typeof value.name === "string" && typeof value.packageName === "string") {
-    return { name: value.name, packageName: value.packageName };
+    const category = "category" in value ? parseAppCategory(value.category) : null;
+    return { name: value.name, packageName: value.packageName, category };
   }
   throw new Error("Invalid native Distractions phone app");
 }
 
-/** List the apps of the phones in sync, empty until a phone shares its own. */
+/** List the apps of this phone, or of the phones in sync on a computer, which is empty until a phone shares its own. */
 export async function listDistractionsPhoneApps(): Promise<DistractionsPhoneApp[]> {
   const apps = await invoke<unknown>("distractions_device_apps_list");
   if (!Array.isArray(apps)) throw new Error("Invalid native Distractions phone apps");
@@ -101,21 +125,47 @@ export function removeDistractionsRule(target: DistractionsRuleTarget): Promise<
   return editRules("distractions_rules_remove", { target });
 }
 
-/** Create a custom category when `id` is null, otherwise rename it and replace its hosts. */
+/** Keep apps open while a category that covers them is blocked; apps already listed stay as they are. */
+export function addDistractionsExceptionApps(
+  apps: readonly DistractionsListedApp[],
+): Promise<DistractionsRulesEditOutcome> {
+  return editRules("distractions_rules_add_exception_apps", { apps });
+}
+
+/** Create a custom category when `id` is null, otherwise rename it and replace its hosts and apps. */
 export function saveDistractionsCustomCategory(
   id: string | null,
   name: string,
   hosts: readonly string[],
+  apps: readonly DistractionsListedApp[],
 ): Promise<DistractionsRulesEditOutcome> {
-  return editRules("distractions_rules_save_custom_category", { id, name, hosts });
+  return editRules("distractions_rules_save_custom_category", { id, name, hosts, apps });
 }
 
-/** Create a usage limit when `id` is null, otherwise replace its name, budget, and entries. */
+/** Create a usage limit when `id` is null, otherwise replace its name, budget, entries, and categories. */
 export function saveDistractionsUsageLimit(
   id: string | null,
   draft: DistractionsUsageLimitDraft,
 ): Promise<DistractionsRulesEditOutcome> {
   return editRules("distractions_rules_save_usage_limit", { id, draft });
+}
+
+/** A category and the name of the limit it gets by default. */
+export interface DistractionsCategoryLimitDraft {
+  category: string;
+  name: string;
+}
+
+/**
+ * Give each named category a limit of its own, with a daily time and an optional weekly one, once per vault. A
+ * category keeps the limit it has, and one whose limit was removed stays without it once sync published the removal.
+ */
+export function addDistractionsCategoryLimits(
+  limits: readonly DistractionsCategoryLimitDraft[],
+  minutesPerDay: number,
+  minutesPerWeek: number | null,
+): Promise<DistractionsRulesEditOutcome> {
+  return editRules("distractions_rules_add_category_limits", { limits, minutesPerDay, minutesPerWeek });
 }
 
 /** Restore every default rule. */
@@ -141,6 +191,8 @@ export interface DistractionsDesktopAppCandidate {
   source: string;
   detail: string | null;
   processNames: string[];
+  /** Built-in category that covers the app. */
+  category: DistractionsCategoryId | null;
 }
 
 export interface DistractionsBudgetTotal extends DistractionsLimitTotal {
@@ -148,6 +200,7 @@ export interface DistractionsBudgetTotal extends DistractionsLimitTotal {
   windowStartLocalDate: string;
   windowEndLocalDate: string;
   entries: DistractionsDailyLimitEntryTotal[];
+  categories: DistractionsLimitCategoryTotal[];
 }
 
 export interface DistractionsUsageProjection {
@@ -211,7 +264,8 @@ export async function revealBrowserExtension(): Promise<void> {
 }
 
 export async function listDistractionsDesktopApps(): Promise<DistractionsDesktopAppCandidate[]> {
-  return await invoke<DistractionsDesktopAppCandidate[]>("distractions_list_desktop_apps");
+  const apps = await invoke<DistractionsDesktopAppCandidate[]>("distractions_list_desktop_apps");
+  return apps.map((app) => ({ ...app, category: parseAppCategory(app.category) }));
 }
 
 /** Validate compact native budgets and their complete source allocation before rendering. */
@@ -277,11 +331,38 @@ export function parseDistractionsUsageProjection(value: unknown): DistractionsUs
     if (limitSeconds < 60 || limitSeconds > (period === "day" ? 86_400 : 604_800)
       || limitSeconds % 60 !== 0 || remainingSeconds !== Math.max(0, limitSeconds - usedSeconds)
       || total.exhausted !== (usedSeconds >= limitSeconds)) throw new Error("Inconsistent native usage budget");
-    if (!Array.isArray(total.entries) || total.entries.length === 0 || total.entries.length > 2_000) {
+    if (!Array.isArray(total.entries) || !Array.isArray(total.categories) || total.categories.length > 64
+      || total.entries.length + total.categories.length === 0 || total.entries.length > 2_000) {
       throw new Error("Invalid native usage entry count");
     }
     const entryIds = new Set<string>();
     let allocated = 0;
+    function allocate(value: unknown): number {
+      const used = seconds(value);
+      allocated += used;
+      if (!Number.isSafeInteger(allocated)) throw new Error("Native usage allocation exceeds its integer limit");
+      return used;
+    }
+    function sources(value: unknown, usedSeconds: number): DistractionsLimitSourceTotal[] {
+      if (!Array.isArray(value) || value.length > 12) throw new Error("Invalid native usage source count");
+      const keys = new Set<string>();
+      let listed = 0;
+      const result = value.map((value): DistractionsLimitSourceTotal => {
+        const source = object(value);
+        const sourceType = source.sourceType;
+        if (sourceType !== "website" && sourceType !== "mobile-app" && sourceType !== "desktop-app") {
+          throw new Error("Invalid native usage source type");
+        }
+        const sourceKey = text(source.sourceKey, 512);
+        if (keys.has(`${sourceType}:${sourceKey}`)) throw new Error("Duplicate native usage source");
+        keys.add(`${sourceType}:${sourceKey}`);
+        const used = seconds(source.usedSeconds);
+        listed += used;
+        return { sourceType, sourceKey, usedSeconds: used };
+      });
+      if (listed > usedSeconds) throw new Error("Native usage sources exceed their total");
+      return result;
+    }
     const entries = total.entries.map((value): DistractionsDailyLimitEntryTotal => {
       entryCount += 1;
       if (entryCount > 4_000) throw new Error("Native usage entries exceed their limit");
@@ -289,14 +370,21 @@ export function parseDistractionsUsageProjection(value: unknown): DistractionsUs
       const entryId = id(entry.entryId);
       if (entryIds.has(entryId)) throw new Error("Duplicate native usage entry");
       entryIds.add(entryId);
-      const entryUsed = seconds(entry.usedSeconds);
-      allocated += entryUsed;
-      if (!Number.isSafeInteger(allocated)) throw new Error("Native usage allocation exceeds its integer limit");
-      return { entryId, usedSeconds: entryUsed };
+      const used = allocate(entry.usedSeconds);
+      return { entryId, usedSeconds: used, sources: sources(entry.sources, used) };
+    });
+    const categoryIds = new Set<string>();
+    const categories = total.categories.map((value): DistractionsLimitCategoryTotal => {
+      const category = object(value);
+      const categoryId = id(category.categoryId);
+      if (categoryIds.has(categoryId)) throw new Error("Duplicate native usage category");
+      categoryIds.add(categoryId);
+      const used = allocate(category.usedSeconds);
+      return { categoryId, usedSeconds: used, sources: sources(category.sources, used) };
     });
     if (allocated !== usedSeconds) throw new Error("Native usage entries do not match their total");
     return { limitId, period, windowStartLocalDate, windowEndLocalDate, usedSeconds,
-      limitSeconds, remainingSeconds, exhausted: usedSeconds >= limitSeconds, entries };
+      limitSeconds, remainingSeconds, exhausted: usedSeconds >= limitSeconds, entries, categories };
   });
   const observed = object(row.foregroundStatus);
   const nullableText = (value: unknown): string | null => value === null ? null : text(value, 512);

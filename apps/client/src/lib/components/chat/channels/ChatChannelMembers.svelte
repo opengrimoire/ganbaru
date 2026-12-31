@@ -5,15 +5,15 @@
   import UserRoundPlus from "@lucide/svelte/icons/user-round-plus";
   import X from "@lucide/svelte/icons/x";
   import * as chatApi from "$lib/api/chat";
-  import { CollaborationError, leavePrivateChannel, setChannelAdmin, stopSharingScope, type ChannelPerson } from "$lib/api/collaboration";
-  import { agentLabel } from "$lib/chat/agents/agent-model";
+  import { CollaborationError, leavePrivateChannel, setChannelAdmin, stopSharingScope, type ChannelPerson, type ScopeAccess } from "$lib/api/collaboration";
+  import { agentSetupNote } from "$lib/chat/agents/agent-model";
   import { agentsInSettingsOrder } from "$lib/chat/agents/agent-order";
-  import { agentNeedsSetupHere } from "$lib/chat/agents/agent-setup";
   import { summarizeChannelMembers } from "$lib/chat/agents/channel-members";
   import { adminCandidates, channelAdminView, type ChannelPersonRow } from "$lib/chat/channel-admins";
   import { peopleInTierOrder, projectMemberTier, type PersonTier, type TieredPerson } from "$lib/chat/channel-people";
   import type { ChatAiAgentRead, ChatChannelRead } from "$lib/chat/contracts";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
+  import ChatAgentMarks from "$lib/components/chat/identity/ChatAgentMarks.svelte";
   import ChatParticipantAvatar from "$lib/components/chat/identity/ChatParticipantAvatar.svelte";
   import LocalPersonAvatar from "$lib/components/contacts/LocalPersonAvatar.svelte";
   import MemberRoleChip from "$lib/components/contacts/MemberRoleChip.svelte";
@@ -110,8 +110,10 @@
     | { kind: "access"; row: AccessRow }
     | (TieredPerson & { kind: "project"; hue: number });
 
-  /** Whether the section lists the project's members, because the channel itself has no access list yet. */
-  const listsProject = $derived(share.hidden || share.isPrivate);
+  /** Whether the channel was private and is open to its project now, so its people are the project's. */
+  const openedToProject = $derived(!isPrivateChannel && share.access?.channelPrivacy?.opened === true);
+  /** Whether the section lists the project's members, because the channel has no people of its own. */
+  const listsProject = $derived(share.hidden || share.isPrivate || openedToProject);
   const projectRead = $derived(listsProject && !isPrivateChannel ? projectPeople.read(projectId) : null);
 
   $effect(() => {
@@ -169,6 +171,11 @@
     return share.deliverySettled(syncAuthority.settled);
   }
 
+  /** The channel's own access, null until it is read. */
+  export function access(): ScopeAccess | null {
+    return share.access;
+  }
+
   /** Opens the agent picker, for a dialog restored after a detour through Settings. */
   export function openAgentPicker(): void {
     picker = "agents";
@@ -200,6 +207,7 @@
     if (share.view === null) return { kind: "hidden" };
     if (admins?.frozen) return { kind: "blocked", reason: t("chat.organization.channelFrozen") };
     if (isPrivateChannel) return { kind: "blocked", reason: t("chat.organization.privatePeopleFixed") };
+    if (openedToProject) return { kind: "blocked", reason: t("chat.organization.projectPeopleJoin") };
     if (share.shareBlock !== null) return { kind: "blocked", reason: t(`collaboration.share.block.${share.shareBlock}`) };
     if (!share.view.canInvite) return { kind: "hidden" };
     if (!desktopActions) return { kind: "blocked", reason: t("collaboration.share.desktopOnly") };
@@ -246,7 +254,7 @@
   });
   const pickedSuccessor = $derived(leaving.phase === "picking" ? (leaving.successorKey ?? nextAdmins[0]?.personKey ?? null) : null);
   const leaveBusy = $derived(leaving.phase === "running" || leaving.phase === "deleting");
-  const canStopSharing = $derived(desktopActions && share.view !== null && share.view.canStopSharing && share.view.anchoredHere);
+  const canStopSharing = $derived(desktopActions && share.view !== null && share.view.canStopSharing && share.view.anchoredHere && !openedToProject);
 
   /** Opens the leave step: the last admin picks the next one there, and anyone else confirms. */
   function startLeave(): void {
@@ -482,7 +490,7 @@
   heading={t("chat.organization.agents")}
   rows={memberAgents}
   key={(agent) => agent.participant.id}
-  rowName={(agent) => agentLabel(t, agent.participant, chat.agentsWithoutModel)}
+  rowName={(agent) => agent.participant.displayName}
   others={(count) => t("chat.organization.otherAgents", count)}
   empty={t("chat.organization.noAgentsInChannel")}
   avatarSize={AVATAR_SIZE}
@@ -494,7 +502,8 @@
     </div>
   {/snippet}
   {#snippet row(agent)}
-    <MemberRow name={agentLabel(t, agent.participant, chat.agentsWithoutModel)} detail={agentNeedsSetupHere(agent.configurationState) ? t("chat.organization.needsSetup") : null}>
+    <MemberRow name={agent.participant.displayName} detail={agentSetupNote(t, agent)}>
+      {#snippet marks()}<ChatAgentMarks {agent} />{/snippet}
       {#snippet avatar()}<ChatParticipantAvatar participant={agent.participant} {agent} size={AVATAR_SIZE} />{/snippet}
       {#snippet trailing()}
         <button type="button" class="member-icon-button" aria-label={t("chat.organization.removeAgent", agent.participant.displayName)} disabled={busy} onclick={() => void removeAgent(agent)}><X size={14} /></button>

@@ -142,7 +142,7 @@ pub(super) async fn restore_archived_event_row(
             all_day, location, url, transparency, status, source_uid, visibility,
             priority, geo_lat, geo_lng, sequence, guest_can_modify,
             guest_can_invite_others, guest_can_see_other_guests, created_at, updated_at,
-            icalendar_component_id, local_rsvp_status, meeting_enabled
+            icalendar_component_id, local_rsvp_status, meeting_enabled, music_output_device
          )
          SELECT
             source_event_id, title, start_time, end_time, timezone, calendar_id,
@@ -150,7 +150,7 @@ pub(super) async fn restore_archived_event_row(
             all_day, location, url, transparency, status, source_uid, visibility,
             priority, geo_lat, geo_lng, sequence, guest_can_modify,
             guest_can_invite_others, guest_can_see_other_guests, created_at, updated_at,
-            icalendar_component_id, local_rsvp_status, meeting_enabled
+            icalendar_component_id, local_rsvp_status, meeting_enabled, music_output_device
          FROM calendar_event_archives
          WHERE id = ?",
     )

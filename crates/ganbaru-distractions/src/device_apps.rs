@@ -8,10 +8,13 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use ganbaru_sync::domains::distractions::{
-    DeviceApp, MAX_APP_NAME_CHARS, MAX_DEVICE_APPS, MAX_DEVICE_APPS_JSON_CHARS, parse_device_apps,
+    DeviceApp, GAME_APP_KIND, MAX_APP_NAME_CHARS, MAX_DEVICE_APPS, MAX_DEVICE_APPS_JSON_CHARS,
+    parse_device_apps,
 };
+use serde::Serialize;
 use sqlx::SqlitePool;
 
+use crate::app_categories::phone_app_category;
 use crate::config::{normalize_name, normalize_package};
 
 /// Shortest time between two listings that a return to the app asks for.
@@ -72,6 +75,29 @@ impl PublishSchedule {
     }
 }
 
+/// A phone app as pickers and category screens show it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhoneApp {
+    /// App name shown on the phone.
+    pub name: String,
+    /// Android package name.
+    pub package_name: String,
+    /// The built-in app category that covers the app.
+    pub category: Option<&'static str>,
+}
+
+impl From<DeviceApp> for PhoneApp {
+    fn from(app: DeviceApp) -> Self {
+        let category = phone_app_category(&app.package_name, &app.name, app.kind.as_deref());
+        Self {
+            name: app.name,
+            package_name: app.package_name,
+            category,
+        }
+    }
+}
+
 /// The apps as a phone stores them: normalized, one per package, and ordered by package so the
 /// same apps always give the same text. Apps past the bounds are left out.
 fn encode(apps: &[DeviceApp]) -> Result<Option<String>, String> {
@@ -82,6 +108,7 @@ fn encode(apps: &[DeviceApp]) -> Result<Option<String>, String> {
             Some(DeviceApp {
                 name: normalize_name(&app.name, MAX_APP_NAME_CHARS)?,
                 package_name: normalize_package(&app.package_name)?,
+                kind: app.kind.clone().filter(|kind| kind == GAME_APP_KIND),
             })
         })
         .filter(|app| seen.insert(app.package_name.to_ascii_lowercase()))

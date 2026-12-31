@@ -136,6 +136,7 @@ Managed assets travel as files beside the operations that reference them. Each d
 | Quick note images | 25 MiB | Supported image of the referenced type |
 | Quick note recordings | 24 MiB | WebM, Ogg, or MP4 audio container of its type |
 | Music artwork | 10 MiB | Supported image of the referenced type |
+| Music tracks | 64 MiB | Regular file with a supported audio type |
 | Profile pictures, project images, Notes page icons | 3 MiB | Supported image of the referenced type |
 | Notes page covers | 8 MiB | Supported image of the referenced type |
 | Notes files | 50 MiB | A previewable content type must carry its signature |
@@ -148,6 +149,13 @@ Receiving rules:
 - An anchor server checks only digest and size. The receiving clients run the class checks before they commit the file. Reason: an anchor renders nothing, and keeping image parsing out of an Internet-facing process is worth more than refusing early.
 - A presence answer does not renew a file's cleanup grace, so a peer cannot keep an unreferenced file alive by asking about it.
 - A held device gets no presence answer, chunk, or upload. Its client skips the asset pass silently until the hold ends.
+
+Music tracks are a bulk class, because one playlist can hold gigabytes:
+
+- They transfer after every other missing asset.
+- They never travel through a relay, and archives and backups leave them out. A device fetches them again over the LAN.
+- A device refuses one when less than 1 GiB of free space would remain, and tries again on a later pass.
+- A device can serve a bulk file from outside the vault, from its device-local list of originals. A listed file whose size or modification time changed does not count as held.
 
 A client uploads the referenced assets the hub lacks before it pushes, so a peer that pulls a reference finds the file. It downloads the assets it lacks after it applies. Interrupted uploads resume, and a file that is not on the hub yet is asked for again later.
 

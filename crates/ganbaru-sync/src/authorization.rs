@@ -93,6 +93,9 @@ pub struct EnrolledDevice {
     pub enrolled_revision: u64,
     /// Revision that removed it.
     pub removed_revision: Option<u64>,
+    /// Whether the device left with its person's last grant, so a person device entry may
+    /// enroll it again once the person holds one. Any other removal is final.
+    pub may_return: bool,
     /// Whether a frozen contest holds the device: a stored branch that is not effective removes
     /// it, so it stays enrolled and is served authorization records only.
     pub held: bool,
@@ -228,6 +231,9 @@ struct DeviceState {
     role: DeviceRole,
     enrolled: u64,
     removed: Option<u64>,
+    /// Whether the removal took the device out with its person's last grant, see
+    /// [`AuthState::returns`].
+    may_return: bool,
     /// Cutoffs of the removal, by writer.
     cutoffs: BTreeMap<WriterId, Seq>,
     /// The revision no operation of a writer of the device that no narrowing names may claim to
@@ -277,6 +283,7 @@ impl DeviceState {
             role,
             enrolled,
             removed: None,
+            may_return: false,
             cutoffs: BTreeMap::new(),
             floor: if by_owner { 0 } else { enrolled },
             by_owner,
@@ -286,6 +293,34 @@ impl DeviceState {
             certified_encryption_key: None,
             person,
         }
+    }
+
+    /// The device `before`, which its person's removal took away, enrolled again as `self`. The
+    /// removal becomes a narrowing of every writer it or an earlier narrowing named, so each
+    /// stays cut where it was, and the floor of any other writer rises to this enrollment, for
+    /// the device of a person who owns the space by now too.
+    fn returned(mut self, before: &DeviceState) -> Self {
+        let removal = before.removed.unwrap_or(self.enrolled);
+        self.floor = self.enrolled;
+        self.by_owner = false;
+        self.narrowed = before
+            .narrowed
+            .keys()
+            .chain(before.cutoffs.keys())
+            .map(|writer| {
+                let cutoff = before.cutoffs.get(writer).copied().unwrap_or(0);
+                let earlier = before.narrowed.get(writer).copied();
+                let narrowed = earlier
+                    .filter(|earlier| (earlier.cutoff, earlier.revision) <= (cutoff, removal))
+                    .unwrap_or(Narrowed {
+                        revision: removal,
+                        cutoff,
+                        floor: before.writer_floor(earlier),
+                    });
+                (*writer, narrowed)
+            })
+            .collect();
+        self
     }
 }
 
@@ -382,6 +417,13 @@ impl PersonState {
 /// What the owner holds: every bit, unknown bits included, so no grant is above the owner.
 pub(crate) const OWNER_CAPABILITIES: Capabilities = Capabilities::from_bits(u32::MAX);
 
+/// What nobody holds in an opened private channel through its parent: deciding who belongs to
+/// it, and whether it stays open. Its owner and the admins they named keep both, so a project
+/// cannot take over a channel that its people chose to open.
+const PRIVATE_AUTHORITY: Capabilities = Capabilities::INVITE
+    .union(Capabilities::MANAGE_MEMBERS)
+    .union(Capabilities::MANAGE_SPACE);
+
 /// A scope root the chain binds to a space, from a child space or scope bind entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BindState {
@@ -437,6 +479,8 @@ struct PendingRotation {
 #[derive(Debug, Clone)]
 struct PendingRemoval {
     device_ids: Vec<String>,
+    /// Whether the entry removed the devices' person rather than one device.
+    with_person: bool,
     revision: u64,
     cutoffs: BTreeMap<WriterId, Seq>,
     discovery_key: Option<[u8; DISCOVERY_KEY_BYTES]>,
@@ -452,6 +496,7 @@ impl PendingRemoval {
         };
         Self {
             device_ids,
+            with_person: matches!(record.proposal.proposal.entry, Entry::PersonRemove(_)),
             revision: record.revision,
             cutoffs,
             discovery_key,
@@ -556,6 +601,9 @@ pub(crate) struct AuthState {
     /// The parent a space parent entry named, which replaces the charter's parent as the space
     /// the anchor mirrors people from, see [`Self::parent_link`].
     parent_link: Option<SpaceParent>,
+    /// Who belongs to this Chat channel by its latest space membership entry, with that entry's
+    /// revision; `None` while its bind alone says so.
+    membership_change: Option<(SpaceMembership, u64)>,
 }
 
 /// Selection order of a chain head, see [`AuthState::rank`].
@@ -651,12 +699,22 @@ impl AuthState {
             narrowings: Arc::default(),
             closed: None,
             parent_link: None,
+            membership_change: None,
         }
     }
 
     /// Scope roots the chain binds, by the revision of the entry that binds each.
     pub(crate) fn binds(&self) -> &BTreeMap<u64, BindState> {
         &self.binds
+    }
+
+    /// The membership this log's bind declares for the child `space` under `charter`, `None`
+    /// when the log binds no such child.
+    fn bound_membership(&self, space: SpaceId, charter: &Digest32) -> Option<SpaceMembership> {
+        self.binds
+            .values()
+            .find(|bind| bind.space == space && bind.charter_digest == Some(*charter))
+            .and_then(|bind| bind.membership)
     }
 
     /// The encryption keys a key epoch that completes `pending` seals envelopes to, by key id:
@@ -687,6 +745,7 @@ impl AuthState {
         for device_id in &removal.device_ids {
             if let Some(device) = self.devices.get_mut(device_id) {
                 device.removed = Some(removal.revision);
+                device.may_return = removal.with_person;
                 device.cutoffs = removal.cutoffs.clone();
             }
         }
@@ -927,7 +986,7 @@ impl AuthState {
                 }
                 // A certificate names one device for the life of the log, removed or not, so
                 // enrolling and removing a decoy cannot refuse the device that holds it.
-                if self.device_identity_used(&enroll.device_key, &enroll.tls_fingerprint) {
+                if self.device_identity_used(&enroll.device_key, &enroll.tls_fingerprint, None) {
                     return Err(ProposalRejection::AlreadyEnrolled);
                 }
                 if matches!(enroll.role, DeviceRole::Admin(_)) && !enroll.device_kind.may_be_admin()
@@ -1004,6 +1063,7 @@ impl AuthState {
             | Entry::PersonDeviceRemove(_) => self.check_person(record)?,
             Entry::SpaceClose => self.check_close(record)?,
             Entry::SpaceParent(link) => self.check_parent(record, link)?,
+            Entry::SpaceMembership(membership) => self.check_membership(record, *membership)?,
             Entry::ChildAnchor(pointer) => self.check_child_anchor(record, pointer)?,
             // A claim carries a child anchor to the anchor, which sequences the child anchor.
             Entry::ChildAnchorClaim(_) => return Err(ProposalRejection::Malformed),
@@ -1091,17 +1151,35 @@ impl AuthState {
         Ok(())
     }
 
-    /// Whether any device the chain names, removed or not, holds `device_key` or presents
-    /// `tls_fingerprint`. A device identity names one device for the life of the log, so a
-    /// removed device's key or certificate never comes back under another id.
+    /// Whether any device the chain names other than `except`, removed or not, holds
+    /// `device_key` or presents `tls_fingerprint`. A device identity names one device for the
+    /// life of the log, so a removed device's key or certificate never comes back under another
+    /// id.
     fn device_identity_used(
         &self,
         device_key: &DevicePublicKey,
         tls_fingerprint: &[u8; 32],
+        except: Option<&str>,
     ) -> bool {
-        self.devices.values().any(|device| {
-            device.device_key == *device_key || device.tls_fingerprint == *tls_fingerprint
+        self.devices.iter().any(|(device_id, device)| {
+            except != Some(device_id.as_str())
+                && (device.device_key == *device_key || device.tls_fingerprint == *tls_fingerprint)
         })
+    }
+
+    /// Whether `certificate` brings back a device that left with its person's last grant: the
+    /// same person, device key, and TLS certificate under the same id. The removal ended the
+    /// person's access and says nothing against the device, so a person who is admitted again
+    /// returns on it. The writers the removal cut stay cut, and the device takes a fresh one.
+    fn returns(&self, certificate: &DeviceCertificate) -> bool {
+        self.devices
+            .get(&certificate.device_id)
+            .is_some_and(|device| {
+                device.may_return
+                    && device.person == certificate.person_key
+                    && device.device_key == certificate.device_key
+                    && device.tls_fingerprint == certificate.tls_fingerprint
+            })
     }
 
     /// Whether this chain names `device_id`, live or removed.
@@ -1288,12 +1366,9 @@ impl AuthState {
         }
         let mut admins: Vec<PersonPublicKey> = self
             .people
-            .iter()
-            .filter(|(_, held)| {
-                held.direct
-                    .is_some_and(|grant| Capabilities::CHANNEL_ADMIN.within(grant.capabilities))
-            })
-            .map(|(person, _)| *person)
+            .keys()
+            .filter(|person| self.administers_channel(person))
+            .copied()
             .chain(std::iter::once(self.owner))
             .collect();
         admins.sort();
@@ -1411,7 +1486,8 @@ impl AuthState {
     /// live anchor device signs it, and it changes only the inherited grant. A person device
     /// entry is signed by the device key its certificate names, for a live person, with a device
     /// id that derives from the proven TLS certificate, and with an id, key, and TLS fingerprint
-    /// the log never held. A removal carries cutoffs exactly when it takes the person's last
+    /// the log never held, or those of a device that left only with its person, see
+    /// [`Self::returns`]. A removal carries cutoffs exactly when it takes the person's last
     /// grant away, and any other grant entry carries narrowing cutoffs exactly when it drops a
     /// capability the person holds.
     fn check_person(&self, record: &AuthorizationRecord) -> Result<(), ProposalRejection> {
@@ -1431,8 +1507,13 @@ impl AuthState {
             if !self.person_live(&certificate.person_key) {
                 return Err(ProposalRejection::UnknownPerson);
             }
-            if self.devices.contains_key(&certificate.device_id)
-                || self.device_identity_used(&certificate.device_key, &certificate.tls_fingerprint)
+            let named = self.names_device(&certificate.device_id);
+            if (named && !self.returns(certificate))
+                || self.device_identity_used(
+                    &certificate.device_key,
+                    &certificate.tls_fingerprint,
+                    Some(&certificate.device_id),
+                )
             {
                 return Err(ProposalRejection::AlreadyEnrolled);
             }
@@ -1616,7 +1697,7 @@ impl AuthState {
         record: &AuthorizationRecord,
         link: &SpaceParent,
     ) -> Result<(), ProposalRejection> {
-        if self.personal || self.parent_link.is_some() {
+        if self.personal || self.parent_link.is_some() || self.membership_change.is_some() {
             return Err(ProposalRejection::NotPermitted);
         }
         if record.sequencing != Sequencing::Empty || link.parent == self.space {
@@ -1630,6 +1711,49 @@ impl AuthState {
             return Err(ProposalRejection::NotPermitted);
         }
         Ok(())
+    }
+
+    /// Whether `record`, a space membership entry, may follow: in a Chat channel no space parent
+    /// entry moved, naming a membership other than the one that holds, by a live device of one of
+    /// the channel's admins. A project's managers hold nothing here, since opening a private
+    /// channel shows its whole history. The anchor also checks what only the parent's log shows,
+    /// see `engine::membership_refusal`.
+    fn check_membership(
+        &self,
+        record: &AuthorizationRecord,
+        membership: SpaceMembership,
+    ) -> Result<(), ProposalRejection> {
+        if self.personal || !self.channel || self.parent_link.is_some() {
+            return Err(ProposalRejection::NotPermitted);
+        }
+        // The bind of a channel these entries follow always gives it a member list of its own.
+        let current = self
+            .membership_change()
+            .unwrap_or(SpaceMembership::Explicit);
+        if record.sequencing != Sequencing::Empty || membership == current {
+            return Err(ProposalRejection::Malformed);
+        }
+        let (_, signer) = self.signing_device(&record.proposal.proposal)?;
+        if !self.administers_channel(&signer.person) {
+            return Err(ProposalRejection::NotPermitted);
+        }
+        Ok(())
+    }
+
+    /// Whether `person` is an admin of this Chat channel: its owner, or a person whose direct
+    /// grant holds [`Capabilities::CHANNEL_ADMIN`]. What a person inherits never counts.
+    fn administers_channel(&self, person: &PersonPublicKey) -> bool {
+        *person == self.owner
+            || self.people.get(person).is_some_and(|held| {
+                held.direct
+                    .is_some_and(|grant| Capabilities::CHANNEL_ADMIN.within(grant.capabilities))
+            })
+    }
+
+    /// Who belongs to the space by its latest space membership entry, `None` while its bind
+    /// alone says so.
+    pub(crate) fn membership_change(&self) -> Option<SpaceMembership> {
+        self.membership_change.map(|(membership, _)| membership)
     }
 
     /// Whether `record`, a member child space entry, follows from what its signing device's
@@ -2000,6 +2124,17 @@ impl AuthState {
                 {
                     person.last_device_enrolled = Some(record.revision);
                 }
+                if let Some(before) = self.devices.remove(&certificate.device_id) {
+                    enrolled = enrolled.returned(&before);
+                    // Operations excluded with the removal or the earlier enrollment keep an
+                    // entry of the chain to name.
+                    let narrowings = Arc::make_mut(&mut self.narrowings);
+                    narrowings.extend(before.removed);
+                    narrowings.extend((!before.by_owner).then_some(before.enrolled));
+                    if let DeviceRole::Admin(key) = before.role {
+                        self.retire([key]);
+                    }
+                }
                 self.devices.insert(certificate.device_id.clone(), enrolled);
             }
             Entry::PersonDeviceRemove(remove) => {
@@ -2085,6 +2220,9 @@ impl AuthState {
             }
             Entry::ResolveLate(_) | Entry::Yield(_) | Entry::Unknown { .. } => {}
             Entry::SpaceParent(link) => self.parent_link = Some(link.clone()),
+            Entry::SpaceMembership(membership) => {
+                self.membership_change = Some((*membership, record.revision));
+            }
             Entry::ChildAnchor(pointer) => {
                 let binds = Arc::make_mut(&mut self.binds);
                 if let Some(bind) = binds.values_mut().find(|bind| bind.space == pointer.space) {
@@ -2335,6 +2473,7 @@ impl AuthState {
                     role: device.role,
                     enrolled_revision: device.enrolled,
                     removed_revision: device.removed,
+                    may_return: device.may_return,
                     held: false,
                     encryption_key: device.encryption_key,
                 })
@@ -2650,11 +2789,22 @@ pub(crate) async fn rederive(
             .execute(&mut *conn)
             .await?;
     }
+    // A membership entry the selection left behind gives way to the bind's again, which is a
+    // member list of its own for every space such an entry follows.
+    let changed = selection.state.membership_change;
     sqlx::query(
-        "UPDATE sync_spaces SET reachable_revision = ?, anchor_device_id = ? WHERE space_id = ?",
+        "UPDATE sync_spaces SET reachable_revision = ?1, anchor_device_id = ?2,
+            membership = CASE
+                WHEN ?3 IS NOT NULL THEN ?3
+                WHEN membership_revision IS NOT NULL THEN 'explicit'
+                ELSE membership END,
+            membership_revision = ?4
+         WHERE space_id = ?5",
     )
     .bind(seq_i64(selection.reachable)?)
     .bind(selection.anchor())
+    .bind(changed.map(|(membership, _)| membership.as_str()))
+    .bind(changed.map(|(_, revision)| seq_i64(revision)).transpose()?)
     .bind(space.as_bytes().as_slice())
     .execute(&mut *conn)
     .await?;

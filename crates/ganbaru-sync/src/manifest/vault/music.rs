@@ -1,4 +1,4 @@
-//! Music: table ids 48 to 95 and the artwork asset class.
+//! Music: table ids 48 to 95 and the artwork and track asset classes.
 //!
 //! Roots, items, locations, source collections, playlists, memberships, snoozes, soundscapes,
 //! presets, Focus phase assignments, and which devices link a folder to each root replicate; the
@@ -10,13 +10,14 @@
 use ganbaru_sync_contracts::music_root_links::ROOT_LINK_OWNER_PREFIX;
 use ganbaru_sync_contracts::{GroupId, TableId};
 
-use crate::assets::AssetClass;
+use crate::assets::{AssetClass, MAX_CONTENT_TYPE_BYTES, SHA256_HEX_CHARS};
 use crate::domains::music::{
     MAX_ARTWORK_BYTES, MAX_ARTWORK_REFERENCE_CHARS, MAX_COLLECTION_NAME_CHARS,
     MAX_DESCRIPTION_CHARS, MAX_ENUM_CHARS, MAX_FINGERPRINT_CHARS, MAX_ICON_CHARS, MAX_ID_CHARS,
     MAX_IDENTITY_KEY_CHARS, MAX_NAME_CHARS, MAX_OVERRIDE_CHARS, MAX_PRESET_LEVEL_MILLI,
     MAX_PRESET_NAME_CHARS, MAX_RATE_MILLI, MAX_REASON_CHARS, MAX_RELATIVE_PATH_CHARS,
-    MAX_SKIP_RANGES, MAX_SOUND_LEVEL_MILLI, MAX_VOLUME_MILLI, MIN_RATE_MILLI,
+    MAX_SKIP_RANGES, MAX_SOUND_LEVEL_MILLI, MAX_SOUND_PAUSE_SECONDS, MAX_SOUND_VARIATION_MILLI,
+    MAX_TRACK_BYTES, MAX_VOLUME_MILLI, MIN_RATE_MILLI, MIN_SOUND_PAUSE_SECONDS,
 };
 use crate::manifest::{
     Collation, ColumnSpec, ColumnType, Deletion, DerivedKey, DeviceTable, DomainManifest,
@@ -62,13 +63,22 @@ pub const ASSIGNMENTS_TABLE: TableId = TableId(62);
 /// `music_root_device_links`.
 pub const ROOT_LINKS_TABLE: TableId = TableId(63);
 
-/// Owned skip ranges of a membership.
-pub const SKIP_RANGES_OWNED: &str = "music_membership_skip_ranges";
+/// Owned skip ranges of an item.
+pub const SKIP_RANGES_OWNED: &str = "music_item_skip_ranges";
 
 /// Artwork overrides of Music items, at most 10 MiB each.
 pub const ARTWORK_CLASS: AssetClass = AssetClass {
     name: "music/artwork",
     max_bytes: MAX_ARTWORK_BYTES,
+    bulk: false,
+};
+
+/// Local files of the playlists that the user syncs, at most 64 MiB each. The digest names one
+/// copy however many playlists hold the track.
+pub const TRACK_CLASS: AssetClass = AssetClass {
+    name: "music/tracks",
+    max_bytes: MAX_TRACK_BYTES,
+    bulk: true,
 };
 
 /// Root field groups.
@@ -111,6 +121,10 @@ pub mod item_group {
     pub const RESOLUTION: GroupId = group_id(9);
     /// `spotify_image_id`. Coupled: a known cover wins over a concurrent placeholder.
     pub const COVER: GroupId = group_id(10);
+    /// `file_sha256`, `file_content_type`, `file_byte_size`: the synced copy of a local file.
+    pub const FILE: GroupId = group_id(11);
+    /// Owned skip ranges.
+    pub const SKIPS: GroupId = group_id(12);
 }
 
 /// Signal field groups.
@@ -211,9 +225,11 @@ pub mod playlist_group {
     pub const ORDER: GroupId = group_id(4);
     /// `updated_at_ms`.
     pub const UPDATED: GroupId = group_id(5);
+    /// `sync_files`.
+    pub const FILE_SYNC: GroupId = group_id(6);
 }
 
-/// Membership field groups.
+/// Membership field groups. Id 8 is retired.
 pub mod membership_group {
     use super::{GroupId, group_id};
 
@@ -233,8 +249,6 @@ pub mod membership_group {
     pub const BREAK_ITEM: GroupId = group_id(6);
     /// The break copies of the range columns.
     pub const BREAK_RANGE: GroupId = group_id(7);
-    /// Owned skip ranges.
-    pub const SKIPS: GroupId = group_id(8);
     /// `updated_at_ms`.
     pub const UPDATED: GroupId = group_id(9);
     /// Existence register.
@@ -299,6 +313,10 @@ pub mod preset_sound_group {
     pub const LEVEL: GroupId = group_id(2);
     /// Existence register.
     pub const EXISTS: GroupId = group_id(3);
+    /// `variation_milli`.
+    pub const VARIATION: GroupId = group_id(4);
+    /// `pause_seconds`.
+    pub const PAUSE: GroupId = group_id(5);
 }
 
 /// Focus phase assignment field groups.
@@ -649,10 +667,34 @@ pub const ITEMS: TableSpec = TableSpec {
             MergeKind::Coupled,
             &[optional_text("spotify_image_id", MAX_ID_CHARS)],
         ),
+        group(
+            item_group::FILE,
+            "file",
+            MergeKind::Register,
+            &[
+                optional_text("file_sha256", SHA256_HEX_CHARS),
+                optional_text("file_content_type", MAX_CONTENT_TYPE_BYTES),
+                optional_integer("file_byte_size", 1, MAX_TRACK_BYTES as i64),
+            ],
+        ),
+        GroupSpec {
+            id: item_group::SKIPS,
+            name: "skips",
+            kind: MergeKind::Register,
+            storage: GroupStorage::Owned {
+                columns: &[],
+                tables: &[SKIP_RANGES],
+            },
+            references: &[],
+            surfaced: false,
+            recoverable: true,
+            bumps_revision: false,
+        },
     ],
     local_columns: &[
         local("availability", "'unknown'"),
         local("original_artwork_identity", "NULL"),
+        local("file_received", "0"),
         VERSION,
     ],
     resolutions: &[
@@ -665,6 +707,10 @@ pub const ITEMS: TableSpec = TableSpec {
         Resolution::WithinGroup {
             columns: &["artwork_override", "artwork_override_byte_size"],
             group: item_group::ARTWORK,
+        },
+        Resolution::WithinGroup {
+            columns: &["file_sha256", "file_content_type", "file_byte_size"],
+            group: item_group::FILE,
         },
     ],
     redirects: true,
@@ -978,6 +1024,12 @@ pub const PLAYLISTS: TableSpec = TableSpec {
             MergeKind::Max,
             &[any_ms("updated_at_ms")],
         ),
+        group(
+            playlist_group::FILE_SYNC,
+            "file_sync",
+            MergeKind::Register,
+            &[flag("sync_files")],
+        ),
     ],
     local_columns: &[VERSION],
     ..BASE
@@ -998,10 +1050,10 @@ const BREAK_RANGE_COLUMNS: [ColumnSpec; 4] = [
     optional_integer("break_rate_milli", MIN_RATE_MILLI, MAX_RATE_MILLI),
 ];
 
-/// The canonical skip list of a membership: sorted, non-overlapping ranges in ordinal order.
+/// The canonical skip list of an item: sorted, non-overlapping ranges in ordinal order.
 pub const SKIP_RANGES: OwnedTable = OwnedTable {
     table: SKIP_RANGES_OWNED,
-    parent_column: "membership_id",
+    parent_column: "item_id",
     order: OwnedOrder::Ordinal("ordinal"),
     columns: &[
         integer("start_ms", 0, i64::MAX),
@@ -1074,19 +1126,6 @@ pub const MEMBERSHIPS: TableSpec = TableSpec {
             MergeKind::Register,
             &BREAK_RANGE_COLUMNS,
         )),
-        GroupSpec {
-            id: membership_group::SKIPS,
-            name: "skips",
-            kind: MergeKind::Register,
-            storage: GroupStorage::Owned {
-                columns: &[],
-                tables: &[SKIP_RANGES],
-            },
-            references: &[],
-            surfaced: false,
-            recoverable: true,
-            bumps_revision: false,
-        },
         group(
             membership_group::UPDATED,
             "updated",
@@ -1169,7 +1208,7 @@ pub const SNOOZES: TableSpec = TableSpec {
 
 /// `music_soundscapes`. Availability is observed per device: local loops are checked against
 /// this device's file map, and generated and bundled sounds are always available. Generated
-/// noise rows are seeds with one fixed key per kind, so the kind is unique without a repair;
+/// rows are seeds with one fixed key per kind, so the kind is unique without a repair;
 /// a gated trigger refuses local writes that would give a kind another key.
 pub const SOUNDSCAPES: TableSpec = TableSpec {
     id: SOUNDSCAPES_TABLE,
@@ -1290,6 +1329,22 @@ pub const PRESET_SOUNDS: TableSpec = TableSpec {
             &[integer("level_milli", 0, MAX_SOUND_LEVEL_MILLI)],
         ),
         exists(preset_sound_group::EXISTS),
+        group(
+            preset_sound_group::VARIATION,
+            "variation",
+            MergeKind::Register,
+            &[integer("variation_milli", 0, MAX_SOUND_VARIATION_MILLI)],
+        ),
+        group(
+            preset_sound_group::PAUSE,
+            "pause",
+            MergeKind::Register,
+            &[integer(
+                "pause_seconds",
+                MIN_SOUND_PAUSE_SECONDS,
+                MAX_SOUND_PAUSE_SECONDS,
+            )],
+        ),
     ],
     derived_key: Some(DerivedKey {
         exists_group: preset_sound_group::EXISTS,
@@ -1461,5 +1516,5 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         device("music_transfer_receipts"),
     ],
     engine: &[],
-    assets: &[ARTWORK_CLASS],
+    assets: &[ARTWORK_CLASS, TRACK_CLASS],
 };

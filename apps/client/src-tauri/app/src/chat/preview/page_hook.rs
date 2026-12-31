@@ -39,7 +39,7 @@ fn hook_name() -> ChatResult<&'static str> {
     }
     let generated = format!(
         "ganbaruPreview{}",
-        crate::chat::internal_mcp::secure_random_hex(HOOK_NAME_RANDOM_BYTES)?
+        ganbaru_chat_services::internal_mcp::secure_random_hex(HOOK_NAME_RANDOM_BYTES)?
     );
     Ok(HOOK_NAME.get_or_init(|| generated))
 }

@@ -75,7 +75,7 @@ cargo test -p ganbaru-db --lib -j 4 test_name -- --test-threads=4
 cargo test -p ganbaru-tauri-app --lib -j 4 test_name -- --test-threads=4
 ```
 
-Substitute `ganbaru-chat-contracts`, `ganbaru-chat-providers`, `ganbaru-pomodoro`, `ganbaru-working-folders`, `ganbaru-contacts`, `ganbaru-sync-contracts`, `ganbaru-sync`, or `ganbaru-sync-replica` when that crate owns the behavior.
+Substitute `ganbaru-chat-contracts`, `ganbaru-chat-providers`, `ganbaru-chat-services`, `ganbaru-host`, `ganbaru-pomodoro`, `ganbaru-working-folders`, `ganbaru-vault`, `ganbaru-vault-backup`, `ganbaru-people`, `ganbaru-peers`, `ganbaru-focus-services`, `ganbaru-distractions-services`, `ganbaru-music-services`, `ganbaru-notifications`, `ganbaru-contacts`, `ganbaru-sync-contracts`, `ganbaru-sync`, or `ganbaru-sync-replica` when that crate owns the behavior.
 
 Use the binary target only for binary-local tests:
 

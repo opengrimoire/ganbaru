@@ -5,7 +5,7 @@ import { CHAT_ERROR_CODES, type ChatErrorCode, type ProbeState } from "./contrac
 /** The `details.reason` of work refused because the agent's provider account works only for its owner. */
 export const OWNER_ONLY_AGENT_REASON = "owner_only_agent";
 
-/** The `details.reason` of work refused because the provider no longer offers the model the agent runs. */
+/** The `details.reason` of work refused because the account does not offer the model the agent runs. */
 export const MODEL_NOT_OFFERED_REASON = "model_not_offered";
 
 /**

@@ -2,11 +2,11 @@
 
 use chrono::{DateTime, SecondsFormat, Utc};
 
-use crate::config::normalize_host_rule;
 use crate::now_utc;
 use crate::rules::HostDecision;
 use crate::snapshot::{StateSnapshot, runtime_status_at};
 use crate::spool::{BlockEvent, record_block_event};
+use ganbaru_distractions_authority::website_categories::normalize_host_rule;
 
 /// Spools a block for the app. Browsing history is kept nowhere else, and only the redacted host
 /// is recorded, never the full URL.

@@ -26,7 +26,6 @@ import type {
   QuickNoteRevisionRequest,
   QuickNoteReorderRequest,
   QuickNotesCollection,
-  QuickNotesTrashPurge,
   QuickNotesWindow,
   QuickNoteTextRun,
   QuickNoteTag,
@@ -605,23 +604,6 @@ export async function reorderQuickNoteTag(request: QuickNoteTagReorderRequest): 
 /** Deletes a tag and untags its notes; deleting a tag that no longer exists succeeds. */
 export async function deleteQuickNoteTag(id: string): Promise<void> {
   await invokeTagWrite("quick_notes_delete_tag", { id });
-}
-
-export function mapQuickNotesTrashPurge(value: unknown): QuickNotesTrashPurge {
-  const row = record(value, "quick notes trash purge");
-  const purged = integer(row.purged, "quick notes trash purge.purged");
-  if (purged < 0) throw new Error("quick notes trash purge.purged is invalid");
-  return {
-    purged,
-    nextPurgeAt: nullableString(row.nextPurgeAt, "quick notes trash purge.nextPurgeAt"),
-  };
-}
-
-/** Deletes trash past its retention when this device may write the vault. */
-export async function purgeExpiredQuickNotesTrash(): Promise<QuickNotesTrashPurge> {
-  return mapQuickNotesTrashPurge(await invoke<unknown>("quick_notes_purge_expired_trash", {
-    dbUrl: await ensureDbUrl(),
-  }));
 }
 
 /** A conflict read or resolution failure; `resolved` means the conflict or version is gone. */

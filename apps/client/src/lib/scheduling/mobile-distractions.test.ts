@@ -37,20 +37,22 @@ describe("Android native policy publication boundary", () => {
 });
 
 describe("Phone apps a rule can name", () => {
-  const apps = [{ name: "Video", packageName: "com.example.video" }];
+  const apps = [{ name: "Video", packageName: "com.example.video", category: "streaming" }];
 
   beforeEach(() => { vi.clearAllMocks(); });
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  it.each([
-    ["android", "plugin:ganbaru-mobile-distractions|listLaunchableApps"],
-    ["linux", "distractions_device_apps_list"],
-    ["windows", "distractions_device_apps_list"],
-  ])("are read on %s through %s", async (platform, command) => {
+  it.each(["android", "linux", "windows"])("are read on %s with their category", async (platform) => {
     vi.stubGlobal("__GANBARU_BUILD_PLATFORM__", platform);
     vi.mocked(invoke).mockResolvedValueOnce(apps);
     await expect(listMobileDistractionsApps()).resolves.toEqual(apps);
-    expect(invoke).toHaveBeenCalledExactlyOnceWith(command);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("distractions_device_apps_list");
+  });
+
+  it("have no category when a newer app names one this build does not know", async () => {
+    vi.stubGlobal("__GANBARU_BUILD_PLATFORM__", "linux");
+    vi.mocked(invoke).mockResolvedValueOnce([{ ...apps[0], category: "gardening" }]);
+    await expect(listMobileDistractionsApps()).resolves.toEqual([{ ...apps[0], category: null }]);
   });
 
   it.each([

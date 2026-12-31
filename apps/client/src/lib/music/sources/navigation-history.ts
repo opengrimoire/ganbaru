@@ -1,7 +1,10 @@
-/** Folder the Sources view shows: a source browser node id, or `null` for all sources. */
+/**
+ * Place a builder view shows: in Sources a source browser node id, or `null` for all sources; in Playlists a playlist
+ * id, or `null` for the list of playlists.
+ */
 export type MusicSourceLocation = string | null;
 
-/** Back and forward history of Sources locations, like a file browser's. */
+/** Back and forward history of the places in one view, like a file browser's. */
 export interface MusicSourceHistory {
   readonly entries: readonly MusicSourceLocation[];
   readonly index: number;
@@ -30,6 +33,25 @@ export function canGoBackInMusicSources(history: MusicSourceHistory): boolean {
 
 export function canGoForwardInMusicSources(history: MusicSourceHistory): boolean {
   return history.index < history.entries.length - 1;
+}
+
+/**
+ * The history without the places that are gone, so a step never lands on one. The top level and the current place stay,
+ * and repeated neighbors that a removal leaves become one.
+ */
+export function existingMusicSourceHistory(
+  history: MusicSourceHistory,
+  exists: (location: string) => boolean,
+): MusicSourceHistory {
+  const entries: MusicSourceLocation[] = [];
+  let index = 0;
+  history.entries.forEach((location, position) => {
+    const current = position === history.index;
+    if (!current && location !== null && !exists(location)) return;
+    if (entries.length === 0 || entries[entries.length - 1] !== location) entries.push(location);
+    if (current) index = entries.length - 1;
+  });
+  return { entries, index };
 }
 
 /** Moves one step back or forward, staying put at either end. */

@@ -17,6 +17,7 @@ export type ListNotificationTarget =
   | { kind: "list" }
   | { kind: "invitations"; invitationId: string | null }
   | { kind: "contacts" }
+  | { kind: "appUpdate" }
   | { kind: "settings"; section: "data" | "about" | "agents" };
 
 /** The localized text and target of one list notification. */
@@ -59,11 +60,22 @@ function targetOf(item: NotificationItem): ListNotificationTarget {
   switch (target.kind) {
     case "invitations":
     case "contacts":
+    case "appUpdate":
     case "settings":
       return target;
     default:
       return { kind: "list" };
   }
+}
+
+/**
+ * Splits rows announced together into notifications: an app update gets its own, since opening it installs the
+ * update and a newer version takes its place; the other rows share one.
+ */
+export function announcementGroups(items: readonly NotificationItem[]): NotificationItem[][] {
+  const updates = items.filter((item) => item.source === "appUpdate");
+  const others = items.filter((item) => item.source !== "appUpdate");
+  return [others, updates].filter((group) => group.length > 0);
 }
 
 /**
@@ -153,7 +165,7 @@ export function createListAnnouncer<Timer>(dependencies: ListAnnouncerDependenci
 /** The window event a list notification emits when it is opened. */
 export const LIST_NOTIFICATION_OPEN_EVENT = "list-notification-open";
 
-const LIST_TARGET_KINDS = ["list", "invitations", "contacts", "settings"] as const;
+const LIST_TARGET_KINDS = ["list", "invitations", "contacts", "appUpdate", "settings"] as const;
 const SETTINGS_SECTIONS = ["data", "about", "agents"] as const;
 
 /**
@@ -168,6 +180,7 @@ export function parseListNotificationTarget(value: unknown, label = "List notifi
   switch (kind) {
     case "list":
     case "contacts":
+    case "appUpdate":
       return { kind };
     case "invitations":
       return {

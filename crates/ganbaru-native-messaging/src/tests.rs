@@ -2,10 +2,11 @@ use super::{
     config::{DistractionsConfig, DistractionsMode, UsageLimitsConfig},
     events::{block_event_context, spool_block_event},
     popup_state::{AppState, PopupState, SessionState, popup_state_at},
-    rules::{HostDecision, decide_url, host_from_url, host_matches_rule},
+    rules::{BlockSource, ExhaustedLimit, HostDecision, decide_url, host_from_url},
     snapshot::{InactiveReason, RuntimeStatus, StateSnapshot, runtime_status_at, should_enforce},
 };
 use chrono::{DateTime, SecondsFormat, Utc};
+use ganbaru_distractions_authority::website_categories::{CategoryWebsites, host_matches_rule};
 use ganbaru_distractions_authority::{
     ActivePhase, BlockingPhase, DistractionsRuntimeState, PauseReason, PhaseBlockingSettings,
     PhaseClock, RuntimeAuthority,
@@ -26,7 +27,18 @@ fn config() -> DistractionsConfig {
             enabled: true,
             items: Vec::new(),
         },
+        category_websites: CategoryWebsites::default(),
         limit_configuration_digest: Some("native-test-digest".into()),
+    }
+}
+
+/// An exhausted limit named `name` that belongs to no category.
+fn exhausted(name: &str) -> ExhaustedLimit {
+    ExhaustedLimit {
+        name: name.to_string(),
+        owner_category: None,
+        limit_seconds: 600,
+        window_end_local_date: "2026-05-28".to_string(),
     }
 }
 
@@ -119,7 +131,7 @@ fn maps_block_event_metadata() {
         Some("idle_pause")
     );
     assert_eq!(
-        HostDecision::DailyLimit("YouTube".into()).event_decision(),
+        HostDecision::DailyLimit(exhausted("YouTube")).event_decision(),
         "limit_exhausted"
     );
     assert_eq!(
@@ -173,19 +185,22 @@ fn decision_reasons_preserve_wire_labels_and_typed_event_metadata() {
             Some("custom_category"),
         ),
         (
-            HostDecision::BuiltInCategory("Social media".into()),
+            HostDecision::BuiltInCategory {
+                id: "social-media".into(),
+                label: "Social media".into(),
+            },
             true,
             Some("category: Social media"),
             Some("category"),
         ),
         (
-            HostDecision::DailyLimit("category: Videos".into()),
+            HostDecision::DailyLimit(exhausted("category: Videos")),
             true,
             Some("daily limit: category: Videos"),
             Some("usage_limit"),
         ),
         (
-            HostDecision::WeeklyLimit("Videos".into()),
+            HostDecision::WeeklyLimit(exhausted("Videos")),
             true,
             Some("weekly limit: Videos"),
             Some("usage_limit"),
@@ -666,6 +681,172 @@ fn blocks_matching_parent_domain() {
 }
 
 #[test]
+fn block_page_learns_what_blocks_a_site() {
+    let mut config = config();
+    config.blocked_category_ids = vec!["social-media".to_string()];
+    let source = |host: &str, config: &DistractionsConfig| {
+        decide_url(host, None, config)
+            .block_source()
+            .map(|source| serde_json::to_value(source).unwrap())
+    };
+
+    assert_eq!(
+        source("old.reddit.com", &config),
+        Some(serde_json::json!({ "kind": "website" }))
+    );
+    assert_eq!(
+        source("www.instagram.com", &config),
+        Some(serde_json::json!({ "kind": "category", "id": "social-media" }))
+    );
+    assert_eq!(source("music.youtube.com", &config), None);
+    assert_eq!(source("example.org", &config), None);
+
+    config.mode = DistractionsMode::Whitelist;
+    assert_eq!(
+        source("example.org", &config),
+        Some(serde_json::json!({ "kind": "not_allowed" }))
+    );
+    assert_eq!(source("github.com", &config), None);
+
+    assert_eq!(
+        serde_json::to_value(HostDecision::CustomCategory("Forums".into()).block_source()).unwrap(),
+        serde_json::json!({ "kind": "custom_category", "name": "Forums" })
+    );
+}
+
+#[test]
+fn a_limit_is_named_after_its_category_only_when_the_rules_file_says_so() {
+    let rules = |owners: serde_json::Value| {
+        serde_json::json!({
+            "distractions": {
+                "mode": "blacklist",
+                "blockedCategories": [],
+                "limits": { "enabled": true, "items": [{
+                    "id": "streaming-limit",
+                    "name": "Streaming",
+                    "enabled": true,
+                    "minutesPerDay": 90,
+                    "minutesPerWeek": 420,
+                    "entries": [],
+                    "categories": ["streaming"],
+                }]},
+            },
+            "limitOwnerCategories": owners,
+        })
+    };
+    let owner = |owners: serde_json::Value| {
+        super::config::parse_rules(&rules(owners))
+            .expect("rules with a category limit")
+            .limits
+            .items[0]
+            .owner_category
+            .clone()
+    };
+    assert_eq!(
+        owner(serde_json::json!({ "streaming-limit": "streaming" })).as_deref(),
+        Some("streaming")
+    );
+    // An owner that the limit does not count, another limit, and a missing map name nothing.
+    assert_eq!(
+        owner(serde_json::json!({ "streaming-limit": "gaming" })),
+        None
+    );
+    assert_eq!(owner(serde_json::json!({ "other": "streaming" })), None);
+    assert_eq!(owner(serde_json::Value::Null), None);
+
+    let config = super::config::parse_rules(&rules(
+        serde_json::json!({ "streaming-limit": "streaming" }),
+    ))
+    .unwrap();
+    let total = |period: &str, limit_seconds: i64, end: &str| super::snapshot::LimitStateItem {
+        id: "streaming-limit".to_string(),
+        period: period.to_string(),
+        window_start_local_date: "2026-05-25".to_string(),
+        window_end_local_date: end.to_string(),
+        used_seconds: limit_seconds,
+        limit_seconds,
+        remaining_seconds: 0,
+        exhausted: true,
+    };
+    let limit_state = super::snapshot::LimitState {
+        local_date: "2026-05-28".to_string(),
+        week_start_local_date: "2026-05-25".to_string(),
+        updated_at: super::now_utc().to_rfc3339_opts(SecondsFormat::Millis, true),
+        database_path: "/tmp/ganbaru-vault/ganbaru.sqlite".to_string(),
+        configuration_digest: config.limit_configuration_digest.clone(),
+        limits: vec![total("week", 25_200, "2026-05-31")],
+    };
+    let decision = super::rules::decide_url_with_limits(
+        "www.netflix.com",
+        None,
+        &config,
+        Some(&limit_state),
+        false,
+    );
+    assert_eq!(
+        serde_json::to_value(decision.block_source()).unwrap(),
+        serde_json::json!({
+            "kind": "limit",
+            "name": "Streaming",
+            "category": "streaming",
+            "period": "week",
+            "limitSeconds": 25_200,
+            "windowEndLocalDate": "2026-05-31",
+        })
+    );
+}
+
+#[test]
+fn exhausted_category_limits_close_every_site_of_the_category_but_exceptions() {
+    let rules = serde_json::json!({ "distractions": {
+        "mode": "blacklist",
+        "blockedCategories": [],
+        "customCategoryStacks": [{
+            "id": "forums",
+            "name": "Forums",
+            "enabled": false,
+            "hosts": [{ "host": "forum.example", "enabled": true }],
+        }],
+        "exceptionHosts": [{ "host": "business.instagram.com", "enabled": true }],
+        "limits": { "enabled": true, "items": [{
+            "id": "social",
+            "name": "Social media",
+            "enabled": true,
+            "minutesPerDay": 60,
+            "entries": [],
+            "categories": ["social-media", "forums"],
+        }]},
+    }});
+    let config = super::config::parse_rules(&rules).expect("rules with a category limit");
+    let limit_state = super::snapshot::LimitState {
+        local_date: "2026-05-28".to_string(),
+        week_start_local_date: "2026-05-25".to_string(),
+        updated_at: super::now_utc().to_rfc3339_opts(SecondsFormat::Millis, true),
+        database_path: "/tmp/ganbaru-vault/ganbaru.sqlite".to_string(),
+        configuration_digest: config.limit_configuration_digest.clone(),
+        limits: vec![super::snapshot::LimitStateItem {
+            id: "social".to_string(),
+            period: "day".to_string(),
+            window_start_local_date: "2026-05-28".to_string(),
+            window_end_local_date: "2026-05-28".to_string(),
+            used_seconds: 3_600,
+            limit_seconds: 3_600,
+            remaining_seconds: 0,
+            exhausted: true,
+        }],
+    };
+    let blocks = |host: &str| {
+        super::rules::decide_url_with_limits(host, None, &config, Some(&limit_state), false)
+            .is_blocked()
+    };
+
+    assert!(blocks("www.instagram.com"));
+    assert!(blocks("forum.example"));
+    assert!(!blocks("business.instagram.com"));
+    assert!(!blocks("docs.example"));
+}
+
+#[test]
 fn blocks_exhausted_daily_website_limits_without_active_pomodoro_rules() {
     let mut config = config();
     config.blocked_hosts.clear();
@@ -682,6 +863,8 @@ fn blocks_exhausted_daily_website_limits_without_active_pomodoro_rules() {
             mobile_app_name: None,
             desktop_app_name: None,
         }],
+        categories: Vec::new(),
+        owner_category: None,
     }];
     let mut limit_state = super::snapshot::LimitState {
         local_date: "2026-05-28".to_string(),
@@ -713,6 +896,16 @@ fn blocks_exhausted_daily_website_limits_without_active_pomodoro_rules() {
     assert_eq!(
         decision.matched_rule_name().as_deref(),
         Some("daily limit: YouTube")
+    );
+    assert_eq!(
+        decision.block_source(),
+        Some(BlockSource::Limit {
+            name: "YouTube".to_string(),
+            category: None,
+            period: "day",
+            limit_seconds: 600,
+            window_end_local_date: "2026-05-28".to_string(),
+        })
     );
     let mut increased_budget = config.clone();
     increased_budget.limits.items[0].minutes_per_day = Some(20);
@@ -766,6 +959,8 @@ fn active_focus_rules_win_over_limit_blocks() {
             mobile_app_name: None,
             desktop_app_name: None,
         }],
+        categories: Vec::new(),
+        owner_category: None,
     }];
     let limit_state = super::snapshot::LimitState {
         local_date: "2026-05-28".to_string(),
@@ -968,6 +1163,18 @@ fn leaves_harmless_lookalikes_of_category_keywords_open() {
         ("reddit.com", "/r/dataanalysis/", "nsfw"),
         ("www.pygame.org", "/", "gaming"),
         ("console.aws.amazon.com", "/", "shopping"),
+        ("beta.example.com", "/", "gambling"),
+        ("www.essex.ac.uk", "/", "nsfw"),
+        ("www.jeuxvideo.com", "/", "nsfw"),
+        ("www.peacocktv.com", "/", "nsfw"),
+        ("www.adultswim.com", "/", "nsfw"),
+        ("www.johnhancock.com", "/", "nsfw"),
+        ("www.businessofapps.com", "/", "nsfw"),
+        ("www.tennisexpress.com", "/", "nsfw"),
+        ("www.goodmorningamerica.com", "/", "gaming"),
+        ("passports.example.gov", "/", "sports"),
+        ("newsletter.example.com", "/", "news"),
+        ("cryptography.io", "/", "trading"),
     ];
     for (host, path, category_id) in cases {
         let mut config = config();
@@ -989,6 +1196,11 @@ fn blocks_category_domain_endings_and_whole_subreddit_names() {
         ("reddit.com", "/r/unixporn/", "nsfw"),
         ("adult-videos.example", "/", "nsfw"),
         ("gamedev-games.example", "/", "gaming"),
+        ("www.bet365.com", "/", "gambling"),
+        ("reddit.com", "/r/documentaries/", "nsfw"),
+        ("sexy-clips.example", "/", "nsfw"),
+        ("reddit.com", "/r/asiansgonewild/", "nsfw"),
+        ("www.amazon.com.mx", "/", "shopping"),
     ];
     for (host, path, category_id) in cases {
         let mut config = config();
@@ -1150,6 +1362,20 @@ fn blocks_hosts_outside_whitelist_mode() {
     assert_eq!(
         decision.matched_rule_name().as_deref(),
         Some("not in whitelist")
+    );
+}
+
+#[test]
+fn ignores_categories_in_whitelist_mode() {
+    let mut config = config();
+    config.mode = DistractionsMode::Whitelist;
+    config.blocked_category_ids = vec!["social-media".to_string()];
+    config.allowed_hosts = vec!["reddit.com".to_string()];
+    let decision = decide_url("old.reddit.com", None, &config);
+    assert!(!decision.is_blocked());
+    assert_eq!(
+        decision.matched_rule_name().as_deref(),
+        Some("whitelist: reddit.com")
     );
 }
 
@@ -1453,6 +1679,45 @@ fn popup_state_answers_with_the_wire_names_the_popup_reads() {
     );
 }
 
+/// A break that ended while its run waits for the user to return.
+fn waiting_break_snapshot() -> StateSnapshot {
+    let mut runtime = runtime_for_phase(BlockingPhase::ShortBreak, None);
+    if let RuntimeAuthority::Active(active) = &mut runtime.authority {
+        active.clock = PhaseClock::Ended {};
+    }
+    StateSnapshot {
+        config_dir: None,
+        vault_path: None,
+        config: config(),
+        limit_state: None,
+        runtime: Some(runtime),
+    }
+}
+
+#[test]
+fn an_ended_phase_that_waits_for_the_user_keeps_its_blocking() {
+    let mut snapshot = waiting_break_snapshot();
+    let status = super::runtime_status(&snapshot);
+    assert_eq!(status.reason, None);
+    assert!(should_enforce(&snapshot.config, &status));
+    let value = serde_json::to_value(super::response_from_snapshot(&snapshot, &status)).unwrap();
+    assert_eq!(value["active"], true);
+    assert_eq!(value["paused"], false);
+    assert_eq!(value["ended"], true);
+    assert_eq!(value["phase"], "short_break");
+    assert_eq!(value["remainingSeconds"], 0);
+
+    let popup = popup_state_at(&snapshot, super::now_utc());
+    assert_eq!(popup.app, AppState::Session);
+    assert_eq!(
+        serde_json::to_value(&popup).unwrap()["session"]["clock"],
+        serde_json::json!({ "status": "ended" })
+    );
+
+    // The rule of the ended phase decides, so open breaks stay open during the wait.
+    snapshot.config.blocking.block_during_short_breaks = false;
+    assert!(!should_enforce(&snapshot.config, &status));
+}
 #[test]
 fn only_an_answer_to_get_state_names_the_player_endpoint() {
     let snapshot = StateSnapshot {

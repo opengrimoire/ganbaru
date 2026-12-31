@@ -167,6 +167,10 @@ async fn catalog(
             traversal::resolve_artwork_identity(root, relative_path, cache)
         })?;
         persistence::record_artwork_batch(pool, request, covers).await?;
+        let durations = run_batch(&batch.without_duration, |relative_path, _| {
+            traversal::resolve_duration_ms(root, relative_path)
+        })?;
+        persistence::record_duration_batch(pool, request, durations).await?;
         let inspected = run_batch(&batch.changed, |relative_path, cache| {
             traversal::inspect_media(root, relative_path, cache)
         })?;

@@ -32,6 +32,7 @@ function item(patch: Partial<MusicItemListEntry>): MusicItemListEntry {
     membershipWeight: null,
     membershipEnabled: null,
     membershipVersion: null,
+    fileReceived: false, skipRangeCount: 0,
     ...patch,
   };
 }
@@ -54,6 +55,12 @@ describe("music source playback", () => {
     expect(queue[0]?.source).toMatchObject({ kind: "local-file", path: "/Music/Album/Track.flac", artworkPath: "/Music/Album/cover.jpg" });
     expect(queue[1]?.source).toMatchObject({ kind: "youtube-video", videoId: "abc12345678", title: "Video" });
     expect(queue[0]?.snoozed).toBe(false);
+  });
+
+  it("plays a synced copy where the library folder is not on this device", () => {
+    const remote = item({ id: "received", fileReceived: true });
+    const queue = projectMusicSourceQueue([remote, item({ id: "absent" })], [{ rootId: "root", folderPath: null, status: "unbound" }]);
+    expect(queue.map((entry) => entry.itemId)).toEqual(["received"]);
   });
 
   it("lets resolution state, not device availability, gate YouTube rows", () => {

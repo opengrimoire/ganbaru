@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -10,6 +10,9 @@ export const npmPackageDirectories = [
   path.join(repositoryDirectory, "apps", "client"),
   repositoryDirectory,
 ];
+
+/** The folder of third-party source that the repository keeps exact copies of, one folder per crate. */
+export const vendoredDirectory = path.join(repositoryDirectory, "third-party");
 
 /** Orders package names the same way on every machine. */
 export function comparePackageNames(left, right) {
@@ -29,20 +32,31 @@ export async function readNpmDependencyNames(packageDirectory) {
 }
 
 /**
+ * Lists the crates whose source the repository keeps a copy of.
+ *
+ * @returns {Promise<Set<string>>}
+ */
+export async function readVendoredCrateNames() {
+  const entries = await readdir(vendoredDirectory, { withFileTypes: true });
+  return new Set(entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name));
+}
+
+/**
  * Lists the external crates that the workspace crates depend on directly, on every platform.
  *
- * @param {string} lockfile Text of `Cargo.lock`, where only workspace crates have no `source`.
+ * @param {string} lockfile Text of `Cargo.lock`, where only workspace and vendored crates have no `source`.
+ * @param {ReadonlySet<string>} vendored Names of the crates whose source the repository keeps a copy of.
  * @returns {string[]}
  */
-export function directCrateNames(lockfile) {
+export function directCrateNames(lockfile, vendored = new Set()) {
   const packages = lockfile.split("[[package]]").slice(1).map((block) => ({
     name: /^name = "([^"]+)"/mu.exec(block)?.[1],
-    external: /^source = /mu.test(block),
+    source: /^source = /mu.test(block),
     // An entry is `name`, or `name version` when the lockfile holds several versions.
     dependencies: [...(/^dependencies = \[([^\]]*)\]/mu.exec(block)?.[1] ?? "").matchAll(/"([^" ]+)[^"]*"/gu)]
       .map((match) => match[1]),
   }));
-  const workspaceCrates = packages.filter((entry) => !entry.external);
+  const workspaceCrates = packages.filter((entry) => !entry.source && !vendored.has(entry.name));
   const workspaceNames = new Set(workspaceCrates.map((entry) => entry.name));
   const names = new Set(workspaceCrates.flatMap((entry) => entry.dependencies));
   return [...names].filter((name) => !workspaceNames.has(name)).sort(comparePackageNames);

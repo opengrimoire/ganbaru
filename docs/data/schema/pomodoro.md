@@ -10,6 +10,7 @@ Pomodoro persistence separates the planned rhythm, one run's configuration snaps
 | Run history | `pomodoro_runs`, `pomodoro_run_count_rhythms`, `pomodoro_run_sequence_steps`, `pomodoro_segments`, `pomodoro_pauses`, `pomodoro_run_events`, `pomodoro_run_adaptive_snapshots` |
 | Native execution | `pomodoro_execution_state` (one revisioned accepted state), `pomodoro_execution_receipts` (command ID, request, and result) |
 | Device activity | `pomodoro_device_activity` (what each device is focusing on, one row per stable device id) |
+| Control requests | `pomodoro_control_requests` (what each device asks another device to do with its open run, one row per requesting device) |
 | Adaptive | `pomodoro_adaptive_*` policies, bounds, experiments, variants, assignments, outcomes, decisions with values, reasons, and state scores, context snapshots and states, data quality flags, and planned blocks |
 | Calendar archive | `calendar_event_archive_pomodoro_*` copies of Pomodoro configuration kept with archived Calendar events |
 
@@ -61,12 +62,20 @@ A decision records the previous and selected value, reason codes, state scores, 
 
 ## Replication
 
-Run history and device activity replicate as the Focus sync domain. Execution, receipts, and adaptive tables stay local.
+Run history, device activity, and control requests replicate as the Focus sync domain. Execution, receipts, and adaptive tables stay local.
 
 - A run publishes when `ended_at` is set, together with its rhythm, segments, pauses, and run events. The rows of open runs and heartbeats never leave their device.
 - Pauses are keyed by their position in start order within the run.
 - `inherited_from_run_id` is plain text, because the run it names may be absent on some devices.
 - The activity row carries state, occurrence, event title, phase bounds, and an expiry. It also carries the phases of the open run with their pauses in `segments_json`, up to the newest 64, so the Calendar of other devices can draw the run before its history replicates. It is rewritten only when these values change on a lifecycle transition, never on heartbeat.
+- `companion_json` on the activity row holds one versioned document with the facts that another device needs to follow and control the open run. Sync checks only that it is JSON of at most 16,384 characters. The executing device writes it with the row and clears it when the run ends. A reader ignores a document with an unknown version or a wrong shape. Version 1 holds:
+  - `mode`: the exact mode, such as `running`, `manual_pause`, `idle_pause`, `suspended`, or `return_wait`.
+  - `remainingMs`, `totalMs`, and `eventEndsAtMs`: the time left in the phase when the row was written, the length of the phase, and the end of the event.
+  - `stateChangedAtMs`: the last mode or phase change, on the clock of the executing device.
+  - `next`: the phase and duration that the executing device enters by itself. It is absent when the next step needs the user.
+  - `released`: true when the application of the device quit with the run open. It is absent otherwise. See [Application exit](../../algorithms/pomodoro/focus-authority.md#application-exit).
+  - `handledRequests`: the last handled control request of each requesting device, for at most 16 devices, with its outcome (`applied` or `rejected`), a rejection code (`wrong_run`, `state_changed`, or `not_allowed`), and the time. An answer changes only this document, not `updated_at_ms`.
+- A control request names its target device, its run, an intent, and the `updated_at_ms` of the activity row that the requester saw. Only the requesting device can write its row. The request merges as one value, and null request columns mean that no request is pending. No code writes or executes requests yet.
 
 The Focus domain manifest in `crates/ganbaru-sync/` owns the exact merge kinds.
 

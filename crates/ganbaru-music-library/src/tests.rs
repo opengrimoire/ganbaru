@@ -393,7 +393,7 @@ fn bulk_membership_failure_rolls_back_earlier_rows() {
 }
 
 #[test]
-fn duplicate_playlist_preserves_membership_details_and_ranges() {
+fn duplicate_playlist_preserves_membership_details() {
     crate::test_support::block_on(async {
         let pool = pool().await;
         let mut source = playlist("playlist-1");
@@ -405,22 +405,12 @@ fn duplicate_playlist_preserves_membership_details_and_ranges() {
         source_membership.weight = MusicWeight::MoreOften;
         source_membership.start_ms = Some(1_000);
         source_membership.end_ms = Some(90_000);
-        let receipt = super::writes::upsert_memberships(
+        super::writes::upsert_memberships(
             &pool,
             MusicBulkMembershipWrite {
                 memberships: vec![source_membership],
             },
         )
-        .await
-        .unwrap()
-        .remove(0);
-        sqlx::query(
-            "INSERT INTO music_membership_skip_ranges
-                (membership_id, ordinal, start_ms, end_ms)
-             VALUES (?, 0, 10000, 12000)",
-        )
-        .bind(&receipt.id)
-        .execute(&pool)
         .await
         .unwrap();
 
@@ -453,15 +443,6 @@ fn duplicate_playlist_preserves_membership_details_and_ranges() {
             copied,
             ("more-often".to_string(), Some(1_000), Some(90_000))
         );
-        let skip_count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM music_membership_skip_ranges AS skip
-             JOIN music_playlist_memberships AS membership ON membership.id = skip.membership_id
-             WHERE membership.playlist_id = 'playlist-2'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(skip_count, 1);
     });
 }
 
@@ -885,119 +866,182 @@ fn item_signals_replace_in_bulk_and_refresh_search() {
     });
 }
 
+fn skip_range(start_ms: i64, end_ms: i64) -> MusicSkipRange {
+    MusicSkipRange { start_ms, end_ms }
+}
+
+fn item_skip_ranges(item_id: &str, ranges: Vec<MusicSkipRange>) -> MusicItemSkipRangesWrite {
+    MusicItemSkipRangesWrite {
+        item_id: item_id.to_string(),
+        ranges,
+    }
+}
+
 #[test]
-fn advanced_membership_settings_replace_validated_skip_ranges_atomically() {
+fn a_track_keeps_its_skip_ranges_without_a_playlist() {
     crate::test_support::block_on(async {
         let pool = pool().await;
-        super::writes::create_playlist(&pool, playlist("playlist-1"))
-            .await
-            .unwrap();
         seed_item(&pool, "item-1", "local:item-1").await;
-        let initial = membership(1);
-        super::writes::upsert_memberships(
-            &pool,
-            MusicBulkMembershipWrite {
-                memberships: vec![initial.clone()],
-            },
-        )
-        .await
-        .unwrap();
-        let mut updated = initial;
-        updated.start_ms = Some(1_000);
-        updated.end_ms = Some(90_000);
-        updated.volume_milli = Some(600);
-        updated.rate_milli = Some(1_250);
-        updated.expected_version = Some(1);
-        let receipt = super::writes::save_advanced_membership(
-            &pool,
-            MusicAdvancedMembershipWrite {
-                membership: updated,
-                skip_ranges: vec![
-                    MusicMembershipSkipRangeWrite {
-                        start_ms: 5_000,
-                        end_ms: 10_000,
-                    },
-                    MusicMembershipSkipRangeWrite {
-                        start_ms: 20_000,
-                        end_ms: 25_000,
-                    },
+        let ranges = vec![skip_range(5_000, 10_000), skip_range(20_000, 25_000)];
+        let saved =
+            super::writes::save_item_skip_ranges(&pool, item_skip_ranges("item-1", ranges.clone()))
+                .await
+                .unwrap();
+        assert_eq!(
+            serde_json::to_value(&saved).unwrap(),
+            serde_json::json!({
+                "itemId": "item-1",
+                "skipRanges": [
+                    { "startMs": 5_000, "endMs": 10_000 },
+                    { "startMs": 20_000, "endMs": 25_000 },
                 ],
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(receipt.membership.version, 2);
-        let membership_id = crate::identity::membership_id("playlist-1", "item-1").unwrap();
-        assert_eq!(receipt.membership.id, membership_id);
-        assert_eq!(receipt.skip_ranges[1].membership_id, membership_id);
-        assert_eq!(receipt.skip_ranges[1].ordinal, 1);
-        let overrides: (Option<i64>, Option<i64>) = sqlx::query_as(
-            "SELECT volume_milli, rate_milli FROM music_playlist_memberships WHERE id = ?",
-        )
-        .bind(&membership_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(overrides, (Some(600), Some(1_250)));
+            })
+        );
         let detail = super::queries::inspector_detail(&pool, "item-1")
             .await
             .unwrap();
-        assert_eq!(detail.memberships[0].start_ms, Some(1_000));
-        assert_eq!(detail.membership_skip_ranges.len(), 2);
-        assert_eq!(detail.membership_skip_ranges[1].start_ms, 20_000);
+        assert!(detail.memberships.is_empty());
+        assert_eq!(detail.skip_ranges, ranges);
     });
 }
 
 #[test]
-fn advanced_membership_save_diffs_skip_ranges_and_skips_unchanged_values() {
+fn a_skip_range_save_writes_only_the_changed_ranges() {
+    crate::test_support::block_on(async {
+        let pool = pool().await;
+        seed_item(&pool, "item-1", "local:item-1").await;
+        let first = vec![skip_range(1_000, 2_000), skip_range(3_000, 4_000)];
+        super::writes::save_item_skip_ranges(&pool, item_skip_ranges("item-1", first.clone()))
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            "CREATE TEMP TABLE written (ordinal INTEGER);
+             CREATE TEMP TRIGGER track_insert AFTER INSERT ON music_item_skip_ranges
+             BEGIN INSERT INTO written VALUES (NEW.ordinal); END;
+             CREATE TEMP TRIGGER track_update AFTER UPDATE ON music_item_skip_ranges
+             BEGIN INSERT INTO written VALUES (NEW.ordinal); END;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let written = || {
+            sqlx::query_scalar::<_, i64>("SELECT ordinal FROM written ORDER BY rowid")
+                .fetch_all(&pool)
+        };
+
+        super::writes::save_item_skip_ranges(&pool, item_skip_ranges("item-1", first))
+            .await
+            .unwrap();
+        assert!(written().await.unwrap().is_empty());
+
+        super::writes::save_item_skip_ranges(
+            &pool,
+            item_skip_ranges(
+                "item-1",
+                vec![skip_range(1_000, 2_000), skip_range(3_000, 4_500)],
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(written().await.unwrap(), [1]);
+
+        super::writes::save_item_skip_ranges(
+            &pool,
+            item_skip_ranges("item-1", vec![skip_range(1_000, 2_000)]),
+        )
+        .await
+        .unwrap();
+        let stored: Vec<(i64, i64, i64)> =
+            sqlx::query_as("SELECT ordinal, start_ms, end_ms FROM music_item_skip_ranges")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(stored, [(0, 1_000, 2_000)]);
+    });
+}
+
+#[test]
+fn invalid_skip_ranges_and_unknown_tracks_change_nothing() {
+    crate::test_support::block_on(async {
+        let pool = pool().await;
+        seed_item(&pool, "item-1", "local:item-1").await;
+        let kept = vec![skip_range(1_000, 2_000)];
+        super::writes::save_item_skip_ranges(&pool, item_skip_ranges("item-1", kept.clone()))
+            .await
+            .unwrap();
+        for ranges in [
+            vec![skip_range(2_000, 2_000)],
+            vec![skip_range(-1, 2_000)],
+            vec![skip_range(1_000, 3_000), skip_range(2_000, 4_000)],
+            vec![skip_range(5_000, 6_000), skip_range(1_000, 2_000)],
+            (0..65)
+                .map(|index| skip_range(index * 10, index * 10 + 5))
+                .collect(),
+        ] {
+            let error =
+                super::writes::save_item_skip_ranges(&pool, item_skip_ranges("item-1", ranges))
+                    .await
+                    .unwrap_err();
+            assert_eq!(error.code, MusicLibraryErrorCode::Validation);
+        }
+        let missing =
+            super::writes::save_item_skip_ranges(&pool, item_skip_ranges("missing", Vec::new()))
+                .await
+                .unwrap_err();
+        assert_eq!(missing.code, MusicLibraryErrorCode::NotFound);
+        let detail = super::queries::inspector_detail(&pool, "item-1")
+            .await
+            .unwrap();
+        assert_eq!(detail.skip_ranges, kept);
+    });
+}
+
+#[test]
+fn every_list_window_counts_the_skip_ranges_of_its_tracks() {
     crate::test_support::block_on(async {
         let pool = pool().await;
         super::writes::create_playlist(&pool, playlist("playlist-1"))
             .await
             .unwrap();
-        seed_item(&pool, "item-1", "local:item-1").await;
-        let mut request = MusicAdvancedMembershipWrite {
-            membership: membership(1),
-            skip_ranges: vec![
-                MusicMembershipSkipRangeWrite {
-                    start_ms: 1_000,
-                    end_ms: 2_000,
-                },
-                MusicMembershipSkipRangeWrite {
-                    start_ms: 3_000,
-                    end_ms: 4_000,
-                },
-            ],
-        };
-        let first = super::writes::save_advanced_membership(&pool, request.clone())
-            .await
-            .unwrap();
-        assert_eq!(first.membership.version, 1);
-
-        request.membership.expected_version = Some(1);
-        let unchanged = super::writes::save_advanced_membership(&pool, request.clone())
-            .await
-            .unwrap();
-        assert_eq!(unchanged, first);
-
-        request.skip_ranges = vec![MusicMembershipSkipRangeWrite {
-            start_ms: 1_000,
-            end_ms: 2_500,
-        }];
-        let trimmed = super::writes::save_advanced_membership(&pool, request)
-            .await
-            .unwrap();
-        assert_eq!(trimmed.membership.version, 1);
-        assert_eq!(trimmed.skip_ranges.len(), 1);
-        assert_eq!(trimmed.skip_ranges[0].ordinal, 0);
-        let stored: Vec<(i64, i64)> = sqlx::query_as(
-            "SELECT ordinal, end_ms FROM music_membership_skip_ranges WHERE membership_id = ?",
+        for index in 1..=2 {
+            let id = format!("item-{index}");
+            seed_item(&pool, &id, &format!("local:{id}")).await;
+        }
+        super::writes::upsert_memberships(
+            &pool,
+            MusicBulkMembershipWrite {
+                memberships: vec![membership(1), membership(2)],
+            },
         )
-        .bind(&first.membership.id)
-        .fetch_all(&pool)
         .await
         .unwrap();
-        assert_eq!(stored, vec![(0, 2_500)]);
+        super::writes::save_item_skip_ranges(
+            &pool,
+            item_skip_ranges(
+                "item-2",
+                vec![skip_range(1_000, 2_000), skip_range(3_000, 4_000)],
+            ),
+        )
+        .await
+        .unwrap();
+        for destination in [
+            MusicListDestination::Library,
+            MusicListDestination::Review,
+            MusicListDestination::Playlist,
+        ] {
+            let mut request = library_window();
+            request.playlist_id =
+                (destination == MusicListDestination::Playlist).then(|| "playlist-1".to_string());
+            request.destination = destination;
+            let window = super::queries::item_window(&pool, request).await.unwrap();
+            let mut counts = window
+                .items
+                .iter()
+                .map(|item| (item.id.as_str(), item.skip_range_count))
+                .collect::<Vec<_>>();
+            counts.sort_unstable();
+            assert_eq!(counts, [("item-1", 0), ("item-2", 2)]);
+        }
     });
 }
 
@@ -1272,11 +1316,9 @@ fn playlist_reorder_and_playback_projection_share_canonical_memberships() {
         );
 
         sqlx::query(
-            "INSERT INTO music_membership_skip_ranges
-                (membership_id, ordinal, start_ms, end_ms)
-             VALUES (?, 0, 1000, 2000)",
+            "INSERT INTO music_item_skip_ranges (item_id, ordinal, start_ms, end_ms)
+             VALUES ('item-1', 0, 1000, 2000)",
         )
-        .bind(crate::identity::membership_id("playlist-1", "item-1").unwrap())
         .execute(&pool)
         .await
         .unwrap();

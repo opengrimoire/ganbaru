@@ -79,6 +79,15 @@ const CHANNEL_ROW: &str = "INSERT INTO chat_channels
 /// Alice inserts the private rows (the channel when there is one, the conversation, her
 /// membership, and a message) and holds the root back in the same transaction.
 pub(super) async fn create_held(alice: &Person, rows: &PrivateRows) {
+    create(alice, rows, true).await;
+}
+
+/// Alice inserts the same rows without holding the root back, so the whole project reads them.
+async fn create_open(alice: &Person, rows: &PrivateRows) {
+    create(alice, rows, false).await;
+}
+
+async fn create(alice: &Person, rows: &PrivateRows, hold: bool) {
     let membership = derived_key(
         "conversation-membership",
         &[&rows.conversation, &rows.person],
@@ -133,14 +142,16 @@ pub(super) async fn create_held(alice: &Person, rows: &PrivateRows) {
             .await
             .unwrap_or_else(|error| panic!("insert private row {index}: {error}"));
     }
-    Engine::vault()
-        .hold_root(
-            &mut transaction,
-            &rows.root(),
-            u64::try_from(now_ms()).expect("clock"),
-        )
-        .await
-        .expect("hold the root");
+    if hold {
+        Engine::vault()
+            .hold_root(
+                &mut transaction,
+                &rows.root(),
+                u64::try_from(now_ms()).expect("clock"),
+            )
+            .await
+            .expect("hold the root");
+    }
     transaction.commit().await.expect("commit");
 }
 
@@ -678,5 +689,7 @@ fn a_private_channel_reaches_a_device_enrolled_later_without_the_person_key() {
     block_on(|| reaches_every_device_of_its_founder(false, false));
 }
 
+mod converted;
 mod joined_siblings;
 mod member_founded;
+mod opened;

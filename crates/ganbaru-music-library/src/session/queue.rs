@@ -3,15 +3,40 @@
 use super::{models::*, policy::SessionPolicy};
 use crate::{
     MusicItemAvailability, MusicLibraryError, MusicLibraryResult, MusicLibrarySourceKind,
-    MusicRepeatMode, MusicWeight, from_thousandths,
+    MusicRepeatMode, MusicWeight, from_thousandths, track_files::copy_path,
 };
 use ganbaru_sync::domains::music::spotify_track_id;
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
 
 const ITEM_BATCH_SIZE: usize = 400;
 const MAX_SKIP_RANGES: usize = 100_000;
 const MAX_SOURCE_TEXT: usize = 16_384;
+
+/// Where the local files of this device are.
+#[derive(Clone, Debug, Default)]
+pub struct DeviceFiles {
+    /// The folder bound to each library root.
+    pub roots: BTreeMap<String, String>,
+    /// The active vault, which holds the synced copies of tracks.
+    pub vault_root: Option<PathBuf>,
+}
+
+impl DeviceFiles {
+    /// The synced copy that `row` names, when this device holds it.
+    fn copy_of(&self, row: &QueueRow) -> Option<String> {
+        if !row.file_received {
+            return None;
+        }
+        let path = copy_path(
+            self.vault_root.as_deref()?,
+            row.file_sha256.as_deref()?,
+            row.file_content_type.as_deref()?,
+        )?;
+        Some(path.to_string_lossy().into_owned())
+    }
+}
 
 #[derive(sqlx::FromRow)]
 struct QueueRow {
@@ -39,6 +64,9 @@ struct QueueRow {
     rate_milli: Option<i64>,
     snoozed_until: Option<i64>,
     snoozed_indefinitely: i64,
+    file_sha256: Option<String>,
+    file_content_type: Option<String>,
+    file_received: bool,
 }
 
 fn validation(message: impl Into<String>) -> MusicLibraryError {
@@ -110,7 +138,7 @@ fn local_backend(path: &str, media_kind: Option<&str>) -> SessionBackend {
 ///
 /// A colon is an ordinary file name character everywhere except on Windows, where it can name a
 /// drive or an alternate data stream.
-fn resolve_path(root: Option<&String>, relative: Option<&str>) -> Option<String> {
+pub fn resolve_path(root: Option<&String>, relative: Option<&str>) -> Option<String> {
     let root = root?;
     let relative = relative?;
     if relative.is_empty()
@@ -192,12 +220,9 @@ fn artwork_location(
         .or_else(|| resolve_path(root, original_identity?.strip_prefix("sidecar:")))
 }
 
-fn row_entry(
-    row: QueueRow,
-    roots: &BTreeMap<String, String>,
-) -> MusicLibraryResult<SessionQueueEntry> {
-    let root = row.root_id.as_ref().and_then(|root| roots.get(root));
-    let path = resolve_path(root, row.relative_path.as_deref());
+fn row_entry(row: QueueRow, files: &DeviceFiles) -> MusicLibraryResult<SessionQueueEntry> {
+    let root = row.root_id.as_ref().and_then(|root| files.roots.get(root));
+    let path = resolve_path(root, row.relative_path.as_deref()).or_else(|| files.copy_of(&row));
     let artwork_path = artwork_location(
         root,
         row.artwork_override,
@@ -274,6 +299,7 @@ fn row_query(playlist_id: Option<&str>, now_ms: i64) -> QueryBuilder<Sqlite> {
          COALESCE(NULLIF(item.artist_override, ''), NULLIF(item.original_artist, '')) AS artist,
          COALESCE(NULLIF(item.album_override, ''), NULLIF(item.original_album, '')) AS album,
          item.availability, item.artwork_override, item.original_artwork_identity,
+         item.file_sha256, item.file_content_type, item.file_received,
          (SELECT root_id FROM music_local_locations WHERE item_id = item.id AND availability = 'available'
           ORDER BY updated_at_ms DESC, id LIMIT 1) AS root_id,
          (SELECT relative_path FROM music_local_locations WHERE item_id = item.id AND availability = 'available'
@@ -304,7 +330,7 @@ fn row_query(playlist_id: Option<&str>, now_ms: i64) -> QueryBuilder<Sqlite> {
 /// Reads each queue from one caller-owned SQLite snapshot, with bounded children.
 pub async fn load_queue(
     connection: &mut SqliteConnection,
-    roots: &BTreeMap<String, String>,
+    files: &DeviceFiles,
     definition: &SessionQueueIntent,
     state: &mut SessionPolicy,
     now_ms: i64,
@@ -348,7 +374,7 @@ pub async fn load_queue(
             }
             let entries = rows
                 .into_iter()
-                .map(|row| row_entry(row, roots))
+                .map(|row| row_entry(row, files))
                 .collect::<MusicLibraryResult<Vec<_>>>()?;
             (entries, explicit_item_id.clone())
         }
@@ -360,14 +386,14 @@ pub async fn load_queue(
             bounded_text(name, "queue.name")?;
             state.queue_name = name.clone();
             (
-                load_items(connection, roots, item_ids, now_ms).await?,
+                load_items(connection, files, item_ids, now_ms).await?,
                 selected_item_id.clone(),
             )
         }
         SessionQueueIntent::ReviewItem { item_id } => {
             state.owner = SessionOwner::Review;
             (
-                load_items(connection, roots, std::slice::from_ref(item_id), now_ms).await?,
+                load_items(connection, files, std::slice::from_ref(item_id), now_ms).await?,
                 Some(item_id.clone()),
             )
         }
@@ -375,32 +401,19 @@ pub async fn load_queue(
     if entries.is_empty() {
         return Err(validation("empty queues do not replace active playback"));
     }
-    if let Some(playlist_id) = &state.playlist_id {
-        let ranges: Vec<(String, i64, i64)> = sqlx::query_as(
-            "SELECT skip.membership_id, skip.start_ms, skip.end_ms FROM music_membership_skip_ranges AS skip
-             JOIN music_playlist_memberships AS membership ON membership.id = skip.membership_id
-             WHERE membership.playlist_id = ? ORDER BY skip.membership_id, skip.ordinal LIMIT ?")
-            .bind(playlist_id).bind((MAX_SKIP_RANGES + 1) as i64).fetch_all(&mut *connection).await
-            .map_err(|error| MusicLibraryError::database("read session skip ranges", error))?;
-        if ranges.len() > MAX_SKIP_RANGES {
-            return Err(validation(
-                "playlist skip ranges exceed the native queue limit",
-            ));
-        }
-        let mut by_membership: HashMap<String, Vec<SessionSkipRange>> = HashMap::new();
-        for (membership, start, end) in ranges {
-            if let (Ok(start_ms), Ok(end_ms)) = (u64::try_from(start), u64::try_from(end)) {
-                by_membership
-                    .entry(membership)
-                    .or_default()
-                    .push(SessionSkipRange { start_ms, end_ms });
-            }
-        }
+    if state.owner != SessionOwner::Review {
+        let item_ids = entries
+            .iter()
+            .filter_map(|entry| entry.item_id.as_deref())
+            .collect::<Vec<_>>();
+        let ranges = load_skip_ranges(connection, &item_ids).await?;
+        state.heard = std::sync::Arc::new(load_last_heard(connection, &item_ids).await?);
         for entry in &mut entries {
             entry.skip_ranges = entry
-                .membership_id
+                .item_id
                 .as_ref()
-                .and_then(|id| by_membership.remove(id))
+                .and_then(|id| ranges.get(id))
+                .cloned()
                 .unwrap_or_default();
         }
     }
@@ -410,9 +423,72 @@ pub async fn load_queue(
     Ok(selected)
 }
 
+/// Reads when each item last started on any device. Items that never did are left out.
+async fn load_last_heard(
+    connection: &mut SqliteConnection,
+    item_ids: &[&str],
+) -> MusicLibraryResult<HashMap<String, i64>> {
+    let mut heard = HashMap::new();
+    for batch in item_ids.chunks(ITEM_BATCH_SIZE) {
+        let mut query = QueryBuilder::<Sqlite>::new(
+            "SELECT item_id, MAX(last_played_at_ms) FROM music_listening_statistics
+             WHERE last_played_at_ms IS NOT NULL AND item_id IN (",
+        );
+        let mut separated = query.separated(", ");
+        for id in batch {
+            separated.push_bind(*id);
+        }
+        separated.push_unseparated(") GROUP BY item_id");
+        let rows = query
+            .build_query_as::<(String, i64)>()
+            .fetch_all(&mut *connection)
+            .await
+            .map_err(|error| MusicLibraryError::database("read when tracks last started", error))?;
+        heard.extend(rows);
+    }
+    Ok(heard)
+}
+
+/// Reads the skipped parts of tracks, in order. Tracks without any are left out.
+pub async fn load_skip_ranges(
+    connection: &mut SqliteConnection,
+    item_ids: &[&str],
+) -> MusicLibraryResult<HashMap<String, Vec<SessionSkipRange>>> {
+    let mut by_item: HashMap<String, Vec<SessionSkipRange>> = HashMap::new();
+    let mut remaining = MAX_SKIP_RANGES;
+    for batch in item_ids.chunks(ITEM_BATCH_SIZE) {
+        let mut query = QueryBuilder::<Sqlite>::new(
+            "SELECT item_id, start_ms, end_ms FROM music_item_skip_ranges WHERE item_id IN (",
+        );
+        let mut separated = query.separated(", ");
+        for id in batch {
+            separated.push_bind(*id);
+        }
+        separated.push_unseparated(") ORDER BY item_id, ordinal LIMIT ");
+        query.push_bind((remaining + 1) as i64);
+        let ranges = query
+            .build_query_as::<(String, i64, i64)>()
+            .fetch_all(&mut *connection)
+            .await
+            .map_err(|error| MusicLibraryError::database("read session skip ranges", error))?;
+        remaining = remaining
+            .checked_sub(ranges.len())
+            .ok_or_else(|| validation("skip ranges exceed the native queue limit"))?;
+        for (item_id, start, end) in ranges {
+            if let (Ok(start_ms), Ok(end_ms)) = (u64::try_from(start), u64::try_from(end)) {
+                by_item
+                    .entry(item_id)
+                    .or_default()
+                    .push(SessionSkipRange { start_ms, end_ms });
+            }
+        }
+    }
+    Ok(by_item)
+}
+
 async fn load_items(
     connection: &mut SqliteConnection,
-    roots: &BTreeMap<String, String>,
+    files: &DeviceFiles,
     ids: &[String],
     now_ms: i64,
 ) -> MusicLibraryResult<Vec<SessionQueueEntry>> {
@@ -441,7 +517,7 @@ async fn load_items(
             .await
             .map_err(|error| MusicLibraryError::database("read session items", error))?;
         for row in rows {
-            by_id.insert(row.item_id.clone(), row_entry(row, roots)?);
+            by_id.insert(row.item_id.clone(), row_entry(row, files)?);
         }
     }
     ids.iter()

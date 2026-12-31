@@ -6,8 +6,14 @@
 use serde::Deserialize;
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
-const HOST_WINDOW_LABEL: &str = "main";
+/// Label of the window that hosts the app-wide work of the page.
+pub(crate) const HOST_WINDOW_LABEL: &str = "main";
 const TAB_WINDOW_LABEL_PREFIX: &str = "view-";
+
+/// Whether `label` names a window that shows the app: the host window or a tab window.
+pub(crate) fn is_app_window(label: &str) -> bool {
+    label == HOST_WINDOW_LABEL || label.starts_with(TAB_WINDOW_LABEL_PREFIX)
+}
 /// Longest label suffix after [`TAB_WINDOW_LABEL_PREFIX`], matching the frontend label pattern.
 const TAB_WINDOW_LABEL_MAX_SUFFIX: usize = 64;
 /// Longest tab window address accepted. A tab carries its location and title, far below this.

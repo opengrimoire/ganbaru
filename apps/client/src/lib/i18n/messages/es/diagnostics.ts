@@ -15,6 +15,7 @@ export const diagnostics = {
   copyChart: "Copiar gráfica",
   copyStartupRam: "Copiar RAM de inicio",
   launchTime: "Tiempo de inicio",
+  collectingSamples: "Reuniendo muestras...",
   noBootMarksCaptured: "No se capturaron marcas de arranque.",
   copyLaunchTable: "Copiar tabla de inicio",
   speedLogHeading: (count: number) => `Registro de velocidad (${count})`,

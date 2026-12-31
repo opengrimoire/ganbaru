@@ -1,0 +1,20 @@
+[package]
+name = "ganbaru-system-typing"
+version = "0.1.0"
+description = "Writes dictated words into the focused text of any desktop app, through IBus on Linux and UI Automation on Windows"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gio = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true }

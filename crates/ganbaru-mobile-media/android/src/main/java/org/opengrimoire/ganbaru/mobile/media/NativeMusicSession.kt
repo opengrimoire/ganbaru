@@ -12,10 +12,13 @@ import android.provider.DocumentsContract
 import android.util.Log
 import app.tauri.plugin.Channel
 import app.tauri.plugin.JSObject
+import java.io.File
 import org.json.JSONObject
 
 /** Prefix of selected-tree media locators produced by the Rust Music queue. */
-private const val SAF_LOCATOR_PREFIX = "ganbaru-saf:"
+internal const val SAF_LOCATOR_PREFIX = "ganbaru-saf:"
+/** Folder of synced music files inside a vault. */
+private const val SYNCED_TRACK_FOLDER = "assets/music/tracks"
 
 /**
  * Whether a direct document URI is itself a persisted read grant or a document inside a persisted
@@ -148,10 +151,12 @@ object NativeMusicSession {
   internal fun resolveSource(action: () -> Unit) { sourceWorker.execute(action) }
 
   /**
-   * Resolves direct document URIs and selected-tree locators through the ContentResolver.
+   * Resolves direct document URIs and selected-tree locators through the ContentResolver, and
+   * synced files of the vault in the private storage of the app.
    * This is the single validated locator parser for playback and metadata reads.
    */
   fun resolveUri(context: Context, locator: String): Uri {
+    if (locator.startsWith(File.separator)) return syncedTrackUri(context, locator)
     val direct = Uri.parse(locator)
     if (direct.scheme == "content") {
       val grants = context.contentResolver.persistedUriPermissions.filter { it.isReadPermission }.map { it.uri.toString() }
@@ -177,5 +182,14 @@ object NativeMusicSession {
       documentId = found ?: throw IllegalStateException("The selected media file has moved or was removed")
     }
     return DocumentsContract.buildDocumentUriUsingTree(tree, documentId)
+  }
+
+  /** Accepts only a file directly inside a folder of synced tracks in the private storage. */
+  private fun syncedTrackUri(context: Context, path: String): Uri {
+    val file = File(path).canonicalFile
+    val privateRoot = context.dataDir.canonicalFile
+    require(file.startsWith(privateRoot) && file.parentFile?.endsWith(File(SYNCED_TRACK_FOLDER)) == true) { "Android media requires a selected document" }
+    check(file.isFile) { "The synced music file was removed" }
+    return Uri.fromFile(file)
   }
 }

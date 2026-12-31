@@ -138,6 +138,9 @@
                 ? t("settings.updates.availableUpdateDescription")
                 : t("settings.updates.manualInstallUpdateDescription")}
             </div>
+            {#if updates.errorMessage}
+              <div class="mt-1 wrap-break-word text-[0.8rem] leading-5 text-destructive" role="alert">{updates.errorMessage}</div>
+            {/if}
           </div>
           <div class="flex shrink-0 flex-wrap gap-1.5 max-[480px]:w-full">
             {#if updates.canInstallUpdate}

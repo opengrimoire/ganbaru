@@ -1,56 +1,65 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { CalendarImportEntry } from "./calendar-import-flow";
+import type { CalendarFileImport, PickedCalendarFile } from "$lib/api/calendar-import";
 import { createCalendarImport } from "./calendar-import.svelte";
 
 const mocks = vi.hoisted(() => ({
   pick: vi.fn(),
-  findOrCreateImported: vi.fn(),
-  bulkImport: vi.fn(),
+  importFile: vi.fn(),
+  addImported: vi.fn(),
+  showImported: vi.fn(),
 }));
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.pick }));
-vi.mock("$lib/stores/calendars.svelte", () => ({
-  getCalendars: () => ({ findOrCreateImported: mocks.findOrCreateImported }),
+vi.mock("$lib/api/calendar-import", () => ({
+  pickCalendarFiles: mocks.pick,
+  importPickedCalendarFile: mocks.importFile,
 }));
-vi.mock("$lib/stores/calendar.svelte", () => ({ getCalendar: () => ({ bulkImport: mocks.bulkImport }) }));
+vi.mock("$lib/stores/calendars.svelte", () => ({ getCalendars: () => ({ addImported: mocks.addImported }) }));
+vi.mock("$lib/stores/calendar.svelte", () => ({ getCalendar: () => ({ showImported: mocks.showImported }) }));
 
-const EVENT_ENTRY: CalendarImportEntry = {
-  name: "Work",
-  contents: [
-    "BEGIN:VCALENDAR",
-    "VERSION:2.0",
-    "PRODID:-//Test//Test//EN",
-    "BEGIN:VEVENT",
-    "UID:one@test",
-    "DTSTAMP:20261201T090000Z",
-    "DTSTART:20261201T090000Z",
-    "DTEND:20261201T100000Z",
-    "SUMMARY:Standup",
-    "END:VEVENT",
-    "END:VCALENDAR",
-  ].join("\r\n"),
-};
+const PICKED: PickedCalendarFile[] = [{ name: "Work" }];
+
+function fileImport(warnings: string[] = []): CalendarFileImport {
+  return {
+    imported: {
+      calendar: { id: "work", name: "Work", color: "", source: "ics", visible: true, readOnly: false },
+      summary: { added: 1, updated: 0, skippedOlder: 0, warnings, changed: true },
+    },
+    fileWarnings: [],
+  };
+}
 
 describe("calendar import", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    mocks.findOrCreateImported.mockResolvedValue({ id: "work" });
-    mocks.bulkImport.mockResolvedValue({ added: 1, updated: 0, skippedOlder: 0, warnings: [] });
+    mocks.importFile.mockResolvedValue(fileImport());
   });
 
   it("imports the picked file into its calendar and reports the outcome", async () => {
-    mocks.pick.mockResolvedValue([EVENT_ENTRY]);
+    mocks.pick.mockResolvedValue(PICKED);
     const onMessage = vi.fn();
     const calendarImport = createCalendarImport(onMessage);
 
     await expect(calendarImport.start()).resolves.toBe(true);
 
-    expect(mocks.findOrCreateImported).toHaveBeenCalledWith("Work");
-    expect(mocks.bulkImport).toHaveBeenCalledOnce();
+    expect(mocks.importFile).toHaveBeenCalledExactlyOnceWith(0);
+    expect(mocks.addImported).toHaveBeenCalledWith(expect.objectContaining({ id: "work" }));
+    expect(mocks.showImported).toHaveBeenCalledWith(expect.objectContaining({ added: 1 }));
     expect(onMessage).toHaveBeenCalledOnce();
     expect(calendarImport.busy).toBe(false);
+  });
+
+  it("adds no calendar for a file with nothing to import and shows its warnings", async () => {
+    mocks.pick.mockResolvedValue(PICKED);
+    mocks.importFile.mockResolvedValue({ imported: null, fileWarnings: ["No VCALENDAR"] });
+    const calendarImport = createCalendarImport(vi.fn());
+
+    await expect(calendarImport.start()).resolves.toBe(false);
+
+    expect(mocks.addImported).not.toHaveBeenCalled();
+    expect(mocks.showImported).not.toHaveBeenCalled();
+    expect(calendarImport.warnings).toHaveLength(1);
   });
 
   it("stays silent when the picker is cancelled and ignores a second start while it is open", async () => {
@@ -73,8 +82,8 @@ describe("calendar import", () => {
   });
 
   it("lists the warnings of the last import until they are cleared", async () => {
-    mocks.pick.mockResolvedValue([EVENT_ENTRY]);
-    mocks.bulkImport.mockResolvedValue({ added: 1, updated: 0, skippedOlder: 0, warnings: ["diagnostic text"] });
+    mocks.pick.mockResolvedValue(PICKED);
+    mocks.importFile.mockResolvedValue(fileImport(["diagnostic text"]));
     const calendarImport = createCalendarImport(vi.fn());
 
     await calendarImport.start();

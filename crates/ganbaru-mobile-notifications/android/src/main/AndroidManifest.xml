@@ -84,6 +84,10 @@
             android:exported="false"
             android:process=":guardian" />
         <receiver
+            android:name=".PausedFocusReminderReceiver"
+            android:exported="false"
+            android:process=":guardian" />
+        <receiver
             android:name=".PomodoroReminderReceiver"
             android:exported="false"
             android:process=":guardian" />

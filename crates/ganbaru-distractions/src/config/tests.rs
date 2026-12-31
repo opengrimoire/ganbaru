@@ -1,23 +1,28 @@
 use ganbaru_sync::RecoveryDescendant;
 use ganbaru_sync::codec::{self, OwnedRow};
 use ganbaru_sync::manifest::vault::distractions::{
-    HOST_RULES_TABLE, LIMIT_ENTRIES, custom_category_group, host_group, limit_group,
+    HOST_RULES_TABLE, LIMIT_ENTRIES, USAGE_LIMITS_TABLE, custom_category_group, host_group,
+    limit_group,
 };
 use ganbaru_sync_contracts::{Field, Value};
 use serde_json::json;
 use sqlx::SqlitePool;
 use sqlx::sqlite::SqlitePoolOptions;
+use std::collections::BTreeMap;
 
 use super::recovery::{restore_recovered_category, restore_recovered_limit};
 use super::store::{
-    HostList, LimitDraft, LimitEntryDraft, RuleEdit, RuleRefusal, RuleTarget, RulesError, apply,
-    read,
+    CategoryLimitDraft, HostList, LimitDraft, LimitEntryDraft, RuleEdit, RuleRefusal, RuleTarget,
+    RulesError, SettingsRules, apply, limit_owner_categories, read,
 };
 use super::{
-    DistractionsConfig, MAX_GUARDIAN_USAGE_LIMITS, MAX_HOST_CHARS, MAX_LIMIT_ENTRIES,
-    MAX_MOBILE_APP_RULES, MAX_USAGE_LIMITS,
+    DistractionsConfig, MAX_CATEGORY_NAME_CHARS, MAX_GUARDIAN_USAGE_LIMITS, MAX_HOST_CHARS,
+    MAX_LIMIT_ENTRIES, MAX_MOBILE_APP_RULES, MAX_USAGE_LIMITS, normalize_app_name,
+    normalize_match_names, normalize_name, normalize_package, parse_host, parse_hosts,
 };
 use crate::test_support::block_on;
+
+mod app_lists;
 
 const NOW_MS: i64 = 1_700_000_000_000;
 
@@ -54,6 +59,7 @@ fn limit(name: &str, entries: Vec<LimitEntryDraft>) -> RuleEdit {
             minutes_per_day: Some(30),
             minutes_per_week: None,
             entries,
+            categories: Vec::new(),
         },
     }
 }
@@ -101,7 +107,9 @@ fn fresh_vault_assembles_the_settings_defaults() {
                 "blockDuringShortBreaks": true,
                 "blockDuringLongBreaks": true,
                 "pauseDuringFocusPause": true,
-                "blockedCategories": categories,
+                "blockedCategories": categories.clone(),
+                "blockedAppCategories": categories,
+                "exceptionApps": [],
                 "customCategoryStacks": [],
                 "blockedHosts": [],
                 "exceptionHosts": [],
@@ -150,6 +158,7 @@ fn edits_round_trip_and_reset_restores_defaults() {
                 id: None,
                 name: "  Games   and fun ".to_string(),
                 hosts: vec!["play.example.com".to_string()],
+                apps: Vec::new(),
             },
             NOW_MS,
         )
@@ -162,6 +171,7 @@ fn edits_round_trip_and_reset_restores_defaults() {
                 id: None,
                 name: "games AND fun".to_string(),
                 hosts: vec!["other.example.com".to_string()],
+                apps: Vec::new(),
             },
             NOW_MS,
         )
@@ -226,7 +236,7 @@ fn rule_writers_refuse_what_blockers_cannot_enforce() {
             &pool,
             &RuleEdit::AddHosts {
                 list: HostList::Blocked,
-                hosts: vec!["fine.example.com".to_string(), long_host],
+                hosts: vec![long_host],
             },
             NOW_MS,
         )
@@ -369,6 +379,7 @@ fn recovery_restores_a_category_under_a_free_name_and_a_limit_with_its_entries()
             id: None,
             name: "Social".to_string(),
             hosts: vec!["example.org".to_string()],
+            apps: Vec::new(),
         };
         apply(&pool, &edit, NOW_MS).await.expect("save category");
         let mut conn = pool.acquire().await.expect("acquire connection");
@@ -414,7 +425,7 @@ fn recovery_restores_a_category_under_a_free_name_and_a_limit_with_its_entries()
                 )]),
             ),
         ];
-        let limit_id = restore_recovered_limit(&mut conn, &limit, NOW_MS)
+        let limit_id = restore_recovered_limit(&mut conn, &limit, &[], NOW_MS)
             .await
             .expect("restore limit");
         drop(conn);
@@ -943,5 +954,565 @@ fn desktop_rules_sharing_a_display_name_stay_separately_addressable() {
         .expect("remove one rule");
         assert_eq!(desktop_rule_enabled(&pool, "first").await, None);
         assert_eq!(desktop_rule_enabled(&pool, "second").await, Some(1));
+    });
+}
+
+#[test]
+fn typed_hosts_and_copied_addresses_give_the_host_a_rule_stores() {
+    for (typed, host) in [
+        ("https://WWW.Reddit.com/r/all?x=1", "www.reddit.com"),
+        ("reddit.com/r/all", "reddit.com"),
+        ("*.youtube.com", "youtube.com"),
+        ("https://*.youtube.com/watch", "youtube.com"),
+        ("HTTP://Example.com:8080/path", "example.com"),
+        ("example.com:3000", "example.com"),
+        ("example.com.", "example.com"),
+        ("example.com?q=1", "example.com"),
+        ("example.com#part", "example.com"),
+        ("  example.com  ", "example.com"),
+        ("localhost", "localhost"),
+        ("http://localhost:5173/", "localhost"),
+        ("192.168.1.10", "192.168.1.10"),
+        ("256.1.1.1", "256.1.1.1"),
+        ("m\u{fc}nchen.de", "xn--mnchen-3ya.de"),
+        ("https://m\u{fc}nchen.de/stadt", "xn--mnchen-3ya.de"),
+    ] {
+        assert_eq!(parse_host(typed).as_deref(), Some(host), "{typed}");
+    }
+    for typed in [
+        "",
+        "   ",
+        "*",
+        "*.",
+        "https://",
+        "https://user@example.com",
+        "someone@example.com",
+        "reddit",
+        "foo bar.com",
+        "-bad.example.com",
+        "under_score.example.com",
+        "[::1]",
+    ] {
+        assert_eq!(parse_host(typed), None, "{typed}");
+    }
+}
+
+#[test]
+fn typed_host_lists_keep_distinct_hosts_in_first_seen_order_and_skip_the_rest() {
+    let texts = [
+        "reddit.com, https://reddit.com/r/all\nnews.ycombinator.com".to_string(),
+        "*;nope; example.com\tREDDIT.com".to_string(),
+    ];
+    assert_eq!(
+        parse_hosts(&texts),
+        ["reddit.com", "news.ycombinator.com", "example.com"]
+    );
+    assert!(parse_hosts(&[" ,; ".to_string()]).is_empty());
+}
+
+#[test]
+fn typed_names_and_packages_are_trimmed_and_checked() {
+    assert_eq!(
+        normalize_app_name("  Visual   Studio Code  ").as_deref(),
+        Some("Visual Studio Code")
+    );
+    assert_eq!(normalize_app_name("   "), None);
+    assert_eq!(
+        normalize_name("  Research   traps  ", MAX_CATEGORY_NAME_CHARS).as_deref(),
+        Some("Research traps")
+    );
+    assert_eq!(
+        normalize_name(
+            &"a".repeat(MAX_CATEGORY_NAME_CHARS + 5),
+            MAX_CATEGORY_NAME_CHARS
+        )
+        .map(|name| name.len()),
+        Some(MAX_CATEGORY_NAME_CHARS)
+    );
+    assert_eq!(
+        normalize_package("  com.example.video_app  ").as_deref(),
+        Some("com.example.video_app")
+    );
+    for refused in ["YouTube", "1com.example.video", "com.example-video"] {
+        assert_eq!(normalize_package(refused), None, "{refused}");
+    }
+    assert_eq!(normalize_match_names("FreeTube", &[]), ["FreeTube"]);
+    assert_eq!(
+        normalize_match_names(
+            "Steam",
+            &[
+                " steam ".to_string(),
+                "tmux".to_string(),
+                "steamwebhelper".to_string()
+            ]
+        ),
+        ["Steam", "steamwebhelper"]
+    );
+}
+
+#[test]
+fn adding_typed_hosts_stores_the_valid_ones_and_keeps_the_lists_apart() {
+    block_on(async {
+        let pool = migrated_pool().await;
+        let add = |list, text: &str| RuleEdit::AddHosts {
+            list,
+            hosts: vec![text.to_string()],
+        };
+        apply(
+            &pool,
+            &add(HostList::Exception, "music.youtube.com"),
+            NOW_MS,
+        )
+        .await
+        .expect("add an exception");
+        let config = apply(
+            &pool,
+            &add(HostList::Allowed, "https://github.com/explore, *"),
+            NOW_MS,
+        )
+        .await
+        .expect("add an allowed host");
+        assert!(config.blocked_hosts.is_empty());
+        assert_eq!(config.exception_hosts[0].host, "music.youtube.com");
+        assert_eq!(config.allowed_hosts.len(), 1);
+        assert_eq!(config.allowed_hosts[0].host, "github.com");
+        assert_eq!(
+            refusal(apply(&pool, &add(HostList::Blocked, "*, reddit"), NOW_MS).await),
+            RuleRefusal::InvalidHosts
+        );
+    });
+}
+
+#[test]
+fn custom_categories_store_the_typed_name_and_hosts_normalized() {
+    block_on(async {
+        let pool = migrated_pool().await;
+        let save = |id: Option<&str>, name: &str, hosts: &[&str]| RuleEdit::SaveCustomCategory {
+            id: id.map(str::to_string),
+            name: name.to_string(),
+            hosts: hosts.iter().map(|host| (*host).to_string()).collect(),
+            apps: Vec::new(),
+        };
+        let hosts = [
+            "news.ycombinator.com",
+            "https://reddit.com/r/programming",
+            "*",
+        ];
+        let config = apply(&pool, &save(None, "  \u{c1}rea   lenta  ", &hosts), NOW_MS)
+            .await
+            .expect("save a category");
+        let category = &config.custom_category_stacks[0];
+        assert_eq!(category.name, "\u{c1}rea lenta");
+        let mut saved: Vec<&str> = category
+            .hosts
+            .iter()
+            .map(|rule| rule.host.as_str())
+            .collect();
+        saved.sort_unstable();
+        assert_eq!(saved, ["news.ycombinator.com", "reddit.com"]);
+
+        for (edit, expected) in [
+            (
+                save(None, "\u{e1}rea lenta", &["example.com"]),
+                RuleRefusal::DuplicateName,
+            ),
+            (save(None, "  ", &["*"]), RuleRefusal::InvalidName),
+            (save(None, "Other", &["*"]), RuleRefusal::InvalidHosts),
+            (
+                save(Some("gone"), "Other", &["example.com"]),
+                RuleRefusal::Missing,
+            ),
+        ] {
+            assert_eq!(refusal(apply(&pool, &edit, NOW_MS).await), expected);
+        }
+        apply(
+            &pool,
+            &save(Some(&category.id), "\u{e1}rea lenta", &hosts),
+            NOW_MS,
+        )
+        .await
+        .expect("a category can change the letter case of its own name");
+    });
+}
+
+#[test]
+fn usage_limits_store_typed_sources_normalized() {
+    block_on(async {
+        let pool = migrated_pool().await;
+        let mut main = entry("youtube-main", "https://youtube.com/watch?v=1", "FreeTube");
+        main.name = "  YouTube main  ".to_string();
+        main.mobile_app_name = "YouTube".to_string();
+        main.mobile_app_package = "com.google.android.youtube".to_string();
+        let config = apply(&pool, &limit("  YouTube  ", vec![main]), NOW_MS)
+            .await
+            .expect("save a limit");
+        let saved = &config.limits.items[0];
+        assert_eq!(saved.name, "YouTube");
+        assert_eq!(saved.minutes_per_day, Some(30));
+        let source = &saved.entries[0];
+        assert_eq!(source.name.as_deref(), Some("YouTube main"));
+        assert_eq!(source.website_host.as_deref(), Some("youtube.com"));
+        assert_eq!(
+            source.mobile_app_package.as_deref(),
+            Some("com.google.android.youtube")
+        );
+        assert_eq!(source.desktop_app_match_names, ["FreeTube"]);
+
+        let two = |name: &str, second: &str| {
+            limit(
+                name,
+                vec![entry("e1", "youtube.com", ""), entry("e2", second, "")],
+            )
+        };
+        let mut zero_minutes = limit("Bad", vec![entry("e1", "youtube.com", "")]);
+        if let RuleEdit::SaveUsageLimit { draft, .. } = &mut zero_minutes {
+            draft.minutes_per_day = Some(0);
+        }
+        for (edit, expected) in [
+            (zero_minutes, RuleRefusal::InvalidMinutes),
+            (two("   ", "reddit.com"), RuleRefusal::InvalidName),
+            (
+                two("Same", "https://youtube.com/watch?v=1"),
+                RuleRefusal::DuplicateSource,
+            ),
+            (
+                limit("Protected", vec![entry("e1", "", "Terminal")]),
+                RuleRefusal::ProtectedSource,
+            ),
+        ] {
+            assert_eq!(refusal(apply(&pool, &edit, NOW_MS).await), expected);
+        }
+    });
+}
+
+#[test]
+fn assembly_skips_replicated_mobile_rules_that_blockers_cannot_enforce() {
+    block_on(async {
+        let pool = migrated_pool().await;
+        set_applying(&pool, true).await;
+        insert_mobile_rule(&pool, "COM.google.android.youtube", true).await;
+        insert_mobile_rule(&pool, "YouTube", true).await;
+        insert_mobile_rule(&pool, "com.google.android.youtube", false).await;
+        set_applying(&pool, false).await;
+        let config = read(&pool).await.expect("read rules");
+        assert_eq!(config.mobile.blocked_apps.len(), 1);
+        assert_eq!(
+            config.mobile.blocked_apps[0].package_name,
+            "COM.google.android.youtube"
+        );
+    });
+}
+
+fn category_limits(categories: &[&str], minutes_per_day: i64) -> RuleEdit {
+    category_limits_with_week(categories, minutes_per_day, Some(420))
+}
+
+fn category_limits_with_week(
+    categories: &[&str],
+    minutes_per_day: i64,
+    minutes_per_week: Option<i64>,
+) -> RuleEdit {
+    RuleEdit::AddCategoryLimits {
+        limits: categories
+            .iter()
+            .map(|category| CategoryLimitDraft {
+                category: (*category).to_string(),
+                name: format!("Limit of {category}"),
+            })
+            .collect(),
+        minutes_per_day,
+        minutes_per_week,
+    }
+}
+
+#[test]
+fn category_limits_are_added_once_and_keep_what_the_person_changed() {
+    block_on(async {
+        let pool = migrated_pool().await;
+        let edit = category_limits(&["gaming", "news", "gaming", "no-such-category"], 60);
+        let config = apply(&pool, &edit, NOW_MS).await.expect("add the limits");
+        let limits = &config.limits.items;
+        assert_eq!(limits.len(), 2);
+        for (limit, category) in limits.iter().zip(["gaming", "news"]) {
+            assert!(limit.enabled);
+            assert_eq!(limit.name, format!("Limit of {category}"));
+            assert_eq!(limit.minutes_per_day, Some(60));
+            assert_eq!(limit.minutes_per_week, Some(420));
+            assert!(limit.entries.is_empty());
+            assert_eq!(limit.categories, [category]);
+        }
+
+        let gaming = limits[0].id.clone();
+        apply(
+            &pool,
+            &RuleEdit::SetEnabled {
+                target: RuleTarget::UsageLimit { id: gaming.clone() },
+                enabled: false,
+            },
+            NOW_MS,
+        )
+        .await
+        .expect("switch a limit off");
+        let news = RuleEdit::SaveUsageLimit {
+            id: Some(limits[1].id.clone()),
+            draft: LimitDraft {
+                name: "News".to_string(),
+                minutes_per_day: Some(15),
+                minutes_per_week: None,
+                entries: Vec::new(),
+                categories: vec!["news".to_string()],
+            },
+        };
+        apply(&pool, &news, NOW_MS).await.expect("edit a limit");
+
+        let again = apply(&pool, &edit, NOW_MS)
+            .await
+            .expect("add the limits again");
+        assert_eq!(again.limits.items.len(), 2);
+        assert!(!again.limits.items[0].enabled);
+        assert_eq!(again.limits.items[1].minutes_per_day, Some(15));
+
+        // A limit whose removal sync published does not come back.
+        sqlx::query("DELETE FROM distractions_usage_limits WHERE id = ?")
+            .bind(&gaming)
+            .execute(&pool)
+            .await
+            .expect("remove a limit");
+        sqlx::raw_sql(
+            "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms) VALUES (zeroblob(16), 'vault', 0)",
+        )
+        .execute(&pool)
+        .await
+        .expect("insert a space");
+        sqlx::query(
+            "INSERT INTO sync_rows (table_id, row_key, space_id, state)
+             VALUES (?1, ?2, zeroblob(16), 'tombstoned')",
+        )
+        .bind(i64::from(USAGE_LIMITS_TABLE.0))
+        .bind(&gaming)
+        .execute(&pool)
+        .await
+        .expect("publish the removal");
+        let removed = apply(&pool, &edit, NOW_MS)
+            .await
+            .expect("add the limits a third time");
+        assert_eq!(removed.limits.items.len(), 1);
+        assert_eq!(removed.limits.items[0].categories, ["news"]);
+    });
+}
+
+#[test]
+fn category_limits_skip_a_category_that_another_limit_counts_alone() {
+    block_on(async {
+        let pool = migrated_pool().await;
+        let own = RuleEdit::SaveUsageLimit {
+            id: None,
+            draft: LimitDraft {
+                name: "Games".to_string(),
+                minutes_per_day: Some(20),
+                minutes_per_week: None,
+                entries: Vec::new(),
+                categories: vec!["gaming".to_string()],
+            },
+        };
+        apply(&pool, &own, NOW_MS).await.expect("save an own limit");
+        let config = apply(&pool, &category_limits(&["gaming"], 60), NOW_MS)
+            .await
+            .expect("add the limits");
+        assert_eq!(config.limits.items.len(), 1);
+        assert_eq!(config.limits.items[0].minutes_per_day, Some(20));
+
+        for edit in [
+            category_limits(&["news"], 0),
+            category_limits_with_week(&["news"], 60, Some(10_081)),
+        ] {
+            assert_eq!(
+                refusal(apply(&pool, &edit, NOW_MS).await),
+                RuleRefusal::InvalidMinutes
+            );
+        }
+        let daily_only = category_limits_with_week(&["news"], 60, None);
+        let config = apply(&pool, &daily_only, NOW_MS)
+            .await
+            .expect("add a limit without a weekly time");
+        assert_eq!(config.limits.items[1].minutes_per_week, None);
+    });
+}
+
+/// What Settings reads as `ownerCategory` of each limit, in stored order.
+fn owner_categories(config: &DistractionsConfig) -> Vec<serde_json::Value> {
+    let rules = serde_json::to_value(SettingsRules::new(config).expect("project the rules"))
+        .expect("encode the rules");
+    rules["limits"]["items"]
+        .as_array()
+        .expect("limits")
+        .iter()
+        .map(|limit| {
+            limit
+                .get("ownerCategory")
+                .expect("the field is always present")
+                .clone()
+        })
+        .collect()
+}
+
+#[test]
+fn settings_see_which_category_a_limit_belongs_to() {
+    block_on(async {
+        let pool = migrated_pool().await;
+        let add = category_limits(&["gaming"], 60);
+        apply(&pool, &add, NOW_MS).await.expect("add the limit");
+        // A limit made by hand can count one category alone and still belong to none.
+        let by_hand = RuleEdit::SaveUsageLimit {
+            id: None,
+            draft: LimitDraft {
+                name: "News".to_string(),
+                minutes_per_day: Some(20),
+                minutes_per_week: None,
+                entries: Vec::new(),
+                categories: vec!["news".to_string()],
+            },
+        };
+        let config = apply(&pool, &by_hand, NOW_MS + 1)
+            .await
+            .expect("save a limit");
+        assert_eq!(owner_categories(&config), [json!("gaming"), json!(null)]);
+
+        // Everything else is the configuration, and the blockers read it without the field.
+        let mut rules = serde_json::to_value(SettingsRules::new(&config).unwrap()).unwrap();
+        for limit in rules["limits"]["items"].as_array_mut().unwrap() {
+            limit.as_object_mut().unwrap().remove("ownerCategory");
+        }
+        assert_eq!(rules, config.to_root_value().unwrap()["distractions"]);
+
+        // The browser host gets the same answer beside the rules, by limit id.
+        let owners = limit_owner_categories(&rules).expect("name the owners");
+        let gaming = config.limits.items[0].id.clone();
+        assert_eq!(owners, BTreeMap::from([(gaming, "gaming".to_string())]));
+    });
+}
+
+#[test]
+fn the_limit_of_a_category_cannot_be_removed() {
+    block_on(async {
+        let pool = migrated_pool().await;
+        apply(
+            &pool,
+            &limit("Video", vec![entry("site", "example.com", "")]),
+            NOW_MS,
+        )
+        .await
+        .expect("save a limit");
+        let config = apply(&pool, &category_limits(&["gaming"], 60), NOW_MS + 1)
+            .await
+            .expect("add the limit");
+        assert_eq!(owner_categories(&config), [json!(null), json!("gaming")]);
+        let remove = |position: usize| {
+            RuleEdit::Remove(RuleTarget::UsageLimit {
+                id: config.limits.items[position].id.clone(),
+            })
+        };
+        assert_eq!(
+            refusal(apply(&pool, &remove(1), NOW_MS).await),
+            RuleRefusal::InvalidTarget
+        );
+        let left = apply(&pool, &remove(0), NOW_MS)
+            .await
+            .expect("remove the limit made by hand");
+        assert_eq!(left.limits.items, config.limits.items[1..]);
+    });
+}
+
+#[test]
+fn a_save_keeps_the_name_and_own_category_of_the_limit_of_a_category() {
+    block_on(async {
+        let pool = migrated_pool().await;
+        let config = apply(&pool, &category_limits(&["gaming"], 60), NOW_MS)
+            .await
+            .expect("add the limit");
+        let id = config.limits.items[0].id.clone();
+        let save = |name: &str, entries, categories: &[&str]| RuleEdit::SaveUsageLimit {
+            id: Some(id.clone()),
+            draft: LimitDraft {
+                name: name.to_string(),
+                minutes_per_day: None,
+                minutes_per_week: Some(90),
+                entries,
+                categories: categories.iter().map(ToString::to_string).collect(),
+            },
+        };
+        let edit = save("Renamed", vec![entry("site", "example.com", "")], &["news"]);
+        let config = apply(&pool, &edit, NOW_MS + 1)
+            .await
+            .expect("save the limit");
+        let saved = &config.limits.items[0];
+        assert_eq!(saved.name, "Limit of gaming");
+        assert_eq!(saved.minutes_per_day, None);
+        assert_eq!(saved.minutes_per_week, Some(90));
+        assert_eq!(
+            saved.entries[0].website_host.as_deref(),
+            Some("example.com")
+        );
+        assert_eq!(saved.categories, ["gaming", "news"]);
+        assert_eq!(owner_categories(&config), [json!("gaming")]);
+
+        let config = apply(&pool, &save("", Vec::new(), &[]), NOW_MS + 2)
+            .await
+            .expect("save the limit without a name or a source");
+        let saved = &config.limits.items[0];
+        assert_eq!(saved.name, "Limit of gaming");
+        assert!(saved.entries.is_empty());
+        assert_eq!(saved.categories, ["gaming"]);
+    });
+}
+
+#[test]
+fn a_limit_whose_category_is_gone_is_an_ordinary_one() {
+    block_on(async {
+        let pool = migrated_pool().await;
+        let category = RuleEdit::SaveCustomCategory {
+            id: None,
+            name: "Reading".to_string(),
+            hosts: vec!["example.com".to_string()],
+            apps: Vec::new(),
+        };
+        let config = apply(&pool, &category, NOW_MS)
+            .await
+            .expect("save a category");
+        let category = config.custom_category_stacks[0].id.clone();
+        let config = apply(&pool, &category_limits(&[&category], 60), NOW_MS)
+            .await
+            .expect("add the limit");
+        assert_eq!(owner_categories(&config), [json!(category)]);
+        let id = config.limits.items[0].id.clone();
+        let save = |name: &str, categories: Vec<String>| RuleEdit::SaveUsageLimit {
+            id: Some(id.clone()),
+            draft: LimitDraft {
+                name: name.to_string(),
+                minutes_per_day: Some(30),
+                minutes_per_week: None,
+                entries: Vec::new(),
+                categories,
+            },
+        };
+        apply(&pool, &save("", vec!["news".to_string()]), NOW_MS)
+            .await
+            .expect("count another category too");
+
+        let gone = RuleEdit::Remove(RuleTarget::CustomCategory { id: category });
+        let config = apply(&pool, &gone, NOW_MS)
+            .await
+            .expect("remove the category");
+        assert_eq!(config.limits.items[0].categories, ["news"]);
+        assert_eq!(owner_categories(&config), [json!(null)]);
+        let config = apply(&pool, &save("Articles", vec!["news".to_string()]), NOW_MS)
+            .await
+            .expect("rename the limit");
+        assert_eq!(config.limits.items[0].name, "Articles");
+        let remove = RuleEdit::Remove(RuleTarget::UsageLimit { id: id.clone() });
+        let config = apply(&pool, &remove, NOW_MS)
+            .await
+            .expect("remove the limit");
+        assert!(config.limits.items.is_empty());
     });
 }

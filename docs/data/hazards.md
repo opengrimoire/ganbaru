@@ -111,7 +111,7 @@ A broader channel references a message in a restricted channel whose audience is
 
 ## 17. Planned work mistaken for execution
 
-A scheduled phone event or cached phase projection must not create running state, focus history, or phase enforcement while a desktop is unavailable. Live companion status is planned; in it, silence from a device means unavailable, never focus or idle.
+A scheduled phone event or cached phase projection must not create running state or focus history while a desktop is unavailable. The [companion document](../algorithms/pomodoro/focus-authority.md#companion-document) of another device is such a cached projection. It can enforce a phase only until the end that it carries, as [Following](../algorithms/pomodoro/focus-authority.md#following) defines. Silence from a device means unavailable, never focus or idle.
 
 **Governed by:** [Focus authority](../algorithms/pomodoro/focus-authority.md) and invariant 16.
 

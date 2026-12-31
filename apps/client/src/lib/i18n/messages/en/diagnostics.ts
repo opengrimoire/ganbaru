@@ -12,6 +12,7 @@ export const diagnostics = {
   copyChart: "Copy chart",
   copyStartupRam: "Copy startup ram",
   launchTime: "Launch time",
+  collectingSamples: "Collecting samples...",
   noBootMarksCaptured: "No boot marks captured.",
   copyLaunchTable: "Copy launch table",
   speedLogHeading: (count: number) => `Speed log (${count})`,

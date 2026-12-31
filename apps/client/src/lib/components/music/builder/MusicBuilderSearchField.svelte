@@ -6,7 +6,9 @@
    * Search field at the top of every builder side panel. It uses a plain text input so WebKit does not draw its native
    * search styling, and Escape clears it. The input keeps the height of the action buttons so every panel's field matches. `actions` renders trailing buttons inside the field.
    */
-  let { value, label, onInput, actions, inputAttributes = {} }: {
+  let { class: className = "p-2", value, label, onInput, actions, inputAttributes = {} }: {
+    /** Space around the field; a header that has its own spacing passes an empty string. */
+    class?: string;
     value: string;
     label: string;
     onInput: (value: string) => void;
@@ -21,7 +23,7 @@
   }
 </script>
 
-<div class="shrink-0 p-2">
+<div class={["shrink-0", className]}>
   <div class="field flex items-center gap-2 px-2.5">
     <Search size={13} class="shrink-0 text-muted-foreground" />
     <input

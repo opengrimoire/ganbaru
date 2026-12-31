@@ -57,6 +57,7 @@ function reviewItem(index: number): MusicItemListEntry {
     membershipWeight: null,
     membershipEnabled: null,
     membershipVersion: null,
+    fileReceived: false, skipRangeCount: 0,
   };
 }
 

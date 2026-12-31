@@ -1,0 +1,1610 @@
+//! Work assignment review, cancellation, retry, and dispatch recovery.
+
+mod adoption;
+mod mentions;
+
+use super::common::{MAX_MESSAGE_BYTES, chat_writers, new_id, this_device_id, wire_work_state};
+use super::context::{FreezeOutcome, freeze_context_package};
+use super::dispatch::{deliver_pending_assignment_inputs, dispatch_assignment_job};
+use super::provider_agents::{DeviceProviders, read_device_providers};
+use super::reads::{read_active_or_latest_assignment, read_assignment};
+use super::workflow::{
+    CancelledWork, NewAssignment, PostingDevice, complete_reviewed_assignment, create_assignment,
+    end_assignment_dispatch_jobs, move_pending_inputs, pending_thread_inputs,
+    read_assignment_executing_device, require_no_pending_replies, require_participating_agent,
+    require_reviewable_assignment,
+};
+use super::{
+    PostOutcome, ReviewedWork, chat_pool, i64_value, identifier_error, local_participant_id,
+    now_timestamp, persistence_error,
+};
+use crate::context::AgentRuns;
+use crate::sync::SyncedAssignmentWork;
+#[cfg(test)]
+pub(super) use adoption::ADOPTION_FAILED_REASON;
+use adoption::assignment_runs_here;
+pub(super) use adoption::{
+    adopt_queued_assignments, adopt_synced_assignment, read_assignment_subject,
+};
+use ganbaru_chat::coordination::contracts::PostChatMessageCommand;
+use ganbaru_chat::coordination::delegation::{outcome_item_id_pattern, post_delegation_outcome};
+use ganbaru_chat::coordination::reports::requeue_answered_assignment;
+use ganbaru_chat::repository::state_writes::{narrowed_sources_sql, sources_sql};
+use ganbaru_chat::state::ChatDispatchJobState;
+use ganbaru_chat_contracts::models::*;
+use sqlx::{Row, Sqlite, SqlitePool, Transaction};
+use std::collections::BTreeSet;
+
+/// Schema version of the composer rich-text document a review note posts.
+const COMPOSER_DOCUMENT_SCHEMA_VERSION: u32 = 1;
+
+pub(super) async fn recover_assignment_dispatch_jobs(
+    runs: &AgentRuns,
+    db_url: String,
+) -> ChatResult<u32> {
+    let device_id = this_device_id(runs.store())?;
+    let pool = chat_pool(runs.store(), db_url.clone()).await?;
+    let writers = chat_writers(runs.store(), &pool).await?;
+    let device = PostingDevice::this_device(&device_id, &writers);
+    let now = now_timestamp()?;
+    recover_runnable_work(&pool, device, &now).await;
+    reclaim_stale_dispatch_claims(&pool, &now).await?;
+    if let Err(error) = requeue_answered_work(&pool, &device_id).await {
+        eprintln!("Chat answered work recovery stopped: {error}");
+    }
+    // Reclaiming fails stale starting runs, which ends their live authority.
+    crate::authority_epoch::bump_authority_epoch(runs.store());
+    let working_assignment_ids = sqlx::query_scalar::<_, String>(
+        "SELECT DISTINCT assignment.id
+         FROM chat_work_assignments assignment
+         JOIN chat_agent_runs run ON run.assignment_id = assignment.id
+         JOIN chat_work_assignment_inputs input ON input.assignment_id = assignment.id
+         WHERE assignment.state = 'working' AND run.state = 'working'
+           AND input.routing_kind = 'steer'
+           AND input.delivery_state = 'pending' AND input.held = 0
+         ORDER BY assignment.updated_at, assignment.id LIMIT 32",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(persistence_error)?;
+    for assignment_id in working_assignment_ids {
+        let assignment_id = ChatWorkAssignmentId::new(assignment_id).map_err(identifier_error)?;
+        let delivery_runs = runs.clone();
+        let delivery_db_url = db_url.clone();
+        let delivery_pool = pool.clone();
+        delivery_runs.store().clone().spawn(async move {
+            let _ = deliver_pending_assignment_inputs(
+                &delivery_runs,
+                delivery_db_url,
+                &delivery_pool,
+                &assignment_id,
+            )
+            .await;
+        });
+    }
+    let assignment_ids = sqlx::query_scalar::<_, String>(
+        "SELECT assignment_id FROM chat_assignment_dispatch_jobs
+         WHERE state = 'queued' AND available_at <= ?
+         ORDER BY created_at, id LIMIT 32",
+    )
+    .bind(now.as_str())
+    .fetch_all(&pool)
+    .await
+    .map_err(persistence_error)?;
+    let count = u32::try_from(assignment_ids.len()).unwrap_or(32);
+    for assignment_id in assignment_ids {
+        let assignment_id = ChatWorkAssignmentId::new(assignment_id).map_err(identifier_error)?;
+        let worker_runs = runs.clone();
+        let worker_db_url = db_url.clone();
+        worker_runs.store().clone().spawn(async move {
+            let _ = dispatch_assignment_job(&worker_runs, worker_db_url, assignment_id).await;
+        });
+    }
+    Ok(count)
+}
+
+/// How long a dispatch claim, and the run its launch started, may go without progress before
+/// recovery treats the launch as interrupted, as an SQLite date modifier.
+const STALE_DISPATCH_CLAIM_AGE: &str = "-5 minutes";
+
+/// Dispatch job error recorded when recovery requeues a claim whose launch was interrupted.
+const LAUNCH_INTERRUPTED: &str = "launch_interrupted";
+
+/// SQL condition, over `?1` (now) and `?2` (`STALE_DISPATCH_CLAIM_AGE`), that holds for a run
+/// in `run` that is still starting long after it was created.
+const STALE_STARTING_RUN: &str = "run.state = 'starting'
+    AND run.created_at < strftime('%Y-%m-%dT%H:%M:%fZ', ?1, ?2)";
+
+/// SQL condition, over `?1` and `?2` as above, that holds for a dispatch job in `job` whose
+/// claim went stale.
+const STALE_CLAIMED_JOB: &str = "job.state = 'claimed'
+    AND job.claimed_at < strftime('%Y-%m-%dT%H:%M:%fZ', ?1, ?2)";
+
+/// Requeues the dispatch claims older than `STALE_DISPATCH_CLAIM_AGE` at `now`, and fails the
+/// `starting` runs of those assignments that are as old, recording `LAUNCH_INTERRUPTED` on
+/// their jobs. The next dispatch then starts a new run beside a settled one instead of an
+/// abandoned one, and a launch that still finishes later finds its run settled and changes
+/// nothing.
+pub(super) async fn reclaim_stale_dispatch_claims(
+    pool: &SqlitePool,
+    now: &UtcTimestamp,
+) -> ChatResult<()> {
+    let mut transaction = pool.begin().await.map_err(persistence_error)?;
+    let interrupted_jobs = format!(
+        "UPDATE chat_assignment_dispatch_jobs AS job SET last_error = ?3
+         WHERE {STALE_CLAIMED_JOB}
+           AND EXISTS (
+             SELECT 1 FROM chat_agent_runs run
+             WHERE run.assignment_id = job.assignment_id AND {STALE_STARTING_RUN}
+           )"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(interrupted_jobs.as_str()))
+        .bind(now.as_str())
+        .bind(STALE_DISPATCH_CLAIM_AGE)
+        .bind(LAUNCH_INTERRUPTED)
+        .execute(&mut *transaction)
+        .await
+        .map_err(persistence_error)?;
+    let interrupted_runs = format!(
+        "UPDATE chat_agent_runs AS run
+         SET state = 'failed', settled_at = ?1, updated_at = ?1
+         WHERE {STALE_STARTING_RUN}
+           AND EXISTS (
+             SELECT 1 FROM chat_assignment_dispatch_jobs job
+             WHERE job.assignment_id = run.assignment_id AND {STALE_CLAIMED_JOB}
+           )"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(interrupted_runs.as_str()))
+        .bind(now.as_str())
+        .bind(STALE_DISPATCH_CLAIM_AGE)
+        .execute(&mut *transaction)
+        .await
+        .map_err(persistence_error)?;
+    let requeue = format!(
+        "UPDATE chat_assignment_dispatch_jobs AS job
+         SET state = 'queued', claimed_at = NULL, claim_token = NULL, updated_at = ?1
+         WHERE {STALE_CLAIMED_JOB}"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(requeue.as_str()))
+        .bind(now.as_str())
+        .bind(STALE_DISPATCH_CLAIM_AGE)
+        .execute(&mut *transaction)
+        .await
+        .map_err(persistence_error)?;
+    transaction.commit().await.map_err(persistence_error)
+}
+
+/// Runs the recovery passes that start work on this device: stranded takeover, follow-up
+/// recovery, and adoption of queued synced work. A failing pass is logged, so the local dispatch
+/// requeue that follows still runs.
+async fn recover_runnable_work(pool: &SqlitePool, device: PostingDevice<'_>, now: &UtcTimestamp) {
+    if let Err(error) = take_over_stranded_assignments(pool, device, now).await {
+        eprintln!("Chat stranded work takeover stopped: {error}");
+    }
+    if let Err(error) = recover_stranded_follow_up_assignments(pool, device, now).await {
+        eprintln!("Chat follow-up recovery stopped: {error}");
+    }
+    if let Err(error) = adopt_queued_assignments(pool, device).await {
+        eprintln!("Chat queued work adoption stopped: {error}");
+    }
+}
+
+/// Logs the recovery row `assignment_id` that `pass` could not handle and skips it, so one row
+/// that cannot freeze a context or parse does not stop the pass or wedge its id paging.
+fn skip_recovery_row(pass: &str, assignment_id: &str, error: &ChatError) {
+    eprintln!("{pass} skipped work assignment {assignment_id}: {error}");
+}
+
+/// Reason an assignment records when its executing device can no longer write Chat and this
+/// device moves its unstarted work onto a successor it runs.
+pub(super) const REROUTED_REASON: &str = "Moved to a device that can run it";
+/// Reason a started assignment records when its executing device can no longer write Chat, so
+/// it would never settle; Retry runs it again on a device that can.
+pub(super) const STRANDED_REASON: &str =
+    "Its device can no longer run Chat work. Retry to run it on this device";
+
+/// Whether `executing_device_id` names a device that cannot write Chat, so the work it executes
+/// would stay queued or active forever.
+fn stranded_executor(executing_device_id: Option<&str>, device: PostingDevice<'_>) -> bool {
+    executing_device_id.is_some_and(|executor| !device.chat_writers.includes(executor))
+}
+
+/// Takes over the active assignments whose executing device can no longer write Chat, as after
+/// a removal or a revoked writer, when `device` can run new work. Unstarted work moves to a
+/// successor this device runs; started work fails with a reason, since its provider session
+/// lives on the old device, and Retry runs it again here. Unstarted work whose agent cannot run
+/// here stays where it is.
+pub(super) async fn take_over_stranded_assignments(
+    pool: &SqlitePool,
+    device: PostingDevice<'_>,
+    now: &UtcTimestamp,
+) -> ChatResult<u32> {
+    if !device.runs_new_work() {
+        return Ok(0);
+    }
+    let writers = device.chat_writers.json()?;
+    let mut after_id = String::new();
+    let mut taken_over = 0_u32;
+    loop {
+        let stranded = sqlx::query(
+            "SELECT assignment.id,
+                    assignment.state = 'queued' AND NOT EXISTS (
+                      SELECT 1 FROM chat_agent_runs run WHERE run.assignment_id = assignment.id
+                    ) AS unstarted
+             FROM chat_work_assignments assignment
+             WHERE assignment.state IN
+                     ('queued', 'working', 'waiting_for_answer', 'waiting_for_approval')
+               AND assignment.executing_device_id IS NOT NULL
+               AND assignment.executing_device_id NOT IN (SELECT value FROM json_each(?))
+               AND assignment.id > ?
+             ORDER BY assignment.id LIMIT ?",
+        )
+        .bind(writers.as_str())
+        .bind(after_id.as_str())
+        .bind(i64::from(TAKEOVER_BATCH_SIZE))
+        .fetch_all(pool)
+        .await
+        .map_err(persistence_error)?;
+        let batch_len = stranded.len();
+        for row in stranded {
+            let raw_id = row.try_get::<String, _>("id").map_err(persistence_error)?;
+            let unstarted: bool = row.try_get("unstarted").map_err(persistence_error)?;
+            let outcome = match ChatWorkAssignmentId::new(raw_id.as_str()) {
+                Ok(assignment_id) => {
+                    take_over_stranded_assignment(pool, &assignment_id, unstarted, device, now)
+                        .await
+                }
+                Err(error) => Err(identifier_error(error)),
+            };
+            match outcome {
+                Ok(true) => taken_over = taken_over.saturating_add(1),
+                Ok(false) => {}
+                Err(error) => skip_recovery_row("Chat stranded work takeover", &raw_id, &error),
+            }
+            after_id = raw_id;
+        }
+        if batch_len < usize::from(TAKEOVER_BATCH_SIZE) {
+            return Ok(taken_over);
+        }
+    }
+}
+
+/// Number of stranded assignments one takeover query reads at a time; takeover keeps reading
+/// batches until every stranded assignment was visited.
+const TAKEOVER_BATCH_SIZE: u16 = 32;
+
+/// Takes over the stranded assignment `assignment_id`, moving unstarted work to a successor
+/// `device` runs and failing started work, reporting whether it changed. Unstarted work whose
+/// agent cannot run here stays unchanged.
+async fn take_over_stranded_assignment(
+    pool: &SqlitePool,
+    assignment_id: &ChatWorkAssignmentId,
+    unstarted: bool,
+    device: PostingDevice<'_>,
+    now: &UtcTimestamp,
+) -> ChatResult<bool> {
+    let providers = device.chat_writers.providers();
+    let assignment = read_assignment(pool, assignment_id).await?;
+    let mut transaction = pool.begin().await.map_err(persistence_error)?;
+    if unstarted && !assignment_runs_here(&mut transaction, assignment_id, providers).await? {
+        transaction.rollback().await.map_err(persistence_error)?;
+        return Ok(false);
+    }
+    let moved = if unstarted {
+        reroute_assignment(&mut transaction, &assignment, device, now)
+            .await?
+            .is_some()
+    } else {
+        let failed = settle_stranded_assignment(
+            &mut transaction,
+            &assignment,
+            ChatWorkAssignmentState::Failed,
+            STRANDED_REASON,
+            now,
+        )
+        .await?;
+        if failed {
+            post_delegation_outcome(&mut transaction, assignment_id.as_str(), now.as_str()).await?;
+        }
+        failed
+    };
+    transaction.commit().await.map_err(persistence_error)?;
+    Ok(moved)
+}
+
+/// Settles the active assignment `assignment` as `state` with `reason`, unless it changed since
+/// it was read, and ends its local dispatch jobs, reporting whether it settled.
+async fn settle_stranded_assignment(
+    transaction: &mut Transaction<'_, Sqlite>,
+    assignment: &ChatWorkAssignmentRead,
+    state: ChatWorkAssignmentState,
+    reason: &str,
+    now: &UtcTimestamp,
+) -> ChatResult<bool> {
+    let settle = format!(
+        "UPDATE chat_work_assignments
+         SET state = ?, state_reason = ?, settled_at = ?, revision = revision + 1, updated_at = ?
+         WHERE id = ? AND revision = ? AND state IN ({})",
+        narrowed_sources_sql(state, ChatWorkAssignmentState::accepts_continuation)
+    );
+    let settled = sqlx::query(sqlx::AssertSqlSafe(settle.as_str()))
+        .bind(wire_work_state(state))
+        .bind(reason)
+        .bind(now.as_str())
+        .bind(now.as_str())
+        .bind(assignment.id.as_str())
+        .bind(i64_value(assignment.revision)?)
+        .execute(&mut **transaction)
+        .await
+        .map_err(persistence_error)?;
+    if settled.rows_affected() != 1 {
+        return Ok(false);
+    }
+    end_assignment_dispatch_jobs(transaction, &assignment.id, state, now).await?;
+    Ok(true)
+}
+
+/// Moves the work of `assignment`, whose executing device can no longer write Chat, onto a
+/// successor that `device` runs: an active `assignment` is cancelled first, and its pending
+/// inputs follow the trigger in order. The successor keeps the trigger of `assignment` and
+/// names it as its predecessor, so its id derives from `assignment` alone and every device
+/// and path that moves the same work merges into one successor. Returns the successor, or
+/// none when `assignment` changed since it was read or already has a successor.
+pub(super) async fn reroute_assignment(
+    transaction: &mut Transaction<'_, Sqlite>,
+    assignment: &ChatWorkAssignmentRead,
+    device: PostingDevice<'_>,
+    now: &UtcTimestamp,
+) -> ChatResult<Option<ChatWorkAssignmentId>> {
+    let has_successor: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM chat_work_assignments WHERE previous_assignment_id = ?)",
+    )
+    .bind(assignment.id.as_str())
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(persistence_error)?;
+    if has_successor {
+        return Ok(None);
+    }
+    let mut previous = assignment.clone();
+    if previous.state.accepts_continuation() {
+        if !settle_stranded_assignment(
+            transaction,
+            assignment,
+            ChatWorkAssignmentState::Cancelled,
+            REROUTED_REASON,
+            now,
+        )
+        .await?
+        {
+            return Ok(None);
+        }
+        previous.state = ChatWorkAssignmentState::Cancelled;
+    }
+    let successor_id = create_assignment(
+        transaction,
+        NewAssignment {
+            reply_thread_id: &assignment.reply_thread_id,
+            message_item_id: &assignment.triggering_message_item_id,
+            agent_id: &assignment.agent.id,
+            latest_assignment: Some(&previous),
+            executing_device_id: device.id,
+            execution_target: None,
+            poster_participant_id: None,
+            delegation: None,
+        },
+        device,
+        now,
+    )
+    .await?;
+    let pending_input_ids = sqlx::query_scalar::<_, String>(
+        "SELECT id FROM chat_work_assignment_inputs
+         WHERE assignment_id = ? AND delivery_state = 'pending'
+         ORDER BY ordinal",
+    )
+    .bind(assignment.id.as_str())
+    .fetch_all(&mut **transaction)
+    .await
+    .map_err(persistence_error)?;
+    move_pending_inputs(transaction, &pending_input_ids, &successor_id, None).await?;
+    Ok(Some(successor_id))
+}
+
+/// Reads, past `after_id` and up to `limit`, the assignments with pending replies left when
+/// their turn ended, which `device` executes, ran without an executing device, or takes over
+/// from an executing device that can no longer write Chat. Those are work that asked for
+/// review, and work that completed by itself without a review or a follow-up, so a reply
+/// queued behind the turn continues it. `only` narrows the read to one assignment.
+async fn stranded_follow_up_ids(
+    pool: &SqlitePool,
+    device: PostingDevice<'_>,
+    only: Option<&ChatWorkAssignmentId>,
+    after_id: &str,
+    limit: u16,
+) -> ChatResult<Vec<String>> {
+    sqlx::query_scalar::<_, String>(
+        "SELECT DISTINCT assignment.id
+         FROM chat_work_assignments assignment
+         JOIN chat_work_assignment_inputs input ON input.assignment_id = assignment.id
+         WHERE (assignment.state = 'ready_for_review' OR (
+             assignment.state = 'completed' AND assignment.review_outcome IS NULL
+             AND NOT EXISTS (
+               SELECT 1 FROM chat_work_assignments successor
+               WHERE successor.previous_assignment_id = assignment.id
+             )
+           ))
+           AND (assignment.executing_device_id = ?1 OR (
+             assignment.executing_device_id IS NULL AND EXISTS (
+               SELECT 1 FROM chat_agent_runs run WHERE run.assignment_id = assignment.id
+             )
+           ) OR (?3 AND assignment.executing_device_id NOT IN (
+             SELECT value FROM json_each(?2)
+           )))
+           AND input.routing_kind IN ('steer', 'queued_continuation')
+           AND input.delivery_state = 'pending' AND input.held = 0
+           AND (?4 IS NULL OR assignment.id = ?4)
+           AND assignment.id > ?5
+         ORDER BY assignment.id LIMIT ?6",
+    )
+    .bind(device.id)
+    .bind(device.chat_writers.json()?)
+    .bind(device.runs_new_work())
+    .bind(only.map(ChatWorkAssignmentId::as_str))
+    .bind(after_id)
+    .bind(i64::from(limit))
+    .fetch_all(pool)
+    .await
+    .map_err(persistence_error)
+}
+
+/// Moves the pending inputs left on an assignment when its turn ended onto a new follow-up
+/// assignment, for the assignments `device` executes, ran without an executing
+/// device, or takes over from an executing device that can no longer write Chat. The inputs
+/// keep their ids, which derive from their messages, so a device that routed them concurrently
+/// merges into the same rows. Only work whose agent can run here continues; the replies of
+/// other work stay pending.
+pub(super) async fn recover_stranded_follow_up_assignments(
+    pool: &SqlitePool,
+    device: PostingDevice<'_>,
+    now: &UtcTimestamp,
+) -> ChatResult<u32> {
+    let mut after_id = String::new();
+    let mut recovered = 0_u32;
+    loop {
+        let assignment_ids =
+            stranded_follow_up_ids(pool, device, None, &after_id, TAKEOVER_BATCH_SIZE).await?;
+        let batch_len = assignment_ids.len();
+        for raw_id in assignment_ids {
+            let outcome = match ChatWorkAssignmentId::new(raw_id.as_str()) {
+                Ok(assignment_id) => recover_follow_up(pool, &assignment_id, device, now).await,
+                Err(error) => Err(identifier_error(error)),
+            };
+            match outcome {
+                Ok(Some(_)) => recovered = recovered.saturating_add(1),
+                Ok(None) => {}
+                Err(error) => skip_recovery_row("Chat follow-up recovery", &raw_id, &error),
+            }
+            after_id = raw_id;
+        }
+        // Rows whose agent cannot run here stay in place, so the bound counts recoveries and not rows read.
+        if batch_len < usize::from(TAKEOVER_BATCH_SIZE)
+            || recovered >= u32::from(TAKEOVER_BATCH_SIZE)
+        {
+            return Ok(recovered);
+        }
+    }
+}
+
+/// Moves the pending replies of `assignment_id` that belong to its reply thread onto a
+/// follow-up assignment `device` runs, when its agent can run here, and returns the follow-up.
+/// An input whose message lies outside the thread stays with the settled assignment.
+async fn recover_follow_up(
+    pool: &SqlitePool,
+    assignment_id: &ChatWorkAssignmentId,
+    device: PostingDevice<'_>,
+    now: &UtcTimestamp,
+) -> ChatResult<Option<ChatWorkAssignmentId>> {
+    let providers = device.chat_writers.providers();
+    let previous = read_assignment(pool, assignment_id).await?;
+    if !matches!(
+        previous.state,
+        ChatWorkAssignmentState::ReadyForReview | ChatWorkAssignmentState::Completed
+    ) {
+        return Ok(None);
+    }
+    let reply_thread_id = previous.reply_thread_id.clone();
+    let mut transaction = pool.begin().await.map_err(persistence_error)?;
+    if !assignment_runs_here(&mut transaction, assignment_id, providers).await? {
+        transaction.rollback().await.map_err(persistence_error)?;
+        return Ok(None);
+    }
+    // The first reply of the thread that no one holds triggers the follow-up, and
+    // `create_assignment` carries the others behind it, held ones included.
+    let stranded = pending_thread_inputs(&mut transaction, assignment_id, &reply_thread_id).await?;
+    let Some(first) = stranded.into_iter().find(|input| !input.held) else {
+        transaction.rollback().await.map_err(persistence_error)?;
+        return Ok(None);
+    };
+    let first_message_id =
+        ChatConversationItemId::new(first.message_item_id).map_err(identifier_error)?;
+    let agent_id = previous.agent.id.clone();
+    let created = create_assignment(
+        &mut transaction,
+        NewAssignment {
+            reply_thread_id: &reply_thread_id,
+            message_item_id: &first_message_id,
+            agent_id: &agent_id,
+            latest_assignment: Some(&previous),
+            executing_device_id: device.id,
+            execution_target: None,
+            poster_participant_id: None,
+            delegation: None,
+        },
+        device,
+        now,
+    )
+    .await?;
+    transaction.commit().await.map_err(persistence_error)?;
+    Ok(Some(created))
+}
+
+/// Reviews the ready-for-review work `assignment_id` at `expected_revision`. Accept completes
+/// it; Request changes posts the note as a reply, which continues the work in a follow-up
+/// assignment and completes the reviewed one with changes requested. Accept is refused while
+/// replies wait on the work, and Request changes when no device can run the agent, so a
+/// review never leaves a reply with no run to reach.
+pub(super) async fn review_assignment(
+    runs: &AgentRuns,
+    db_url: String,
+    assignment_id: ChatWorkAssignmentId,
+    expected_revision: u64,
+    review: ChatAssignmentReviewRequest,
+) -> ChatResult<ChatWorkAssignmentRead> {
+    let pool = chat_pool(runs.store(), db_url.clone()).await?;
+    let note = match review {
+        ChatAssignmentReviewRequest::Accept => {
+            return accept_reviewed_assignment(&pool, &assignment_id, expected_revision).await;
+        }
+        ChatAssignmentReviewRequest::RequestChanges { note } => note,
+    };
+    let request = review_note_request(&pool, &assignment_id, expected_revision, &note).await?;
+    let reviewed = ReviewedWork {
+        assignment_id: &assignment_id,
+        expected_revision,
+    };
+    match super::post_message(runs, db_url, &request, None, Some(reviewed)).await? {
+        PostOutcome::Posted(_) => read_assignment(&pool, &assignment_id).await,
+        PostOutcome::Refused(refusal) => Err(refusal),
+    }
+}
+
+/// Completes the ready-for-review work `assignment_id` at `expected_revision` as accepted by
+/// the local participant, and ends whatever dispatch it still holds here. Pending replies of
+/// the work refuse it, since completed work delivers nothing.
+pub(super) async fn accept_reviewed_assignment(
+    pool: &SqlitePool,
+    assignment_id: &ChatWorkAssignmentId,
+    expected_revision: u64,
+) -> ChatResult<ChatWorkAssignmentRead> {
+    let now = now_timestamp()?;
+    let mut transaction = pool.begin().await.map_err(persistence_error)?;
+    require_reviewable_assignment(&mut transaction, assignment_id, expected_revision).await?;
+    require_no_pending_replies(&mut transaction, assignment_id).await?;
+    let local_id = local_participant_id(&mut *transaction).await?;
+    let accepted = complete_reviewed_assignment(
+        &mut transaction,
+        assignment_id,
+        Some(expected_revision),
+        ChatAssignmentReviewOutcome::Accepted,
+        &local_id,
+        &now,
+    )
+    .await?;
+    if !accepted {
+        return Err(ChatError::new(
+            ChatErrorCode::StaleRevision,
+            "The assignment changed before the review",
+            true,
+        ));
+    }
+    end_assignment_dispatch_jobs(
+        &mut transaction,
+        assignment_id,
+        ChatWorkAssignmentState::Completed,
+        &now,
+    )
+    .await?;
+    transaction.commit().await.map_err(persistence_error)?;
+    read_assignment(pool, assignment_id).await
+}
+
+/// The reply that carries the review note `note` on `assignment_id`: plain text in the
+/// assignment's reply thread, with no mention, since the thread's latest work already names
+/// the agent. Its command id derives from the reviewed revision, so a repeated request
+/// posts the note once.
+pub(super) async fn review_note_request(
+    pool: &SqlitePool,
+    assignment_id: &ChatWorkAssignmentId,
+    expected_revision: u64,
+    note: &str,
+) -> ChatResult<PostChatMessageCommand> {
+    let note = note.trim().replace("\r\n", "\n").replace('\r', "\n");
+    if note.is_empty() {
+        return Err(ChatError::validation("note", "A review note is required"));
+    }
+    if note.len() > MAX_MESSAGE_BYTES {
+        return Err(ChatError::validation(
+            "note",
+            "The review note exceeds the message limit",
+        ));
+    }
+    let assignment = read_assignment(pool, assignment_id).await?;
+    let channel_id = sqlx::query_scalar::<_, String>(
+        "SELECT channel.id FROM chat_reply_threads thread
+         JOIN chat_channels channel ON channel.conversation_id = thread.conversation_id
+         WHERE thread.id = ?",
+    )
+    .bind(assignment.reply_thread_id.as_str())
+    .fetch_optional(pool)
+    .await
+    .map_err(persistence_error)?
+    .ok_or_else(|| {
+        ChatError::new(
+            ChatErrorCode::NotFound,
+            "The reviewed work has no channel",
+            false,
+        )
+    })?;
+    let client_command_id = ChatCommandId::new(format!(
+        "assignment-review:{}:{expected_revision}",
+        assignment_id.as_str()
+    ))
+    .map_err(identifier_error)?;
+    Ok(PostChatMessageCommand {
+        client_command_id,
+        channel_id: ChatChannelId::new(channel_id).map_err(identifier_error)?,
+        reply_thread_id: Some(assignment.reply_thread_id),
+        normalized_markdown: note.clone(),
+        rich_content: plain_composer_document(&note),
+        attachment_ids: Vec::new(),
+        references: Vec::new(),
+        execution_target: None,
+        also_send_to_channel: false,
+        followup_routing: None,
+    })
+}
+
+/// The composer document of the unformatted text `text`, one line object per text line. A
+/// reader whose Markdown rendering of it differs falls back to the same plain text.
+fn plain_composer_document(text: &str) -> VersionedJson {
+    let lines = text
+        .split('\n')
+        .map(|line| {
+            let runs = if line.is_empty() {
+                Vec::new()
+            } else {
+                vec![serde_json::json!({ "text": line, "marks": [] })]
+            };
+            serde_json::json!({ "runs": runs })
+        })
+        .collect::<Vec<_>>();
+    VersionedJson {
+        schema_version: COMPOSER_DOCUMENT_SCHEMA_VERSION,
+        value: serde_json::json!({ "lines": lines }),
+    }
+}
+
+/// Ends on this device the work a person cancelled with `cancelled`: drains the revocations of
+/// the cancelled delegated work, delivers the delegation outcomes the cancel queued, and stops
+/// the provider session of the latest run held here. `stop_label` prefixes the stop command
+/// id, so repeated stops for one reason share an id.
+pub(super) async fn end_cancelled_work(
+    runs: &AgentRuns,
+    db_url: &str,
+    pool: &SqlitePool,
+    cancelled: CancelledWork,
+    stop_label: &str,
+) -> ChatResult<()> {
+    let assignment_id = &cancelled.assignment.id;
+    if !cancelled.descendants.is_empty() {
+        runs.store().revocation_wake().wake();
+    }
+    let mut settled = cancelled.descendants;
+    settled.insert(assignment_id.as_str().to_owned());
+    deliver_delegation_outcomes_of_assignments(runs, pool, settled);
+    let provider_thread_id: Option<String> = sqlx::query_scalar(
+        "SELECT provider_thread_id FROM chat_agent_runs
+         WHERE assignment_id = ? AND provider_thread_id IS NOT NULL
+         ORDER BY run_ordinal DESC LIMIT 1",
+    )
+    .bind(assignment_id.as_str())
+    .fetch_optional(pool)
+    .await
+    .map_err(persistence_error)?
+    .flatten();
+    if let Some(provider_thread_id) = provider_thread_id {
+        let thread_id = ChatThreadId::new(provider_thread_id).map_err(identifier_error)?;
+        let client_command_id =
+            ChatCommandId::new(format!("{stop_label}:{}", assignment_id.as_str()))
+                .map_err(identifier_error)?;
+        let stop_runs = runs.clone();
+        let stop_db_url = db_url.to_owned();
+        stop_runs.store().clone().spawn(async move {
+            let _ = super::super::interaction_commands::chat_stop_session(
+                &stop_runs,
+                stop_db_url,
+                thread_id,
+                false,
+                client_command_id,
+            )
+            .await;
+        });
+    }
+    Ok(())
+}
+
+/// Refuses active writes to `assignment_id` from a device other than its executing device. An
+/// assignment without one belongs to the device that holds its device-local dispatch job.
+pub(super) async fn require_executing_device(
+    pool: &SqlitePool,
+    assignment_id: &ChatWorkAssignmentId,
+    device_id: &str,
+) -> ChatResult<()> {
+    let executes_here = match read_assignment_executing_device(pool, assignment_id.as_str()).await?
+    {
+        Some(executing_device_id) => executing_device_id == device_id,
+        None => sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM chat_assignment_dispatch_jobs WHERE assignment_id = ?)",
+        )
+        .bind(assignment_id.as_str())
+        .fetch_one(pool)
+        .await
+        .map_err(persistence_error)?,
+    };
+    if executes_here {
+        Ok(())
+    } else {
+        Err(ChatError::new(
+            ChatErrorCode::Conflict,
+            "This work runs on another device",
+            true,
+        ))
+    }
+}
+
+pub(super) async fn retry_assignment(
+    runs: &AgentRuns,
+    db_url: String,
+    assignment_id: ChatWorkAssignmentId,
+    expected_revision: u64,
+) -> ChatResult<ChatWorkAssignmentRead> {
+    let dispatch_runs = runs.clone();
+    let dispatch_db_url = db_url.clone();
+    let device_id = this_device_id(runs.store())?;
+    let pool = chat_pool(runs.store(), db_url).await?;
+    let writers = chat_writers(runs.store(), &pool).await?;
+    let now = now_timestamp()?;
+    let retried_id = persist_retry(
+        &pool,
+        &assignment_id,
+        expected_revision,
+        PostingDevice::this_device(&device_id, &writers),
+        &now,
+    )
+    .await?;
+    let retried = read_assignment(&pool, &retried_id).await?;
+    dispatch_runs.store().clone().spawn(async move {
+        let _ = dispatch_assignment_job(&dispatch_runs, dispatch_db_url, retried_id).await;
+    });
+    Ok(retried)
+}
+
+/// Queues the failed or cancelled assignment `assignment_id` again on `device`, returning the
+/// assignment that runs. Work whose executing device can no longer write Chat moves to a
+/// successor `device` runs, since an executing device never changes.
+pub(super) async fn persist_retry(
+    pool: &SqlitePool,
+    assignment_id: &ChatWorkAssignmentId,
+    expected_revision: u64,
+    device: PostingDevice<'_>,
+    now: &UtcTimestamp,
+) -> ChatResult<ChatWorkAssignmentId> {
+    let providers = device.chat_writers.providers();
+    let current = read_assignment(pool, assignment_id).await?;
+    if !matches!(
+        current.state,
+        ChatWorkAssignmentState::Failed | ChatWorkAssignmentState::Cancelled
+    ) {
+        return Err(ChatError::new(
+            ChatErrorCode::InvalidStateTransition,
+            "Only failed or cancelled work can be retried",
+            true,
+        ));
+    }
+    let executing_device_id =
+        read_assignment_executing_device(pool, assignment_id.as_str()).await?;
+    if device.runs_new_work() && stranded_executor(executing_device_id.as_deref(), device) {
+        if current.revision != expected_revision {
+            return Err(ChatError::new(
+                ChatErrorCode::StaleRevision,
+                "The assignment changed before retry",
+                true,
+            ));
+        }
+        let mut transaction = pool.begin().await.map_err(persistence_error)?;
+        let successor = reroute_assignment(&mut transaction, &current, device, now)
+            .await?
+            .ok_or_else(|| {
+                ChatError::new(
+                    ChatErrorCode::Conflict,
+                    "This work already moved to another assignment",
+                    true,
+                )
+            })?;
+        transaction.commit().await.map_err(persistence_error)?;
+        return Ok(successor);
+    }
+    require_executing_device(pool, assignment_id, device.id).await?;
+    let mut transaction = pool.begin().await.map_err(persistence_error)?;
+    let retry = format!(
+        "UPDATE chat_work_assignments
+         SET state = 'queued', state_reason = NULL, settled_at = NULL,
+             revision = revision + 1, updated_at = ?
+         WHERE id = ? AND revision = ? AND state IN ({})",
+        sources_sql(ChatWorkAssignmentState::Queued)
+    );
+    let updated = sqlx::query(sqlx::AssertSqlSafe(retry.as_str()))
+        .bind(now.as_str())
+        .bind(assignment_id.as_str())
+        .bind(i64_value(expected_revision)?)
+        .execute(&mut *transaction)
+        .await
+        .map_err(persistence_error)?;
+    if updated.rows_affected() != 1 {
+        return Err(ChatError::new(
+            ChatErrorCode::StaleRevision,
+            "The assignment changed before retry",
+            true,
+        ));
+    }
+    queue_dispatch_here(&mut transaction, assignment_id, providers, now).await?;
+    transaction.commit().await.map_err(persistence_error)?;
+    Ok(assignment_id.clone())
+}
+
+/// Queues the dispatch of `assignment_id` on this device, first freezing its context when the
+/// assignment arrived from the device that created it.
+async fn queue_dispatch_here(
+    transaction: &mut Transaction<'_, Sqlite>,
+    assignment_id: &ChatWorkAssignmentId,
+    providers: &DeviceProviders,
+    now: &UtcTimestamp,
+) -> ChatResult<()> {
+    let row = sqlx::query(
+        "SELECT assignment.reply_thread_id, assignment.agent_id,
+                assignment.triggering_message_item_id,
+                EXISTS(
+                  SELECT 1 FROM chat_assignment_context_packages package
+                  WHERE package.assignment_id = assignment.id
+                ) AS has_context
+         FROM chat_work_assignments assignment WHERE assignment.id = ?",
+    )
+    .bind(assignment_id.as_str())
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(persistence_error)?;
+    if !row
+        .try_get::<bool, _>("has_context")
+        .map_err(persistence_error)?
+    {
+        let reply_thread_id = ChatReplyThreadId::new(
+            row.try_get::<String, _>("reply_thread_id")
+                .map_err(persistence_error)?,
+        )
+        .map_err(identifier_error)?;
+        let agent_id = ChatParticipantId::new(
+            row.try_get::<String, _>("agent_id")
+                .map_err(persistence_error)?,
+        )
+        .map_err(identifier_error)?;
+        let message_item_id = ChatConversationItemId::new(
+            row.try_get::<String, _>("triggering_message_item_id")
+                .map_err(persistence_error)?,
+        )
+        .map_err(identifier_error)?;
+        let outcome = freeze_context_package(
+            transaction,
+            super::context::WorkToFreeze {
+                assignment_id,
+                reply_thread_id: &reply_thread_id,
+                triggering_message_item_id: &message_item_id,
+                agent_id: &agent_id,
+            },
+            None,
+            providers,
+            now,
+        )
+        .await?;
+        if outcome == FreezeOutcome::ParentAuthorityRevoked {
+            return Ok(());
+        }
+    }
+    sqlx::query(
+        "INSERT INTO chat_assignment_dispatch_jobs
+            (id, assignment_id, state, available_at, created_at, updated_at)
+         VALUES (?, ?, 'queued', ?, ?, ?)
+         ON CONFLICT(assignment_id) DO UPDATE SET
+            state = 'queued', available_at = excluded.available_at,
+            claimed_at = NULL, claim_token = NULL, last_error = NULL,
+            updated_at = excluded.updated_at",
+    )
+    .bind(new_id("dispatch")?)
+    .bind(assignment_id.as_str())
+    .bind(now.as_str())
+    .bind(now.as_str())
+    .bind(now.as_str())
+    .execute(&mut **transaction)
+    .await
+    .map_err(persistence_error)?;
+    Ok(())
+}
+
+/// Starts the assignment work sync handed to this device: queued assignments it executes
+/// dispatch, and pending inputs reach the runs it holds. Work for other devices is left alone.
+pub(crate) fn start_synced_assignment_work(runs: &AgentRuns, work: SyncedAssignmentWork) {
+    if runs.store().vault().vault_path().is_err() {
+        return;
+    }
+    let runs = runs.clone();
+    runs.store().clone().spawn(async move {
+        if let Err(error) = run_synced_assignment_work(&runs, work).await {
+            eprintln!("Synced Chat assignment work did not start: {error}");
+        }
+    });
+}
+
+/// Delivers the delegation outcomes that settling the run on `thread_id` queued for parent
+/// assignments, so a parent running here receives its child's result without waiting for the
+/// next recovery pass. Delivery skips parents this device does not execute.
+pub(crate) fn deliver_delegation_outcomes_of_thread(
+    runs: &AgentRuns,
+    pool: &SqlitePool,
+    thread_id: &ChatThreadId,
+) {
+    let runs = runs.clone();
+    let pool = pool.clone();
+    let thread_id = thread_id.clone();
+    runs.store().clone().spawn(async move {
+        let parents = match delegated_assignments_of_thread(&pool, &thread_id).await {
+            Ok(children) => parents_with_pending_outcomes(&pool, &children).await,
+            Err(error) => Err(error),
+        };
+        route_pending_outcomes(&runs, parents);
+    });
+}
+
+/// Delivers the delegation outcomes that settling the assignments `assignment_ids` queued for
+/// their parents, for every local settle point other than a run's turn or session end: a
+/// person's state change or cancel, a revocation, and a failed or refused dispatch. Ids of work
+/// that is not delegated, or whose outcome queued no input, deliver nothing.
+pub(crate) fn deliver_delegation_outcomes_of_assignments(
+    runs: &AgentRuns,
+    pool: &SqlitePool,
+    assignment_ids: BTreeSet<String>,
+) {
+    if assignment_ids.is_empty() {
+        return;
+    }
+    let runs = runs.clone();
+    let pool = pool.clone();
+    runs.store().clone().spawn(async move {
+        let parents = parents_with_pending_outcomes(&pool, &assignment_ids).await;
+        route_pending_outcomes(&runs, parents);
+    });
+}
+
+/// Routes the pending inputs of `parents` to the work this device runs.
+fn route_pending_outcomes(runs: &AgentRuns, parents: ChatResult<BTreeSet<String>>) {
+    match parents {
+        Ok(routed) if routed.is_empty() => {}
+        Ok(routed) => start_synced_assignment_work(
+            runs,
+            SyncedAssignmentWork {
+                routed,
+                ..SyncedAssignmentWork::default()
+            },
+        ),
+        Err(error) => eprintln!("Chat delegation outcomes were not delivered: {error}"),
+    }
+}
+
+/// Starts a new run for the work on the provider thread `thread_id` whose asking turn just
+/// ended after a person already answered, since the answer found no working run to reach.
+pub(crate) fn resume_answered_work_of_thread(
+    runs: &AgentRuns,
+    pool: &SqlitePool,
+    thread_id: &ChatThreadId,
+) {
+    let runs = runs.clone();
+    let pool = pool.clone();
+    let thread_id = thread_id.clone();
+    runs.store().clone().spawn(async move {
+        let waiting = sqlx::query_scalar::<_, String>(
+            "SELECT DISTINCT assignment.id
+             FROM chat_agent_runs run
+             JOIN chat_work_assignments assignment ON assignment.id = run.assignment_id
+             WHERE run.provider_thread_id = ? AND assignment.state = 'waiting_for_answer'",
+        )
+        .bind(thread_id.as_str())
+        .fetch_all(&pool)
+        .await
+        .map_err(persistence_error);
+        let result = match waiting {
+            Ok(assignment_ids) => {
+                let db_url = format!("sqlite:{}", ganbaru_vault::APP_SQLITE_FILE);
+                resume_answered_assignments(&runs, db_url, assignment_ids).await
+            }
+            Err(error) => Err(error),
+        };
+        if let Err(error) = result {
+            eprintln!("Answered Chat work did not continue: {error}");
+        }
+    });
+}
+
+/// Continues, once the organizational provider turn `turn_id` ended, the work of its run with
+/// the replies queued behind that turn: when the settled assignment holds pending replies of its
+/// reply thread and this device runs its follow-up, the follow-up takes them and dispatches.
+/// Call it after the turn's settlement committed.
+pub(crate) fn continue_queued_replies_after_turn(runs: &AgentRuns, turn_id: &ChatTurnId) {
+    let runs = runs.clone();
+    let turn_id = turn_id.clone();
+    runs.store().clone().spawn(async move {
+        if let Err(error) = continue_queued_replies(&runs, &turn_id).await {
+            eprintln!("Chat replies queued behind a turn did not continue: {error}");
+        }
+    });
+}
+
+/// Starts a new run for each of `assignment_ids` that this device runs and that waits for an
+/// answer a person posted after its asking run ended. Other work is left as it is.
+pub(super) async fn resume_answered_assignments(
+    runs: &AgentRuns,
+    db_url: String,
+    assignment_ids: impl IntoIterator<Item = String>,
+) -> ChatResult<()> {
+    let device_id = this_device_id(runs.store())?;
+    let pool = chat_pool(runs.store(), db_url.clone()).await?;
+    for assignment_id in assignment_ids {
+        let assignment_id = ChatWorkAssignmentId::new(assignment_id).map_err(identifier_error)?;
+        if !requeue_answered(&pool, &assignment_id, &device_id).await? {
+            continue;
+        }
+        if let Err(error) =
+            dispatch_assignment_job(runs, db_url.clone(), assignment_id.clone()).await
+        {
+            eprintln!(
+                "Answered Chat assignment {} did not start: {error}",
+                assignment_id.as_str()
+            );
+        }
+    }
+    Ok(())
+}
+
+async fn continue_queued_replies(runs: &AgentRuns, turn_id: &ChatTurnId) -> ChatResult<()> {
+    let db_url = format!("sqlite:{}", ganbaru_vault::APP_SQLITE_FILE);
+    let pool = chat_pool(runs.store(), db_url.clone()).await?;
+    let Some(assignment_id) = sqlx::query_scalar::<_, String>(
+        "SELECT assignment_id FROM chat_agent_runs WHERE provider_turn_id = ?",
+    )
+    .bind(turn_id.as_str())
+    .fetch_optional(&pool)
+    .await
+    .map_err(persistence_error)?
+    else {
+        return Ok(());
+    };
+    let assignment_id = ChatWorkAssignmentId::new(assignment_id).map_err(identifier_error)?;
+    let device_id = this_device_id(runs.store())?;
+    let writers = chat_writers(runs.store(), &pool).await?;
+    let device = PostingDevice::this_device(&device_id, &writers);
+    let now = now_timestamp()?;
+    if let Some(follow_up) = continue_stranded_replies(&pool, &assignment_id, device, &now).await? {
+        dispatch_assignment_job(runs, db_url, follow_up).await?;
+    }
+    Ok(())
+}
+
+/// Queues `assignment_id` again on the device `device_id` when it waits for an answer that
+/// arrived after its asking run ended, reporting whether it did.
+async fn requeue_answered(
+    pool: &SqlitePool,
+    assignment_id: &ChatWorkAssignmentId,
+    device_id: &str,
+) -> ChatResult<bool> {
+    let now = now_timestamp()?;
+    let mut transaction = pool
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(persistence_error)?;
+    let queued = requeue_answered_assignment(
+        &mut transaction,
+        assignment_id.as_str(),
+        device_id,
+        now.as_str(),
+    )
+    .await?;
+    transaction.commit().await.map_err(persistence_error)?;
+    Ok(queued)
+}
+
+/// Queues again the answered work this device runs whose asking run ended, so the recovery pass
+/// that follows starts it. Returns how many it queued.
+async fn requeue_answered_work(pool: &SqlitePool, device_id: &str) -> ChatResult<u32> {
+    let waiting = sqlx::query_scalar::<_, String>(
+        "SELECT DISTINCT assignment.id
+         FROM chat_work_assignments assignment
+         JOIN chat_work_assignment_inputs input ON input.assignment_id = assignment.id
+         WHERE assignment.state = 'waiting_for_answer'
+           AND coalesce(assignment.executing_device_id, ?1) = ?1
+           AND input.routing_kind IN ('steer', 'queued_continuation')
+           AND input.delivery_state = 'pending' AND input.held = 0
+         ORDER BY assignment.id LIMIT ?2",
+    )
+    .bind(device_id)
+    .bind(i64::from(TAKEOVER_BATCH_SIZE))
+    .fetch_all(pool)
+    .await
+    .map_err(persistence_error)?;
+    let mut queued = 0_u32;
+    for raw_id in waiting {
+        let outcome = match ChatWorkAssignmentId::new(raw_id.as_str()) {
+            Ok(assignment_id) => requeue_answered(pool, &assignment_id, device_id).await,
+            Err(error) => Err(identifier_error(error)),
+        };
+        match outcome {
+            Ok(true) => queued = queued.saturating_add(1),
+            Ok(false) => {}
+            Err(error) => skip_recovery_row("Chat answered work recovery", &raw_id, &error),
+        }
+    }
+    Ok(queued)
+}
+
+/// Reads the delegated assignments whose runs used the provider thread `thread_id`.
+async fn delegated_assignments_of_thread(
+    pool: &SqlitePool,
+    thread_id: &ChatThreadId,
+) -> ChatResult<BTreeSet<String>> {
+    let children = sqlx::query_scalar::<_, String>(
+        "SELECT DISTINCT child.id
+         FROM chat_agent_runs run
+         JOIN chat_work_assignments child ON child.id = run.assignment_id
+         WHERE run.provider_thread_id = ? AND child.parent_assignment_id IS NOT NULL",
+    )
+    .bind(thread_id.as_str())
+    .fetch_all(pool)
+    .await
+    .map_err(persistence_error)?;
+    Ok(children.into_iter().collect())
+}
+
+/// Reads the parents that hold a pending outcome input of one of the delegated assignments
+/// `child_ids`. Ids of undelegated work are skipped.
+pub(super) async fn parents_with_pending_outcomes(
+    pool: &SqlitePool,
+    child_ids: &BTreeSet<String>,
+) -> ChatResult<BTreeSet<String>> {
+    let mut parents = BTreeSet::new();
+    for child_id in child_ids {
+        let parent_id: Option<String> = sqlx::query_scalar(
+            "SELECT parent.id
+             FROM chat_work_assignments child
+             JOIN chat_work_assignments parent ON parent.id = child.parent_assignment_id
+             WHERE child.id = ?1 AND EXISTS(
+               SELECT 1 FROM chat_work_assignment_inputs
+               WHERE assignment_id = parent.id AND message_item_id LIKE ?2
+                 AND delivery_state = 'pending'
+             )",
+        )
+        .bind(child_id)
+        .bind(outcome_item_id_pattern(child_id)?)
+        .fetch_optional(pool)
+        .await
+        .map_err(persistence_error)?;
+        parents.extend(parent_id);
+    }
+    Ok(parents)
+}
+
+/// Moves the replies left pending on `assignment_id` after its turn ended onto the follow-up
+/// `device` runs, and returns the follow-up to dispatch. Both the turn-end hook and sync, which
+/// may bring a queued reply after that hook ran, call it. The follow-up's id derives from its
+/// trigger and the settled assignment, so when both meet on one assignment only one follow-up
+/// is created: the later call finds nothing left to move, or its insert of the same id fails
+/// and rolls back.
+pub(super) async fn continue_stranded_replies(
+    pool: &SqlitePool,
+    assignment_id: &ChatWorkAssignmentId,
+    device: PostingDevice<'_>,
+    now: &UtcTimestamp,
+) -> ChatResult<Option<ChatWorkAssignmentId>> {
+    if stranded_follow_up_ids(pool, device, Some(assignment_id), "", 1)
+        .await?
+        .is_empty()
+    {
+        return Ok(None);
+    }
+    recover_follow_up(pool, assignment_id, device, now).await
+}
+
+/// Reason recorded on this device's authorizations of an assignment whose concurrent starts
+/// merged onto another executing device.
+pub(super) const MOVED_EXECUTOR_REASON: &str = "The work assignment runs on another device";
+
+/// Stops this device's work on `assignment_id` when sync merged it onto another executing
+/// device, as when two devices started the same mention concurrently: it ends the device-local
+/// dispatch job and revokes the device-local authorizations with their revocation jobs, so the
+/// drain stops the run this device started. Both are device-local, so the executing device keeps
+/// its run. Returns whether anything ended.
+pub(super) async fn release_moved_assignment(
+    pool: &SqlitePool,
+    assignment_id: &ChatWorkAssignmentId,
+    device_id: &str,
+) -> ChatResult<bool> {
+    let now = now_timestamp()?;
+    let mut transaction = pool.begin().await.map_err(persistence_error)?;
+    let moved: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+           SELECT 1 FROM chat_work_assignments
+           WHERE id = ? AND executing_device_id IS NOT NULL AND executing_device_id <> ?
+         )",
+    )
+    .bind(assignment_id.as_str())
+    .bind(device_id)
+    .fetch_one(&mut *transaction)
+    .await
+    .map_err(persistence_error)?;
+    if !moved {
+        transaction.rollback().await.map_err(persistence_error)?;
+        return Ok(false);
+    }
+    let end_jobs = format!(
+        "UPDATE chat_assignment_dispatch_jobs SET state = 'cancelled', updated_at = ?
+         WHERE assignment_id = ? AND state IN ({})",
+        sources_sql(ChatDispatchJobState::Cancelled)
+    );
+    let ended_jobs = sqlx::query(sqlx::AssertSqlSafe(end_jobs.as_str()))
+        .bind(now.as_str())
+        .bind(assignment_id.as_str())
+        .execute(&mut *transaction)
+        .await
+        .map_err(persistence_error)?
+        .rows_affected();
+    let revoked = ganbaru_chat::coordination::revocation::revoke_assignment_authorizations(
+        &mut transaction,
+        assignment_id.as_str(),
+        now.as_str(),
+        MOVED_EXECUTOR_REASON,
+    )
+    .await?;
+    transaction.commit().await.map_err(persistence_error)?;
+    Ok(ended_jobs > 0 || revoked > 0)
+}
+
+async fn run_synced_assignment_work(
+    runs: &AgentRuns,
+    work: SyncedAssignmentWork,
+) -> ChatResult<()> {
+    let providers = &read_device_providers(runs.store());
+    let db_url = format!("sqlite:{}", ganbaru_vault::APP_SQLITE_FILE);
+    let device_id = this_device_id(runs.store())?;
+    let pool = chat_pool(runs.store(), db_url.clone()).await?;
+    if work.push_approvals_lapsed {
+        let now = now_timestamp()?;
+        let mut connection = pool.acquire().await.map_err(persistence_error)?;
+        ganbaru_chat::sync_effects::revoke_lapsed_push_approvals(&mut connection, now.as_str())
+            .await?;
+    }
+    if work.remembered_approvals_lapsed {
+        let now = now_timestamp()?;
+        let mut connection = pool.acquire().await.map_err(persistence_error)?;
+        ganbaru_chat::sync_effects::revoke_lapsed_remembered_approvals(
+            &mut connection,
+            now.as_str(),
+        )
+        .await?;
+    }
+    let mut released = false;
+    for assignment_id in work.queued.iter().chain(&work.started) {
+        let assignment_id =
+            ChatWorkAssignmentId::new(assignment_id.clone()).map_err(identifier_error)?;
+        released |= release_moved_assignment(&pool, &assignment_id, &device_id).await?;
+    }
+    if released {
+        crate::sync::RevocationWake::wake_revocation_drain(runs.store());
+    }
+    let mut unadopted = BTreeSet::new();
+    for assignment_id in work.queued {
+        let assignment_id = ChatWorkAssignmentId::new(assignment_id).map_err(identifier_error)?;
+        if adopt_synced_assignment(&pool, &assignment_id, providers, &device_id).await? {
+            dispatch_assignment_job(runs, db_url.clone(), assignment_id).await?;
+        } else {
+            unadopted.insert(assignment_id.as_str().to_owned());
+        }
+    }
+    let mut routed = work.routed;
+    // Work that failed to adopt here settled with an outcome its parent is waiting on.
+    match parents_with_pending_outcomes(&pool, &unadopted).await {
+        Ok(parents) => routed.extend(parents),
+        Err(error) => eprintln!("Outcomes of unadopted Chat work were not routed: {error}"),
+    }
+    for child_id in &work.delegated {
+        match report_synced_delegation_outcome(&pool, child_id, &device_id).await {
+            Ok(Some(parent_id)) => {
+                routed.insert(parent_id.as_str().to_owned());
+            }
+            Ok(None) => {}
+            Err(error) => eprintln!(
+                "The outcome of delegated Chat assignment {child_id} was not reported: {error}"
+            ),
+        }
+    }
+    let writers = chat_writers(runs.store(), &pool).await?;
+    let device = PostingDevice::this_device(&device_id, &writers);
+    for reference_id in &work.mentions {
+        match mentions::start_granted_mention(&pool, reference_id, device).await {
+            Ok(Some(assignment_id)) => {
+                if let Err(error) =
+                    dispatch_assignment_job(runs, db_url.clone(), assignment_id).await
+                {
+                    eprintln!("Work another person asked for did not dispatch: {error}");
+                }
+            }
+            Ok(None) => {}
+            Err(error) => eprintln!("A mention of a published agent did not start work: {error}"),
+        }
+    }
+    for assignment_id in &routed {
+        let assignment_id =
+            ChatWorkAssignmentId::new(assignment_id.clone()).map_err(identifier_error)?;
+        // A reply queued behind a turn that already ended continues the work here, since the
+        // turn-end hook ran before sync brought it.
+        let now = now_timestamp()?;
+        match continue_stranded_replies(&pool, &assignment_id, device, &now).await {
+            Ok(Some(follow_up)) => {
+                if let Err(error) = dispatch_assignment_job(runs, db_url.clone(), follow_up).await {
+                    eprintln!(
+                        "Follow-up of synced Chat assignment {} did not dispatch: {error}",
+                        assignment_id.as_str()
+                    );
+                }
+                continue;
+            }
+            Ok(None) => {}
+            Err(error) => {
+                eprintln!(
+                    "Synced replies of Chat assignment {} did not continue: {error}",
+                    assignment_id.as_str()
+                );
+                continue;
+            }
+        }
+        if let Err(error) =
+            deliver_pending_assignment_inputs(runs, db_url.clone(), &pool, &assignment_id).await
+        {
+            eprintln!(
+                "Synced input of Chat assignment {} was not delivered: {error}",
+                assignment_id.as_str()
+            );
+        }
+    }
+    // An answer posted on another device reaches work whose asking run already ended.
+    resume_answered_assignments(runs, db_url, routed).await
+}
+
+/// Reports the outcome of the delegated `child_id` that settled on another device when this
+/// device executes its parent, returning the parent when its outcome queued an input. Writing it
+/// here after the apply lets it replicate, and its ids derive from the child, so a copy another
+/// device wrote merges into one.
+pub(super) async fn report_synced_delegation_outcome(
+    pool: &SqlitePool,
+    child_id: &str,
+    device_id: &str,
+) -> ChatResult<Option<ChatWorkAssignmentId>> {
+    let now = now_timestamp()?;
+    let mut transaction = pool.begin().await.map_err(persistence_error)?;
+    let parent_executes_here: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+           SELECT 1 FROM chat_work_assignments child
+           JOIN chat_work_assignments parent ON parent.id = child.parent_assignment_id
+           WHERE child.id = ? AND parent.executing_device_id = ?
+         )",
+    )
+    .bind(child_id)
+    .bind(device_id)
+    .fetch_one(&mut *transaction)
+    .await
+    .map_err(persistence_error)?;
+    if !parent_executes_here {
+        transaction.rollback().await.map_err(persistence_error)?;
+        return Ok(None);
+    }
+    let outcome = post_delegation_outcome(&mut transaction, child_id, now.as_str()).await?;
+    transaction.commit().await.map_err(persistence_error)?;
+    Ok(outcome
+        .filter(|outcome| outcome.input_queued)
+        .map(|outcome| outcome.parent_assignment_id))
+}
+
+/// Starts the work of the mention `message_item_id` of `agent_id` on this device: the Start
+/// action for a mention whose post recorded no assignment, since its agent has no home
+/// device and the posting device does not execute assignments.
+pub(super) async fn start_mentioned_assignment(
+    runs: &AgentRuns,
+    db_url: String,
+    message_item_id: ChatConversationItemId,
+    agent_id: ChatParticipantId,
+) -> ChatResult<ChatWorkAssignmentRead> {
+    let dispatch_runs = runs.clone();
+    let dispatch_db_url = db_url.clone();
+    let device_id = this_device_id(runs.store())?;
+    let pool = chat_pool(runs.store(), db_url).await?;
+    let writers = chat_writers(runs.store(), &pool).await?;
+    let now = now_timestamp()?;
+    let assignment_id = persist_started_assignment(
+        &pool,
+        &message_item_id,
+        &agent_id,
+        PostingDevice::this_device(&device_id, &writers),
+        &now,
+    )
+    .await?;
+    let started = read_assignment(&pool, &assignment_id).await?;
+    dispatch_runs.store().clone().spawn(async move {
+        let _ = dispatch_assignment_job(&dispatch_runs, dispatch_db_url, assignment_id).await;
+    });
+    Ok(started)
+}
+
+/// Writes the assignment the Start action creates for the mention `message_item_id` of
+/// `agent_id`, executed by `device`. A mention that already routed to work starts again
+/// only when that work's executing device can no longer write Chat: its work then moves to a
+/// successor `device` runs.
+pub(super) async fn persist_started_assignment(
+    pool: &SqlitePool,
+    message_item_id: &ChatConversationItemId,
+    agent_id: &ChatParticipantId,
+    device: PostingDevice<'_>,
+    now: &UtcTimestamp,
+) -> ChatResult<ChatWorkAssignmentId> {
+    let row = sqlx::query(
+        "SELECT item.conversation_id,
+                coalesce(item.reply_thread_id, (
+                  SELECT thread.id FROM chat_reply_threads thread
+                  WHERE thread.root_item_id = item.id
+                )) AS reply_thread_id,
+                EXISTS(
+                  SELECT 1
+                  FROM chat_communication_messages message
+                  JOIN chat_message_references reference
+                    ON reference.message_revision_id = message.current_revision_id
+                  JOIN chat_participant_reference_targets target
+                    ON target.reference_id = reference.id
+                  WHERE message.item_id = item.id AND target.participant_id = ?
+                ) AS mentions_agent,
+                (
+                  SELECT input.assignment_id FROM chat_work_assignment_inputs input
+                  WHERE input.message_item_id = item.id
+                ) AS routed_assignment_id
+         FROM chat_conversation_items item WHERE item.id = ?",
+    )
+    .bind(agent_id.as_str())
+    .bind(message_item_id.as_str())
+    .fetch_optional(pool)
+    .await
+    .map_err(persistence_error)?
+    .ok_or_else(|| ChatError::new(ChatErrorCode::NotFound, "Message not found", true))?;
+    let reply_thread_id: Option<String> =
+        row.try_get("reply_thread_id").map_err(persistence_error)?;
+    let (Some(reply_thread_id), true) = (
+        reply_thread_id,
+        row.try_get::<bool, _>("mentions_agent")
+            .map_err(persistence_error)?,
+    ) else {
+        return Err(ChatError::validation(
+            "messageItemId",
+            "This message does not mention the agent in a reply thread",
+        ));
+    };
+    let routed_assignment_id: Option<String> = row
+        .try_get("routed_assignment_id")
+        .map_err(persistence_error)?;
+    let reply_thread_id = ChatReplyThreadId::new(reply_thread_id).map_err(identifier_error)?;
+    let conversation_id = ChatConversationId::new(
+        row.try_get::<String, _>("conversation_id")
+            .map_err(persistence_error)?,
+    )
+    .map_err(identifier_error)?;
+    require_participating_agent(
+        &mut *pool.acquire().await.map_err(persistence_error)?,
+        &conversation_id,
+        agent_id,
+    )
+    .await?;
+    if let Some(routed_assignment_id) = routed_assignment_id {
+        let routed_assignment_id =
+            ChatWorkAssignmentId::new(routed_assignment_id).map_err(identifier_error)?;
+        return take_over_routed_assignment(pool, &routed_assignment_id, agent_id, device, now)
+            .await;
+    }
+    let latest = read_active_or_latest_assignment(pool, &reply_thread_id).await?;
+    if latest
+        .as_ref()
+        .is_some_and(|assignment| assignment.state.accepts_continuation())
+    {
+        return Err(ChatError::new(
+            ChatErrorCode::Conflict,
+            "This reply thread already has active work",
+            true,
+        ));
+    }
+    let mut transaction = pool.begin().await.map_err(persistence_error)?;
+    let assignment_id = create_assignment(
+        &mut transaction,
+        NewAssignment {
+            reply_thread_id: &reply_thread_id,
+            message_item_id,
+            agent_id,
+            latest_assignment: latest.as_ref(),
+            executing_device_id: device.id,
+            execution_target: None,
+            poster_participant_id: None,
+            delegation: None,
+        },
+        device,
+        now,
+    )
+    .await?;
+    transaction.commit().await.map_err(persistence_error)?;
+    Ok(assignment_id)
+}
+
+/// Moves the work of `assignment_id`, which a mention of `agent_id` already routed to, onto
+/// a successor `device` runs. Only work that is still active and whose executing device can no
+/// longer write Chat moves; finished work and work a Chat writer runs refuse the Start.
+async fn take_over_routed_assignment(
+    pool: &SqlitePool,
+    assignment_id: &ChatWorkAssignmentId,
+    agent_id: &ChatParticipantId,
+    device: PostingDevice<'_>,
+    now: &UtcTimestamp,
+) -> ChatResult<ChatWorkAssignmentId> {
+    let routed = read_assignment(pool, assignment_id).await?;
+    let executor = read_assignment_executing_device(pool, assignment_id.as_str()).await?;
+    if routed.agent.id != *agent_id
+        || !routed.state.accepts_continuation()
+        || !device.runs_new_work()
+        || !stranded_executor(executor.as_deref(), device)
+    {
+        return Err(ChatError::new(
+            ChatErrorCode::Conflict,
+            "This mention already started work",
+            true,
+        ));
+    }
+    let moved_conflict = || {
+        ChatError::new(
+            ChatErrorCode::Conflict,
+            "This work changed before it moved to this device",
+            true,
+        )
+    };
+    let mut transaction = pool.begin().await.map_err(persistence_error)?;
+    let successor = reroute_assignment(&mut transaction, &routed, device, now)
+        .await?
+        .ok_or_else(moved_conflict)?;
+    transaction.commit().await.map_err(persistence_error)?;
+    Ok(successor)
+}

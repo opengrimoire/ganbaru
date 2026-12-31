@@ -192,6 +192,7 @@
     aria-modal="true"
     aria-label={title}
     tabindex="-1"
+    data-floating-root
     onkeydown={handleKeydown}
   >
     <div class="shrink-0 border-b border-border px-4 py-3">

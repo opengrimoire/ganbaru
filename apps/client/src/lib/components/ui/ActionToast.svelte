@@ -1,6 +1,7 @@
 <script lang="ts">
   import X from "@lucide/svelte/icons/x";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { undoShortcut } from "$lib/undo-shortcut";
   import { cn } from "$lib/utils";
 
   const { t } = getLocalization();
@@ -17,6 +18,7 @@
     wrap = false,
     controlsVisible = true,
     reserveActionLabel,
+    undoes = false,
     onAction,
     onDismiss,
     class: className = "",
@@ -36,6 +38,8 @@
     wrap?: boolean;
     controlsVisible?: boolean;
     reserveActionLabel?: string;
+    /** Whether the action undoes what the message reports, so the undo shortcut runs it while the toast shows. */
+    undoes?: boolean;
     onAction?: () => void | Promise<void>;
     onDismiss: () => void;
     /** Extra classes for the toast surface, such as a width cap inside an anchored container. */
@@ -88,6 +92,7 @@
   <span class={cn("min-w-0 flex-1", wrap ? "text-pretty" : "truncate")}><span lang={messageLang} dir={messageDir}>{message}</span></span>
   {#if controlsVisible && actionLabel && onAction}
     <button
+      use:undoShortcut={undoes}
       type="button"
       class={actionButtonClass}
       onclick={() => {

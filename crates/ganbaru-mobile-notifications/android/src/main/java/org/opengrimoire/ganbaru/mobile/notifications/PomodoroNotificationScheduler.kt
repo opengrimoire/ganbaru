@@ -19,19 +19,20 @@ internal const val POMODORO_CHANNEL_ID = "pomodoro-active-v1"
 internal const val POMODORO_ALERTS_CHANNEL_ID = "pomodoro-alerts-v1"
 internal const val POMODORO_NOTIFICATION_ID = 1_500_000_001
 internal const val POMODORO_ALERT_NOTIFICATION_ID = 1_500_000_002
+internal const val POMODORO_RETURN_NOTIFICATION_ID = 1_500_000_005
 private const val POMODORO_NOTIFICATION_STORE = "GANBARU_POMODORO_NOTIFICATION_STORE"
-private const val POMODORO_NOTIFICATION_KEY = "acceptedPhaseV3"
-private const val POMODORO_COPY_KEY = "notificationCopyV2"
+private const val POMODORO_NOTIFICATION_KEY = "acceptedPhaseV5"
+private const val POMODORO_COPY_KEY = "notificationCopyV4"
 private const val POMODORO_COMPLETION_KEY = "lastCompletedPhaseV1"
 private const val POMODORO_ALARM_REQUEST_CODE = 1_500_000_003
 private const val EXTRA_RUN_ID = "ganbaruPomodoroRunId"
 private const val EXTRA_PHASE_ID = "ganbaruPomodoroPhaseId"
 private const val EXTRA_BOUNDARY_EPOCH_MS = "ganbaruPomodoroBoundaryEpochMs"
-private const val MAX_PHASES = 1
+private const val MAX_PHASES = 2
 private const val ACTION_SYNCHRONIZE =
-  "app.ganbaru.mobile_notifications.action.SYNCHRONIZE_POMODORO"
+  "org.opengrimoire.ganbaru.mobile.notifications.action.SYNCHRONIZE_POMODORO"
 private const val ACTION_DELIVER_BOUNDARY =
-  "app.ganbaru.mobile_notifications.action.DELIVER_POMODORO_BOUNDARY"
+  "org.opengrimoire.ganbaru.mobile.notifications.action.DELIVER_POMODORO_BOUNDARY"
 
 internal data class PomodoroNotificationPhase(
   val id: String,
@@ -51,9 +52,13 @@ internal data class PomodoroNotificationCopy(
   val longBreakTitle: String,
   val pausedText: String,
   val resumeLabel: String,
+  val returnLabel: String,
   val focusCompleteTitle: String,
   val breakCompleteTitle: String,
   val sessionCompleteText: String,
+  val pausedReminderTitle: String,
+  val pausedReminderBody: String,
+  val dismissPromptsLabel: String,
 )
 
 internal data class PomodoroNotificationProjection(
@@ -66,6 +71,8 @@ internal data class PomodoroNotificationProjection(
   val isRunning: Boolean,
   /** Whether the paused notification may offer Resume: only a manual pause, which Resume ends. */
   val isResumable: Boolean,
+  /** Whether the pause repeats a reminder: the device that ran the phase quit and left it paused. */
+  val remindsPaused: Boolean,
   /**
    * Whether the distraction blocker's pause setting lifts phase blocking now. Rust computes it from the
    * shared rule, so Android applies it without knowing which pauses qualify.
@@ -73,22 +80,39 @@ internal data class PomodoroNotificationProjection(
   val pauseLiftsBlocking: Boolean,
   val remainingSeconds: Int,
   val totalSeconds: Int,
-  val configJson: String,
+  /** The rhythm of the run, or null for a run that another device executes. */
+  val configJson: String?,
   val phases: List<PomodoroNotificationPhase>,
   val copy: PomodoroNotificationCopy,
 )
 
-/** Return only the accepted current phase, never a future scheduled phase. */
+/**
+ * Return the phase that the projection shows at `now`: the accepted current phase, or the break
+ * that Rust announced after a running focus phase once that phase ended.
+ */
 internal fun acceptedPomodoroPhase(
   projection: PomodoroNotificationProjection,
   now: Long,
 ): PomodoroNotificationPhase? {
   if (projection.remainingSeconds <= 0) return null
-  val phase = projection.phases.singleOrNull() ?: return null
+  val phase = projection.phases.firstOrNull() ?: return null
   if (projection.generatedAtEpochMs > now || phase.startsAtEpochMs > now) return null
   if (now >= projection.eventEndsAtEpochMs) return null
-  if (projection.isRunning && now >= phase.endsAtEpochMs) return null
-  return phase
+  if (!projection.isRunning || now < phase.endsAtEpochMs) return phase
+  return projection.phases.getOrNull(1)?.takeIf { now < it.endsAtEpochMs }
+}
+
+/**
+ * The phase whose rules the blocker keeps after the shown phases of `projection` ended: the last
+ * one that started, until the event ends. A run that waits for the user thus stays blocked.
+ */
+internal fun heldPhase(
+  projection: PomodoroNotificationProjection,
+  now: Long,
+): Pair<PomodoroNotificationProjection, String>? {
+  if (now >= projection.eventEndsAtEpochMs) return null
+  val phase = projection.phases.lastOrNull { it.startsAtEpochMs <= now } ?: return null
+  return projection to phase.phase
 }
 
 internal object PomodoroNotificationScheduler {
@@ -115,9 +139,13 @@ internal object PomodoroNotificationScheduler {
     .put("longBreakTitle", copy.longBreakTitle)
     .put("pausedText", copy.pausedText)
     .put("resumeLabel", copy.resumeLabel)
+    .put("returnLabel", copy.returnLabel)
     .put("focusCompleteTitle", copy.focusCompleteTitle)
     .put("breakCompleteTitle", copy.breakCompleteTitle)
     .put("sessionCompleteText", copy.sessionCompleteText)
+    .put("pausedReminderTitle", copy.pausedReminderTitle)
+    .put("pausedReminderBody", copy.pausedReminderBody)
+    .put("dismissPromptsLabel", copy.dismissPromptsLabel)
 
   internal fun decodeCopy(copy: JSONObject): PomodoroNotificationCopy = PomodoroNotificationCopy(
     channelName = copy.getString("channelName"),
@@ -129,14 +157,22 @@ internal object PomodoroNotificationScheduler {
     longBreakTitle = copy.getString("longBreakTitle"),
     pausedText = copy.getString("pausedText"),
     resumeLabel = copy.getString("resumeLabel"),
+    returnLabel = copy.getString("returnLabel"),
     focusCompleteTitle = copy.getString("focusCompleteTitle"),
     breakCompleteTitle = copy.getString("breakCompleteTitle"),
     sessionCompleteText = copy.getString("sessionCompleteText"),
+    pausedReminderTitle = copy.getString("pausedReminderTitle"),
+    pausedReminderBody = copy.getString("pausedReminderBody"),
+    dismissPromptsLabel = copy.getString("dismissPromptsLabel"),
   ).also(::validateCopy)
 
   fun update(context: Context, projection: PomodoroNotificationProjection) {
     validate(projection)
     save(context, projection)
+    // A phase that runs or pauses again ends the wait that the return alert describes.
+    if (acceptedPomodoroPhase(projection, System.currentTimeMillis()) != null) {
+      notificationManager(context).cancel(POMODORO_RETURN_NOTIFICATION_ID)
+    }
     DistractionsPhaseBridge.publish(context, projection)
     PomodoroNotificationService.synchronize(context)
   }
@@ -146,25 +182,55 @@ internal object PomodoroNotificationScheduler {
     return decode(encoded)
   }
 
-  fun cancel(context: Context, keepBoundaryAlert: Boolean = false) {
+  /**
+   * Removes the shown phase. [held] names a phase that ended while its run waits for the user: the
+   * blocker keeps its rules instead of opening the blocked apps.
+   */
+  fun cancel(
+    context: Context,
+    keepBoundaryAlert: Boolean = false,
+    held: Pair<PomodoroNotificationProjection, String>? = null,
+  ) {
     // Without configured copy, persist the stored projection's language before removing it.
     if (!store(context).contains(POMODORO_COPY_KEY)) {
       current(context)?.copy?.let { copy -> configureCopy(context, copy) }
     }
     alarmManager(context).cancel(boundaryIntent(context, null, null))
+    PausedFocusReminderScheduler.hide(context)
     check(store(context).edit().remove(POMODORO_NOTIFICATION_KEY).commit()) {
       "Pomodoro notification state could not be cleared"
     }
     context.stopService(Intent(context, PomodoroNotificationService::class.java))
     notificationManager(context).cancel(POMODORO_NOTIFICATION_ID)
-    if (!keepBoundaryAlert) notificationManager(context).cancel(POMODORO_ALERT_NOTIFICATION_ID)
-    DistractionsPhaseBridge.clear(context)
+    if (!keepBoundaryAlert) {
+      notificationManager(context).cancel(POMODORO_ALERT_NOTIFICATION_ID)
+      notificationManager(context).cancel(POMODORO_RETURN_NOTIFICATION_ID)
+    }
+    if (held == null) {
+      DistractionsPhaseBridge.clear(context)
+    } else {
+      DistractionsPhaseBridge.hold(context, held.first, held.second)
+    }
+  }
+
+  /**
+   * The run waits for the user after a finished phase, so the boundary alerts stay. A phase that
+   * still counts down here has ended on the device that executes the run, so its alert is due now.
+   */
+  fun awaitReturn(context: Context) {
+    // Nothing is shown, so the phase that a completion already holds for the blocker stays.
+    val stored = current(context) ?: return
+    val now = System.currentTimeMillis()
+    val projection = stored.takeIf { it.isRunning }
+    val phase = projection?.let { acceptedPomodoroPhase(it, now) }
+    cancel(context, keepBoundaryAlert = true, held = heldPhase(stored, now))
+    if (projection != null && phase != null) postBoundaryAlert(context, projection, phase, null)
   }
 
   /** A committed closed phase supplies its own reminder input, independently of alarm delivery. */
   fun complete(context: Context, projection: PomodoroNotificationProjection) {
     validate(projection)
-    val phase = projection.phases.single()
+    val phase = projection.phases.first()
     require(!projection.isRunning && projection.remainingSeconds == 0) {
       "Focus completion must describe a committed closed phase"
     }
@@ -173,16 +239,23 @@ internal object PomodoroNotificationScheduler {
     }
     val receipt = completionReceipt(projection.runId, phase.id)
     val previous = current(context)
+    // The run may wait for the user now. A phase that follows replaces what the blocker holds.
+    val held = heldPhase(projection, System.currentTimeMillis())
     if (store(context).getString(POMODORO_COMPLETION_KEY, null) == receipt) {
-      if (previous != null && previous.runId == projection.runId && previous.phases.single().id == phase.id) {
-        cancel(context, keepBoundaryAlert = true)
+      if (previous != null && previous.runId == projection.runId && previous.phases.first().id == phase.id) {
+        cancel(context, keepBoundaryAlert = true, held = held)
       }
       return
     }
-    require(previous == null || (previous.runId == projection.runId && previous.phases.single().id == phase.id)) {
-      "Focus completion belongs to a superseded notification phase"
-    }
-    cancel(context, keepBoundaryAlert = true)
+    // A displayed projection whose phases all ended holds nothing that this completion could replace.
+    val supersedes = previous == null || (
+      previous.runId == projection.runId && (
+        previous.phases.first().id == phase.id
+          || acceptedPomodoroPhase(previous, System.currentTimeMillis()) == null
+        )
+      )
+    require(supersedes) { "Focus completion belongs to a superseded notification phase" }
+    cancel(context, keepBoundaryAlert = true, held = held)
     postBoundaryAlert(context, projection, phase, null)
   }
 
@@ -214,11 +287,15 @@ internal object PomodoroNotificationScheduler {
       it.id == phaseId && it.endsAtEpochMs == boundary
     } ?: return false
     if (projection.runId != runId || boundary <= 0L) return false
-    if (System.currentTimeMillis() < matchingPhase.endsAtEpochMs) {
+    val now = System.currentTimeMillis()
+    if (now < matchingPhase.endsAtEpochMs) {
       synchronize(service, projection, alertBoundary = false)
       return true
     }
-    synchronize(service, projection, alertBoundary = true, completedPhase = matchingPhase)
+    // A late alarm reports the last phase that ended, so a finished announced break is not skipped.
+    val completedPhase = projection.phases
+      .lastOrNull { projection.isRunning && it.endsAtEpochMs <= now } ?: matchingPhase
+    synchronize(service, projection, alertBoundary = true, completedPhase = completedPhase)
     return true
   }
 
@@ -232,6 +309,7 @@ internal object PomodoroNotificationScheduler {
     val now = System.currentTimeMillis()
     if (projection.eventEndsAtEpochMs <= now) {
       alarmManager(context).cancel(boundaryIntent(context, null, null))
+      PausedFocusReminderScheduler.hide(context)
       if (alertBoundary) postBoundaryAlert(context, projection, completedPhase, null)
       clearCurrent(context)
       DistractionsPhaseBridge.clear(context)
@@ -243,14 +321,22 @@ internal object PomodoroNotificationScheduler {
     if (alertBoundary) postBoundaryAlert(context, projection, completedPhase, activePhase)
     if (activePhase == null) {
       alarmManager(context).cancel(boundaryIntent(context, null, null))
+      PausedFocusReminderScheduler.hide(context)
       clearCurrent(context)
-      DistractionsPhaseBridge.clear(context)
+      // The shown phases ended before the event did, so the run waits for the user.
+      val held = heldPhase(projection, now)
+      if (held == null) {
+        DistractionsPhaseBridge.clear(context)
+      } else {
+        DistractionsPhaseBridge.hold(context, held.first, held.second)
+      }
       service.finishSession()
       return
     }
     DistractionsPhaseBridge.publish(context, projection, activePhase)
     postOngoing(service, projection, activePhase, now)
     scheduleBoundary(context, projection, activePhase)
+    PausedFocusReminderScheduler.synchronize(context, projection)
   }
 
   @SuppressLint("InlinedApi")
@@ -318,7 +404,7 @@ internal object PomodoroNotificationScheduler {
     completedPhase: PomodoroNotificationPhase?,
     nextPhase: PomodoroNotificationPhase?,
   ) {
-    val phase = completedPhase ?: projection.phases.single()
+    val phase = completedPhase ?: projection.phases.first()
     val receipt = completionReceipt(projection.runId, phase.id)
     if (store(context).getString(POMODORO_COMPLETION_KEY, null) == receipt) return
     val title = if (completedPhase?.phase == "focus") {
@@ -328,7 +414,7 @@ internal object PomodoroNotificationScheduler {
     }
     val body = nextPhase?.let { phaseTitle(projection.copy, it.phase) }
       ?: projection.copy.sessionCompleteText
-    val notification = Notification.Builder(context, POMODORO_ALERTS_CHANNEL_ID)
+    val builder = Notification.Builder(context, POMODORO_ALERTS_CHANNEL_ID)
       .setSmallIcon(appNotificationIcon(context))
       .setContentTitle(title)
       .setContentText(body)
@@ -337,8 +423,29 @@ internal object PomodoroNotificationScheduler {
       .setContentIntent(launchIntent(context))
       .setOnlyAlertOnce(true)
       .setAutoCancel(true)
-      .build()
-    notificationManager(context).notify(POMODORO_ALERT_NOTIFICATION_ID, notification)
+    // A finished break with event time left waits for the user, who can return from the alert.
+    val returnWindowMs = projection.eventEndsAtEpochMs - System.currentTimeMillis()
+    val offersReturn = nextPhase == null && phase.phase != "focus"
+      && phase.endsAtEpochMs < projection.eventEndsAtEpochMs && returnWindowMs > 0L
+    if (offersReturn) {
+      builder
+        .setTimeoutAfter(returnWindowMs)
+        .addAction(
+          focusReturnAction(
+            context,
+            projection.copy.returnLabel,
+            appNotificationIcon(context),
+            projection.runId,
+            phase.id,
+          ),
+        )
+    }
+    val manager = notificationManager(context)
+    manager.cancel(if (offersReturn) POMODORO_ALERT_NOTIFICATION_ID else POMODORO_RETURN_NOTIFICATION_ID)
+    manager.notify(
+      if (offersReturn) POMODORO_RETURN_NOTIFICATION_ID else POMODORO_ALERT_NOTIFICATION_ID,
+      builder.build(),
+    )
     check(store(context).edit().putString(POMODORO_COMPLETION_KEY, receipt).commit()) {
       "Focus completion receipt could not be persisted"
     }
@@ -380,6 +487,9 @@ internal object PomodoroNotificationScheduler {
     require(!projection.isResumable || !projection.isRunning) {
       "Only a paused Pomodoro phase can offer Resume"
     }
+    require(!projection.remindsPaused || projection.isResumable) {
+      "Only a Pomodoro phase that offers Resume can remind the user"
+    }
     require(!projection.pauseLiftsBlocking || !projection.isRunning) {
       "Only a paused Pomodoro phase can lift distraction blocking"
     }
@@ -402,11 +512,12 @@ internal object PomodoroNotificationScheduler {
     require(projection.remainingSeconds in 0..projection.totalSeconds && projection.totalSeconds > 0) {
       "Pomodoro remaining and total seconds are invalid"
     }
-    validateConfig(projection.configJson)
+    projection.configJson?.let(::validateConfig)
     require(projection.phases.isNotEmpty() && projection.phases.size <= MAX_PHASES) {
       "Pomodoro phase projection must contain 1 to $MAX_PHASES phases"
     }
     val ids = mutableSetOf<String>()
+    val current = projection.phases.first()
     for (phase in projection.phases) {
       require(phase.id.isNotBlank() && phase.id.length <= 128 && ids.add(phase.id)) {
         "Pomodoro phase IDs must be bounded and unique"
@@ -421,8 +532,17 @@ internal object PomodoroNotificationScheduler {
       require(phase.endsAtEpochMs <= projection.eventEndsAtEpochMs) {
         "Pomodoro phase exceeds the event deadline"
       }
-      require(phase.startsAtEpochMs <= projection.generatedAtEpochMs) {
-        "Pomodoro phase must have been accepted before publication"
+      if (phase === current) {
+        require(phase.startsAtEpochMs <= projection.generatedAtEpochMs) {
+          "Pomodoro phase must have been accepted before publication"
+        }
+      } else {
+        require(
+          projection.isRunning && current.phase == "focus" && phase.phase != "focus"
+            && phase.startsAtEpochMs == current.endsAtEpochMs,
+        ) {
+          "Only a running focus phase can announce the break that starts at its end"
+        }
       }
     }
     validateCopy(projection.copy)
@@ -439,9 +559,13 @@ internal object PomodoroNotificationScheduler {
       copy.longBreakTitle,
       copy.pausedText,
       copy.resumeLabel,
+      copy.returnLabel,
       copy.focusCompleteTitle,
       copy.breakCompleteTitle,
       copy.sessionCompleteText,
+      copy.pausedReminderTitle,
+      copy.pausedReminderBody,
+      copy.dismissPromptsLabel,
     )
     require(values.all { it.isNotBlank() && it.length <= 160 }) {
       "Pomodoro notification text must contain 1 to 160 characters"
@@ -500,10 +624,11 @@ internal object PomodoroNotificationScheduler {
     .put("generatedAtEpochMs", projection.generatedAtEpochMs)
     .put("isRunning", projection.isRunning)
     .put("isResumable", projection.isResumable)
+    .put("remindsPaused", projection.remindsPaused)
     .put("pauseLiftsBlocking", projection.pauseLiftsBlocking)
     .put("remainingSeconds", projection.remainingSeconds)
     .put("totalSeconds", projection.totalSeconds)
-    .put("configJson", projection.configJson)
+    .put("configJson", projection.configJson ?: JSONObject.NULL)
     .put("phases", JSONArray().apply {
       projection.phases.forEach { phase ->
         put(JSONObject()
@@ -544,10 +669,11 @@ internal object PomodoroNotificationScheduler {
       generatedAtEpochMs = value.getLong("generatedAtEpochMs"),
       isRunning = value.getBoolean("isRunning"),
       isResumable = value.getBoolean("isResumable"),
+      remindsPaused = value.getBoolean("remindsPaused"),
       pauseLiftsBlocking = value.getBoolean("pauseLiftsBlocking"),
       remainingSeconds = value.getInt("remainingSeconds"),
       totalSeconds = value.getInt("totalSeconds"),
-      configJson = value.getString("configJson"),
+      configJson = if (value.isNull("configJson")) null else value.getString("configJson"),
       phases = phases,
       copy = decodeCopy(copy),
     ).also(::validate)
@@ -555,7 +681,7 @@ internal object PomodoroNotificationScheduler {
     null
   }
 
-  private fun launchIntent(context: Context): PendingIntent? =
+  internal fun launchIntent(context: Context): PendingIntent? =
     context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { intent ->
       intent.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
       PendingIntent.getActivity(

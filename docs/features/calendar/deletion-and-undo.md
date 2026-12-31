@@ -25,7 +25,7 @@ Archives keep the complete event: metadata, task-link kinds and timestamps, Focu
 
 When deletion begins, the event panel closes and a toast reports the pending operation. The calendar shows the final visible result at once, so a scoped operation does not remove occurrences one by one.
 
-After the write succeeds, the toast reports whether events were deleted, archived, or both. It offers `Undo` for five seconds and a dismiss control. Only the latest completed operation can be undone, and a new deletion finalizes the previous one.
+After the write succeeds, the toast reports whether events were deleted, archived, or both. It offers `Undo` for five seconds and a dismiss control. While the toast offers `Undo`, the undo shortcut does the same from anywhere in the app. Only the latest completed operation can be undone, and a new deletion finalizes the previous one.
 
 ## Undo scope
 

@@ -1,18 +1,24 @@
 //! Pure budget matching over native, bounded daily source aggregates.
 
 use chrono::{Datelike, Duration, NaiveDate};
+use ganbaru_distractions_authority::website_categories::{
+    limit_configuration_digest, normalize_host_rule,
+};
 use ganbaru_sync::domains::distractions::{MAX_LIMIT_TEXT_BYTES, is_usage_date};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use crate::app_categories::CategoryMembers;
+use crate::config::MAX_LIMIT_CATEGORIES;
+use crate::contracts::DistractionsDesktopAppCandidate;
 
 pub mod store;
 
 pub const MAX_LIMITS: usize = 256;
 const MAX_ENTRIES: usize = 2_000;
 const MAX_MATCH_NAMES: usize = 64;
-const MAX_MATCH_COMPARISONS: usize = 2_000_000;
+pub(crate) const MAX_MATCH_COMPARISONS: usize = 2_000_000;
 pub const MAX_SOURCE_GROUPS: usize = 10_000;
 pub const MAX_WINDOW_SAMPLES: i64 = 500_000;
 /// Suffix comparisons one window read may spend, so a read of many rows against website rules of
@@ -39,6 +45,10 @@ pub struct LimitEntry {
     pub desktop_app_name: Option<String>,
     #[serde(default)]
     pub desktop_app_match_names: Vec<String>,
+    /// Whether the entry stands for an app of a counted category, whose process names the
+    /// category already vouches for. The vault never stores such an entry.
+    #[serde(skip)]
+    pub from_category: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -53,15 +63,86 @@ pub struct UsageLimit {
     pub minutes_per_day: Option<i64>,
     #[serde(default)]
     pub minutes_per_week: Option<i64>,
+    #[serde(default)]
     pub entries: Vec<LimitEntry>,
+    /// Built-in and custom categories whose sites and apps all count.
+    #[serde(default)]
+    pub categories: Vec<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct LimitsConfig {
     #[serde(default = "enabled_default")]
     pub enabled: bool,
     #[serde(default)]
     pub items: Vec<UsageLimit>,
+    /// What each category covers, read only when a limit counts one.
+    #[serde(skip)]
+    members: CategoryMembers,
+}
+
+impl LimitsConfig {
+    /// Every category that at least one limit counts, once each.
+    fn counted_categories(&self) -> Vec<&str> {
+        let mut seen = HashSet::new();
+        self.items
+            .iter()
+            .flat_map(|limit| &limit.categories)
+            .map(String::as_str)
+            .filter(|id| seen.insert(*id))
+            .collect()
+    }
+
+    /// Whether any limit counts a category.
+    pub fn counts_categories(&self) -> bool {
+        self.items.iter().any(|limit| !limit.categories.is_empty())
+    }
+
+    /// Lets categories cover the desktop apps installed on this computer, beyond the well-known
+    /// ones.
+    pub fn add_installed_apps(&mut self, apps: &[DistractionsDesktopAppCandidate]) {
+        if self.counts_categories() {
+            self.members.add_installed_apps(apps);
+        }
+    }
+
+    /// Android packages the categories of `limit` cover, once each.
+    pub fn category_packages(&self, limit: &UsageLimit) -> Vec<String> {
+        let mut seen = HashSet::new();
+        limit
+            .categories
+            .iter()
+            .flat_map(|id| self.members.packages(id))
+            .filter(|package| seen.insert(package.clone()))
+            .collect()
+    }
+
+    /// The limits with an entry for every desktop app their categories cover, for closing apps.
+    /// Totals keep reading the original limits, where a category is one source.
+    pub fn with_category_desktop_apps(mut self) -> Self {
+        let members = std::mem::take(&mut self.members);
+        for limit in &mut self.items {
+            let mut seen = HashSet::new();
+            let apps = std::mem::take(&mut limit.categories)
+                .into_iter()
+                .flat_map(|id| members.limited_desktop_apps(&id));
+            for app in apps {
+                let id = app.identity();
+                if seen.insert(id.clone()) {
+                    limit.entries.push(LimitEntry {
+                        id,
+                        website_host: None,
+                        mobile_app_name: None,
+                        mobile_app_package: None,
+                        desktop_app_name: Some(app.name),
+                        desktop_app_match_names: app.match_names,
+                        from_category: true,
+                    });
+                }
+            }
+        }
+        self
+    }
 }
 
 /// Rows retain their recorded date; device timezone changes never relabel history.
@@ -86,6 +167,10 @@ pub struct UsageBudgetScope {
     websites: BTreeSet<String>,
     desktop_apps: BTreeSet<String>,
     mobile_apps: BTreeSet<String>,
+    /// Recorded hosts a counted category covers, matched exactly.
+    category_hosts: BTreeSet<String>,
+    /// Whether recorded sources were too many to check them all against the categories.
+    truncated: bool,
 }
 
 impl UsageBudgetScope {
@@ -122,9 +207,36 @@ impl UsageBudgetScope {
         scope
     }
 
+    /// Adds the recorded sources that a counted category covers.
+    fn add_category_sources(
+        &mut self,
+        config: &LimitsConfig,
+        recorded: impl IntoIterator<Item = (String, String)>,
+    ) {
+        let counted = config.counted_categories();
+        for (source_type, source_key) in recorded {
+            if config
+                .members
+                .covering(&counted, &source_type, &source_key)
+                .is_empty()
+            {
+                continue;
+            }
+            match source_type.as_str() {
+                "website" => self.category_hosts.insert(source_key),
+                "desktop-app" => self.desktop_apps.insert(source_key),
+                "mobile-app" => self.mobile_apps.insert(source_key),
+                _ => continue,
+            };
+        }
+    }
+
     /// Whether no stored usage can count toward a budget.
     pub fn is_empty(&self) -> bool {
-        self.websites.is_empty() && self.desktop_apps.is_empty() && self.mobile_apps.is_empty()
+        self.websites.is_empty()
+            && self.desktop_apps.is_empty()
+            && self.mobile_apps.is_empty()
+            && self.category_hosts.is_empty()
     }
 }
 
@@ -201,11 +313,34 @@ pub fn merge_source_groups(
     Ok(UsageWindow { sources, truncated })
 }
 
+/// Most sources that one entry or category of a budget lists, the longest used first.
+pub const MAX_TOTAL_SOURCES: usize = 12;
+
+/// Time that one website, phone app, or desktop app added to an entry or a category of a budget.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceTotal {
+    pub source_type: String,
+    pub source_key: String,
+    pub used_seconds: i64,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EntryTotal {
     pub entry_id: String,
     pub used_seconds: i64,
+    /// The sources that used the most time, at most [`MAX_TOTAL_SOURCES`].
+    pub sources: Vec<SourceTotal>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryTotal {
+    pub category_id: String,
+    pub used_seconds: i64,
+    /// The sources that used the most time, at most [`MAX_TOTAL_SOURCES`].
+    pub sources: Vec<SourceTotal>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -220,6 +355,7 @@ pub struct BudgetTotal {
     pub remaining_seconds: i64,
     pub exhausted: bool,
     pub entries: Vec<EntryTotal>,
+    pub categories: Vec<CategoryTotal>,
 }
 
 /// Budget totals of one usage window, and whether the matching bound left some sources uncounted.
@@ -244,7 +380,7 @@ pub fn parse_config(root: &Value) -> Result<LimitsConfig, String> {
         .pointer("/distractions/limits")
         .cloned()
         .unwrap_or_else(|| serde_json::json!({ "enabled": true, "items": [] }));
-    let config: LimitsConfig = serde_json::from_value(branch)
+    let mut config: LimitsConfig = serde_json::from_value(branch)
         .map_err(|error| format!("invalid persisted usage limits: {error}"))?;
     if config.items.len() > MAX_LIMITS {
         return Err("usage limit count exceeds the native limit".into());
@@ -269,8 +405,13 @@ pub fn parse_config(root: &Value) -> Result<LimitsConfig, String> {
             return Err("usage limit budget is invalid".into());
         }
         entry_count += limit.entries.len();
-        if limit.entries.is_empty() || entry_count > MAX_ENTRIES {
+        if limit.entries.is_empty() && limit.categories.is_empty() || entry_count > MAX_ENTRIES {
             return Err("usage limit entries are empty or exceed the native limit".into());
+        }
+        if limit.categories.len() > MAX_LIMIT_CATEGORIES
+            || limit.categories.iter().any(|id| !is_valid_id(id))
+        {
+            return Err("usage limit categories are invalid".into());
         }
         let mut entry_ids = HashSet::new();
         for entry in &limit.entries {
@@ -302,14 +443,16 @@ pub fn parse_config(root: &Value) -> Result<LimitsConfig, String> {
             }
         }
     }
+    if config.counts_categories() {
+        config.members = CategoryMembers::from_root(root)?;
+    }
     Ok(config)
 }
 
 /// Fingerprint the persisted limit branch so edits revoke previously derived exhaustion.
 pub fn configuration_digest(root: &Value) -> Result<String, String> {
-    let bytes = serde_json::to_vec(root.pointer("/distractions/limits").unwrap_or(&Value::Null))
-        .map_err(|error| format!("encode usage limit configuration: {error}"))?;
-    Ok(format!("{:x}", Sha256::digest(bytes)))
+    limit_configuration_digest(root)
+        .map_err(|error| format!("encode usage limit configuration: {error}"))
 }
 
 /// Compute the Monday-based week without assuming seven fixed-duration local days.
@@ -370,22 +513,56 @@ fn app_name_key(name: &str) -> String {
 }
 
 pub fn normalize_usage_host(input: &str) -> Option<String> {
-    let trimmed = input.trim().trim_end_matches('.').to_ascii_lowercase();
-    let host = trimmed.strip_prefix("*.").unwrap_or(&trimmed);
-    if host.is_empty() || host.contains('*') || host.contains(' ') || host.contains('@') {
-        return None;
-    }
-    Some(host.to_owned())
+    normalize_host_rule(input)
 }
 
-/// Seconds each entry of one limit used today and this week.
+/// Seconds each entry of one limit, and then each of its categories, used today and this week.
 struct EntryAllocation {
     daily: Vec<i64>,
     weekly: Vec<i64>,
+    /// Each counted source as its position in the allocation and its position in the window.
+    counted: Vec<(usize, usize)>,
 }
 
-/// Allocates each source of the window to its first matching entry once per limit, preserving
-/// overlap semantics. Sources are taken in the given order and each one reaches every limit before
+/// The sources that fed each position of one allocation in one period, the longest used first and
+/// then in key order, so the list is the same on every read.
+fn source_totals(
+    positions: usize,
+    counted: &[(usize, usize)],
+    sources: &[UsageSourceDay],
+    day: Option<&str>,
+) -> Result<Vec<Vec<SourceTotal>>, String> {
+    let mut used: Vec<HashMap<(&str, &str), i64>> = vec![HashMap::new(); positions];
+    for &(position, source) in counted {
+        let source = &sources[source];
+        if day.is_some_and(|day| source.local_date != day) || source.elapsed_seconds == 0 {
+            continue;
+        }
+        let total = used[position]
+            .entry((&source.source_type, &source.source_key))
+            .or_insert(0);
+        *total = add_seconds(*total, source.elapsed_seconds)?;
+    }
+    Ok(used
+        .into_iter()
+        .map(|used| {
+            let mut totals: Vec<_> = used.into_iter().collect();
+            totals.sort_unstable_by(|left, right| right.1.cmp(&left.1).then(left.0.cmp(&right.0)));
+            totals
+                .into_iter()
+                .take(MAX_TOTAL_SOURCES)
+                .map(|((source_type, source_key), used_seconds)| SourceTotal {
+                    source_type: source_type.to_owned(),
+                    source_key: source_key.to_owned(),
+                    used_seconds,
+                })
+                .collect()
+        })
+        .collect())
+}
+
+/// Allocates each source of the window to its first matching entry once per limit, or to the first
+/// category that covers it, so usage that several sources of a limit name counts once. Sources are taken in the given order and each one reaches every limit before
 /// the next, so a source ahead of a flood counts in full. Past [`MAX_MATCH_COMPARISONS`] the rest
 /// stay uncounted, which the returned flag reports.
 fn allocate_sources(
@@ -398,30 +575,56 @@ fn allocate_sources(
         .items
         .iter()
         .map(|limit| EntryAllocation {
-            daily: vec![0; limit.entries.len()],
-            weekly: vec![0; limit.entries.len()],
+            daily: vec![0; limit.entries.len() + limit.categories.len()],
+            weekly: vec![0; limit.entries.len() + limit.categories.len()],
+            counted: Vec::new(),
         })
         .collect();
+    let counted = config.counted_categories();
+    let mut covering: HashMap<(&str, &str), Vec<usize>> = HashMap::new();
     let mut comparisons = 0;
-    for source in sources {
+    for (source_index, source) in sources.iter().enumerate() {
         if source.local_date.as_str() < week || source.local_date.as_str() > local_date {
             continue;
         }
+        let covering = covering
+            .entry((&source.source_type, &source.source_key))
+            .or_insert_with(|| {
+                comparisons += counted.len();
+                config
+                    .members
+                    .covering(&counted, &source.source_type, &source.source_key)
+            });
         for (limit, allocation) in config.items.iter().zip(&mut allocations) {
+            let mut allocated = None;
             for (index, entry) in limit.entries.iter().enumerate() {
                 comparisons += entry.desktop_app_match_names.len().max(1);
                 if comparisons > MAX_MATCH_COMPARISONS {
                     return Ok((allocations, true));
                 }
                 if matches(entry, source) {
-                    let weekly = &mut allocation.weekly[index];
-                    *weekly = add_seconds(*weekly, source.elapsed_seconds)?;
-                    if source.local_date == local_date {
-                        let daily = &mut allocation.daily[index];
-                        *daily = add_seconds(*daily, source.elapsed_seconds)?;
-                    }
+                    allocated = Some(index);
                     break;
                 }
+            }
+            if allocated.is_none() && !covering.is_empty() {
+                comparisons += limit.categories.len();
+                if comparisons > MAX_MATCH_COMPARISONS {
+                    return Ok((allocations, true));
+                }
+                allocated = limit
+                    .categories
+                    .iter()
+                    .position(|id| covering.iter().any(|&position| counted[position] == id))
+                    .map(|position| limit.entries.len() + position);
+            }
+            let Some(index) = allocated else { continue };
+            allocation.counted.push((index, source_index));
+            let weekly = &mut allocation.weekly[index];
+            *weekly = add_seconds(*weekly, source.elapsed_seconds)?;
+            if source.local_date == local_date {
+                let daily = &mut allocation.daily[index];
+                *daily = add_seconds(*daily, source.elapsed_seconds)?;
             }
         }
     }
@@ -455,12 +658,24 @@ pub fn totals(
     }
     let (allocations, truncated) = allocate_sources(config, sources, &week, local_date)?;
     let mut result = Vec::new();
-    for (limit, EntryAllocation { daily, weekly }) in config.items.iter().zip(allocations) {
-        for (period, minutes, start, allocation) in [
-            ("day", limit.minutes_per_day, local_date, daily),
-            ("week", limit.minutes_per_week, week.as_str(), weekly),
+    for (limit, allocated) in config.items.iter().zip(allocations) {
+        let EntryAllocation {
+            daily,
+            weekly,
+            counted,
+        } = allocated;
+        for (period, minutes, start, allocation, day) in [
+            (
+                "day",
+                limit.minutes_per_day,
+                local_date,
+                daily,
+                Some(local_date),
+            ),
+            ("week", limit.minutes_per_week, week.as_str(), weekly, None),
         ] {
             let Some(minutes) = minutes else { continue };
+            let mut fed = source_totals(allocation.len(), &counted, sources, day)?.into_iter();
             let used_seconds = allocation
                 .iter()
                 .try_fold(0, |total, &used| add_seconds(total, used))?;
@@ -477,10 +692,23 @@ pub fn totals(
                 entries: limit
                     .entries
                     .iter()
-                    .zip(allocation)
-                    .map(|(entry, used_seconds)| EntryTotal {
+                    .zip(&allocation)
+                    .zip(fed.by_ref())
+                    .map(|((entry, &used_seconds), sources)| EntryTotal {
                         entry_id: entry.id.clone(),
                         used_seconds,
+                        sources,
+                    })
+                    .collect(),
+                categories: limit
+                    .categories
+                    .iter()
+                    .zip(&allocation[limit.entries.len()..])
+                    .zip(fed)
+                    .map(|((id, &used_seconds), sources)| CategoryTotal {
+                        category_id: id.clone(),
+                        used_seconds,
+                        sources,
                     })
                     .collect(),
             });

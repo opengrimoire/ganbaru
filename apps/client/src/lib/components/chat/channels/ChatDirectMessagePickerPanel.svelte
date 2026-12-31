@@ -1,6 +1,5 @@
 <script lang="ts">
   import Plus from "@lucide/svelte/icons/plus";
-  import Search from "@lucide/svelte/icons/search";
   import UserRound from "@lucide/svelte/icons/user-round";
   import CalendarScrollbar from "$lib/components/calendar/CalendarScrollbar.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -33,11 +32,10 @@
   const { t, locale } = getLocalization();
   const privateConversations = getPrivateConversations();
   const iconSize = 13;
-  let search = $state("");
   let scrollElement = $state<HTMLElement | undefined>();
   const read = $derived(privateConversations.read(projectId));
   const view = $derived(privateConversationsView(read));
-  const rows = $derived(view ? directConversationRows(view, t("collaboration.privateChat.unknownPerson"), locale, search) : []);
+  const rows = $derived(view ? directConversationRows(view, t("collaboration.privateChat.unknownPerson"), locale) : []);
 
   $effect(() => {
     privateConversations.ensure(projectId);
@@ -49,13 +47,6 @@
   style={`${frameStyle}; height: auto`}
   data-chat-direct-picker
 >
-  <div class="shrink-0 px-1.5 pt-1.5">
-    <div class="field flex items-center gap-1.5 py-0">
-      <Search size={iconSize} strokeWidth={iconStrokeWidth} class="shrink-0 text-popover-foreground/60" />
-      <input bind:value={search} placeholder={t("collaboration.privateChat.directSearch")} aria-label={t("collaboration.privateChat.directSearch")} class="field-bare text-popover-foreground" />
-    </div>
-  </div>
-
   <div class="relative flex min-h-0 flex-auto flex-col">
     <div bind:this={scrollElement} use:scrollEdgeFadeAction class="hide-scrollbar min-h-0 flex-auto overflow-y-auto surface-floating-body">
       {#if read.phase === "failed"}
@@ -63,7 +54,7 @@
       {:else if !view}
         <p class="px-3 py-2 text-panel-detail text-popover-foreground/60" role="status">{t("collaboration.privateChat.loading")}</p>
       {:else if rows.length === 0}
-        <p class="px-3 py-2 text-panel-detail text-popover-foreground/60">{search.trim() ? t("collaboration.privateChat.directNoResults") : t("collaboration.privateChat.directNone")}</p>
+        <p class="px-3 py-2 text-panel-detail text-popover-foreground/60">{t("collaboration.privateChat.directNone")}</p>
       {:else}
         <div class="grid">
           {#each rows as row (row.conversation.conversationId)}

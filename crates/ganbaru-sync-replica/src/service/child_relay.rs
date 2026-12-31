@@ -7,17 +7,21 @@
 //! which runs it through the gate the LAN hub applies to a child enrollment, sequences what
 //! passes, and uploads the child's checkpoint to the relay the parent and child both name. The
 //! collaboration pass seals the [`ChildCheckpointGrant`] back to the requester, whose pass
-//! imports the checkpoint through the parent's relay and spends the grant. A refusal sends
-//! nothing, so the requester learns no more than a LAN request that gets no answer.
+//! imports the checkpoint through the parent's relay and spends the grant. A member of the
+//! parent whom the child does not list gets a [`ChildEnrollRefusal`], the answer the LAN gives
+//! too, so the requester drops what it kept of a channel made private without its person. Every
+//! other refusal sends nothing.
 
 use super::{RuntimeState, keep_newest_grant};
 use ganbaru_collaboration::{
-    ChildCheckpointGrant, ChildEnrollRequest, read_child_checkpoint_grant,
+    ChildCheckpointGrant, ChildEnrollRefusal, ChildEnrollRequest, read_child_checkpoint_grant,
+    read_child_enroll_refusal,
 };
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::mailbox::{MailboxMessage, MailboxMessageKind};
 use ganbaru_sync_contracts::{DevicePublicKey, SpaceId};
 use std::collections::BTreeSet;
+use std::sync::Mutex;
 
 /// The most child enrollment requests that wait for the collaboration pass, one per child.
 const MAX_OUTGOING_CHILD_REQUESTS: usize = 16;
@@ -30,6 +34,15 @@ pub struct OutgoingChildEnroll {
     pub anchor: PersonPublicKey,
     /// The request.
     pub request: ChildEnrollRequest,
+}
+
+/// What the anchor answers a child enrollment request from the relay with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChildEnrollAnswer {
+    /// The child enrolls the device, which fetches its checkpoint with this grant.
+    Grant(ChildCheckpointGrant),
+    /// The child does not list the device's person.
+    NotListed(ChildEnrollRefusal),
 }
 
 impl RuntimeState {
@@ -61,8 +74,8 @@ impl RuntimeState {
             .unwrap_or_default()
     }
 
-    /// Records the people whose child checkpoint grants the next pass reads: the anchoring
-    /// person of each parent whose child this device asked for over the relay in the last pass.
+    /// Records the people whose answers to a child enrollment request the next pass reads: the
+    /// anchoring person of each child this device asked for over the relay in the last pass.
     pub(super) fn set_child_grant_senders(&self, senders: BTreeSet<PersonPublicKey>) {
         if let Ok(mut kept) = self.child_grant_senders.lock() {
             *kept = senders;
@@ -78,6 +91,26 @@ impl RuntimeState {
         if message.kind != MailboxMessageKind::ChildCheckpointGrant {
             return Ok(());
         }
+        self.keep_child_answer(&self.child_grants, message)
+    }
+
+    /// Hands the service an opened mailbox message of kind
+    /// [`MailboxMessageKind::ChildEnrollRefusal`], under the same rules as
+    /// [`Self::deliver_child_checkpoint_grant`].
+    pub fn deliver_child_enroll_refusal(&self, message: MailboxMessage) -> Result<(), String> {
+        if message.kind != MailboxMessageKind::ChildEnrollRefusal {
+            return Ok(());
+        }
+        self.keep_child_answer(&self.child_refusals, message)
+    }
+
+    /// Keeps `message` in `answers` for the next pass when its sender is a person this device
+    /// asked for a child over the relay in the last pass, and wakes the service.
+    fn keep_child_answer(
+        &self,
+        answers: &Mutex<Vec<MailboxMessage>>,
+        message: MailboxMessage,
+    ) -> Result<(), String> {
         let asked = self
             .child_grant_senders
             .lock()
@@ -86,8 +119,7 @@ impl RuntimeState {
         if !asked {
             return Ok(());
         }
-        let mut delivered = self
-            .child_grants
+        let mut delivered = answers
             .lock()
             .map_err(|_| "sync child grant lock is unavailable".to_string())?;
         keep_newest_grant(&mut delivered, message);
@@ -135,6 +167,34 @@ impl RuntimeState {
             .max_by_key(|(created_at_ms, _)| *created_at_ms)
             .map(|(_, grant)| grant)
     }
+
+    /// Whether `sender` told `device_key` that `child` of `parent` does not list its person, in a
+    /// refusal that still opens at `now_ms`. Every delivered refusal naming `child` leaves, so a
+    /// refusal is read at most once.
+    pub(super) fn take_child_refusal(
+        &self,
+        sender: &PersonPublicKey,
+        parent: SpaceId,
+        child: SpaceId,
+        device_key: &DevicePublicKey,
+        now_ms: i64,
+    ) -> bool {
+        let Ok(mut delivered) = self.child_refusals.lock() else {
+            return false;
+        };
+        let (named, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *delivered)
+            .into_iter()
+            .partition(|message| {
+                ChildEnrollRefusal::decode(&message.body)
+                    .is_ok_and(|refusal| refusal.child == child)
+            });
+        *delivered = kept;
+        named.iter().any(|message| {
+            &message.sender == sender
+                && read_child_enroll_refusal(message, device_key, now_ms)
+                    .is_ok_and(|refusal| refusal.parent == parent)
+        })
+    }
 }
 
 #[cfg(desktop)]
@@ -151,7 +211,8 @@ pub(super) use anchor::{ServedChildRequests, fresh_child_request};
 #[cfg(desktop)]
 mod anchor {
     use super::super::RuntimeState;
-    use ganbaru_collaboration::{ChildCheckpointGrant, ChildEnrollRequest};
+    use super::ChildEnrollAnswer;
+    use ganbaru_collaboration::{ChildCheckpointGrant, ChildEnrollRefusal, ChildEnrollRequest};
     use ganbaru_contacts::PersonPublicKey;
     use ganbaru_sync_contracts::mailbox::{
         MAILBOX_CLOCK_TOLERANCE_MS, MAX_MAILBOX_MESSAGE_LIFETIME_MS,
@@ -273,6 +334,11 @@ mod anchor {
         /// The gate refused it, or the request repeats one served too recently. Nothing is
         /// answered.
         Refused,
+        /// The child does not list the person, and this anchor does not wait to admit them. The
+        /// requester is told so, as a request over the LAN is. The answer costs one mailbox
+        /// message for the one that asked, so it takes no share of the spacing of served
+        /// requests, which would hold back the person's other children.
+        NotListed,
         /// The child already enrolls the device.
         Enrolled,
         /// The proposal passed the gate and waits in the sequencer queue, which this pass of the
@@ -356,15 +422,15 @@ mod anchor {
         /// LAN hub applies, then the sequencer for a proposal that passes, then an upload of the
         /// child's checkpoint to the relay the parent names. Every request's step is queued
         /// before the first answer is awaited, so one pass of the sync service answers the
-        /// whole batch at each step. Returns, in request order, the grant to seal back to each
-        /// sender, or `None` when the request is refused, which answers nothing. A step not
-        /// answered within `wait` of the call fails its request, and its abandoned step is
+        /// whole batch at each step. Returns, in request order, the answer to seal back to each
+        /// sender, or `None` when the request is refused in a way that answers nothing. A step
+        /// not answered within `wait` of the call fails its request, and its abandoned step is
         /// dropped by the pass that takes it.
         pub async fn serve_child_enrollments(
             &self,
             requests: Vec<ChildEnrollRequest>,
             wait: Duration,
-        ) -> Vec<Result<Option<ChildCheckpointGrant>, String>> {
+        ) -> Vec<Result<Option<ChildEnrollAnswer>, String>> {
             let deadline = tokio::time::Instant::now() + wait;
             let admitting: Vec<_> = requests
                 .into_iter()
@@ -374,21 +440,29 @@ mod anchor {
             for step in admitting {
                 admitted.push(match step {
                     Ok(Some((target, reply))) => admitted_target(deadline, target, reply).await,
-                    other => other.map(|_| None),
+                    other => other.map(|_| Admitted::Refused),
                 });
             }
             let uploading: Vec<_> = admitted
                 .into_iter()
-                .map(|step| match step {
-                    Ok(Some(target)) => self.queue_upload(target).map(Some),
-                    other => other.map(|_| None),
+                .map(|step| match step? {
+                    Admitted::Served(target) => self.queue_upload(target).map(Uploading::Waiting),
+                    Admitted::NotListed(refusal) => Ok(Uploading::Answered(Some(
+                        ChildEnrollAnswer::NotListed(refusal),
+                    ))),
+                    Admitted::Refused => Ok(Uploading::Answered(None)),
                 })
                 .collect();
             let mut served = Vec::with_capacity(uploading.len());
             for step in uploading {
                 served.push(match step {
-                    Ok(Some((target, reply))) => uploaded_grant(deadline, target, reply).await,
-                    other => other.map(|_| None),
+                    Ok(Uploading::Waiting((target, reply))) => {
+                        uploaded_grant(deadline, target, reply)
+                            .await
+                            .map(|grant| grant.map(ChildEnrollAnswer::Grant))
+                    }
+                    Ok(Uploading::Answered(answer)) => Ok(answer),
+                    Err(error) => Err(error),
                 });
             }
             served
@@ -495,6 +569,24 @@ mod anchor {
         certificate: ganbaru_sync_contracts::DeviceCertificate,
     }
 
+    /// What the gate step made of a request.
+    enum Admitted {
+        /// The child enrolls the device, so its checkpoint is uploaded next.
+        Served(ChildTarget),
+        /// The child does not list the device's person, which the requester is told.
+        NotListed(ChildEnrollRefusal),
+        /// Refused without an answer.
+        Refused,
+    }
+
+    /// A request after its gate step.
+    enum Uploading {
+        /// The upload step waits for the space pass.
+        Waiting((ChildTarget, UploadReply)),
+        /// The request needs no upload.
+        Answered(Option<ChildEnrollAnswer>),
+    }
+
     /// The answer `reply` carries by `deadline`.
     async fn answer<T>(
         deadline: tokio::time::Instant,
@@ -506,20 +598,26 @@ mod anchor {
             .map_err(|_| "the child enrollment got no answer".to_string())?
     }
 
-    /// The target of a request whose gate step `reply` answers, once its proposal, if it
-    /// needed one, is sequenced. `None` refuses.
+    /// What the gate step `reply` answers made of the request for `target`, once its proposal,
+    /// if it needed one, is sequenced.
     async fn admitted_target(
         deadline: tokio::time::Instant,
         target: ChildTarget,
         reply: AdmitReply,
-    ) -> Result<Option<ChildTarget>, String> {
-        match answer(deadline, reply).await? {
-            ChildAdmission::Refused => Ok(None),
-            ChildAdmission::Enrolled => Ok(Some(target)),
-            ChildAdmission::Sequencing(sequenced) => {
-                Ok(answer(deadline, sequenced).await?.ok().map(|_| target))
-            }
-        }
+    ) -> Result<Admitted, String> {
+        Ok(match answer(deadline, reply).await? {
+            ChildAdmission::Refused => Admitted::Refused,
+            ChildAdmission::NotListed => Admitted::NotListed(ChildEnrollRefusal {
+                parent: target.parent,
+                child: target.child,
+                device_key: target.certificate.device_key,
+            }),
+            ChildAdmission::Enrolled => Admitted::Served(target),
+            ChildAdmission::Sequencing(sequenced) => match answer(deadline, sequenced).await? {
+                Ok(_) => Admitted::Served(target),
+                Err(_) => Admitted::Refused,
+            },
+        })
     }
 
     /// The grant for `target` once its upload step `reply` answers. `None` refuses.
@@ -611,6 +709,94 @@ mod anchor {
                 NOW_MS - MAX_MAILBOX_MESSAGE_LIFETIME_MS + 1,
                 NOW_MS
             ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ganbaru_collaboration::child_enroll_refusal_message;
+    use ganbaru_sync_contracts::ids::ID_BYTES;
+
+    const NOW_MS: i64 = 1_800_000_000_000;
+    const PARENT: SpaceId = SpaceId::from_bytes([1; ID_BYTES]);
+    const CHILD: SpaceId = SpaceId::from_bytes([2; ID_BYTES]);
+
+    fn anchor() -> PersonPublicKey {
+        PersonPublicKey::from_bytes([3; 32])
+    }
+
+    fn device() -> DevicePublicKey {
+        DevicePublicKey::from_bytes([4; 32])
+    }
+
+    /// A refusal of `child` for [`device`], sent by `sender`.
+    fn refusal(sender: PersonPublicKey, child: SpaceId) -> MailboxMessage {
+        let refusal = ChildEnrollRefusal {
+            parent: PARENT,
+            child,
+            device_key: device(),
+        };
+        child_enroll_refusal_message(&refusal, sender, NOW_MS).expect("refusal message")
+    }
+
+    /// A runtime whose last pass asked [`anchor`] and one other person.
+    fn asked() -> RuntimeState {
+        let runtime = RuntimeState::default();
+        runtime.set_child_grant_senders(BTreeSet::from([
+            anchor(),
+            PersonPublicKey::from_bytes([5; 32]),
+        ]));
+        runtime
+    }
+
+    #[test]
+    fn a_refusal_counts_once_and_only_for_the_child_it_names() {
+        let runtime = asked();
+        runtime
+            .deliver_child_enroll_refusal(refusal(anchor(), CHILD))
+            .expect("deliver");
+        let other = SpaceId::from_bytes([9; ID_BYTES]);
+        assert!(!runtime.take_child_refusal(&anchor(), PARENT, other, &device(), NOW_MS));
+        assert!(runtime.take_child_refusal(&anchor(), PARENT, CHILD, &device(), NOW_MS));
+        assert!(!runtime.take_child_refusal(&anchor(), PARENT, CHILD, &device(), NOW_MS));
+    }
+
+    #[test]
+    fn a_refusal_from_someone_this_device_did_not_ask_is_never_kept() {
+        let runtime = asked();
+        let stranger = PersonPublicKey::from_bytes([6; 32]);
+        runtime
+            .deliver_child_enroll_refusal(refusal(stranger, CHILD))
+            .expect("deliver");
+        assert!(!runtime.take_child_refusal(&stranger, PARENT, CHILD, &device(), NOW_MS));
+
+        let mut mislabeled = refusal(anchor(), CHILD);
+        mislabeled.kind = MailboxMessageKind::ChildCheckpointGrant;
+        runtime
+            .deliver_child_enroll_refusal(mislabeled)
+            .expect("deliver");
+        assert!(!runtime.take_child_refusal(&anchor(), PARENT, CHILD, &device(), NOW_MS));
+    }
+
+    #[test]
+    fn a_refusal_of_another_anchor_parent_device_or_time_is_ignored() {
+        let other_anchor = PersonPublicKey::from_bytes([5; 32]);
+        let other_parent = SpaceId::from_bytes([8; ID_BYTES]);
+        let other_device = DevicePublicKey::from_bytes([7; 32]);
+        let expired = refusal(anchor(), CHILD).expires_at_ms + 24 * 60 * 60 * 1000;
+        for (sender, parent, device_key, now_ms) in [
+            (other_anchor, PARENT, device(), NOW_MS),
+            (anchor(), other_parent, device(), NOW_MS),
+            (anchor(), PARENT, other_device, NOW_MS),
+            (anchor(), PARENT, device(), expired),
+        ] {
+            let runtime = asked();
+            runtime
+                .deliver_child_enroll_refusal(refusal(sender, CHILD))
+                .expect("deliver");
+            assert!(!runtime.take_child_refusal(&anchor(), parent, CHILD, &device_key, now_ms));
         }
     }
 }

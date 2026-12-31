@@ -64,6 +64,17 @@ describe("ChatChannelNavigationController navigation refresh", () => {
 
     expect(controller.activeChannels.map(({ id }) => id)).toEqual(["added", "general"]);
     expect(controller.find("deleted")).toBeNull();
+  });
+
+  it("finds an active channel of a project other than the current one, until a fresh listing drops it", () => {
+    const controller = createController("project-a");
+    controller.upsert(channel("other", "project-b", "notes"));
+
+    expect(controller.activeChannels).toEqual([]);
+    expect(controller.find("other")?.projectId).toBe("project-b");
+
+    controller.refreshNavigation([channel("general", "project-a", "general")]);
+
     expect(controller.find("other")).toBeNull();
   });
 

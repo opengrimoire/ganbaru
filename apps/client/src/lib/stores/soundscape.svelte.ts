@@ -19,10 +19,12 @@ import {
 } from "$lib/api/soundscape";
 import type {
   MusicSoundscapeDefinition,
+  MusicSoundscapeLayerLevel,
   MusicSoundscapePreset,
   MusicSoundscapePresetSound,
   MusicSoundscapePresetWrite,
   MusicSoundscapeSnapshot,
+  MusicSoundscapeStartLayer,
   MusicSoundscapeStartRequest,
   MusicSoundscapeState,
   MusicSoundscapeWrite,
@@ -32,7 +34,7 @@ import {
   MAX_SOUNDSCAPE_LAYERS,
   MAX_SOUNDSCAPE_PRESET_LEVEL,
 } from "$lib/music/soundscape/contracts";
-import { DEFAULT_PRESET_SOUND_LEVEL } from "$lib/music/soundscape/presets";
+import { DEFAULT_PRESET_SOUND_LEVEL, DEFAULT_PRESET_SOUND_PAUSE_SECONDS, DEFAULT_PRESET_SOUND_VARIATION } from "$lib/music/soundscape/presets";
 import { soundscapeErrorMessage } from "$lib/music/user-errors";
 import { translate } from "$lib/i18n/translator.svelte";
 
@@ -43,10 +45,9 @@ const IDLE_SNAPSHOT: MusicSoundscapeSnapshot = { status: "idle", sourceId: null,
 /** Sounds and level of a preset or preset draft, which is all playback needs. */
 export type SoundscapeMix = Pick<MusicSoundscapePreset, "sounds" | "level">;
 
-/** One available sound of a mix with its share of the preset level. */
-interface MixLayer {
+/** One available sound of a mix with its share of the preset level and how much it varies. */
+interface MixLayer extends MusicSoundscapeLayerLevel {
   definition: MusicSoundscapeDefinition;
-  level: number;
 }
 
 /** What the output holds: the chosen preset, or a layer playing on its own outside every preset. */
@@ -59,7 +60,7 @@ interface SoundscapePreview {
   /** Whether the preview replaced the paused output, so resuming it is no longer possible. */
   replacedOutput: boolean;
   /** Layers and level the preview output holds now, in start order. */
-  playing: { ids: string[]; levels: number[]; level: number } | null;
+  playing: { ids: string[]; levels: MusicSoundscapeLayerLevel[]; level: number } | null;
 }
 
 /** The catalog read of {@link SoundscapeStore.initialize} or {@link SoundscapeStore.ensureCatalog}; a vault switch ends it. */
@@ -256,7 +257,7 @@ class SoundscapeStore {
     return sounds
       .flatMap((sound) => {
         const definition = this.definitions.find((entry) => entry.id === sound.soundscapeId && entry.availability === "available");
-        return definition ? [{ definition, level: sound.level }] : [];
+        return definition ? [{ definition, level: sound.level, variation: sound.variation, pauseSeconds: sound.pauseSeconds }] : [];
       })
       .slice(0, MAX_SOUNDSCAPE_LAYERS);
   }
@@ -265,11 +266,8 @@ class SoundscapeStore {
     const [first, ...extra] = this.layers(mix.sounds);
     if (!first) return null;
     return {
-      sourceId: first.definition.id,
-      generatedKind: first.definition.generatedKind,
-      localPath: first.definition.localPath,
-      level: first.level,
-      extraSources: extra.map((layer) => ({ sourceId: layer.definition.id, generatedKind: layer.definition.generatedKind, localPath: layer.definition.localPath, level: layer.level })),
+      ...startLayer(first),
+      extraSources: extra.map(startLayer),
       presetLevel: mix.level,
     };
   }
@@ -337,8 +335,8 @@ class SoundscapeStore {
 
   /**
    * Plays this mix inside the preview, or silences it for `null` or a mix without playable sounds. The latest
-   * request wins, a request made before the preview begins plays once it does, and level changes to the same
-   * sounds adjust the output without restarting it.
+   * request wins, a request made before the preview begins plays once it does, and level or variation changes
+   * to the same sounds adjust the output without restarting it.
    */
   previewMix(mix: SoundscapeMix | null): Promise<void> {
     this.previewTarget = mix ? { sounds: mix.sounds.map((sound) => ({ ...sound })), level: mix.level } : null;
@@ -351,10 +349,10 @@ class SoundscapeStore {
     const target = this.previewTarget;
     const layers = target ? this.layers(target.sounds) : [];
     const ids = layers.map((layer) => layer.definition.id);
-    const levels = layers.map((layer) => layer.level);
+    const levels = layers.map(({ level, variation, pauseSeconds }) => ({ level, variation, pauseSeconds }));
     const current = preview.playing;
     if (target && current && sameOrder(ids, current.ids)) {
-      if (!sameOrder(levels, current.levels)) await setSoundscapeLevels(levels);
+      if (!sameLevels(levels, current.levels)) await setSoundscapeLevels(levels);
       if (target.level !== current.level) await setSoundscapePresetLevel(target.level);
       preview.playing = { ids, levels, level: target.level };
       return;
@@ -526,7 +524,7 @@ class SoundscapeStore {
       this.error = translate("music.errors.soundscapeLayerNeedsRepair");
       return;
     }
-    const mix = { sounds: [{ soundscapeId: definition.id, level: DEFAULT_PRESET_SOUND_LEVEL }], level: DEFAULT_SOUNDSCAPE_PRESET_LEVEL };
+    const mix = { sounds: [{ soundscapeId: definition.id, level: DEFAULT_PRESET_SOUND_LEVEL, variation: DEFAULT_PRESET_SOUND_VARIATION, pauseSeconds: DEFAULT_PRESET_SOUND_PAUSE_SECONDS }], level: DEFAULT_SOUNDSCAPE_PRESET_LEVEL };
     await this.startMix(mix, { kind: "layer", layerId: definition.id });
   }
 
@@ -581,6 +579,10 @@ class SoundscapeStore {
   }
 }
 
+function startLayer({ definition, level, variation, pauseSeconds }: MixLayer): MusicSoundscapeStartLayer {
+  return { sourceId: definition.id, generatedKind: definition.generatedKind, bundledIdentity: definition.bundledIdentity, localPath: definition.localPath, level, variation, pauseSeconds };
+}
+
 function presetSource(presetId: string | null): OutputSource | null {
   return presetId ? { kind: "preset", presetId } : null;
 }
@@ -589,8 +591,13 @@ function sortPresets(presets: MusicSoundscapePreset[]): MusicSoundscapePreset[] 
   return presets.sort((left, right) => left.name.toLowerCase().localeCompare(right.name.toLowerCase()));
 }
 
-function sameOrder<T>(left: readonly T[], right: readonly T[]): boolean {
+function sameOrder(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((entry, index) => entry === right[index]);
+}
+
+/** Whether two mixes of the same layers are set the same way. */
+function sameLevels(left: readonly MusicSoundscapeLayerLevel[], right: readonly MusicSoundscapeLayerLevel[]): boolean {
+  return left.every((entry, index) => entry.level === right[index]?.level && entry.variation === right[index]?.variation && entry.pauseSeconds === right[index]?.pauseSeconds);
 }
 
 let instance: SoundscapeStore | null = null;

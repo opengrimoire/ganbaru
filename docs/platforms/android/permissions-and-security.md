@@ -13,7 +13,7 @@ Android requests access in context, only after the user enables a feature that n
 | Accessibility Service | Observe selected package transitions and perform Home for matching rules | No selected-app blocking; usage counting may remain if Usage Access is granted. |
 | Document tree and file grants | Import, restore, selected Music tree, and managed files | Only the selected action fails; no broad storage fallback is requested. |
 | Camera runtime permission | Scan a desktop pairing QR code or a server setup QR code while the user is on the add-device screen | Adding the phone remains available later from Data settings; no image or video is stored. |
-| Microphone runtime permission (`RECORD_AUDIO`, with the normal `MODIFY_AUDIO_SETTINGS`) | Record a voice recording into a Quick note after the user starts one | Recording fails with an explanation; typed text, drawings, and images stay available, and nothing is captured. |
+| Microphone runtime permission (`RECORD_AUDIO`, with the normal `MODIFY_AUDIO_SETTINGS`) | Record a voice recording into a Quick note, or dictate into a text, after the user starts it | Recording and dictation fail with an explanation; typed text, drawings, and images stay available, and nothing is captured. |
 | Network state (`ACCESS_NETWORK_STATE`, normal permission) | Background sync network constraints and default network change triggers | Granted at install; there is no denial path. |
 | Install unknown apps (`REQUEST_INSTALL_PACKAGES`), direct APK channel only | Install a verified newer release of Ganbaru itself after the user confirms Update | The update stops with an explanation; the APK download and release page stay available. |
 
@@ -48,7 +48,7 @@ The app keeps persisted document permissions only for sources that need ongoing 
 Current features do not request contacts, location, screen capture, system overlay, device-owner status, or VPN consent.
 
 - The app requests the camera permission only when the QR scanner shows. It processes preview frames in memory and stops the stream once it decodes a code or the scanner closes.
-- The app requests the microphone permission only when the user starts a Quick note voice recording. It captures audio only while the recorder shows that it is recording, and keeps it only if the user saves the note.
+- The app requests the microphone permission only when the user starts a Quick note voice recording or a dictation. It captures audio only while the recorder or the dictation control shows it. It keeps a recording only if the user saves the note, and never keeps dictated audio.
 - New authority enters the manifest only with a spec, a localized disclosure, denial behavior, tests, and policy review.
 
 ## WebView and bridge
@@ -63,7 +63,7 @@ Android does not start the loopback Music server and does not play YouTube or Sp
 
 Release builds restrict the bridge scripts that Tauri injects to the `tauri.localhost` origins, and the build fails if the generated source changes shape. Debug builds keep every origin for the development server, and frame denial keeps those scripts out of embedded content.
 
-The app WebView grants a permission request only for camera capture alone or microphone capture alone, from the app origin or, in debug builds, the development server origin. QR scanning and voice recordings need exactly this. It denies every other resource and origin, and always denies geolocation.
+The app WebView grants a permission request only for camera capture alone or microphone capture alone, from the app origin or, in debug builds, the development server origin. QR scanning, voice recordings, and dictation need exactly this. It denies every other resource and origin, and always denies geolocation.
 
 ## Native component exposure
 

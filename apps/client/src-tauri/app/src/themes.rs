@@ -87,7 +87,7 @@ pub async fn themes_conflict<R: Runtime>(
     id: String,
 ) -> Result<ThemeConflictRead, ThemeConflictError> {
     let vault_id = crate::vault::active_vault_id(&app)?;
-    let devices = crate::sync::devices::read(&app)?;
+    let devices = crate::vault::devices::read(&app)?;
     let pool = connect_sqlite(app, db_url).await?;
     ganbaru_themes::conflict_from_pool(&pool, &vault_id, &devices, &id).await
 }
@@ -100,7 +100,7 @@ pub async fn themes_resolve_conflict<R: Runtime>(
     resolution: ThemeConflictResolution,
 ) -> Result<UserThemeRead, ThemeConflictError> {
     let vault_id = crate::vault::active_vault_id(&app)?;
-    let now_ms = crate::sync::now_ms()?;
+    let now_ms = ganbaru_sync_replica::now_ms()?;
     let pool = connect_sqlite(app, db_url).await?;
     ganbaru_themes::resolve_from_pool(&pool, &vault_id, resolution, now_ms).await
 }

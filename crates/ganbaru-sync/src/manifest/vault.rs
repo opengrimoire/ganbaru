@@ -3,7 +3,10 @@
 use std::sync::LazyLock;
 
 use super::scopes::VAULT_SCOPES;
-use super::{DefaultField, DomainManifest, GroupAddition, Manifest, Retirement};
+use super::{
+    DefaultField, DomainManifest, GroupAddition, Manifest, Retired, RetiredField, RetiredGroup,
+    Retirement, group_id,
+};
 
 pub mod calendar;
 pub mod chat;
@@ -20,7 +23,7 @@ pub mod quick_notes;
 pub mod themes;
 
 /// Current vault manifest version.
-pub const VAULT_MANIFEST_VERSION: u16 = 6;
+pub const VAULT_MANIFEST_VERSION: u16 = 12;
 
 /// Oldest vault manifest version whose operations this build applies. It never rises to get past
 /// a removal, which is a [`Retirement`] instead; it rises only in a planned release that requires
@@ -38,15 +41,51 @@ pub const VAULT_GROUP_ADDITIONS: &[GroupAddition] = &[
         defaults: &[DefaultField::Null],
     },
     GroupAddition {
+        table: music::ITEMS_TABLE,
+        group: music::item_group::FILE,
+        since: 9,
+        defaults: &[DefaultField::Null, DefaultField::Null, DefaultField::Null],
+    },
+    GroupAddition {
+        table: music::ITEMS_TABLE,
+        group: music::item_group::SKIPS,
+        since: 10,
+        defaults: &[],
+    },
+    GroupAddition {
         table: music::COLLECTIONS_TABLE,
         group: music::collection_group::COVER,
         since: 5,
         defaults: &[DefaultField::Null],
     },
     GroupAddition {
+        table: music::PLAYLISTS_TABLE,
+        group: music::playlist_group::FILE_SYNC,
+        since: 9,
+        defaults: &[DefaultField::Integer(0)],
+    },
+    GroupAddition {
+        table: music::PRESET_SOUNDS_TABLE,
+        group: music::preset_sound_group::VARIATION,
+        since: 11,
+        defaults: &[DefaultField::Integer(0)],
+    },
+    GroupAddition {
+        table: music::PRESET_SOUNDS_TABLE,
+        group: music::preset_sound_group::PAUSE,
+        since: 12,
+        defaults: &[DefaultField::Integer(30)],
+    },
+    GroupAddition {
         table: calendar::EVENTS_TABLE,
         group: calendar::event_group::PROJECT_GROUP,
         since: 4,
+        defaults: &[DefaultField::Null],
+    },
+    GroupAddition {
+        table: calendar::EVENTS_TABLE,
+        group: calendar::event_group::MUSIC_OUTPUT,
+        since: 7,
         defaults: &[DefaultField::Null],
     },
     GroupAddition {
@@ -56,16 +95,38 @@ pub const VAULT_GROUP_ADDITIONS: &[GroupAddition] = &[
         defaults: &[DefaultField::Null],
     },
     GroupAddition {
+        table: calendar::ARCHIVES_TABLE,
+        group: calendar::archive_group::MUSIC_OUTPUT,
+        since: 7,
+        defaults: &[DefaultField::Null],
+    },
+    GroupAddition {
         table: focus::DEVICE_ACTIVITY_TABLE,
         group: focus::activity_group::SEGMENTS,
         since: 6,
+        defaults: &[DefaultField::Null],
+    },
+    GroupAddition {
+        table: focus::DEVICE_ACTIVITY_TABLE,
+        group: focus::activity_group::COMPANION,
+        since: 7,
         defaults: &[DefaultField::Null],
     },
 ];
 
 /// Tables and groups vault manifest versions after the minimum retire, in table and group order.
 /// Removing a replicated table or group adds an entry here under a version bump.
-pub const VAULT_RETIREMENTS: &[Retirement] = &[];
+pub const VAULT_RETIREMENTS: &[Retirement] = &[
+    // The skip ranges of a playlist membership, which belong to the item.
+    Retirement {
+        table: music::MEMBERSHIPS_TABLE,
+        retired: Retired::Group(RetiredGroup {
+            id: group_id(8),
+            fields: &[RetiredField::Owned],
+        }),
+        since: 10,
+    },
+];
 
 /// Registered vault domains in dependency order, one line per domain.
 pub const VAULT_DOMAINS: &[&DomainManifest] = &[

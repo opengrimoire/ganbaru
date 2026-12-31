@@ -2,7 +2,7 @@
 
 Pomodoro turns a Calendar commitment into an adaptive sequence of focus and recovery phases. It protects attention without rewarding exhaustion or treating one fixed interval as correct for everyone.
 
-**Status: Partial.** The native owner in `ganbaru-pomodoro` handles admission, execution, recovery, and adaptive decisions on desktop and Android. Svelte only displays accepted state and sends commands. Closed runs and per-device activity replicate between devices. Physical platform acceptance remains open. Each device runs its own sessions; controlling another device's run is deferred.
+**Status: Partial.** The native owner in `ganbaru-pomodoro` handles admission, execution, recovery, and adaptive decisions on desktop and Android. Svelte only displays accepted state and sends commands. Closed runs and per-device activity replicate between devices. Physical platform acceptance remains open. Each device runs its own sessions; another device can ask to pause, resume, or stop the open one.
 
 ## Current scope
 
@@ -17,7 +17,7 @@ Pomodoro turns a Calendar commitment into an adaptive sequence of focus and reco
 | Android accepted-phase notification and Guardian publication | Implemented; device acceptance pending |
 | Native notifications and deadline reminders | Implemented; delivery acceptance pending |
 | Multi-device history and activity | Implemented; physical acceptance pending |
-| Multi-device controller and companion status | Planned |
+| Control of a run on another device | Implemented; physical acceptance pending |
 
 ## Philosophy
 
@@ -46,7 +46,18 @@ Detailed logic lives in [Pomodoro algorithms](../../algorithms/pomodoro/README.m
 
 A run starts automatically when a Pomodoro-enabled Calendar event is due. On desktop, it starts once the app sees fresh local input. On Android, it starts while the app is in the foreground. Android never starts a run from a Calendar alarm while the app is in the background. The Focus menu offers no explicit start, only pause and resume. Each run records one configuration snapshot, so later preference edits do not rewrite active or past runs.
 
-Every device runs Focus on its own. Closed runs replicate, so Calendar history shows sessions from every device. The Focus menu shows what other devices are focusing on. Automatic admission skips an event that another device is focusing on. An explicit start of such an event first asks for confirmation and names that device and event.
+One device at a time runs the session of an event, and every device shows that one session with one set of controls. The Focus menu pauses, resumes, or stops the session and ends its break, whichever device runs it. Another device applies the request while its app runs, and a request without an answer ends after 60 seconds. Closed runs replicate, so Calendar history shows sessions from every device.
+
+- A desktop with a present user takes the session over from a phone, because it can enforce breaks and detect idle time.
+- A desktop that takes over a finished break shows its finished break screen and waits for the user.
+- A phone with the app open takes over a session whose desktop saw no input for too long.
+- A stopped session stays stopped on every device.
+
+[Focus authority](../../algorithms/pomodoro/focus-authority.md#one-run-per-occurrence) owns the rules.
+
+A phone without a run of its own follows the run of another device. It shows the same notification, blocks the same apps, and covers the app during a break. It follows only while its app process runs.
+
+A phone that runs the session alone asks for the user at each return to focus. The session starts only while the app is open. A finished focus phase starts its break by itself, also while the app is closed. A finished break waits until the user returns, in the app or from the notification. At most one focus phase thus passes without a confirmation.
 
 UI countdowns render the accepted phase. A missed event or an unanswered break return never creates a later focus interval. See [Focus authority and evidence](../../algorithms/pomodoro/focus-authority.md).
 
@@ -64,7 +75,7 @@ Each focus phase can be extended once, from the ending warning shown one minute 
 
 ## Breaks
 
-Break transitions open a full break screen on desktop and a notification on Android. When a break ends, the app waits for the user to return; overtime is explicit and never silently converts into focus. See [Break screen](break-screen.md) and [Idle and suspend](idle-and-suspend.md).
+Break transitions open a full break screen on desktop. On Android they post a notification and cover the app with a break screen. When a break ends, the app waits for the user to return; overtime is explicit and never silently converts into focus. The user can return from any device that shows the session. See [Break screen](break-screen.md) and [Idle and suspend](idle-and-suspend.md).
 
 ## Progress surfaces
 
@@ -76,8 +87,9 @@ Native notifications name the current transition and offer only actions that the
 
 - Desktop focus ending warnings fire once per accepted deadline. Linux and Windows notification actions carry the displayed run, phase, and vault identity, and offer extension only while it is still available.
 - Manual-pause reminders repeat at the configured interval until the user dismisses them, resumes, or stops, or the event ends. The interval is 3, 5, 10, or 15 minutes, or off. They offer Resume and Stop asking, bound to the paused run and phase. Implementation gap: the native owner currently repeats them every minute and does not read this setting.
+- When the desktop application quits during a session, the session pauses. The phone then gives the same reminder every minute, and Resume continues the session there. The session menu of the phone offers the same. [Application exit](../../algorithms/pomodoro/focus-authority.md#application-exit) owns the rules.
 - After a delayed wake, a repeating reminder fires once, and its next repeat counts a full interval from that moment. The app never replays missed alerts, and a warning whose deadline has passed does not fire.
-- Android schedules commitment and accepted-phase deadline reminders natively while the Activity is absent. A reminder never creates execution. The ongoing notification offers Resume during a manual pause; see [Progress displays](progress-displays.md#android-ongoing-notification).
+- Android schedules commitment and accepted-phase deadline reminders natively while the Activity is absent. A reminder never creates execution. The ongoing notification offers Resume during a manual pause, and the alert of a finished break offers the return to focus; see [Progress displays](progress-displays.md#android-ongoing-notification).
 - Delivery failures and permission denial never change execution history or block timer use. When Android denies exact alarms, the app uses a less precise fallback and explains the effect.
 
 ## Cross-feature behavior

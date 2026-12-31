@@ -11,12 +11,16 @@
 //! [`collect_unreferenced_assets`] removes the files nothing references any more.
 
 mod collection;
+mod originals;
 
 pub use collection::{
     AssetSweep, InFlightAssets, UNREFERENCED_ASSET_GRACE, collect_unreferenced_assets,
 };
+pub use originals::{AssetOriginal, AssetOriginals, FileStamp};
 
+use self::originals::OriginalFiles;
 use super::client::{PeerIds, SyncTransport, answer};
+use super::service::volume_free_bytes;
 use super::wire::{DEVICE_HELD, asset_key, asset_to_wire, bytes_from_wire, bytes_to_wire};
 use ganbaru_atomic_files::{
     FileAccess, StagedFile, create_directories_within, is_temporary_file_name,
@@ -57,6 +61,9 @@ const REFUSED_DOWNLOAD_TTL: Duration = Duration::from_secs(60 * 60);
 /// left by a stopped process. It exceeds how long the hub waits for the next chunk of an upload,
 /// so a sweep spares every transfer still in progress.
 pub const STALE_STAGING_AGE: Duration = Duration::from_secs(60 * 60);
+/// Space a device keeps free on the volume of its vault. Bulk files stop arriving before a phone
+/// or a small disk fills up.
+const BULK_FREE_SPACE_FLOOR: u64 = 1024 * 1024 * 1024;
 /// Times an upload may restart after the hub lost part of it.
 const MAX_UPLOAD_RESTARTS: usize = 2;
 
@@ -67,6 +74,8 @@ pub enum AssetStoreError {
     Unavailable,
     /// Received bytes do not match their reference, or their class refuses them.
     Mismatch(String),
+    /// The volume has no room for a bulk file.
+    NoSpace,
     /// A local fault, such as a failed write.
     Failed(String),
 }
@@ -77,6 +86,7 @@ impl AssetStoreError {
         match self {
             Self::Unavailable => "the asset is not held at its size".to_string(),
             Self::Mismatch(message) | Self::Failed(message) => message.clone(),
+            Self::NoSpace => "the device is low on free space".to_string(),
         }
     }
 }
@@ -187,6 +197,7 @@ pub struct ContentAddressedStore {
     root: PathBuf,
     checks: Vec<(&'static AssetClass, AssetCheck)>,
     in_flight: Arc<InFlightAssets>,
+    originals: OriginalFiles,
 }
 
 impl ContentAddressedStore {
@@ -196,6 +207,7 @@ impl ContentAddressedStore {
             root,
             checks: Vec::new(),
             in_flight: Arc::default(),
+            originals: OriginalFiles::default(),
         }
     }
 
@@ -211,6 +223,13 @@ impl ContentAddressedStore {
         self
     }
 
+    /// Reads the bulk files that the list of `vault_id` below `config_dir` names in place, which
+    /// counts as holding them.
+    pub fn with_originals(mut self, config_dir: PathBuf, vault_id: String) -> Self {
+        self.originals = OriginalFiles::new(config_dir, vault_id);
+        self
+    }
+
     /// The vault root the files live under.
     pub fn root(&self) -> &Path {
         &self.root
@@ -219,15 +238,15 @@ impl ContentAddressedStore {
 
 impl AssetStore for ContentAddressedStore {
     fn holds(&self, asset: &AssetRef) -> Result<bool, AssetStoreError> {
-        let held = self.holds_file(asset)?;
-        if held {
+        if self.holds_file(asset)? {
             self.in_flight.touch(asset);
+            return Ok(true);
         }
-        Ok(held)
+        Ok(self.originals.find(asset).is_some())
     }
 
     fn presence(&self, asset: &AssetRef) -> Result<bool, AssetStoreError> {
-        self.holds_file(asset)
+        Ok(self.holds_file(asset)? || self.originals.find(asset).is_some())
     }
 
     fn read_chunk(
@@ -236,11 +255,18 @@ impl AssetStore for ContentAddressedStore {
         offset: u32,
         max_len: usize,
     ) -> Result<Vec<u8>, AssetStoreError> {
-        if offset >= asset.byte_size() || !self.holds_file(asset)? {
+        if offset >= asset.byte_size() {
             return Err(AssetStoreError::Unavailable);
         }
-        let mut file = fs::File::open(asset.path(&self.root))
-            .map_err(|error| io_failure("open asset", error))?;
+        let path = if self.holds_file(asset)? {
+            asset.path(&self.root)
+        } else {
+            self.originals
+                .find(asset)
+                .ok_or(AssetStoreError::Unavailable)?
+                .to_path_buf()
+        };
+        let mut file = fs::File::open(path).map_err(|error| io_failure("open asset", error))?;
         file.seek(SeekFrom::Start(u64::from(offset)))
             .map_err(|error| io_failure("read asset", error))?;
         let len = max_len.min((asset.byte_size() - offset) as usize);
@@ -255,6 +281,9 @@ impl AssetStore for ContentAddressedStore {
     }
 
     fn stage(&self, asset: &AssetRef) -> Result<StagedAsset, AssetStoreError> {
+        if asset.class().bulk && !has_bulk_space(&self.root, asset.byte_size()) {
+            return Err(AssetStoreError::NoSpace);
+        }
         create_directories_within(&self.root, &asset.class().directory(&self.root))
             .map_err(|error| io_failure("create asset directory", error))?;
         let file = StagedFile::create(&asset.path(&self.root), FileAccess::Default)
@@ -283,6 +312,22 @@ impl AssetStore for ContentAddressedStore {
         file.commit()
             .map_err(|error| io_failure("store asset", error))
     }
+}
+
+/// Whether the volume of `vault_root` has room for a bulk file of `size` bytes.
+pub fn has_bulk_space(vault_root: &Path, size: u32) -> bool {
+    leaves_free_space(volume_free_bytes(vault_root), size)
+}
+
+/// Whether a volume with `free` bytes keeps [`BULK_FREE_SPACE_FLOOR`] after a file of `size`. A
+/// volume whose free space is unknown accepts the file.
+fn leaves_free_space(free: Option<u64>, size: u32) -> bool {
+    free.is_none_or(|free| free >= BULK_FREE_SPACE_FLOOR + u64::from(size))
+}
+
+/// Moves bulk assets behind the others, so large files never delay an image or an attachment.
+fn bulk_last(asset: &AssetRef) -> bool {
+    asset.class().bulk
 }
 
 impl ContentAddressedStore {
@@ -559,6 +604,7 @@ impl<T: SyncTransport> AssetSession<'_, T> {
                 }
             }
         }
+        lacking.sort_by_key(|asset| bulk_last(asset));
         let mut moved = 0usize;
         for asset in lacking {
             if moved >= self.max_bytes {
@@ -607,9 +653,10 @@ impl<T: SyncTransport> AssetSession<'_, T> {
                     && !memory.refused_downloads.remembers(asset, now)
             })
             .collect();
-        let (_, missing) = partition_held(self.store, references)
+        let (_, mut missing) = partition_held(self.store, references)
             .await
             .map_err(|error| error.describe())?;
+        missing.sort_by_key(bulk_last);
         let mut moved = 0usize;
         for asset in &missing {
             if moved >= self.max_bytes {
@@ -739,11 +786,16 @@ impl<T: SyncTransport> AssetSession<'_, T> {
 
     async fn download_one(&self, asset: &AssetRef, moved: &mut usize) -> Result<Download, String> {
         let size = asset.byte_size();
-        let mut staged = {
+        let staged = {
             let asset = asset.clone();
-            blocking(self.store, move |store| store.stage(&asset))
-                .await
-                .map_err(|error| error.describe())?
+            blocking(self.store, move |store| store.stage(&asset)).await
+        };
+        let mut staged = match staged {
+            Ok(staged) => staged,
+            Err(AssetStoreError::NoSpace) => {
+                return Ok(Download::Refused(AssetStoreError::NoSpace.describe()));
+            }
+            Err(error) => return Err(error.describe()),
         };
         while !staged.is_complete() {
             let request = ControlMessage::SyncAssetGet {
@@ -802,6 +854,7 @@ mod tests {
     static CLASS: AssetClass = AssetClass {
         name: "test/files",
         max_bytes: 100,
+        bulk: false,
     };
 
     fn asset(sha256: char) -> AssetRef {
@@ -812,6 +865,14 @@ mod tests {
             10,
         )
         .expect("asset reference")
+    }
+
+    #[test]
+    fn bulk_files_leave_the_free_space_floor() {
+        assert!(leaves_free_space(None, 1));
+        assert!(leaves_free_space(Some(BULK_FREE_SPACE_FLOOR + 10), 10));
+        assert!(!leaves_free_space(Some(BULK_FREE_SPACE_FLOOR + 9), 10));
+        assert!(!leaves_free_space(Some(0), 1));
     }
 
     #[test]
@@ -830,6 +891,7 @@ mod tests {
         static OTHER: AssetClass = AssetClass {
             name: "test/other",
             max_bytes: 100,
+            bulk: false,
         };
         let now = Instant::now();
         let mut memory = AssetDeadlines::default();

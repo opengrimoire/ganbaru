@@ -246,6 +246,7 @@
     initKey: () => session.lastInitKey,
     eventId: () => mode === "edit" && event ? event.recurringParentId ?? event.id : null,
     place: () => session.place,
+    projectGroupId: (projectId) => projects.projectById(projectId)?.groupId ?? null,
   });
   /** Id of the event, or of the series an occurrence belongs to, whose sync conflicts the panel shows. */
   const conflictEventId = $derived(mode === "edit" && !parked && event ? event.recurringParentId ?? event.id : null);
@@ -1552,6 +1553,7 @@
             overrides={musicAssignments.musicOverrides}
             snapshots={musicAssignments.musicSnapshots}
             playlists={musicAssignments.musicPlaylists}
+            outputDevice={session.musicOutputDevice}
             pomodoroEnabled={session.pomodoroEnabled}
             expanded={openSection === "music"}
             allowReadOnlyExpand={browsingReadOnly}
@@ -1559,6 +1561,10 @@
             loading={musicAssignments.musicAssignmentsLoading}
             error={musicAssignments.musicAssignmentsError}
             onOverridesChange={(assignments) => musicAssignments.setMusicOverrides(assignments)}
+            onOutputDeviceChange={(device) => {
+              session.musicOutputDevice = device;
+              session.emitChange();
+            }}
             onExpand={() => handleExpand("music")}
             onRetry={() => musicAssignments.initializeMusicAssignments(session.lastInitKey)} />
         {/if}

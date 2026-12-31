@@ -416,6 +416,14 @@ pub enum SessionQueueIntent {
     },
 }
 
+impl SessionQueueIntent {
+    /// Returns whether a later launch can continue this queue. A Review preview belongs to the
+    /// Review that opened it.
+    pub fn is_resumable(&self) -> bool {
+        !matches!(self, Self::ReviewItem { .. })
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionStart {

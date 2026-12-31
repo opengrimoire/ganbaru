@@ -7,9 +7,12 @@ mod app_windows;
 mod benchmark;
 mod calendar;
 mod chat;
+#[cfg(desktop)]
+mod close_requests;
 mod collaboration;
 mod contacts;
 mod db;
+mod dictation;
 mod distractions;
 #[cfg(desktop)]
 mod file_drops;
@@ -27,14 +30,13 @@ mod navigation;
 mod navigation_guard;
 mod notes;
 mod notifications;
+mod people;
 mod pomodoro;
 mod profile_images;
 mod projects;
 mod quick_notes;
 #[cfg(all(test, desktop))]
 mod scale_guards;
-#[cfg(desktop)]
-mod sound_effects;
 mod sync;
 #[cfg(desktop)]
 mod system_command;
@@ -46,6 +48,8 @@ mod updates;
 mod vault;
 #[cfg(any(mobile, test))]
 mod view_snapshot;
+#[cfg(desktop)]
+mod web_process_recovery;
 
 /// Makes ring the process TLS provider. `install_default` fails only when a provider is already
 /// set, and that one is ring as well: it is the only provider the workspace enables, and rustls

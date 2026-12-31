@@ -1,3 +1,4 @@
+mod active_imports;
 pub mod cancellation;
 pub mod client;
 pub mod convert;
@@ -5,6 +6,7 @@ pub mod convert;
 mod test_server;
 pub mod writer;
 
+pub use self::active_imports::{NotionApiImportCancellations, RegisteredNotionImport};
 pub use self::cancellation::NotionImportCancellation;
 use self::cancellation::NotionImportStop;
 use self::client::{MAX_IMPORT_REQUESTS, NotionApiClient, NotionApiError, canonical_notion_id};

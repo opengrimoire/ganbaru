@@ -39,24 +39,30 @@ function fakeStores(options: {
       contentView: (projectId: string, viewId: string) => (
         views.find((view) => view.projectId === projectId && view.id === viewId)?.shows ?? null
       ),
+      prepareProject: vi.fn(async (_id: string) => undefined),
       selectProject: vi.fn(async (id: string) => { state.projectId = id; }),
       selectView: vi.fn((view: FakeView) => { state.viewIds[view.projectId] = view.id; }),
     },
     notes: {
       get selectedPageId() { return state.pageId; },
-      selectPage: vi.fn(async (id: string) => { state.pageId = id; }),
+      selectPage: vi.fn(async (id: string, onSelected: () => void) => {
+        state.pageId = id;
+        onSelected();
+      }),
       pageTitle: (id: string) => (id === "page" ? "Page title" : null),
     },
     chat: {
       get selectedChannelId() { return state.channelId; },
       get replyThreadTabId() { return state.replyThreadTabId; },
-      selectChannel: vi.fn(async (id: string) => {
+      selectChannel: vi.fn(async (id: string, onSelected: () => void) => {
         state.channelId = id;
         state.replyThreadTabId = null;
+        onSelected();
       }),
-      showReplyThreadTab: vi.fn(async (channelId: string, replyThreadId: string) => {
+      showReplyThreadTab: vi.fn(async (channelId: string, replyThreadId: string, onSelected: () => void) => {
         state.channelId = channelId;
         state.replyThreadTabId = replyThreadId;
+        onSelected();
       }),
       channelName: (projectId: string, id: string) => (projectId === "p1" && id === "channel" ? "general" : null),
       replyThreadTitle: (projectId: string, channelId: string) => (
@@ -175,14 +181,14 @@ describe("workspace location adapter", () => {
     expect(adapter.itemTitle({ kind: "chat", projectId: "p1", item: { ...thread, channelId: "other" } })).toBeNull();
 
     await adapter.apply({ kind: "chat", projectId: "p1", item: thread }, () => true);
-    expect(stores.chat.showReplyThreadTab).toHaveBeenCalledWith("channel", "reply");
+    expect(stores.chat.showReplyThreadTab).toHaveBeenCalledWith("channel", "reply", expect.any(Function));
     expect(adapter.read("chat")).toEqual({ kind: "chat", projectId: "p1", item: thread });
 
     await adapter.apply({ kind: "chat", projectId: "p1", item: thread }, () => true);
     expect(stores.chat.showReplyThreadTab).toHaveBeenCalledTimes(1);
 
     await adapter.apply({ kind: "chat", projectId: "p1", item: { type: "chat-channel", id: "channel" } }, () => true);
-    expect(stores.chat.selectChannel).toHaveBeenCalledWith("channel");
+    expect(stores.chat.selectChannel).toHaveBeenCalledWith("channel", expect.any(Function));
     expect(state.replyThreadTabId).toBeNull();
     expect(adapter.read("chat")).toEqual({ kind: "chat", projectId: "p1", item: { type: "chat-channel", id: "channel" } });
   });
@@ -240,7 +246,7 @@ describe("workspace location adapter", () => {
     expect(adapter.viewTitle({ kind: "notes", projectId: "p1", item: { type: "notes-page", id: "page" } })).toBeNull();
   });
 
-  it("restores the project, then the place its Notes or Chat view shows, then the view", async () => {
+  it("restores the place a Notes or Chat view shows, then the view and the project", async () => {
     const views: FakeView[] = [{ id: "notes-view", projectId: "p1", shows: "notes" }];
     const { state, stores } = fakeStores({ projects: ["p1"], views });
     const order: string[] = [];
@@ -248,9 +254,10 @@ describe("workspace location adapter", () => {
       order.push("project");
       state.projectId = id;
     });
-    stores.notes.selectPage.mockImplementation(async (id: string) => {
+    stores.notes.selectPage.mockImplementation(async (id: string, onSelected: () => void) => {
       order.push("page");
       state.pageId = id;
+      onSelected();
     });
     stores.projects.selectView.mockImplementation((view: FakeView) => {
       order.push("view");
@@ -264,7 +271,7 @@ describe("workspace location adapter", () => {
       item: { type: "project-view", id: "notes-view", place: { type: "notes-page", id: "page" } },
     }, () => true);
 
-    expect(order).toEqual(["project", "page", "view"]);
+    expect(order).toEqual(["page", "view", "project"]);
   });
 
   it("stops before selecting the view once a place restore is superseded", async () => {
@@ -280,8 +287,83 @@ describe("workspace location adapter", () => {
       item: { type: "project-view", id: "chat-view", place: { type: "chat-channel", id: "channel" } },
     }, () => current);
 
-    expect(stores.chat.selectChannel).toHaveBeenCalledWith("channel");
+    expect(stores.chat.selectChannel).toHaveBeenCalledWith("channel", expect.any(Function));
     expect(stores.projects.selectView).not.toHaveBeenCalled();
+  });
+
+  it("keeps the project and view until the place is selected, and reports the location shown in that step", async () => {
+    const views: FakeView[] = [{ id: "chat-view", projectId: "p2", shows: "chat" }];
+    const { state, stores } = fakeStores({ projectId: "p1", projects: ["p1", "p2"], views, channelId: "old" });
+    let select: () => void = () => undefined;
+    let finishLoading: () => void = () => undefined;
+    stores.chat.selectChannel.mockImplementation((id: string, onSelected: () => void) => {
+      select = () => {
+        state.channelId = id;
+        onSelected();
+      };
+      return new Promise<void>((resolve) => { finishLoading = resolve; });
+    });
+    const onShown = vi.fn();
+    const adapter = createWorkspaceLocationAdapter(stores);
+
+    const applied = adapter.apply({
+      kind: "projects",
+      projectId: "p2",
+      item: { type: "project-view", id: "chat-view", place: { type: "chat-channel", id: "channel" } },
+    }, () => true, "primary", onShown);
+    await vi.waitFor(() => expect(stores.chat.selectChannel).toHaveBeenCalled());
+
+    expect(stores.projects.prepareProject).toHaveBeenCalledWith("p2");
+    expect(state).toMatchObject({ projectId: "p1", channelId: "old", viewIds: {} });
+    expect(onShown).not.toHaveBeenCalled();
+
+    select();
+
+    expect(state).toMatchObject({ projectId: "p2", channelId: "channel", viewIds: { p2: "chat-view" } });
+    await vi.waitFor(() => expect(onShown).toHaveBeenCalledTimes(1));
+
+    finishLoading();
+    await applied;
+    expect(stores.projects.selectProject).toHaveBeenCalledTimes(1);
+    expect(onShown).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the project and view of a location whose place cannot be read, and reports the failure", async () => {
+    const views: FakeView[] = [{ id: "notes-view", projectId: "p2", shows: "notes" }];
+    const { state, stores } = fakeStores({ projectId: "p1", projects: ["p1", "p2"], views, pageId: "old" });
+    stores.notes.selectPage.mockRejectedValue(new Error("gone"));
+    const onShown = vi.fn();
+    const adapter = createWorkspaceLocationAdapter(stores);
+
+    await expect(adapter.apply({
+      kind: "projects",
+      projectId: "p2",
+      item: { type: "project-view", id: "notes-view", place: { type: "notes-page", id: "page" } },
+    }, () => true, "primary", onShown)).rejects.toThrow("gone");
+
+    expect(state).toMatchObject({ projectId: "p2", pageId: "old", viewIds: { p2: "notes-view" } });
+    expect(onShown).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports Calendar and a place already open as shown", async () => {
+    const { stores } = fakeStores({ projectId: "p1", projects: ["p1"], pageId: "page" });
+    const onShown = vi.fn();
+    const adapter = createWorkspaceLocationAdapter(stores);
+
+    await adapter.apply({ kind: "calendar", projectId: null, item: null }, () => true, "primary", onShown);
+    await adapter.apply({ kind: "notes", projectId: "p1", item: { type: "notes-page", id: "page" } }, () => true, "primary", onShown);
+
+    expect(onShown).toHaveBeenCalledTimes(2);
+  });
+
+  it("never reports a location shown whose project no longer exists", async () => {
+    const { stores } = fakeStores({ projectId: "p1", projects: ["p1"] });
+    const onShown = vi.fn();
+    const adapter = createWorkspaceLocationAdapter(stores);
+
+    await adapter.apply({ kind: "projects", projectId: "gone", item: null }, () => true, "primary", onShown);
+
+    expect(onShown).not.toHaveBeenCalled();
   });
 });
 

@@ -2,6 +2,8 @@ import { isValidPomodoroConfig, type PomodoroConfig } from "./rhythm";
 import type { PauseReason, PersistedSegment, SegmentPhase } from "$lib/calendar/types";
 
 export type FocusMode = "stopped" | "running" | "manual_pause" | "idle_pause" | "idle_failed" | "suspended" | "return_wait" | "expired";
+/** What the user asks of a run that another device left when its application quit. */
+export type FocusTakeoverStep = "resume" | "skip_break" | "stop";
 export type FocusIntent =
   | { kind: "start_scheduled"; occurrenceId: string | null }
   | { kind: "pause" | "resume" | "stop" | "advance" | "skip_break" | "dismiss_paused_prompts" }
@@ -9,7 +11,9 @@ export type FocusIntent =
   | { kind: "extend_focus" | "extend_break"; seconds: number }
   | { kind: "resolve_idle" | "resolve_suspend"; resume: boolean }
   | { kind: "set_idle_timeout"; minutes: number | null }
-  | { kind: "set_automatic_admission_suppressed"; suppressed: boolean };
+  | { kind: "set_automatic_admission_suppressed"; suppressed: boolean }
+  /** Continues on this device the run that another device left. */
+  | { kind: "take_over"; runId: string; step: FocusTakeoverStep };
 
 export interface FocusRun {
   id: string; eventId: string | null; occurrenceId: string; eventDate: string; title: string | null;
@@ -193,6 +197,27 @@ export function focusProjectionIsCurrent(previous: FocusProjection | null, next:
  */
 export function focusSnapshotAgeMs(snapshot: FocusSnapshot | null | undefined, wallNowMs: number): number {
   return snapshot ? Math.max(0, wallNowMs - snapshot.observedAtMs) : 0;
+}
+
+/** Time one extension adds to a focus phase, on this device or another. */
+export const FOCUS_EXTENSION_SECONDS = 180;
+
+/**
+ * Time a phase has run at `nowMs`, without its pauses and never past its chosen duration.
+ * @param segment The start, the pauses, and the chosen duration of the phase.
+ * @param nowMs The wall clock in milliseconds.
+ */
+export function focusPhaseElapsedMs(
+  segment: Pick<FocusSegment, "actualStartMs" | "actualEndMs" | "chosenDurationMs"> & {
+    pauses: readonly { startedAtMs: number; endedAtMs: number | null }[];
+  },
+  nowMs: number,
+): number {
+  const endMs = segment.actualEndMs ?? nowMs;
+  const pausedMs = segment.pauses.reduce(
+    (total, pause) => total + Math.max(0, (pause.endedAtMs ?? endMs) - pause.startedAtMs), 0,
+  );
+  return Math.min(segment.chosenDurationMs, Math.max(0, endMs - segment.actualStartMs - pausedMs));
 }
 
 /** How often Focus displays redraw between snapshots, which also steps the paused ring's pulse. */

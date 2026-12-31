@@ -8,10 +8,17 @@ use super::ProjectTaskEventLinkCreate;
 use super::history::insert_task_change_event;
 use super::relationship_commands::link_task_event_with_project_assignment;
 use super::space::task_project_is_shared;
+use super::validation::PALETTE_SIZE;
 
 pub const MAX_SCHEDULE_TASKS: usize = 1_000;
 const MAX_SNAPSHOT_BYTES: i64 = 64 * 1024;
 const MAX_TASK_BYTES: i64 = 8 * 1024;
+/// Prefix of the portable preference rows that hold the event color a person chose for a project, keyed by
+/// project id. A chosen color wins over the color of the project, which every person of the project shares.
+const PERSONAL_EVENT_COLOR_KEY_PREFIX: &str = "calendar.eventColorByPlace.";
+/// Prefix of the portable preference rows that say whether the events of a project take the default music of its
+/// group, keyed by project id.
+const GROUP_MUSIC_KEY_PREFIX: &str = "calendar.groupMusicByProject.";
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -88,14 +95,17 @@ pub async fn read(
     validate_selection(project_id, selected)?;
     let defaults: Option<Option<String>> = sqlx::query_scalar(
         "SELECT CASE WHEN length(CAST(payload AS BLOB)) <= ?2 THEN payload END FROM
-         (SELECT json_object('time_mode', default_event_time_mode, 'color', color,
+         (SELECT json_object('time_mode', default_event_time_mode,
+          'color', COALESCE((SELECT CAST(value AS INTEGER) FROM vault_preferences
+            WHERE key = ?3 || ?1 AND json_type(value) = 'integer' AND CAST(value AS INTEGER) BETWEEN 0 AND ?4), color),
           'environment', work_environment_id, 'playlist', focus_playlist_id,
           'pomodoro_mode', default_pomodoro_mode, 'preset', default_pomodoro_preset_key,
           'focus', default_pomodoro_focus_minutes, 'short_break', default_pomodoro_short_break_minutes,
           'long_break', default_pomodoro_long_break_minutes, 'cycle', default_pomodoro_long_break_after_focus_count,
           'idle_source', default_idle_settings_source, 'idle_enabled', json(CASE default_idle_pause_enabled WHEN 1 THEN 'true' ELSE 'false' END),
           'idle_threshold', default_idle_threshold_minutes) AS payload FROM projects WHERE id = ?1)",
-    ).bind(project_id).bind(MAX_SNAPSHOT_BYTES).fetch_optional(&mut **tx).await
+    ).bind(project_id).bind(MAX_SNAPSHOT_BYTES).bind(PERSONAL_EVENT_COLOR_KEY_PREFIX).bind(PALETTE_SIZE - 1)
+        .fetch_optional(&mut **tx).await
         .map_err(|error| format!("read scheduling project: {error}"))?;
     let defaults = serde_json::from_str(
         &defaults
@@ -131,17 +141,19 @@ pub async fn read(
     {
         return Err("A scheduled task changed; refresh the selection before scheduling".into());
     }
+    let (music_owner_kind, music_owner_id) = music_owner(tx, project_id).await?;
     let music: Vec<Option<String>> = sqlx::query_scalar(
         "SELECT CASE WHEN length(CAST(payload AS BLOB)) <= ?2 THEN payload END FROM
          (SELECT json_object('phase', phase, 'behavior', behavior, 'playlistId', playlist_id,
           'soundscapePresetId', soundscape_preset_id,
           'soundscapeBehavior', soundscape_behavior,
           'provenanceKind', 'copied-project', 'provenanceId', owner_id) AS payload
-          FROM music_context_assignments WHERE owner_kind = 'project-default' AND owner_id = ?1
+          FROM music_context_assignments WHERE owner_kind = ?3 AND owner_id = ?1
           ORDER BY phase LIMIT 4)",
     )
-    .bind(project_id)
+    .bind(&music_owner_id)
     .bind(MAX_SNAPSHOT_BYTES)
+    .bind(music_owner_kind)
     .fetch_all(&mut **tx)
     .await
     .map_err(|error| format!("read scheduling soundtrack: {error}"))?;
@@ -160,6 +172,33 @@ pub async fn read(
         defaults,
         tasks,
         music,
+    })
+}
+
+/// The owner of the default music that a new event of the project copies: the group the person keeps the project in,
+/// or the project itself.
+///
+/// The person chooses between both in the event defaults of the project. Until then a project with no music of its
+/// own takes the music of its group.
+async fn music_owner(
+    tx: &mut Transaction<'_, Sqlite>,
+    project_id: &str,
+) -> Result<(&'static str, String), String> {
+    let group_id: Option<String> = sqlx::query_scalar(
+        "SELECT group_id FROM collaboration_placements
+         WHERE id = ?1 AND group_id IS NOT NULL AND COALESCE(
+           (SELECT CASE value WHEN 'true' THEN 1 WHEN 'false' THEN 0 END FROM vault_preferences WHERE key = ?2 || ?1),
+           NOT EXISTS (SELECT 1 FROM music_context_assignments
+                       WHERE owner_kind = 'project-default' AND owner_id = ?1))",
+    )
+    .bind(project_id)
+    .bind(GROUP_MUSIC_KEY_PREFIX)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|error| format!("read scheduling soundtrack owner: {error}"))?;
+    Ok(match group_id {
+        Some(group_id) => ("event-default", group_id),
+        None => ("project-default", project_id.to_owned()),
     })
 }
 

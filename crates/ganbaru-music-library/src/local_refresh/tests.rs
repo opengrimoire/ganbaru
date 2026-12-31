@@ -731,6 +731,66 @@ fn unchanged_rescan_writes_only_device_observations() {
     });
 }
 
+/// An MP4 file that holds only a movie header, which names a length in milliseconds.
+fn mp4_of_length(milliseconds: u32) -> Vec<u8> {
+    let atom = |name: &[u8; 4], payload: &[u8]| {
+        let size = (payload.len() as u32 + 8).to_be_bytes();
+        [size.as_slice(), name, payload].concat()
+    };
+    let mut header = vec![0; 20];
+    header[12..16].copy_from_slice(&1_000_u32.to_be_bytes());
+    header[16..20].copy_from_slice(&milliseconds.to_be_bytes());
+    atom(b"moov", &atom(b"mvhd", &header))
+}
+
+#[test]
+fn unchanged_rescan_fills_in_only_a_missing_length() {
+    crate::test_support::block_on(async {
+        let pool = migrated_pool().await;
+        seed_root(&pool).await;
+        let root = temporary_root("lengths");
+        fs::write(root.join("opening.mp4"), mp4_of_length(95_000)).unwrap();
+        let mut stored = Vec::new();
+        for (index, known) in [None, Some(None), Some(Some(80_000_i64))]
+            .into_iter()
+            .enumerate()
+        {
+            if let Some(known) = known {
+                sqlx::query("UPDATE music_library_items SET duration_ms = ?")
+                    .bind(known)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+            let request = request(
+                &format!("lengths-{index}"),
+                &root,
+                1_700_000_000_000 + i64::try_from(index).unwrap() * 100_000,
+            );
+            prepare(&pool, &request).await.unwrap();
+            run_prepared(&pool, request).await.unwrap();
+            let length: (Option<i64>, i64, i64) = sqlx::query_as(
+                "SELECT duration_ms, version, updated_at_ms FROM music_library_items",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            stored.push(length);
+        }
+        // The first scan adds the track at the time of the clock.
+        let (_, version, added_at_ms) = stored[0];
+        assert_eq!(
+            stored,
+            [
+                (Some(95_000), version, added_at_ms),
+                (Some(95_000), version + 1, 1_700_000_100_000),
+                (Some(80_000), version + 1, 1_700_000_100_000),
+            ]
+        );
+        fs::remove_dir_all(root).unwrap();
+    });
+}
+
 async fn seed_extra_root(pool: &SqlitePool, root_id: &str, collection_id: &str) {
     sqlx::query(
         "INSERT INTO music_local_roots (id, name, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?)",

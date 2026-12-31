@@ -11,19 +11,11 @@
   import QuickNoteTagMenu from "./QuickNoteTagMenu.svelte";
   import QuickNoteTagNameInput from "./QuickNoteTagNameInput.svelte";
 
-  /** Moves the tag one place along the tag row. */
-  interface TagChipMove {
-    canMoveBack: boolean;
-    canMoveForward: boolean;
-    onMove: (step: -1 | 1) => void;
-  }
-
   let {
     tag,
     selected,
     title,
     theme,
-    move,
     onSelect,
     onRename,
     onColor,
@@ -36,7 +28,6 @@
     selected: boolean;
     title: string;
     theme: Theme;
-    move: TagChipMove;
     onSelect: () => void;
     /** Rejects with a message to show when the name cannot be saved. */
     onRename: (name: string) => Promise<void>;
@@ -158,7 +149,6 @@
     background={tag.background}
     {onBackground}
     onRename={() => void beginRename()}
-    move={{ orientation: "horizontal", ...move }}
     {onDelete}
     onClose={closeMenu}
   />

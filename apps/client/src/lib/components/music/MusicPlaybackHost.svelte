@@ -2,7 +2,7 @@
   import { onDestroy, onMount } from "svelte";
   import { getMusicPlayer } from "$lib/stores/music-player.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { coverPlaybackHostRect } from "$lib/music/session/playback-host-layout";
+  import { coverPlaybackHostRect, playbackHostClipPath } from "$lib/music/session/playback-host-layout";
 
   let {
     decodes = true,
@@ -17,6 +17,8 @@
   let hostElement = $state<HTMLDivElement | null>(null);
   let localMediaElement = $state<HTMLMediaElement | null>(null);
   let surfaceRect = $state<DOMRect | null>(null);
+  /** The scroll areas that hold the review picture, which can move it out of sight. */
+  let surfaceScrollAreas = $state.raw<DOMRect[]>([]);
   let surfaceFullscreen = $state(false);
   let volumeFeedbackVisible = $state(false);
   let surfaceClickTimeoutId: number | null = null;
@@ -30,11 +32,15 @@
       && player.currentSource?.kind === "local-file"
       && player.localHasVideo,
   ));
-  const hasPreviousArtwork = $derived(Boolean(player.surfaceElement && player.previousArtworkUrl));
+  /** Review and the builder dialogs show the video in a small rounded picture, which draws its own artwork. */
+  const reviewPicture = $derived(player.surfaceElement?.closest("[data-music-review-picture]") ?? null);
+  const hasPreviousArtwork = $derived(Boolean(player.surfaceElement && !reviewPicture && player.previousArtworkUrl));
   const hasHostSurface = $derived(hasVisualSurface || hasPreviousArtwork);
   const hasFullscreenSurface = $derived(Boolean(
     player.surfaceElement && player.currentSource && !player.playsInOtherWindow,
   ));
+  /** Above the layer of the app that holds the picture: the player, the builder, or one of its dialogs. */
+  const surfaceLayer = $derived(!reviewPicture ? 60 : reviewPicture.closest("[data-music-builder-dialog]") ? 95 : 75);
   const hostIsFullscreen = $derived(Boolean(
     surfaceFullscreen
       && hostElement
@@ -57,7 +63,10 @@
         surfaceRect,
         typeof window === "undefined" ? 1 : window.devicePixelRatio,
       );
-      return `left: ${alignedRect.left}px; top: ${alignedRect.top}px; width: ${alignedRect.width}px; height: ${alignedRect.height}px; background-color: var(--cal-bg);`;
+      // The still of a video stays in sight below until its first frame is ready.
+      const background = reviewPicture && !player.localVideoReady ? "transparent" : "var(--cal-bg)";
+      const clipPath = playbackHostClipPath(alignedRect, surfaceScrollAreas);
+      return `left: ${alignedRect.left}px; top: ${alignedRect.top}px; width: ${alignedRect.width}px; height: ${alignedRect.height}px; background-color: ${background};${clipPath ? ` clip-path: ${clipPath};` : ""}`;
     }
     return "left: -10000px; top: -10000px; width: 1px; height: 1px; background-color: var(--cal-bg);";
   });
@@ -188,6 +197,16 @@
     return hostElement ?? player.surfaceElement;
   }
 
+  function enclosingScrollAreas(element: HTMLElement): HTMLElement[] {
+    const areas: HTMLElement[] = [];
+    let area = element.parentElement?.closest<HTMLElement>("[data-music-scrollable]");
+    while (area) {
+      areas.push(area);
+      area = area.parentElement?.closest<HTMLElement>("[data-music-scrollable]");
+    }
+    return areas;
+  }
+
   $effect(() => {
     const element = player.surfaceElement;
     if (!element) {
@@ -195,9 +214,11 @@
       return;
     }
 
+    const scrollAreas = reviewPicture ? enclosingScrollAreas(element) : [];
     const updateRect = () => {
       const rectElement = hostIsFullscreen && hostElement ? hostElement : element;
       surfaceRect = rectElement.getBoundingClientRect();
+      surfaceScrollAreas = scrollAreas.map((area) => area.getBoundingClientRect());
     };
     updateRect();
 
@@ -206,6 +227,9 @@
     // The centered Music modal moves its surface when its height changes, even if the surface keeps its size.
     const surfaceDialog = element.closest("[role='dialog']");
     if (surfaceDialog) observer.observe(surfaceDialog);
+    // The text beside a review picture and the controls above it move the picture when they change height.
+    if (reviewPicture && element.parentElement) observer.observe(element.parentElement);
+    for (const area of scrollAreas) observer.observe(area);
     if (hostElement) {
       observer.observe(hostElement);
     }
@@ -278,7 +302,8 @@
 <div
   bind:this={hostElement}
   class="music-playback-host pointer-events-none fixed overflow-hidden"
-  style={`z-index: 60; ${hostStyle}`}
+  class:rounded-xl={reviewPicture !== null && !hostIsFullscreen}
+  style={`z-index: ${surfaceLayer}; ${hostStyle}`}
   tabindex="-1"
   aria-hidden={!hasHostSurface && !hostIsFullscreen}
   onkeydown={handleFullscreenSurfaceKeydown}
@@ -322,7 +347,7 @@
       />
     </div>
   {/if}
-  {#if player.previousArtworkUrl}
+  {#if player.previousArtworkUrl && (!reviewPicture || hostIsFullscreen)}
     <div
       class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center overflow-hidden"
       style={hostVisualFrameStyle}

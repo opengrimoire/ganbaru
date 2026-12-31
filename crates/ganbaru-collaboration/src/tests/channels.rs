@@ -13,6 +13,7 @@ fn member(person: PersonPublicKey, status: MemberStatus, capabilities: Capabilit
         person,
         status,
         source: GrantSource::Direct,
+        direct: true,
         capabilities,
         level: None,
         access_end_ms: None,
@@ -22,6 +23,7 @@ fn member(person: PersonPublicKey, status: MemberStatus, capabilities: Capabilit
 fn owner(person: PersonPublicKey) -> Member {
     Member {
         source: GrantSource::Owner,
+        direct: false,
         ..member(person, MemberStatus::Active, Capabilities::ALL)
     }
 }

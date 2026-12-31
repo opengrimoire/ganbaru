@@ -270,16 +270,6 @@ async fn duplicate_memberships(
         .execute(&mut **transaction)
         .await
         .map_err(|error| map_database_error("duplicate playlist membership", error))?;
-        sqlx::query(
-            "INSERT INTO music_membership_skip_ranges (membership_id, ordinal, start_ms, end_ms)
-             SELECT ?, ordinal, start_ms, end_ms
-             FROM music_membership_skip_ranges WHERE membership_id = ?",
-        )
-        .bind(&copy_id)
-        .bind(&source_id)
-        .execute(&mut **transaction)
-        .await
-        .map_err(|error| MusicLibraryError::database("duplicate membership skip ranges", error))?;
     }
     Ok(())
 }
@@ -708,81 +698,100 @@ pub async fn upsert_memberships(
     Ok(receipts)
 }
 
-pub async fn save_advanced_membership(
+/// Makes the skipped parts of a track equal the requested ones, in every playlist and queue.
+pub async fn save_item_skip_ranges(
     pool: &SqlitePool,
-    request: MusicAdvancedMembershipWrite,
-) -> MusicLibraryResult<MusicAdvancedMembershipReceipt> {
-    validate_advanced_membership_write(&request)?;
+    request: MusicItemSkipRangesWrite,
+) -> MusicLibraryResult<MusicItemSkipRanges> {
+    validate_item_skip_ranges_write(&request)?;
     let mut transaction = pool
         .begin()
         .await
-        .map_err(|error| MusicLibraryError::database("begin advanced membership update", error))?;
-    let membership =
-        upsert_membership_in_transaction(&mut transaction, &request.membership).await?;
-    let skip_ranges =
-        replace_skip_ranges(&mut transaction, &membership.id, &request.skip_ranges).await?;
-    commit(transaction, "commit advanced membership update").await?;
-    Ok(MusicAdvancedMembershipReceipt {
-        membership,
-        skip_ranges,
+        .map_err(|error| MusicLibraryError::database("begin save item skip ranges", error))?;
+    let known: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM music_library_items WHERE id = ?)")
+            .bind(&request.item_id)
+            .fetch_one(&mut *transaction)
+            .await
+            .map_err(|error| MusicLibraryError::database("check skip range item", error))?;
+    if !known {
+        return Err(MusicLibraryError::not_found("music item", &request.item_id));
+    }
+    replace_skip_ranges(&mut transaction, &request.item_id, &request.ranges).await?;
+    commit(transaction, "commit save item skip ranges").await?;
+    Ok(MusicItemSkipRanges {
+        item_id: request.item_id,
+        skip_ranges: request.ranges,
     })
 }
 
-/// Makes the membership's skip ranges equal `ranges` in order, writing only the ordinals whose
-/// bounds changed and deleting the ones past the end.
-pub(super) async fn replace_skip_ranges(
+/// Makes the item's skip ranges equal `ranges` in order, writing only the ordinals whose bounds
+/// changed and deleting the ones past the end.
+async fn replace_skip_ranges(
     transaction: &mut Transaction<'_, Sqlite>,
-    membership_id: &str,
-    ranges: &[MusicMembershipSkipRangeWrite],
-) -> MusicLibraryResult<Vec<MusicMembershipSkipRange>> {
+    item_id: &str,
+    ranges: &[MusicSkipRange],
+) -> MusicLibraryResult<()> {
     let stored: Vec<(i64, i64, i64)> = sqlx::query_as(
-        "SELECT ordinal, start_ms, end_ms FROM music_membership_skip_ranges
-         WHERE membership_id = ? ORDER BY ordinal",
+        "SELECT ordinal, start_ms, end_ms FROM music_item_skip_ranges
+         WHERE item_id = ? ORDER BY ordinal",
     )
-    .bind(membership_id)
+    .bind(item_id)
     .fetch_all(&mut **transaction)
     .await
-    .map_err(|error| MusicLibraryError::database("load membership skip ranges", error))?;
+    .map_err(|error| MusicLibraryError::database("load item skip ranges", error))?;
     let stored = stored
         .into_iter()
         .map(|(ordinal, start_ms, end_ms)| (ordinal, (start_ms, end_ms)))
         .collect::<std::collections::HashMap<_, _>>();
     let count = i64::try_from(ranges.len())
-        .map_err(|error| MusicLibraryError::runtime("count membership skip ranges", error))?;
-    sqlx::query(
-        "DELETE FROM music_membership_skip_ranges WHERE membership_id = ? AND ordinal >= ?",
-    )
-    .bind(membership_id)
-    .bind(count)
-    .execute(&mut **transaction)
-    .await
-    .map_err(|error| MusicLibraryError::database("remove membership skip ranges", error))?;
-    let mut saved = Vec::with_capacity(ranges.len());
+        .map_err(|error| MusicLibraryError::runtime("count item skip ranges", error))?;
+    sqlx::query("DELETE FROM music_item_skip_ranges WHERE item_id = ? AND ordinal >= ?")
+        .bind(item_id)
+        .bind(count)
+        .execute(&mut **transaction)
+        .await
+        .map_err(|error| MusicLibraryError::database("remove item skip ranges", error))?;
     for (ordinal, range) in (0_i64..).zip(ranges) {
-        let bounds = (range.start_ms, range.end_ms);
-        if stored.get(&ordinal) != Some(&bounds) {
-            sqlx::query(
-                "INSERT INTO music_membership_skip_ranges (membership_id, ordinal, start_ms, end_ms)
-                 VALUES (?, ?, ?, ?)
-                 ON CONFLICT(membership_id, ordinal)
-                 DO UPDATE SET start_ms = excluded.start_ms, end_ms = excluded.end_ms",
-            )
-            .bind(membership_id)
-            .bind(ordinal)
-            .bind(range.start_ms)
-            .bind(range.end_ms)
-            .execute(&mut **transaction)
-            .await
-            .map_err(|error| MusicLibraryError::database("save membership skip range", error))?;
+        if stored.get(&ordinal) == Some(&(range.start_ms, range.end_ms)) {
+            continue;
         }
-        saved.push(MusicMembershipSkipRange {
-            membership_id: membership_id.to_string(),
-            ordinal,
-            start_ms: range.start_ms,
-            end_ms: range.end_ms,
-        });
+        sqlx::query(
+            "INSERT INTO music_item_skip_ranges (item_id, ordinal, start_ms, end_ms)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(item_id, ordinal)
+             DO UPDATE SET start_ms = excluded.start_ms, end_ms = excluded.end_ms",
+        )
+        .bind(item_id)
+        .bind(ordinal)
+        .bind(range.start_ms)
+        .bind(range.end_ms)
+        .execute(&mut **transaction)
+        .await
+        .map_err(|error| MusicLibraryError::database("save item skip range", error))?;
     }
-    Ok(saved)
+    Ok(())
+}
+
+/// Gives an imported track its skip ranges, unless the track already has some.
+pub(super) async fn adopt_skip_ranges(
+    transaction: &mut Transaction<'_, Sqlite>,
+    item_id: &str,
+    ranges: &[MusicSkipRange],
+) -> MusicLibraryResult<()> {
+    if ranges.is_empty() {
+        return Ok(());
+    }
+    let marked: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM music_item_skip_ranges WHERE item_id = ?)")
+            .bind(item_id)
+            .fetch_one(&mut **transaction)
+            .await
+            .map_err(|error| MusicLibraryError::database("check item skip ranges", error))?;
+    if marked {
+        return Ok(());
+    }
+    replace_skip_ranges(transaction, item_id, ranges).await
 }
 
 pub async fn remove_memberships(

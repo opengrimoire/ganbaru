@@ -8,6 +8,8 @@ export interface MusicReviewTreeViewState {
   scrollTop: number;
   /** The active track that was last brought into view, so coming back keeps the group the user left open. */
   revealedItemId: string | null;
+  /** The folder where the user opened a track, which review follows when several playlists hold the track. */
+  openedFolderId: string | null;
 }
 
 export interface MusicReviewWorkspaceViewState {
@@ -26,7 +28,7 @@ export interface MusicBuilderContextViewState {
 }
 
 export function createMusicReviewTreeViewState(): MusicReviewTreeViewState {
-  return { search: "", openGroupId: undefined, collapsedFolderIds: [], selectedItemIds: [], selectedFolderIds: [], scrollTop: 0, revealedItemId: null };
+  return { search: "", openGroupId: undefined, collapsedFolderIds: [], selectedItemIds: [], selectedFolderIds: [], scrollTop: 0, revealedItemId: null, openedFolderId: null };
 }
 
 export function createMusicReviewWorkspaceViewState(): MusicReviewWorkspaceViewState {

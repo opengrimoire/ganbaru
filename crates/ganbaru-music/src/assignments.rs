@@ -8,7 +8,8 @@ use sqlx::{Sqlite, Transaction};
 use std::collections::HashSet;
 
 macro_rules! string_enum {
-    ($name:ident { $($variant:ident => $value:literal),+ $(,)? }) => {
+    ($(#[$meta:meta])* $name:ident { $($variant:ident => $value:literal),+ $(,)? }) => {
+        $(#[$meta])*
         #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
         pub enum $name {
             $(#[serde(rename = $value)] $variant),+
@@ -53,6 +54,15 @@ string_enum!(MusicSoundscapeBehavior {
     PauseSoundscape => "pause-soundscape",
     KeepCurrentSoundscape => "keep-current-soundscape",
 });
+string_enum!(
+    /// The kind of device that plays the music and the soundscape of a Calendar event.
+    ///
+    /// An event that names no kind plays on a desktop.
+    MusicOutputDevice {
+        Desktop => "desktop",
+        Mobile => "mobile",
+    }
+);
 string_enum!(MusicAssignmentOwnerKind {
     ProjectDefault => "project-default",
     EventDefault => "event-default",

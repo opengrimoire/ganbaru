@@ -458,6 +458,10 @@ impl Session {
             continuation.phase_elapsed_ms = 0;
         }
         let phase = continuation.phase;
+        let awaits_return = continuation.awaits_return && phase != FocusPhase::Focus;
+        if awaits_return {
+            continuation.phase_elapsed_ms = 0;
+        }
         let duration_ms = phase_duration_ms(&configuration, phase, position)
             .saturating_sub(continuation.phase_elapsed_ms);
         if duration_ms <= 0 {
@@ -537,6 +541,16 @@ impl Session {
         self.run = Some(run);
         self.segment = Some(load_segment(tx, &segment.id).await?);
         self.mark_changed(&segment.id);
+        if awaits_return {
+            // The break ran on the device that had the run before, so this one records none of
+            // its time. The closed phase only names the place in the rhythm that the wait holds.
+            self.close_segment(tx, now_ms, FocusSegmentStatus::Interrupted, "reconfigured")
+                .await?;
+            self.enter_mode(FocusModeState::ReturnWait {
+                return_started_at_ms: now_ms,
+                paused_prompts_dismissed: false,
+            })?;
+        }
         Ok(())
     }
 }
@@ -547,6 +561,9 @@ pub(super) struct Continuation {
     pub position: i64,
     pub focus_elapsed_ms: i64,
     pub phase_elapsed_ms: i64,
+    /// Whether the break of `phase` already ended on the device that had the run. The new run
+    /// then starts in wait for the user, because only the user can say that they are back.
+    pub awaits_return: bool,
 }
 
 impl Default for Continuation {
@@ -557,6 +574,7 @@ impl Default for Continuation {
             position: 1,
             focus_elapsed_ms: 0,
             phase_elapsed_ms: 0,
+            awaits_return: false,
         }
     }
 }

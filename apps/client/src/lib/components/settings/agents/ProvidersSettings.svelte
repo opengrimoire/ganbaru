@@ -4,13 +4,11 @@
   import Plus from "@lucide/svelte/icons/plus";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import Search from "@lucide/svelte/icons/search";
-  import CircleQuestionMark from "@lucide/svelte/icons/circle-question-mark";
   import Trash2 from "@lucide/svelte/icons/trash";
   import ArchiveRestore from "@lucide/svelte/icons/archive-restore";
   import Eye from "@lucide/svelte/icons/eye";
   import EyeOff from "@lucide/svelte/icons/eye-off";
   import * as chatApi from "$lib/api/chat";
-  import { agentLabel } from "$lib/chat/agents/agent-model";
   import { agentCatalogModel, familyAgentRoster, isRemovableAgent, listedCatalogModels, sortCatalogModels } from "$lib/chat/agents/agent-roster";
   import type {
     ChatAiAgentRead,
@@ -26,6 +24,7 @@
   import { modelCompany, modelCompanyForIdentity, type ModelCompanyIdentity } from "$lib/chat/composer/model-company";
   import { familiesInPickerOrder, providersInPickerOrder } from "$lib/chat/composer/model-picker-model";
   import { shortModelName } from "$lib/chat/models/model-lines";
+  import ChatAgentMarks from "$lib/components/chat/identity/ChatAgentMarks.svelte";
   import ChatModelAvatar from "$lib/components/chat/identity/ChatModelAvatar.svelte";
   import type { Component, ComponentProps } from "svelte";
   import type AcpRegistryDialogComponent from "./AcpRegistryDialog.svelte";
@@ -776,19 +775,12 @@
 
 {#snippet agentRow(agent: ChatAiAgentRead, busy: boolean)}
   {@const company = agentCompany(agent)}
-  {@const name = agentLabel(t, agent.participant, chat.agentsWithoutModel)}
+  {@const name = agent.participant.displayName}
   <div class="model-row" class:archived={agent.hiddenAt !== null}>
     <ChatModelAvatar familyId={company.iconFamilyId} label={company.name} size={25} />
     <div class="model-identity">
       <span class="model-name">@{name}</span>
-      {#if agent.agentKind === "line"}
-        <span
-          class="latest-mark"
-          role="img"
-          aria-label={t("settings.agents.roster.latest")}
-          data-app-tooltip={t("settings.agents.roster.latest")}
-        ><CircleQuestionMark size={14} strokeWidth={1.8} aria-hidden="true" /></span>
-      {/if}
+      <ChatAgentMarks {agent} />
     </div>
     <div class="model-actions">
       <Switch
@@ -928,8 +920,7 @@
   .model-search:focus-within { color:var(--foreground); }
   .model-list { display:grid; }
   .model-row { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:0.65rem; border-bottom:1px solid var(--border); padding:0.62rem 0.25rem; }
-  .model-identity { display:flex; min-width:0; align-items:center; gap:0.35rem; }
-  .latest-mark { display:inline-grid; flex:0 0 auto; place-items:center; color:var(--muted-foreground); }
+  .model-identity { display:flex; min-width:0; align-items:center; }
   .model-name { overflow:hidden; color:var(--foreground); font-size:calc(0.8rem * var(--type-scale)); font-weight:550; line-height:1.1rem; text-overflow:ellipsis; white-space:nowrap; }
   .model-actions { display:flex; flex-shrink:0; align-items:center; gap:0.45rem; }
   .models-empty { padding:0.9rem 0.25rem; color:var(--muted-foreground); font-size:calc(0.75rem * var(--type-scale)); }

@@ -1,3 +1,4 @@
+import { continuesDictation } from "$lib/dictation/editing-run";
 import type {
   QuickNoteFormatting,
   QuickNoteTextRun,
@@ -78,10 +79,18 @@ export function recordQuickNoteHistory(
 ): QuickNoteHistoryState {
   if (contentsEqual(before, after)) return state;
   const latest = state.undo.at(-1);
-  const canCoalesce = (kind === "insert" || kind === "delete")
+  const typing = kind === "insert" || kind === "delete";
+  const continuesTyping = typing
     && latest?.kind === kind
     && now - latest.updatedAt <= COALESCE_WINDOW_MS
     && snapshotsEqual(latest.after, before);
+  // Dictation selects the words it corrects, so only the contents tell whether its last edit was the latest one.
+  const continuesDictated = typing
+    && latest !== undefined
+    && (latest.kind === "insert" || latest.kind === "delete")
+    && continuesDictation(latest.updatedAt)
+    && contentsEqual(latest.after, before);
+  const canCoalesce = continuesTyping || continuesDictated;
   if (canCoalesce && latest) {
     return {
       undo: [

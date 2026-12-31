@@ -247,6 +247,9 @@ export const calendar = {
     musicSound: "Sonido ambiental",
     musicPhasePlaylist: (phase: string) => `Playlist (${phase})`,
     musicPhaseSound: (phase: string) => `Sonido ambiental (${phase})`,
+    musicPlaysOn: "Suena automáticamente en",
+    musicOutputDesktop: "Computadora",
+    musicOutputPhone: "Teléfono",
     musicPhases: (focus: boolean, shortBreak: boolean, longBreak: boolean) => {
       if (focus && shortBreak && longBreak) return "Enfoque, descanso corto y largo";
       if (focus && (shortBreak || longBreak)) return `Enfoque y descanso ${shortBreak ? "corto" : "largo"}`;

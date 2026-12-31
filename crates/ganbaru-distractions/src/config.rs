@@ -1,5 +1,6 @@
 //! The vault's distraction rules as one configuration: the shape Settings edits and every
-//! blocker reads, its defaults, and the normalization rule writers apply before storing a rule.
+//! blocker reads, its defaults, and the only normalization of typed hosts, app names, packages,
+//! and names, which rule writers apply before storing a rule.
 //!
 //! The rules live in replicated SQLite tables; [`store`] assembles them into
 //! [`DistractionsConfig`] and applies one edit at a time. Bounds mirror the sync manifest of the
@@ -12,6 +13,7 @@ use ganbaru_sync::domains::distractions::is_android_package_name;
 pub use ganbaru_sync::domains::distractions::is_rule_id;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use url::Url;
 
 use crate::rules::{app_name_key, is_protected_desktop_app_name, normalize_app_candidate_name};
 
@@ -62,6 +64,9 @@ pub const MAX_GUARDIAN_USAGE_LIMITS: usize = 128;
 /// Most limit entries of every usage limit together.
 pub const MAX_LIMIT_ENTRIES: usize = 2_000;
 
+/// Most categories one usage limit counts.
+pub const MAX_LIMIT_CATEGORIES: usize = 64;
+
 fn enabled_default() -> bool {
     true
 }
@@ -108,13 +113,36 @@ pub struct CategoryRule {
     pub enabled: bool,
 }
 
-/// A named group of hosts the user blocks together.
+/// Where a listed app runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AppPlatform {
+    Desktop,
+    Mobile,
+}
+
+/// An app of a custom category, or one that no category covers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedApp {
+    pub platform: AppPlatform,
+    /// The Android package, or the lowercase name of a desktop app.
+    #[serde(default)]
+    pub identity: String,
+    pub name: String,
+    /// Process names of a desktop app.
+    #[serde(default)]
+    pub match_names: Vec<String>,
+}
+
+/// A named group of hosts and apps the user blocks together.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomCategory {
     pub id: String,
     pub name: String,
     pub enabled: bool,
     pub hosts: Vec<HostRule>,
+    pub apps: Vec<ListedApp>,
 }
 
 /// A blocked desktop app and the process names it matches.
@@ -175,7 +203,7 @@ pub struct LimitEntryRule {
     pub desktop_app_match_names: Vec<String>,
 }
 
-/// A daily or weekly budget shared by its entries.
+/// A daily or weekly budget shared by its entries and categories.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LimitRule {
@@ -185,6 +213,8 @@ pub struct LimitRule {
     pub minutes_per_day: Option<i64>,
     pub minutes_per_week: Option<i64>,
     pub entries: Vec<LimitEntryRule>,
+    /// Built-in and custom categories whose sites and apps all count.
+    pub categories: Vec<String>,
 }
 
 /// The usage limits switch and limits.
@@ -205,6 +235,10 @@ pub struct DistractionsConfig {
     pub block_during_long_breaks: bool,
     pub pause_during_focus_pause: bool,
     pub blocked_categories: Vec<CategoryRule>,
+    /// Toggles of the built-in categories for phone and desktop apps.
+    pub blocked_app_categories: Vec<CategoryRule>,
+    /// Apps no category covers.
+    pub exception_apps: Vec<ListedApp>,
     pub custom_category_stacks: Vec<CustomCategory>,
     pub blocked_hosts: Vec<HostRule>,
     pub exception_hosts: Vec<HostRule>,
@@ -212,6 +246,17 @@ pub struct DistractionsConfig {
     pub mobile: MobileConfig,
     pub desktop: DesktopConfig,
     pub limits: UsageLimitsConfig,
+}
+
+/// The built-in categories at their defaults.
+fn default_category_rules() -> Vec<CategoryRule> {
+    built_in_categories()
+        .iter()
+        .map(|category| CategoryRule {
+            id: category.id.clone(),
+            enabled: category.default_enabled,
+        })
+        .collect()
 }
 
 impl Default for DistractionsConfig {
@@ -223,13 +268,9 @@ impl Default for DistractionsConfig {
             block_during_short_breaks: true,
             block_during_long_breaks: true,
             pause_during_focus_pause: true,
-            blocked_categories: built_in_categories()
-                .iter()
-                .map(|category| CategoryRule {
-                    id: category.id.clone(),
-                    enabled: category.default_enabled,
-                })
-                .collect(),
+            blocked_categories: default_category_rules(),
+            blocked_app_categories: default_category_rules(),
+            exception_apps: Vec::new(),
             custom_category_stacks: Vec::new(),
             blocked_hosts: Vec::new(),
             exception_hosts: Vec::new(),
@@ -309,7 +350,65 @@ pub fn is_rule_host(host: &str) -> bool {
         })
 }
 
-/// A host as Settings normalizes it: lowercase, without a leading `*.` or trailing dots.
+/// The host of one typed domain, host, or copied address, or `None` when it names no host a rule
+/// can match. A single label is refused, except `localhost`, because it is a typing mistake more
+/// often than a site.
+pub fn parse_host(input: &str) -> Option<String> {
+    let typed = input.trim();
+    if typed.is_empty() || typed.contains('@') {
+        return None;
+    }
+    let address = if has_scheme(typed) {
+        typed.to_string()
+    } else {
+        format!("https://{typed}")
+    };
+    let host = Url::parse(&address)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_string))
+        .unwrap_or_else(|| {
+            let end = typed.find(['/', '?', '#']).unwrap_or(typed.len());
+            typed[..end].to_string()
+        });
+    let host = normalize_host(without_port(&host))?;
+    (host.contains('.') || host == "localhost").then_some(host)
+}
+
+/// The distinct hosts of typed texts in first-seen order. Whitespace, commas, and semicolons
+/// separate hosts, and parts that name no host are skipped.
+pub fn parse_hosts(texts: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    texts
+        .iter()
+        .flat_map(|text| text.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';')))
+        .filter_map(parse_host)
+        .filter(|host| seen.insert(host.clone()))
+        .collect()
+}
+
+/// Whether the text starts with a URL scheme and `://`.
+fn has_scheme(text: &str) -> bool {
+    text.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'.' | b'-'))
+    })
+}
+
+/// The host without a trailing `:port`.
+fn without_port(host: &str) -> &str {
+    match host.rsplit_once(':') {
+        Some((name, port))
+            if !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            name
+        }
+        _ => host,
+    }
+}
+
+/// A bare host as rules store it: lowercase, without a leading `*.` or trailing dots.
 /// Callers pass hosts already extracted from URLs; anything else that is not a valid host rule
 /// is refused.
 pub fn normalize_host(input: &str) -> Option<String> {

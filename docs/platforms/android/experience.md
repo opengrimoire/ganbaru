@@ -64,7 +64,7 @@ First use runs these screens in order:
 1. A localized language screen.
 2. The vault choice. Its primary action starts from zero in private storage. Restore a backup and import a folder are secondary actions.
 3. The add-device screen. A phone that joins an existing vault does so before onboarding writes anything to the starter vault.
-4. The welcome tour. It shows one screen per feature with a short scene of the real UI. It then asks for the display name, which is required, and optional full name, picture, and projects. It ends with an about screen with the source repository, the full AGPL 3.0 text, and acknowledgments.
+4. The welcome tour. It shows one screen per feature with a short scene of the real UI. It then asks for the display name, which is required, and optional full name, picture, and projects. Next it asks which app categories and apps to block, and how much time each category gets in a day. It ends with an about screen with the source repository, the full AGPL 3.0 text, and acknowledgments.
 5. The Android access review.
 
 Onboarding follows these rules:
@@ -116,7 +116,7 @@ Selected text shows the app's own selection handles, the same on every phone.
 
 ## Android Back
 
-The frontend intercepts Back only when the UI has state to close: dialogs, menus, pickers, full-screen builders, navigation levels, editor layers, task details, and sheets. The topmost layer closes first. With no layer open, Back in Projects closes a nested route, then returns to the first workspace tab, then shows Calendar. In Calendar, Back follows native Android behavior. Two layers cannot consume the same press.
+The frontend intercepts Back only when the UI has state to close: dialogs, menus, pickers, full-screen builders, navigation levels, editor layers, task details, and sheets. The topmost layer closes first. With no layer open, Back in Projects closes a nested route, then returns to the first workspace tab, then shows Calendar. In Calendar, Back follows native Android behavior. Two layers cannot consume the same press. The [break screen](../../features/pomodoro/break-screen.md#android) consumes Back and stays open.
 
 The state model must stay compatible with predictive Back without a separate navigation history. [Validation and release](validation-and-release.md#current-validation-state) tracks predictive Back validation.
 

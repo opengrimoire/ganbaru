@@ -134,6 +134,7 @@ impl Metadata {
             },
             environment_id: event.environment_id.clone(),
             playlist_id: event.playlist_id.clone(),
+            music_output_device: event.music_output_device.clone(),
             color: event.color,
             rrule: event.rrule.clone(),
             notifications: encode_list(

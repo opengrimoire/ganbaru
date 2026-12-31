@@ -10,6 +10,7 @@ import {
   directCrateNames,
   npmPackageDirectories,
   readNpmDependencyNames,
+  readVendoredCrateNames,
   repositoryDirectory,
 } from "./dependency-manifests.mjs";
 
@@ -48,11 +49,12 @@ dependencies = [
 ]
 `;
     expect(directCrateNames(lockfile)).toEqual(["serde", "windows"]);
+    expect(directCrateNames(lockfile, new Set(["app-core"]))).toEqual(["app-core", "serde", "windows"]);
   });
 
   it("credits every direct crate and no other", async () => {
     const lockfile = await readFile(path.join(repositoryDirectory, "Cargo.lock"), "utf8");
-    expect(names(RUST_DEPENDENCY_CREDITS), REGENERATE).toEqual(directCrateNames(lockfile));
+    expect(names(RUST_DEPENDENCY_CREDITS), REGENERATE).toEqual(directCrateNames(lockfile, await readVendoredCrateNames()));
   });
 
   it("credits every direct npm package and no other", async () => {

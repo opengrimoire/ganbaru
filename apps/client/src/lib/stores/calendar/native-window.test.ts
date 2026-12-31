@@ -14,7 +14,7 @@ vi.mock("$lib/api/db", () => ({ ensureDbUrl: vi.fn(async () => "sqlite:native-wi
 function event(): DbCalendarEvent {
   return {
     id: "series", title: "Home-zone series", start_time: "2024-03-09T14:00:00Z", end_time: "2024-03-09T15:00:00Z",
-    timezone: "America/New_York", calendar_id: "calendar", project_id: null, project_group_id: null, environment_id: null, playlist_id: null,
+    timezone: "America/New_York", calendar_id: "calendar", project_id: null, project_group_id: null, environment_id: null, playlist_id: null, music_output_device: null,
     color: null, rrule: "FREQ=DAILY;COUNT=3", notifications: null, exceptions: null, repeat_until: null,
     all_day: 0, location: "", has_call_link: 0, meeting_enabled: 0, transparency: "opaque", status: "confirmed",
     local_rsvp_status: null, created_at: "2024-03-01T09:00:00Z", rdate: null, rhythm_kind: null,
@@ -71,6 +71,14 @@ describe("native Calendar window boundary", () => {
     expect(tokyo.recurrenceDate).toBe("2024-03-11");
     expect(tokyo.startInstant).toBe("2024-03-11T13:00:00.000Z");
     expect(tokyo.endInstant).toBe("2024-03-11T14:00:00.000Z");
+  });
+
+  it("maps a known music output device and rejects an unknown one", () => {
+    const input = snapshot();
+    const withDevice = (device: string) => ({ ...input, events: [{ ...event(), music_output_device: device }] });
+    const parsed = parseNativeCalendarWindow(withDevice("mobile"));
+    expect(mapNativeCalendarWindow(parsed, "UTC").windowEvents[0].musicOutputDevice).toBe("mobile");
+    expect(() => parseNativeCalendarWindow(withDevice("server"))).toThrow();
   });
 
   it("uses only the native-selected override while retaining moved occurrence provenance", () => {

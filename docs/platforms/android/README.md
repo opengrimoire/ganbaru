@@ -42,7 +42,7 @@ Android 10, API level 29, is the minimum supported version. The app uses one Act
 - Portable backup and restore are explicit user workflows.
 - The app does not request broad storage, broad package visibility, overlay, screen capture, contacts, or location authority.
 - The app requests camera access only from the desktop pairing and server setup QR scanners that the user opens.
-- The app requests microphone access only when the user starts a Quick note voice recording.
+- The app requests microphone access only when the user starts a Quick note voice recording or a dictation.
 - Desktop processes and capabilities are excluded at build time, not merely hidden in the UI.
 - JavaScript timers do not own background deadlines.
 - Permission denial leaves truthful recovery and useful unaffected features.

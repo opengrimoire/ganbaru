@@ -55,7 +55,7 @@ pub struct NativeFocusLifecycle {
     pub elapsed_realtime_ms: i64,
 }
 
-/// An action the user pressed on the Android ongoing Focus notification, bound to the run and phase it displayed.
+/// An action the user pressed on an Android Focus notification, bound to the run and phase it displayed.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NativeFocusNotificationAction {
@@ -170,18 +170,21 @@ impl<R: Runtime> MobileNotifications<R> {
             .map_err(|error| format!("Deliver committed Android Focus boundary: {error}"))
     }
 
-    /// Revoke presentation and Guardian phase validity without changing execution history.
-    pub fn cancel_focus_notification(&self) -> Result<(), String> {
+    /// Revoke presentation and Guardian phase validity without changing execution history. With
+    /// `waits_for_return`, the alert that offers the return to focus stays.
+    pub fn cancel_focus_notification(&self, waits_for_return: bool) -> Result<(), String> {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Request {
             process_nonce: i64,
+            waits_for_return: bool,
         }
         self.0
             .run_mobile_plugin(
                 "cancelPomodoroNotification",
                 Request {
                     process_nonce: super::authority::process_nonce()?,
+                    waits_for_return,
                 },
             )
             .map_err(|error| format!("Revoke Android Focus notification: {error}"))

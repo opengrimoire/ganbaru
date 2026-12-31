@@ -174,6 +174,29 @@ export const vaultSetup = {
   websites: {
     headline: "Which websites distract you?",
   },
+  apps: {
+    headline: "Which apps distract you?",
+    blockedApps: "Blocked apps",
+    blockedAppsDescription: "Blocked in addition to the categories",
+    exceptionsDescription: "Always available",
+  },
+  ownLimits: {
+    headline: "Time limits shared across websites, apps, and devices",
+    time: (hours: number, minutes: number) =>
+      [hours > 0 ? `${hours} h` : "", minutes > 0 ? `${minutes} min` : ""].filter(Boolean).join(" "),
+    timePerDay: (time: string) => `${time} a day`,
+    timePerWeek: (time: string) => `${time} a week`,
+    timeFor: (name: string) => `Daily time for ${name}`,
+    weeklyTimeFor: (name: string) => `Weekly time for ${name}`,
+    limitFor: (name: string) => `Limit for ${name}`,
+    dailyTime: "Daily time",
+    weeklyTime: "Weekly time",
+    hours: "Hours",
+    minutes: "Minutes",
+    more: (unit: string) => `More ${unit.toLowerCase()}`,
+    less: (unit: string) => `Fewer ${unit.toLowerCase()}`,
+    newLimit: "New limit",
+  },
   extension: {
     headline: "Install the extension to block websites",
     installed: "The extension is installed and connected.",
@@ -202,6 +225,11 @@ export const vaultSetup = {
     headline: "Play YouTube and Spotify in your browser",
     installFirst: "After you install the extension, turn on YouTube or Spotify music in it.",
     turnOn: "Turn on YouTube or Spotify music in the Ganbaru extension.",
+    on: "YouTube and Spotify music are on.",
+    onlyOn: {
+      youtube: "YouTube music is on, and you can turn on Spotify music in the Ganbaru extension too.",
+      spotify: "Spotify music is on, and you can turn on YouTube music in the Ganbaru extension too.",
+    },
   },
   agents: {
     headline: "Use the AI agents you already have",
@@ -211,7 +239,7 @@ export const vaultSetup = {
   },
   about: {
     headline: "Free and open source",
-    body: "Your data stays on your devices and syncs directly between them, with no account, ads, or telemetry.\nApp and code are yours forever.",
+    body: "Your data stays on your devices and syncs directly between them, with no login, ads, or telemetry.\nApp and code are yours forever.",
     sceneDescription:
       "A short animation of Ganbaru's public source code repository in a browser, with its files and its AGPL 3.0 license in view. A click on Star stars the repository.",
   },
@@ -282,8 +310,8 @@ export const dataFolderError = {
 } as const;
 
 export const language = {
-  preferenceLabel: "Language",
-  preferenceDescription: "Choose the app language.",
+  preferenceLabel: "Display language",
+  preferenceDescription: "Language of the menus, buttons, and messages",
   systemOption: "System language",
 } as const;
 

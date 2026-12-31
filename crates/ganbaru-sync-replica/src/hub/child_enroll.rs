@@ -17,9 +17,11 @@
 //!   parent holds for it, and the parent lists that device under the certified person
 //!   ([`ProposalRejection::NotOwnDevice`]).
 //! - The person is a member of the parent ([`ProposalRejection::NotParentMember`]).
-//! - The person is a member of the child: a child with its own member list refuses anyone it
-//!   does not list ([`ProposalRejection::NotListed`]), and an inheriting child waits for the
-//!   anchor to mirror the parent ([`ProposalRejection::CatchingUp`]).
+//! - The person is a member of the child. A child with its own member list refuses anyone it
+//!   does not list ([`ProposalRejection::NotListed`]), which the requester takes as the anchor
+//!   leaving its person out. A person this anchor still means to admit waits instead, as does
+//!   everyone until the anchor mirrors the parent into an inheriting child
+//!   ([`ProposalRejection::CatchingUp`]).
 //!
 //! A device the child already enrolls with the certified facts is answered with its enrolling
 //! revision, so a replayed request changes nothing. What passes goes to the anchor's sequencer,
@@ -33,6 +35,7 @@
 //! [`ControlMessage::SyncChildEnroll`]: ganbaru_sync_network::protocol::ControlMessage::SyncChildEnroll
 //! [`ControlMessage::SyncAdoptedChildren`]: ganbaru_sync_network::protocol::ControlMessage::SyncAdoptedChildren
 
+use ganbaru_collaboration::admission_waits;
 use ganbaru_sync::{AuthorizationView, Engine, SpaceContext, local};
 use ganbaru_sync_contracts::ids;
 use ganbaru_sync_contracts::{
@@ -121,16 +124,19 @@ pub(crate) async fn admit(
         .iter()
         .find(|enrolled| enrolled.device_id == certificate.device_id)
     {
-        let outcome = if enrolled.removed_revision.is_some() {
-            Err(ProposalRejection::DeviceRemoved)
-        } else if enrolled.device_key == certificate.device_key
-            && enrolled.tls_fingerprint == certificate.tls_fingerprint
-        {
-            Ok(enrolled.enrolled_revision)
-        } else {
-            Err(ProposalRejection::AlreadyEnrolled)
+        let same = enrolled.device_key == certificate.device_key
+            && enrolled.tls_fingerprint == certificate.tls_fingerprint;
+        let outcome = match enrolled.removed_revision {
+            // A device that left with its person enrolls again once the child lists the person,
+            // which the member check below answers.
+            Some(_) if same && enrolled.may_return => None,
+            Some(_) => Some(Err(ProposalRejection::DeviceRemoved)),
+            None if same => Some(Ok(enrolled.enrolled_revision)),
+            None => Some(Err(ProposalRejection::AlreadyEnrolled)),
         };
-        return Ok(ChildEnrollment::Answered(outcome));
+        if let Some(outcome) = outcome {
+            return Ok(ChildEnrollment::Answered(outcome));
+        }
     }
     let child_member = engine
         .person_access(conn, child_ctx, &certificate.person_key)
@@ -138,9 +144,16 @@ pub(crate) async fn admit(
         .map_err(read)?
         .is_some_and(|access| access.member);
     if !child_member {
-        return answered(match target.membership {
-            SpaceMembership::Explicit => ProposalRejection::NotListed,
-            SpaceMembership::Inherit => ProposalRejection::CatchingUp,
+        let listed_soon = match target.membership {
+            SpaceMembership::Explicit => admission_waits(conn, &child, &certificate.person_key)
+                .await
+                .map_err(|error| format!("read the people waiting for a private space: {error}"))?,
+            SpaceMembership::Inherit => true,
+        };
+        return answered(if listed_soon {
+            ProposalRejection::CatchingUp
+        } else {
+            ProposalRejection::NotListed
         });
     }
     Ok(ChildEnrollment::Sequence(Box::new(proposal)))

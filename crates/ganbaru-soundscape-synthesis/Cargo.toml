@@ -1,0 +1,17 @@
+[package]
+name = "ganbaru-soundscape-synthesis"
+version = "0.1.0"
+description = "Ganbaru procedural soundscape layers: rain, water, wind, thunder, fire, animals, rooms, a train, and noise, with natural level variation"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }

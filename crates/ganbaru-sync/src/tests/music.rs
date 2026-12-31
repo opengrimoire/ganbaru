@@ -810,6 +810,124 @@ fn music_soundscape_deleted_while_a_preset_sound_level_is_edited_cascades_everyw
     });
 }
 
+#[test]
+fn music_layer_settings_edited_on_three_devices_all_survive() {
+    block_on(async {
+        let layer = "music-soundscape-rain";
+        let preset = "music-preset-shared";
+        let setup = format!(
+            "INSERT INTO music_soundscape_presets (id, name, icon, created_at_ms, updated_at_ms)
+             VALUES ({preset}, 'Evening', 'lucide:moon', {NOW_MS}, {NOW_MS});
+             INSERT INTO music_soundscapes
+                (id, source_kind, name, availability, created_at_ms, updated_at_ms)
+             VALUES ({layer}, 'local-loop', 'Rain', 'available', {NOW_MS}, {NOW_MS});
+             INSERT INTO music_soundscape_preset_sounds
+                (preset_id, soundscape_id, order_key, level_milli, sync_key)
+             VALUES ({preset}, {layer}, {order}, 800, {key});",
+            preset = quoted(preset),
+            layer = quoted(layer),
+            order = quoted(&rank(0)),
+            key = quoted(&key(&PRESET_SOUNDS, &[preset, layer])),
+        );
+        let mut replicas = shared(3, &setup).await;
+        for (index, edit) in [
+            "level_milli = 300",
+            "variation_milli = 450",
+            "pause_seconds = 600",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            replicas[index]
+                .exec(&format!(
+                    "UPDATE music_soundscape_preset_sounds SET {edit} WHERE preset_id = {}",
+                    quoted(preset)
+                ))
+                .await;
+        }
+        converge(&mut replicas).await;
+        assert_converged(&mut replicas).await;
+        for replica in &mut replicas {
+            assert_eq!(
+                texts(
+                    replica,
+                    &format!(
+                        "SELECT level_milli || ':' || variation_milli || ':' || pause_seconds
+                         FROM music_soundscape_preset_sounds WHERE preset_id = {}",
+                        quoted(preset)
+                    )
+                )
+                .await,
+                ["300:450:600"]
+            );
+        }
+    });
+}
+
+#[test]
+fn music_seeded_soundscape_changed_alike_on_two_devices_stays_one_mix() {
+    block_on(async {
+        // The seeds reach every device through its own migration, so devices that already sync
+        // write the same rows on their own.
+        let preset = "music-preset-shared";
+        let (plain, layered) = ("music-soundscape-plain", "music-soundscape-layered");
+        let layer = |id: &str| {
+            format!(
+                "INSERT INTO music_soundscapes
+                    (id, source_kind, name, availability, created_at_ms, updated_at_ms)
+                 VALUES ({}, 'local-loop', 'Rain', 'available', {NOW_MS}, {NOW_MS});",
+                quoted(id)
+            )
+        };
+        let sound = |soundscape: &str, variation: i64| {
+            format!(
+                "INSERT INTO music_soundscape_preset_sounds
+                    (preset_id, soundscape_id, order_key, level_milli, variation_milli, sync_key)
+                 VALUES ({}, {}, {}, 1000, {variation}, {});",
+                quoted(preset),
+                quoted(soundscape),
+                quoted(&rank(0)),
+                quoted(&key(&PRESET_SOUNDS, &[preset, soundscape])),
+            )
+        };
+        let setup = format!(
+            "INSERT INTO music_soundscape_presets (id, name, icon, created_at_ms, updated_at_ms)
+             VALUES ({}, 'Evening', 'lucide:moon', {NOW_MS}, {NOW_MS});{}{}",
+            quoted(preset),
+            layer(plain),
+            sound(plain, 0),
+        );
+        let mut replicas = shared(2, &setup).await;
+        for replica in &mut replicas {
+            replica
+                .exec(&format!(
+                    "DELETE FROM music_soundscape_preset_sounds WHERE preset_id = {};{}{}",
+                    quoted(preset),
+                    layer(layered),
+                    sound(layered, 300),
+                ))
+                .await;
+        }
+        converge(&mut replicas).await;
+        assert_converged(&mut replicas).await;
+        for replica in &mut replicas {
+            assert_eq!(
+                texts(
+                    replica,
+                    &format!(
+                        "SELECT soundscape_id || ':' || variation_milli
+                         FROM music_soundscape_preset_sounds WHERE preset_id = {}",
+                        quoted(preset)
+                    )
+                )
+                .await,
+                [format!("{layered}:300")]
+            );
+            assert_eq!(surfaced(replica).await, (0, 0));
+        }
+    });
+}
+
 const ROOT: &str = "music-root-shared";
 const LOCATION: &str = "music-location-shared";
 

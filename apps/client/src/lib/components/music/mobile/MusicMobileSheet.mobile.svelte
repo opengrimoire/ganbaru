@@ -20,6 +20,7 @@
   import MusicPlaylistLauncher from "../MusicPlaylistLauncher.svelte";
   import MusicSnoozeButton from "../MusicSnoozeButton.svelte";
   import MusicTrackPreferences from "../MusicTrackPreferences.svelte";
+  import MusicSkipMarks from "../builder/MusicSkipMarks.svelte";
   import MusicSoundscapeControl from "../soundscape/MusicSoundscapeControl.svelte";
   import type { MusicMobileSheetProps } from "./sheet-props";
   import { formatPlaybackTime } from "$lib/music/playback";
@@ -345,19 +346,22 @@
 
           {#key source?.identity ?? "empty"}
             <div class="mt-3 shrink-0">
-              <input
-                type="range"
-                min="0"
-                max={player.progressMax}
-                value={player.progressValue}
-                disabled={!source}
-                class="sound-slider music-mobile-seek block w-full disabled:opacity-50"
-                style={`--sound-slider-end: ${seekProgress};`}
-                aria-label={t("music.seek")}
-                oninput={(event) => { void player.seekToMs(Number(event.currentTarget.value)); }}
-                onpointerup={releaseRangeFocus}
-                onpointercancel={releaseRangeFocus}
-              />
+              <div class="relative">
+                <input
+                  type="range"
+                  min="0"
+                  max={player.progressMax}
+                  value={player.progressValue}
+                  disabled={!source}
+                  class="sound-slider music-mobile-seek block w-full disabled:opacity-50"
+                  style={`--sound-slider-end: ${seekProgress};`}
+                  aria-label={t("music.seek")}
+                  oninput={(event) => { void player.seekToMs(Number(event.currentTarget.value)); }}
+                  onpointerup={releaseRangeFocus}
+                  onpointercancel={releaseRangeFocus}
+                />
+                <MusicSkipMarks parts={player.currentSkipRanges} durationMs={player.snapshot.durationMs ?? 0} height="0.5rem" />
+              </div>
               <div class="mt-1 flex justify-between text-panel-detail tabular-nums text-muted-foreground">
                 <span>{formatPlaybackTime(player.snapshot.positionMs)}</span>
                 <span>{formatPlaybackTime(player.snapshot.durationMs)}</span>

@@ -1,6 +1,7 @@
 <script lang="ts">
   import X from "@lucide/svelte/icons/x";
   import { onMount, tick } from "svelte";
+  import AboutAcknowledgmentRows from "$lib/components/settings/sections/AboutAcknowledgmentRows.svelte";
   import AboutCredits from "$lib/components/settings/sections/AboutCredits.svelte";
   import AboutDependencies from "$lib/components/settings/sections/AboutDependencies.svelte";
   import AboutScholarship from "$lib/components/settings/sections/AboutScholarship.svelte";
@@ -10,8 +11,9 @@
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { parseLicenseText } from "$lib/utils/license-text";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
-  import { SCHOLARSHIP_NAME, type AboutInformationKind } from "$lib/vault/about-information";
+  import { SCHOLARSHIP_NAME, type AboutInformationKind, type CreditsKind } from "$lib/vault/about-information";
   import type { ShippedSoftware } from "$lib/vault/third-party-notices";
+  import AboutInformation from "./AboutInformation.svelte";
   import licenseText from "../../../../../../LICENSE?raw";
 
   const licenseBlocks = parseLicenseText(licenseText);
@@ -30,7 +32,7 @@
   } = $props();
   const { t } = getLocalization();
   /** Whether the content has a search. The dialog then keeps its full height, so results do not resize it. */
-  const hasSearch = $derived(kind !== "license" && kind !== "sounds" && kind !== "icons");
+  const hasSearch = $derived(kind === "rust" || kind === "npm" || kind === "other" || kind === "scholarship");
   const title = $derived.by(() => {
     switch (kind) {
       case "license": return t("vaultSetup.licenseButton");
@@ -43,6 +45,8 @@
       case "scholarship": return SCHOLARSHIP_NAME;
     }
   });
+  /** The credits that a row of the acknowledgments opened above this dialog. */
+  let openCredits = $state<CreditsKind | null>(null);
   let dialog = $state<HTMLDivElement | null>(null);
   let content = $state<HTMLDivElement | null>(null);
 
@@ -118,17 +122,7 @@
         <div class="-mx-1 flex flex-col gap-4 wrap-break-word">
           <h2 class="px-1 pr-10 text-base font-semibold leading-snug text-foreground">{title}</h2>
           {#if kind === "acknowledgments"}
-            <h3 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.about.soundEffects")}</h3>
-            <AboutCredits kind="sounds" />
-            <h3 class="px-1 pt-2 text-[0.866667rem] font-semibold text-foreground">{t("settings.about.icons")}</h3>
-            <AboutCredits kind="icons" />
-            <h3 class="px-1 pt-2 text-[0.866667rem] font-semibold text-foreground">{SCHOLARSHIP_NAME}</h3>
-            <AboutScholarship />
-            <!-- The packages come last here, because their long lists would hide the scholarship. -->
-            <h3 class="px-1 pt-2 text-[0.866667rem] font-semibold text-foreground">{t("settings.about.rustDependencies")}</h3>
-            <AboutDependencies source="rust" />
-            <h3 class="px-1 pt-2 text-[0.866667rem] font-semibold text-foreground">{t("settings.about.npmDependencies")}</h3>
-            <AboutDependencies source="npm" />
+            <AboutAcknowledgmentRows onOpen={(credits) => { openCredits = credits; }} />
           {:else if kind === "scholarship"}
             <AboutScholarship />
           {:else if kind === "rust" || kind === "npm" || kind === "other"}
@@ -141,3 +135,7 @@
     </div>
   </div>
 </div>
+
+{#if openCredits}
+  <AboutInformation kind={openCredits} onClose={() => { openCredits = null; }} />
+{/if}

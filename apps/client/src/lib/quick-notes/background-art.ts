@@ -61,12 +61,6 @@ function circle(cx: number, cy: number, radius: number): string {
   return ellipse(cx, cy, radius, radius);
 }
 
-/** A circle outline drawn counter-clockwise, which cuts a hole in a clockwise outline of the same shape. */
-function circleHole(cx: number, cy: number, radius: number): string {
-  const r = fixed(radius);
-  return `M${fixed(cx - radius)} ${fixed(cy)}A${r} ${r} 0 1 0 ${fixed(cx + radius)} ${fixed(cy)}A${r} ${r} 0 1 0 ${fixed(cx - radius)} ${fixed(cy)}Z`;
-}
-
 /** A rectangle outline, drawn clockwise. */
 function rect(x: number, y: number, width: number, height: number): string {
   return `M${fixed(x)} ${fixed(y)}h${fixed(width)}v${fixed(height)}h${fixed(-width)}Z`;
@@ -87,69 +81,6 @@ function polygon(points: readonly Point[]): string {
 /** An open line through the given points, for stroked shapes. */
 function polyline(points: readonly Point[]): string {
   return `M${points.map(([x, y]) => `${fixed(x)} ${fixed(y)}`).join("L")}`;
-}
-
-const PATH_COMMAND = /([MLHVQCSTAZmlhvqcstaz])([^MLHVQCSTAZmlhvqcstaz]*)/g;
-const PATH_NUMBER = /-?\d*\.?\d+/g;
-/** How many numbers one segment of each path command takes. */
-const SEGMENT_SIZE: Readonly<Record<string, number>> = { m: 2, l: 2, t: 2, h: 1, v: 1, q: 4, s: 4, c: 6, a: 7 };
-
-/**
- * Path data drawn around its own origin, placed in the scene: scaled, turned clockwise by `angle`
- * degrees, then moved so its origin lands on the given point. An object is drawn upright once and
- * placed leaning wherever a scene needs it.
- */
-function place(d: string, x: number, y: number, angle = 0, scale = 1): string {
-  const cos = Math.cos(radians(angle)) * scale;
-  const sin = Math.sin(radians(angle)) * scale;
-  const turned = (px: number, py: number): string => `${fixed(px * cos - py * sin)} ${fixed(px * sin + py * cos)}`;
-  const moved = (px: number, py: number): string => `${fixed(x + px * cos - py * sin)} ${fixed(y + px * sin + py * cos)}`;
-  let currentX = 0;
-  let currentY = 0;
-  let startX = 0;
-  let startY = 0;
-  let placed = "";
-  for (const [, command, body] of d.matchAll(PATH_COMMAND)) {
-    const key = command.toLowerCase();
-    const absolute = command !== key;
-    if (key === "z") {
-      placed += "Z";
-      currentX = startX;
-      currentY = startY;
-      continue;
-    }
-    const numbers = (body.match(PATH_NUMBER) ?? []).map(Number);
-    const size = SEGMENT_SIZE[key];
-    const point = absolute ? moved : turned;
-    for (let index = 0; index + size <= numbers.length; index += size) {
-      const segment = numbers.slice(index, index + size);
-      let endX = segment[size - 2];
-      let endY = segment[size - 1];
-      if (key === "h") {
-        endX = segment[0];
-        endY = absolute ? currentY : 0;
-        placed += `${absolute ? "L" : "l"}${point(endX, endY)}`;
-      } else if (key === "v") {
-        endX = absolute ? currentX : 0;
-        endY = segment[0];
-        placed += `${absolute ? "L" : "l"}${point(endX, endY)}`;
-      } else if (key === "a") {
-        placed += `${command}${fixed(segment[0] * scale)} ${fixed(segment[1] * scale)} ${fixed(segment[2] + angle)} ${segment[3]} ${segment[4]} ${point(endX, endY)}`;
-      } else {
-        const pairs: string[] = [];
-        for (let pair = 0; pair < size; pair += 2) pairs.push(point(segment[pair], segment[pair + 1]));
-        const letter = key === "m" && index > 0 ? (absolute ? "L" : "l") : command;
-        placed += `${letter}${pairs.join(" ")}`;
-      }
-      currentX = absolute ? endX : currentX + endX;
-      currentY = absolute ? endY : currentY + endY;
-      if (key === "m" && index === 0) {
-        startX = currentX;
-        startY = currentY;
-      }
-    }
-  }
-  return placed;
 }
 
 /** A pointed leaf from its base toward an angle in degrees, as wide as `width` at the middle. */
@@ -395,67 +326,6 @@ const cityBack = street([
   { left: 150, width: 34, height: 128, roof: "step", glazing: "grid" },
 ], [52, 38, 46, 34], [112, 146, 96, 130, 164, 104], 14);
 
-/** A fork drawn tines down around the tips of its tines. */
-const FORK = "M-10.8 0V-30Q-10.8 -44 -3.2 -48V-112Q0 -117 3.2 -112V-48Q10.8 -44 10.8 -30V0H7.2V-22H4.8V0H1.2V-22H-1.2V0H-4.8V-22H-7.2V0Z";
-
-/** A flattened spiral of pasta, wound outward from its middle. */
-function nest(cx: number, cy: number, radius: number, turns: number): string {
-  const points: Point[] = [];
-  const steps = Math.round(turns * 8);
-  for (let index = 0; index <= steps + 1; index++) {
-    const t = Math.min(index, steps) / steps;
-    const angle = t * turns * 2 * Math.PI;
-    points.push([cx + radius * (0.15 + 0.85 * t) * Math.cos(angle), cy + radius * 0.52 * (0.15 + 0.85 * t) * Math.sin(angle)]);
-  }
-  return smoothLine(points);
-}
-
-/** A zigzag edge from left to right, as on the mouth of a paper bag. */
-function zigzag(left: number, right: number, y: number, depth: number, teeth: number): Point[] {
-  const points: Point[] = [];
-  for (let index = 0; index <= teeth * 2; index++) {
-    points.push([left + (right - left) * index / (teeth * 2), y - (index % 2 === 1 ? depth : 0)]);
-  }
-  return points;
-}
-
-/** A lying book seen from its long side: cover, page block, and bands on the spine, which sits at the given end. */
-function book(left: number, top: number, width: number, height: number, spine: "left" | "right"): { cover: string; pages: string; bands: string } {
-  const pagesLeft = spine === "left" ? left + 14 : left;
-  const bandX = spine === "left" ? left + 5 : left + width - 9;
-  return {
-    cover: roundRect(left, top, width, height, 3.5),
-    pages: `${rect(pagesLeft, top + 4.5, width - 14, height - 9)}`,
-    bands: `${rect(bandX, top, 4, height)}${rect(spine === "left" ? left + 26 : left + width - 34, top + height / 2 - 1.5, 8, 3)}`,
-  };
-}
-
-const bookLow = book(226, 226, 152, 30, "left");
-const bookMid = book(238, 200, 128, 26, "right");
-const bookTop = book(230, 176, 138, 24, "left");
-
-/** Orbits of an atom: one flat ellipse turned three ways. */
-function orbits(cx: number, cy: number, rx: number, ry: number): string {
-  return [0, 60, 120].map((turn) => ellipse(cx, cy, rx, ry, turn)).join("");
-}
-
-/** A test tube hanging from its lip at `top`, and the liquid in it from `level` down. */
-function testTube(x: number, top: number, bottom: number, level: number): { glass: string; liquid: string } {
-  const tube = (from: number): string => `M${x} ${from}V${bottom - 8}a8 8 0 0 0 16 0V${from}Z`;
-  return { glass: `${tube(top)}${roundRect(x - 2.5, top - 3, 21, 5, 2.5)}`, liquid: tube(level) };
-}
-
-/** A banana lying on its curve, drawn from its stem at the left. */
-const BANANA = "M0 0Q8 32 50 18Q54 16 52 12Q22 20 6 -2Q2 -4 0 0Z";
-/** An apple of the given size standing on (x, y), without its stem. */
-function apple(x: number, y: number, size: number): string {
-  return `${circle(x - size * 0.45, y - size, size)}${circle(x + size * 0.45, y - size, size)}`;
-}
-
-/** A paint tube lying on its side around its middle, and its cap and crimped end. */
-const TUBE = polygon([[-21, -8], [-21, 8], [15, 6], [21, 3], [21, -3], [15, -6]]);
-const TUBE_ENDS = `${rect(21, -4, 7, 8)}${rect(-21, -8, 4, 16)}`;
-
 /** A simple head and shoulders in profile standing on `base`, facing left (`facing` -1) or right (1). */
 function profileHead(x: number, base: number, scale: number, facing: number): string {
   const p = (px: number, py: number): string => `${fixed(x - facing * px * scale)} ${fixed(base + py * scale)}`;
@@ -609,7 +479,887 @@ function thoughtTrail(pieces: number, from: number, to: number): QuickNoteBackgr
   }));
 }
 
-const tubes = [testTube(160, 178, 242, 206), testTube(182, 178, 242, 218), testTube(204, 178, 242, 196)];
+/** The edges of the canvas in the art scene, whose painting continues what stands behind it. */
+const CANVAS = { left: 136, top: 36, right: 276, bottom: 236 } as const;
+
+/** How many points a curve takes when it becomes an outline that the canvas can crop. */
+const OUTLINE_CURVE_STEPS = 8;
+const OUTLINE_STALK_STEPS = 16;
+
+/** A closed smooth outline guided by `points`. A guide point given twice makes a sharp corner. */
+function roundedOutline(points: readonly Point[]): Point[] {
+  return points.flatMap(([x, y], index) => {
+    const [beforeX, beforeY] = points[(index + points.length - 1) % points.length];
+    const [afterX, afterY] = points[(index + 1) % points.length];
+    return Array.from({ length: OUTLINE_CURVE_STEPS }, (_, step): Point => {
+      const way = step / OUTLINE_CURVE_STEPS;
+      const before = (1 - way) ** 2 / 2;
+      const after = way ** 2 / 2;
+      const middle = 1 - before - after;
+      return [beforeX * before + x * middle + afterX * after, beforeY * before + y * middle + afterY * after];
+    });
+  });
+}
+
+/** The outline of a stalk or blade that bends from one point to another, as wide as `widthAt` each share of its way. */
+function stalkOutline(from: Point, bend: Point, to: Point, widthAt: (way: number) => number): Point[] {
+  const left: Point[] = [];
+  const right: Point[] = [];
+  for (let step = 0; step <= OUTLINE_STALK_STEPS; step++) {
+    const way = step / OUTLINE_STALK_STEPS;
+    const at = (axis: 0 | 1): number => (1 - way) ** 2 * from[axis] + 2 * way * (1 - way) * bend[axis] + way ** 2 * to[axis];
+    const slope = (axis: 0 | 1): number => (1 - way) * (bend[axis] - from[axis]) + way * (to[axis] - bend[axis]);
+    const reach = widthAt(way) / 2 / Math.hypot(slope(0), slope(1));
+    left.push([at(0) + slope(1) * reach, at(1) - slope(0) * reach]);
+    right.push([at(0) - slope(1) * reach, at(1) + slope(0) * reach]);
+  }
+  return [...left, ...right.reverse()];
+}
+
+/** The part of an outline that lies on the canvas, cut along one edge of the canvas after another. */
+function onCanvas(outline: readonly Point[]): Point[] {
+  const edges = [[0, CANVAS.left, 1], [0, CANVAS.right, -1], [1, CANVAS.top, 1], [1, CANVAS.bottom, -1]] as const;
+  return edges.reduce<Point[]>((kept, [axis, edge, inward]) => kept.flatMap((point, index) => {
+    const next = kept[(index + 1) % kept.length];
+    const depth = (point[axis] - edge) * inward;
+    const nextDepth = (next[axis] - edge) * inward;
+    const corners: Point[] = depth >= 0 ? [point] : [];
+    if (depth >= 0 !== nextDepth >= 0) {
+      const way = depth / (depth - nextDepth);
+      corners.push([point[0] + (next[0] - point[0]) * way, point[1] + (next[1] - point[1]) * way]);
+    }
+    return corners;
+  }), [...outline]);
+}
+
+/** A hollow, round object standing upright, such as a vase, seen from slightly above. */
+interface RoundVessel {
+  /** The middle of its mouth. */
+  mouth: Point;
+  height: number;
+  /** How round its rings look, as a share of their width. */
+  tilt: number;
+  /** Half its width at a distance down from its mouth. */
+  reachAt: (down: number) => number;
+}
+
+/** How many points a line around a vessel takes. */
+const VESSEL_RING_STEPS = 48;
+
+/** The value on the way from one number to another that starts and ends level. */
+function eased(from: number, to: number, way: number): number {
+  return from + (to - from) * (1 - Math.cos(Math.PI * way)) / 2;
+}
+
+/** A point on a vessel, `turn` radians around from its front and `down` from its mouth. */
+function onVessel({ mouth: [x, y], tilt, reachAt }: RoundVessel, turn: number, down: number): Point {
+  const reach = reachAt(down);
+  return [x + reach * Math.sin(turn), y + down + reach * tilt * Math.cos(turn)];
+}
+
+/** A ring around the visible side of a vessel, or the whole vessel when it runs over its height. */
+function vesselRing(vessel: RoundVessel, top = 0, bottom = vessel.height): Point[] {
+  const steps = Array.from({ length: VESSEL_RING_STEPS + 1 }, (_, step) => step / VESSEL_RING_STEPS);
+  const turn = (way: number): number => Math.PI * (way - 0.5);
+  const down = (way: number): number => top + (bottom - top) * way;
+  return [
+    ...steps.map((way) => onVessel(vessel, turn(way), top)),
+    ...steps.map((way) => onVessel(vessel, turn(1), down(way))),
+    ...steps.map((way) => onVessel(vessel, turn(1 - way), bottom)),
+    ...steps.map((way) => onVessel(vessel, turn(0), down(1 - way))),
+  ];
+}
+
+/** Half the width of the vase at its lip, neck, belly, ankle, and foot, each at a distance down from its mouth. */
+const VASE_PROFILE = [
+  { down: 0, reach: 26 },
+  { down: 21, reach: 17.5 },
+  { down: 60, reach: 46 },
+  { down: 101, reach: 21 },
+  { down: 111, reach: 28 },
+] as const;
+
+/** The vase of the art scene. The canvas ends at the middle of the vase, so half of the bunch is painted. */
+const VASE: RoundVessel = {
+  mouth: [CANVAS.right, 154],
+  height: 111,
+  tilt: 0.17,
+  reachAt: (down) => {
+    const lower = Math.max(1, VASE_PROFILE.findIndex((ring) => ring.down >= down));
+    const from = VASE_PROFILE[lower - 1];
+    const to = VASE_PROFILE[lower];
+    return eased(from.reach, to.reach, (down - from.down) / (to.down - from.down));
+  },
+};
+
+/** A leaf painted on the belly of the vase, `turn` radians around from its front. */
+function vaseLeaf(turn: number): Point[] {
+  const guide: readonly Point[] = [[0, 49], [0, 49], [0.13, 57], [0.13, 63], [0, 70], [0, 70], [-0.13, 63], [-0.13, 57]];
+  return roundedOutline(guide).map(([around, down]) => onVessel(VASE, turn + around, down));
+}
+
+/** A handle of the vase, from its neck to its shoulder, on the left (-1) or right (1). */
+function vaseHandle(side: -1 | 1): Point[] {
+  const [x, y] = VASE.mouth;
+  return stalkOutline([x + side * 16, y + 17], [x + side * 62, y + 6], [x + side * 38, y + 54], () => 6);
+}
+
+/** Where an outline drawn upright around its own middle goes: that middle, how far it leans in degrees, and its size. */
+interface Placement {
+  x: number;
+  y: number;
+  lean: number;
+  size: number;
+}
+
+/** Points drawn upright around their own middle, placed in the scene. */
+function placedPoints({ x, y, lean, size }: Placement, upright: readonly Point[]): Point[] {
+  const across = Math.cos(radians(lean)) * size;
+  const down = Math.sin(radians(lean)) * size;
+  return upright.map(([px, py]) => [x + px * across - py * down, y + px * down + py * across]);
+}
+
+/** A smooth outline guided by points drawn upright around their own middle, placed in the scene. */
+function placedOutline(placement: Placement, upright: readonly Point[]): Point[] {
+  return roundedOutline(placedPoints(placement, upright));
+}
+
+/** The flowers of the tulips in the vase. */
+const TULIPS: readonly Placement[] = [
+  { x: 176, y: 122, lean: -42, size: 1.3 },
+  { x: 213, y: 77, lean: -21, size: 1.4 },
+  { x: 268, y: 74, lean: -3, size: 1.44 },
+  { x: 329, y: 77, lean: 20, size: 1.4 },
+  { x: 368, y: 128, lean: 42, size: 1.28 },
+];
+
+/** A tulip in side view, with three petal tips. */
+const TULIP_FLOWER: readonly Point[] = [
+  [0, 14], [-10, 13], [-15, 2], [-13, -12], [-10, -20], [-10, -20], [-5, -13], [0, -22],
+  [0, -22], [5, -13], [10, -20], [10, -20], [13, -12], [15, 2], [10, 13],
+];
+/** The front petal of a tulip, over the rest of the flower. */
+const TULIP_PETAL: readonly Point[] = [[0, 14], [-8, 8], [-9, -4], [0, -20], [0, -20], [9, -4], [8, 8]];
+
+/** Where stems and leaves start, hidden behind the lip of the vase. */
+const STEM_ROOT: Point = [VASE.mouth[0], VASE.mouth[1] + 8];
+
+/** The stem that carries a tulip up from the vase. */
+function tulipStem({ x, y, lean, size }: Placement): Point[] {
+  const [rootX, rootY] = STEM_ROOT;
+  const base: Point = [x - Math.sin(radians(lean)) * 12 * size, y + Math.cos(radians(lean)) * 12 * size];
+  return stalkOutline([rootX + (x - rootX) * 0.16, rootY], [rootX + (x - rootX) * 0.42, y + (rootY - y) * 0.62], base, () => 3.4);
+}
+
+/** A leaf of the tulips, from the vase out to its tip. */
+function tulipLeaf(bend: Point, tip: Point): Point[] {
+  return stalkOutline(STEM_ROOT, bend, tip, (way) => 19 * Math.sin(Math.PI * way ** 0.8));
+}
+
+const vaseInside = Array.from({ length: VESSEL_RING_STEPS }, (_, step) => onVessel(VASE, 2 * Math.PI * step / VESSEL_RING_STEPS, 0));
+const vaseLeaves = Array.from({ length: 9 }, (_, index) => vaseLeaf((index - 4) * 0.36));
+
+/** The still life of the art scene from back to front, with its tones behind the canvas and painted on it. */
+const stillLife = [
+  { outlines: [vaseHandle(-1), vaseHandle(1)], behind: 0.13, painted: 0.2 },
+  { outlines: [vaseInside], behind: 0.17, painted: 0.27 },
+  { outlines: [...TULIPS.map(tulipStem), tulipLeaf([238, 136], [210, 130]), tulipLeaf([314, 138], [338, 130])], behind: 0.085, painted: 0.155 },
+  { outlines: [vesselRing(VASE)], behind: 0.13, painted: 0.2 },
+  { outlines: [vesselRing(VASE, 0, 5), vesselRing(VASE, 42, 45), vesselRing(VASE, 74, 77), vesselRing(VASE, 102), ...vaseLeaves], behind: 0.17, painted: 0.26 },
+  { outlines: TULIPS.map((tulip) => placedOutline(tulip, TULIP_FLOWER)), behind: 0.12, painted: 0.21 },
+  { outlines: TULIPS.map((tulip) => placedOutline(tulip, TULIP_PETAL)), behind: 0.145, painted: 0.245 },
+] as const;
+
+/**
+ * Cursive letters on a baseline at y = 0, as the width of the letter and the guide points of its line. A letter
+ * starts where the one before it ends, so a word is one line of the pen.
+ */
+const CURSIVE_LETTERS: Readonly<Record<string, readonly [width: number, line: string]>> = {
+  a: [14, "4,-9 10,-12 5,-13 1,-6 4,2 10,-6 11,-14 10,-2 13,1"],
+  b: [13, "4,-9 9,-24 5,-29 3,-8 4,2 10,0 9,-12 8,-10 13,-10"],
+  c: [11, "4,-8 10,-12 6,-14 1,-6 4,2 10,0"],
+  d: [14, "4,-9 10,-12 5,-13 1,-6 4,2 10,-6 12,-27 11,-27 10,-2 14,1"],
+  e: [10, "3,-3 9,-8 7,-14 2,-10 3,1 9,0"],
+  f: [11, "4,-9 9,-24 5,-29 4,-8 4,12 8,14 7,1 12,-1"],
+  g: [13, "4,-9 10,-12 5,-13 1,-6 4,2 10,-6 11,-14 10,2 8,14 3,14 6,4 13,-1"],
+  h: [14, "4,-9 9,-24 5,-29 3,-10 3,1 3,1 6,-12 11,-14 10,-1 14,1"],
+  i: [8, "4,-8 5,-13 4,-1 8,1"],
+  l: [9, "4,-8 10,-24 5,-29 3,-12 4,1 9,0"],
+  m: [19, "2,-11 4,-13 4,1 4,1 6,-12 10,-14 10,1 10,1 12,-12 16,-14 15,-1 19,1"],
+  n: [13, "2,-11 4,-13 4,1 4,1 6,-12 11,-14 10,-1 13,1"],
+  o: [13, "5,-9 9,-13 4,-14 1,-5 5,2 10,-4 8,-14 8,-11 13,-10"],
+  p: [14, "3,-9 5,-15 4,0 3,15 3,15 5,-8 10,-14 12,-5 7,2 6,0 13,1"],
+  r: [13, "3,-9 5,-15 7,-12 11,-13 9,-3 13,1"],
+  s: [11, "3,-6 6,-15 6,-15 10,-5 6,2 1,-1 6,1 11,-1"],
+  t: [9, "4,-10 6,-22 6,-22 4,-1 9,1"],
+  u: [15, "3,-10 5,-13 4,0 9,2 11,-13 11,-13 11,-1 15,1"],
+  v: [15, "3,-10 5,-13 6,0 8,1 12,-13 11,-12 15,-10"],
+  w: [20, "3,-10 5,-13 4,0 8,1 10,-12 10,-12 10,0 14,1 17,-13 16,-12 20,-10"],
+  y: [13, "3,-10 5,-13 4,0 9,1 11,-13 11,-13 10,0 8,14 3,14 6,4 13,-1"],
+  C: [16, "13,-20 11,-28 1,-20 0,-1 8,3 15,-1"],
+  I: [12, "-1,-17 4,-28 10,-26 7,-5 2,3 -3,-3"],
+  S: [15, "13,-21 9,-29 2,-24 5,-15 12,-8 8,2 -1,0"],
+};
+/** The marks that the pen adds to a letter, or writes in place of one, after lifting. */
+const CURSIVE_MARKS: Readonly<Record<string, readonly Point[]>> = {
+  i: [[6.5, -19], [7, -19.6]],
+  t: [[0.5, -15], [10, -16.5]],
+  ",": [[3, -1], [1.5, 4]],
+  ".": [[3, -0.5], [3.5, 0]],
+};
+const CURSIVE_MARK_WIDTH = 5;
+const CURSIVE_SPACE = 11;
+const CURSIVE_SLANT = 0.28;
+
+/** The opening of Moby-Dick, whose narrator takes to the sea: the sea of the writing scene is made of it. */
+const SEA_TEXT = "Call me Ishmael. Some years ago, never mind how long precisely, having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world.";
+
+/** Lines of the pen for `text`, which starts at x = 0, and its width with the space after it. */
+function cursive(text: string): { width: number; strokes: ChalkStroke[] } {
+  const strokes: ChalkStroke[] = [];
+  let width = 0;
+  for (const word of text.split(" ")) {
+    let line: Point[] = [[width, 0]];
+    for (const sign of word) {
+      const mark = CURSIVE_MARKS[sign]?.map(([x, y]): Point => [width + x, y]);
+      if (mark) strokes.push({ points: mark, curved: false });
+      const letter = CURSIVE_LETTERS[sign];
+      if (!letter) {
+        width += CURSIVE_MARK_WIDTH;
+        continue;
+      }
+      const start = width;
+      const points = letter[1].split(" ").map((point): Point => {
+        const [x, y] = point.split(",").map(Number);
+        return [start + x, y];
+      });
+      const capital = sign !== sign.toLowerCase();
+      line = capital ? points : [...line, ...points];
+      width += letter[0];
+      // The last stroke of these capitals ends on the left, so the next letter starts a new line.
+      if (sign === "I" || sign === "S") {
+        strokes.push({ points: line, curved: true });
+        line = [[width - 1, 0]];
+      }
+    }
+    if (line.length > 1) strokes.push({ points: line, curved: true });
+    width += CURSIVE_SPACE;
+  }
+  return { width, strokes };
+}
+
+/** A line of waves in the writing scene: its middle height, how high it swells, and where its crests are. */
+interface Swell {
+  level: number;
+  height: number;
+  length: number;
+  shift: number;
+}
+
+const SEA_SWELLS = {
+  far: { level: 187, height: 5, length: 72, shift: -90 },
+  middle: { level: 215, height: 5.5, length: 78, shift: -112 },
+  near: { level: 247, height: 6, length: 86, shift: -152 },
+} as const satisfies Record<string, Swell>;
+const SEA_STEP = 20;
+/** How far left the sea carries words, which covers any note but a very wide single line. */
+const SEA_WORDS_LEFT = -3000;
+
+function swellAt({ level, height, length, shift }: Swell, x: number): number {
+  const way = (x + shift) / length;
+  return level - height * (Math.sin(way) + 0.35 * Math.sin(2.3 * way + 1));
+}
+
+/** The water under a line of waves, across the whole width. */
+function seaWater(swell: Swell): string {
+  const count = Math.ceil((RIGHT - FAR_LEFT) / SEA_STEP) + 2;
+  const crest = Array.from({ length: count }, (_, index): Point => {
+    const x = FAR_LEFT + index * SEA_STEP;
+    return [x, swellAt(swell, x)];
+  });
+  return `${smoothLine(crest)}V${BOTTOM + 4}H${FAR_LEFT}Z`;
+}
+
+/** The same line as `smoothLine` in steps from point to point, which keeps the path of a long text short. */
+function penLine(points: readonly Point[]): string {
+  let [atX, atY] = points[0].map((value) => Math.round(value * 10));
+  let path = `M${atX / 10} ${atY / 10}`;
+  for (let index = 1; index < points.length - 1; index++) {
+    const [x, y] = points[index];
+    const [nextX, nextY] = points[index + 1];
+    const last = index === points.length - 2;
+    const endX = Math.round((last ? nextX : (x + nextX) / 2) * 10);
+    const endY = Math.round((last ? nextY : (y + nextY) / 2) * 10);
+    path += `q${[Math.round(x * 10) - atX, Math.round(y * 10) - atY, endX - atX, endY - atY].map((step) => step / 10).join(" ").replaceAll(" -", "-")}`;
+    [atX, atY] = [endX, endY];
+  }
+  return path;
+}
+
+/** The text of the sea as it rides a line of waves `depth` under its crest, with the phrase `phrase` at `x`. */
+function seaWords(swell: Swell, phrase: string, x: number, size: number, depth: number): string {
+  const { width, strokes } = cursive(SEA_TEXT);
+  const lead = cursive(SEA_TEXT.slice(0, SEA_TEXT.indexOf(phrase))).width - CURSIVE_SPACE;
+  let path = "";
+  for (let left = x - lead * size + width * size; left > SEA_WORDS_LEFT - width * size; left -= width * size) {
+    for (const { points, curved } of strokes) {
+      const start = left + points[0][0] * size;
+      if (start > RIGHT + 10 || start < SEA_WORDS_LEFT) continue;
+      const placed = points.map(([along, up]): Point => {
+        const at = left + along * size;
+        const slope = (swellAt(swell, at + 1) - swellAt(swell, at - 1)) / 2;
+        const under = up * size + depth;
+        return [at - up * CURSIVE_SLANT * size - under * slope, swellAt(swell, at) + under];
+      });
+      path += curved ? penLine(placed) : polyline(placed);
+    }
+  }
+  return path;
+}
+
+/** The paper boat of the writing scene, folded from a written page, with its nose a little up. */
+const PAPER_BOAT: Placement = { x: 264, y: 238, lean: -5, size: 1.04 };
+
+function boatFold(...corners: Point[]): string {
+  return polygon(placedPoints(PAPER_BOAT, corners));
+}
+
+/** The lines of writing on the folded page, each from its left to its right end. */
+const boatWriting = ([
+  [[-13, -60], [-4, -60]], [[-18, -51], [-4, -51]], [[-23, -42], [-4, -42]],
+  [[-58, -27], [-9, -27]], [[-54, -18], [-9, -18]], [[-49, -9], [-20, -9]],
+] as const).map((line) => polyline(placedPoints(PAPER_BOAT, line))).join("");
+
+/** The cloth panels that hang under the roof of the food stall in the cooking scene. */
+const STALL_CURTAINS = [151, 191, 231, 271, 311] as const;
+/** The middles of the paper lanterns at both ends of the stall's roof. */
+const STALL_LANTERNS = [125, 377] as const;
+/** The middles of the stools in front of the stall. A cat waits for its food on the first one. */
+const STALL_STOOLS = [192, 298] as const;
+
+/** The legs of a stool, spread toward the ground. */
+function stoolLegs(x: number): string {
+  return [-1, 1].map((side) => polygon([[x + side * 13, 246], [x + side * 8, 246], [x + side * 13, 288], [x + side * 18, 288]])).join("");
+}
+
+/** The slats of the stall's roof, which fan out toward its eaves. */
+const roofSlats = Array.from({ length: 9 }, (_, index) => {
+  const way = (index + 1) / 10;
+  return polyline([[144 + 214 * way, 42], [114 + 274 * way, 80]]);
+}).join("");
+
+/** The top of the shelf that the books of the study scene stand on. */
+const SHELF_TOP = 287;
+/** The tones that neighboring books take in turn. */
+const BOOK_TONES = [0.17, 0.23, 0.14, 0.2] as const;
+
+/** What decorates the spine of a book: stripes at both ends, a title plate, or a small emblem. */
+type SpineMark = "plain" | "stripes" | "plate" | "emblem";
+
+/** One place on the shelf: a book, which may lean to the right, a pile of lying books from the bottom up, or a gap. */
+type ShelfItem =
+  | { kind: "book"; width: number; height: number; mark: SpineMark; lean?: number }
+  | { kind: "pile"; width: number; books: readonly { length: number; thickness: number; shift: number }[] }
+  | { kind: "gap"; width: number };
+
+/** The books in the box, from right to left. The owl sits on the pile. */
+const SHELF_NEAR: readonly ShelfItem[] = [
+  { kind: "book", width: 24, height: 118, mark: "stripes" },
+  { kind: "book", width: 17, height: 96, mark: "plate" },
+  { kind: "book", width: 28, height: 134, mark: "emblem" },
+  { kind: "gap", width: 6 },
+  {
+    kind: "pile",
+    width: 96,
+    books: [
+      { length: 92, thickness: 21, shift: 0 },
+      { length: 80, thickness: 17, shift: 5 },
+      { length: 86, thickness: 24, shift: -1 },
+      { length: 72, thickness: 18, shift: 2 },
+    ],
+  },
+  { kind: "gap", width: 6 },
+  { kind: "book", width: 22, height: 104, mark: "stripes" },
+  { kind: "book", width: 30, height: 122, mark: "plate" },
+  { kind: "book", width: 16, height: 90, mark: "plain" },
+  { kind: "book", width: 21, height: 108, mark: "stripes", lean: 13 },
+  { kind: "gap", width: 3 },
+  { kind: "book", width: 26, height: 84, mark: "emblem" },
+  { kind: "book", width: 18, height: 98, mark: "plate" },
+  { kind: "book", width: 24, height: 74, mark: "stripes" },
+];
+
+/** The lower books that repeat to the far left, from right to left. */
+const SHELF_FAR: readonly ShelfItem[] = [
+  { kind: "book", width: 17, height: 88, mark: "plain", lean: 15 },
+  { kind: "gap", width: 2 },
+  { kind: "book", width: 27, height: 92, mark: "plate" },
+  { kind: "book", width: 19, height: 70, mark: "stripes" },
+  { kind: "book", width: 23, height: 102, mark: "emblem" },
+  { kind: "gap", width: 5 },
+  {
+    kind: "pile",
+    width: 74,
+    books: [
+      { length: 72, thickness: 18, shift: 0 },
+      { length: 60, thickness: 15, shift: 4 },
+      { length: 66, thickness: 17, shift: 0 },
+    ],
+  },
+  { kind: "gap", width: 5 },
+  { kind: "book", width: 20, height: 82, mark: "stripes" },
+  { kind: "book", width: 28, height: 98, mark: "plate" },
+  { kind: "book", width: 17, height: 76, mark: "plain" },
+  { kind: "book", width: 24, height: 90, mark: "stripes" },
+];
+
+/** Places a point of a spine, given by its distance across and up the spine, in the scene. */
+type SpinePlace = (across: number, up: number) => string;
+
+/** The outline of a spine, rounded at its upper end. */
+function spineCover(at: SpinePlace, width: number, height: number): string {
+  const corner = 3;
+  return `M${at(0, 0)}L${at(0, height - corner)}Q${at(0, height)} ${at(corner, height)}L${at(width - corner, height)}Q${at(width, height)} ${at(width, height - corner)}L${at(width, 0)}Z`;
+}
+
+/** The decoration of a spine. */
+function spineMark(at: SpinePlace, width: number, height: number, mark: SpineMark): string {
+  const patch = (left: number, low: number, right: number, high: number): string =>
+    `M${at(left, low)}L${at(right, low)}L${at(right, high)}L${at(left, high)}Z`;
+  switch (mark) {
+    case "plain":
+      return "";
+    case "stripes":
+      return patch(0, height - 14, width, height - 11) + patch(0, height - 20, width, height - 17) + patch(0, 12, width, 15);
+    case "plate":
+      return patch(width * 0.24, height * 0.5, width * 0.76, height - 16);
+    case "emblem":
+      return patch(0, height - 13, width, height - 10) + patch(width * 0.32, 20, width * 0.68, 20 + width * 0.36) + patch(0, 9, width, 12);
+  }
+}
+
+/** A shelf of books across the whole width: one shape for each tone, then the decoration of all spines. */
+function bookShelf(): QuickNoteBackgroundShape[] {
+  const covers = BOOK_TONES.map(() => "");
+  let marks = "";
+  let count = 0;
+  let right = RIGHT + 8;
+  const add = (at: SpinePlace, width: number, height: number, mark: SpineMark): void => {
+    covers[count % covers.length] += spineCover(at, width, height);
+    marks += spineMark(at, width, height, mark);
+    count += 1;
+  };
+  const place = (item: ShelfItem): void => {
+    if (item.kind === "pile") {
+      let base = SHELF_TOP;
+      for (const { length, thickness, shift } of item.books) {
+        const left = right - (item.width + length) / 2 + shift;
+        const floor = base;
+        add((across, up) => `${fixed(left + up)} ${fixed(floor - across)}`, thickness - 1, length, "stripes");
+        base -= thickness;
+      }
+    } else if (item.kind === "book") {
+      const { width, height, mark, lean = 0 } = item;
+      const sin = Math.sin(radians(lean));
+      const cos = Math.cos(radians(lean));
+      // The upper right corner of a leaning book touches its neighbor, and its lower right corner stands on the shelf.
+      const left = right - height * sin - width * cos;
+      add((across, up) => `${fixed(left + across * cos + up * sin)} ${fixed(SHELF_TOP - up * cos - (width - across) * sin)}`, width - 1.2, height, mark);
+      right = left;
+      return;
+    }
+    right -= item.width;
+  };
+  SHELF_NEAR.forEach(place);
+  while (right > FAR_LEFT) SHELF_FAR.forEach(place);
+  return [...covers.map((d, index) => ({ d, tone: BOOK_TONES[index] })), { d: marks, tone: 0.09 }];
+}
+
+/** One movement of the chalk, along a smooth line or from corner to corner. */
+interface ChalkStroke {
+  points: readonly Point[];
+  curved: boolean;
+}
+
+/** Something written in chalk from x = 0 on a baseline at y = 0, and how far it reaches over and under that line. */
+interface ChalkWriting {
+  width: number;
+  rise: number;
+  drop: number;
+  strokes: readonly ChalkStroke[];
+}
+
+/**
+ * The handwriting of the science scene: the width of each sign and its strokes, separated by bars, with
+ * capitals 20 units high. A tilde marks a curved stroke.
+ */
+const CHALK_SIGNS: Readonly<Record<string, readonly [width: number, strokes: string]>> = {
+  "0": [9, "~5,-20 0,-12 1,-3 5,0 9,-5 9.5,-14 5,-20"],
+  "1": [5, "0,-16 4,-20 4,0"],
+  "2": [10, "~0,-16 4,-20 9,-17 7,-10 0,0 5,-0.5 10,0"],
+  "=": [11, "0,-9.5 11,-10|0,-4.5 11,-5"],
+  "+": [10, "0,-7 10,-7|5,-12 5,-2"],
+  "-": [9, "0,-7 9,-7.5"],
+  "≥": [10, "0,-15 10,-10.5 0,-6|0,-1.5 10,-1.5"],
+  "(": [5, "~5,-22 0,-10 5,3"],
+  ")": [5, "~0,-22 5,-10 0,3"],
+  "∂": [9,"~1,-17 5,-20 9,-14 8,-4 4,0 0,-4 3,-10 9,-8"],
+  "Δ": [14, "0,0 7,-20 14,0 0,0"],
+  "Σ": [13, "13,-20 0,-20 7,-10 0,0 13,0"],
+  "ħ": [8, "1,-20 0,0|~0,-7 4,-12 7.5,-10 8,0|-2,-14.5 7,-17"],
+  "Ĥ": [12, "0,-20 0,0|12,-20 12,0|0,-10 12,-10|2,-23 6,-27 10,-23"],
+  "ε": [8, "~8,-11 3,-12 1,-9 5,-6.5|~5,-6.5 0,-4 2,0 8,-1"],
+  "θ": [9, "~4.5,-20 0,-11 1,-2 4.5,0 9,-8 8.5,-17 4.5,-20|0,-10 9,-10"],
+  "λ": [10, "~0,-19 3,-18 6,-8 10,0|5,-11 0,0"],
+  "σ": [12, "~12,-12 5,-12 0,-6 3,0 8,-3 8,-9 5,-12"],
+  "ψ": [12, "~0,-12 1,-5 6,-2 11,-5 12,-12|6.5,-18 5.5,6"],
+  "ω": [13, "~2,-12 0,-5 2,0 5,-1 6,-8 7,-1 10,0 12.5,-5 10,-12"],
+  A: [12, "0,0 6,-20 12,0|2.5,-8 10,-8"],
+  F: [11, "11,-20 1,-20 0,0|0.5,-10 9,-10"],
+  G: [13, "~11,-17 6,-20 0,-12 2,-2 7,0 12,-4|7,-8 12.5,-8 12.5,0"],
+  H: [12, "0,-20 0,0|12,-20 12,0|0,-10 12,-10"],
+  K: [11, "0,-20 0,0|11,-20 0,-9|3,-11 11,0"],
+  L: [10, "1,-20 0,0 10,0"],
+  N: [12, "0,0 0,-20 12,0 12,-20"],
+  O: [13, "~6,-20 0,-15 0,-5 6,0 13,-5 13,-15 6,-20"],
+  S: [10, "~10,-17 5,-20 1,-16 5,-11 9,-6 5,0 0,-3"],
+  W: [18, "0,-20 4,0 9,-14 13,0 18,-20"],
+  c: [9, "~9,-10 5,-12 0.5,-7 2,-1 5,0 9,-2"],
+  d: [9, "~8,-10 4,-12 0,-6 3,0 8,-5|9,-20 8.5,0"],
+  e: [9, "~0.5,-6 8,-7 5,-12 1,-9 0.5,-3 4,0 9,-2"],
+  f: [7, "~8,-19 5,-20 3,-16 2,5|-1,-11 7,-11"],
+  g: [9, "~8,-10 4,-12 0,-7 3,-1 8,-5|~8.5,-12 8.5,2 5,7 0,5"],
+  i: [3, "~0,-12 0,-3 2.5,0|0.2,-17 0.5,-16.6"],
+  k: [8, "0,-20 0,0|8,-12 0,-5 8,0"],
+  l: [3, "~1,-20 0.5,-4 3,0"],
+  m: [14, "0,-12 0,0|~0,-7 3,-12 6,-11 6.5,0|~6.5,-7 10,-12 13,-11 13.5,0"],
+  n: [8, "0,-12 0,0|~0,-7 4,-12 7.5,-10 8,0"],
+  o: [8, "~4,-12 0,-7 1,-1 5,0 8,-6 4,-12"],
+  p: [8, "0,-12 0,6|~0,-8 4,-12 8.5,-8 6,-1 0,-2"],
+  r: [7, "0,-12 0,0|~0,-7 3,-11.5 7,-11.5"],
+  s: [7, "~7,-10 3,-12 0.5,-9 4,-6 6.5,-3 3,0 0,-2"],
+  t: [7, "~3,-18 2.5,-4 4,0 7,-1|-1,-12 7,-12.5"],
+  v: [9, "0,-12 4,0 9,-12"],
+  x: [9, "~0,-12 3,-9 6,-2 9,0|9,-12 0,0"],
+};
+const CHALK_GAP = 4;
+/** How far the handwriting leans, and how far a sign strays from the baseline. */
+const CHALK_LEAN = 0.1;
+const CHALK_STRAY = 0.6;
+
+function chalkLine(...points: Point[]): ChalkStroke {
+  return { points, curved: false };
+}
+
+function chalkCurve(steps: number, at: (way: number) => Point): ChalkStroke {
+  return { points: Array.from({ length: steps + 1 }, (_, step) => at(step / steps)), curved: true };
+}
+
+/** The open head of an arrow that arrives at `tip` from the direction of `from`. */
+function chalkArrowHead(from: Point, tip: Point): ChalkStroke {
+  const angle = Math.atan2(tip[1] - from[1], tip[0] - from[0]);
+  const barb = (turn: number): Point => [tip[0] - 5 * Math.cos(angle + turn), tip[1] - 5 * Math.sin(angle + turn)];
+  return chalkLine(barb(-0.5), tip, barb(0.5));
+}
+
+function chalkArrow(from: Point, tip: Point): ChalkStroke[] {
+  return [chalkLine(from, tip), chalkArrowHead(from, tip)];
+}
+
+/** A bent arrow from one thing on the board to what follows from it. */
+function chalkLink(from: Point, bend: Point, tip: Point): ChalkStroke[] {
+  return [{ points: [from, bend, tip], curved: true }, chalkArrowHead(bend, tip)];
+}
+
+function movedStrokes(strokes: readonly ChalkStroke[], x: number, y: number, scale = 1): ChalkStroke[] {
+  return strokes.map(({ points, curved }) => ({ curved, points: points.map(([across, down]): Point => [x + across * scale, y + down * scale]) }));
+}
+
+/** Signs one after the other. */
+function chalkSigns(text: string): ChalkWriting {
+  const strokes: ChalkStroke[] = [];
+  let width = -CHALK_GAP;
+  let drop = 0;
+  for (const sign of text) {
+    if (sign === " ") {
+      width += CHALK_GAP;
+      continue;
+    }
+    const [signWidth, drawn] = CHALK_SIGNS[sign];
+    const left = width + CHALK_GAP;
+    const stray = Math.sin(left * 1.7 + sign.charCodeAt(0)) * CHALK_STRAY;
+    for (const stroke of drawn.split("|")) {
+      const curved = stroke.startsWith("~");
+      const points = stroke.slice(curved ? 1 : 0).split(" ").map((point): Point => {
+        const [x, y] = point.split(",").map(Number);
+        drop = Math.max(drop, y);
+        return [left + x - y * CHALK_LEAN, y + stray];
+      });
+      strokes.push({ points, curved });
+    }
+    width = left + signWidth;
+  }
+  return { width, rise: 20, drop, strokes };
+}
+
+function written(part: string | ChalkWriting): ChalkWriting {
+  return typeof part === "string" ? chalkSigns(part) : part;
+}
+
+/** The parts of a formula on one line. */
+function formula(...parts: (string | ChalkWriting)[]): ChalkWriting {
+  return parts.map(written).reduce((line, part) => ({
+    width: line.width + CHALK_GAP + part.width,
+    rise: Math.max(line.rise, part.rise),
+    drop: Math.max(line.drop, part.drop),
+    strokes: [...line.strokes, ...movedStrokes(part.strokes, line.width + CHALK_GAP, 0)],
+  }), { width: -CHALK_GAP, rise: 0, drop: 0, strokes: [] });
+}
+
+function raised(part: string | ChalkWriting): ChalkWriting {
+  const { width, strokes } = written(part);
+  return { width: width * 0.6 - 1, rise: 27, drop: 0, strokes: movedStrokes(strokes, 0, -14, 0.6) };
+}
+
+function lowered(part: string): ChalkWriting {
+  const { width, strokes } = written(part);
+  return { width: width * 0.55 - 1, rise: 0, drop: 5, strokes: movedStrokes(strokes, -1, 5, 0.55) };
+}
+
+function fraction(over: string | ChalkWriting, under: string | ChalkWriting): ChalkWriting {
+  const scale = 0.85;
+  const top = written(over);
+  const bottom = written(under);
+  const width = Math.max(top.width, bottom.width) * scale + 6;
+  const base = bottom.rise * scale - 3;
+  return {
+    width,
+    rise: 12 + (top.rise + top.drop) * scale,
+    drop: base + bottom.drop * scale,
+    strokes: [
+      ...movedStrokes(top.strokes, (width - top.width * scale) / 2, -12 - top.drop * scale, scale),
+      ...movedStrokes(bottom.strokes, (width - bottom.width * scale) / 2, base, scale),
+      chalkLine([0, -7], [width, -8]),
+    ],
+  };
+}
+
+/** The angle of the pendulum with a dot for each time derivative. */
+function angleRate(dots: readonly number[]): ChalkWriting {
+  const angle = chalkSigns("θ");
+  return { ...angle, rise: 26, strokes: [...angle.strokes, ...dots.map((x) => chalkLine([x, -26], [x + 0.4, -25.6]))] };
+}
+
+/** A label beside a sketch. */
+function chalkLabel(text: string, x: number, y: number): ChalkStroke[] {
+  return movedStrokes(chalkSigns(text).strokes, x, y, 0.58);
+}
+
+function chalkCircle([x, y]: Point, radius: number): ChalkStroke {
+  return chalkCurve(10, (way) => [x + radius * Math.cos(2 * Math.PI * way), y + radius * Math.sin(2 * Math.PI * way)]);
+}
+
+/** A pendulum with its angle, its length, and its weight. */
+const pendulumSketch: readonly ChalkStroke[] = [
+  chalkLine([-26, 0], [26, 0]),
+  ...[-22, -12, -2, 8, 18].map((x) => chalkLine([x, 0], [x + 6, -7])),
+  chalkLine([0, 0], [38, 72]),
+  chalkLine([0, 0], [0, 30]),
+  chalkLine([0, 38], [0, 46]),
+  chalkLine([0, 54], [0, 62]),
+  chalkCircle([42.5, 79], 8),
+  chalkCurve(4, (way) => [26 * Math.sin(way * 0.49), 26 * Math.cos(way * 0.49)]),
+  ...chalkArrow([42.5, 89], [42.5, 112]),
+  ...chalkLabel("θ", 4, 45),
+  ...chalkLabel("L", 27, 34),
+  ...chalkLabel("mg", 21, 112),
+];
+
+/** How far the pendulum still swings after a part of the plotted time. */
+function swingReach(way: number): number {
+  return 34 * Math.exp(-2.1 * way);
+}
+
+/** The plot of the swing of the pendulum as it dies out. */
+const swingPlot: readonly ChalkStroke[] = [
+  ...chalkArrow([0, 4], [0, -74]),
+  ...chalkArrow([-6, -32], [146, -32]),
+  chalkCurve(34, (way) => [136 * way, -32 - swingReach(way) * Math.cos(26 * way)]),
+  ...Array.from({ length: 9 }, (_, index) => chalkLine(...[index / 9, index / 9 + 0.05].map((way): Point => [136 * way, -34 - swingReach(way)]))),
+  ...chalkLabel("θ", 9, -70),
+  ...chalkLabel("t", 140, -18),
+];
+
+/** A truss bridge on a fixed support and a rolling one, with the loads that it carries at its joints. */
+const trussSketch: readonly ChalkStroke[] = [
+  chalkLine([0, 0], [180, 0]),
+  chalkLine([30, -34], [150, -34]),
+  chalkLine([0, 0], [30, -34], [60, 0], [90, -34], [120, 0], [150, -34], [180, 0]),
+  chalkLine([-7, 10], [0, 0], [7, 10], [-7, 10]),
+  chalkCircle([180, 5], 4.5),
+  chalkLine([171, 10], [189, 10]),
+  ...[0, 180].flatMap((x) => [-9, -3, 3, 9].map((foot) => chalkLine([x + foot, 10], [x + foot - 4, 15]))),
+  ...chalkArrow([90, -64], [90, -37]),
+  ...chalkArrow([60, 4], [60, 24]),
+  ...chalkArrow([120, 4], [120, 24]),
+  ...chalkLabel("F", 96, -52),
+];
+
+/** The strain of a metal under growing stress: elastic, then yielding, hardening, and necking until it breaks. */
+const stressPlot: readonly ChalkStroke[] = [
+  ...chalkArrow([0, 3], [0, -62]),
+  ...chalkArrow([-3, 0], [78, 0]),
+  chalkLine([0, 0], [12, -34]),
+  { points: [[12, -34], [15, -41], [20, -37], [27, -38], [40, -54], [54, -52], [62, -43]], curved: true },
+  chalkLine([59.5, -45.5], [64.5, -40.5]),
+  chalkLine([59.5, -40.5], [64.5, -45.5]),
+  ...chalkLabel("σ", 5, -56),
+  ...chalkLabel("ε", 72, 13),
+];
+
+/** A caffeine molecule as chemists draw it: carbon atoms are the bare corners, and line ends are methyl groups. */
+const caffeineSketch: readonly ChalkStroke[] = [
+  // The ring of six atoms, open where a nitrogen atom is written, then the ring of five.
+  chalkLine([-10, -11.2], [0, -17], [14.7, -8.5], [14.7, 8.5], [4.7, 14.3]),
+  chalkLine([-4.7, 14.3], [-14.7, 8.5], [-14.7, -3]),
+  chalkLine([14.7, -8.5], [25.8, -12.1]),
+  chalkLine([33.8, -9.6], [40.9, 0], [34, 9.4]),
+  chalkLine([25.8, 12.1], [14.7, 8.5]),
+  // The second line of each double bond.
+  chalkLine([11.4, -6], [11.4, 6]),
+  chalkLine([37, -0.4], [31.6, 7]),
+  chalkLine([-1.6, -17], [-1.6, -28]),
+  chalkLine([1.6, -17], [1.6, -28]),
+  chalkLine([-13.9, 7.1], [-23.4, 12.6]),
+  chalkLine([-15.5, 9.9], [-25, 15.4]),
+  // The bonds to the three methyl groups.
+  chalkLine([-19.5, -11.3], [-29.4, -17]),
+  chalkLine([0, 23], [0, 34]),
+  chalkLine([32.6, -19], [36.1, -30]),
+  ...([["N", -14.7, -8.5], ["N", 0, 17], ["N", 30.9, -13.8], ["N", 30.9, 13.8], ["O", 0, -34], ["O", -29.4, 17]] as const)
+    .flatMap(([atom, x, y]) => movedStrokes(chalkSigns(atom).strokes, x - 3.3, y + 4.2, 0.42)),
+];
+
+/** A tree of species. A bar ends each living branch, and the branches without one died out. */
+const treeSketch: readonly ChalkStroke[] = [
+  { points: [[0, 0], [-1, -14], [3, -30]], curved: true },
+  { points: [[3, -30], [-6, -40], [-18, -48]], curved: true },
+  { points: [[3, -30], [10, -42], [20, -48]], curved: true },
+  { points: [[-18, -48], [-30, -53], [-39, -66]], curved: true },
+  { points: [[-18, -48], [-20, -62], [-16, -80]], curved: true },
+  { points: [[-18.5, -61], [-27, -68], [-29, -78]], curved: true },
+  { points: [[20, -48], [16, -62], [6, -80]], curved: true },
+  { points: [[20, -48], [28, -58], [27, -80]], curved: true },
+  { points: [[26, -60], [36, -63], [42, -74]], curved: true },
+  { points: [[0.5, -20], [12, -21], [24, -29]], curved: true },
+  { points: [[-6, -40], [-5, -50], [-1, -56]], curved: true },
+  ...([[-39, -66, 0.6], [-16, -80, 0.2], [-29, -78, 0.2], [6, -80, -0.5], [27, -80, 0], [42, -74, 0.5]] as const)
+    .map(([x, y, turn]) => chalkLine([x - 4 * Math.cos(turn), y - 4 * Math.sin(turn)], [x + 4 * Math.cos(turn), y + 4 * Math.sin(turn)])),
+];
+
+/**
+ * An orbit around a focus of its ellipse, with the equal areas that it sweeps in equal times. The sector
+ * near the sun spans `2 * nearHalf`, which gives it the same area as the narrow sector far from the sun.
+ */
+const orbitSketch: readonly ChalkStroke[] = ((): ChalkStroke[] => {
+  const reach = 58;
+  const height = 34;
+  const nearHalf = 1.07;
+  const orbit = (angle: number): Point => [reach * Math.cos(angle), height * Math.sin(angle)];
+  const sun: Point = [-Math.sqrt(reach ** 2 - height ** 2), 0];
+  const planetAngle = -0.35;
+  const planet = orbit(planetAngle);
+  // The velocity is tangent to the orbit.
+  const ahead: Point = [planet[0] + 0.85 * reach * Math.sin(planetAngle), planet[1] - 0.85 * height * Math.cos(planetAngle)];
+  return [
+    chalkCurve(20, (way) => orbit(2 * Math.PI * way)),
+    chalkCircle(sun, 3.5),
+    ...[planetAngle, 0.05, Math.PI - nearHalf, Math.PI + nearHalf].map((angle) => chalkLine(sun, orbit(angle))),
+    ...chalkArrow(planet, ahead),
+    ...chalkLabel("v", 46, -40),
+    ...chalkLabel("r", 0, -12),
+  ];
+})();
+
+/** The width of the working on the board, which repeats to the far left. */
+const BOARD_WIDTH = 820;
+
+/** Writing on the board: where its baseline starts, its size, and its tilt in radians. */
+interface BoardPlace {
+  strokes: readonly ChalkStroke[];
+  x: number;
+  y: number;
+  size?: number;
+  tilt?: number;
+}
+
+/** The chalk of some places on the board as one path, repeated across the whole width. */
+function chalkPath(places: readonly BoardPlace[]): string {
+  let d = "";
+  for (const { strokes, x, y, size = 1, tilt = 0 } of places) {
+    const cos = Math.cos(tilt) * size;
+    const sin = Math.sin(tilt) * size;
+    for (let left = x; left > FAR_LEFT; left -= BOARD_WIDTH) {
+      for (const { points, curved } of strokes) {
+        const placed = points.map(([across, down]): Point => [left + across * cos - down * sin, y + across * sin + down * cos]);
+        d += curved ? smoothLine(placed) : polyline(placed);
+      }
+    }
+  }
+  return d;
+}
+
+/**
+ * The working of many sciences on a blackboard, fainter toward the top. Each arrow is a true relation, and
+ * nothing stands alone:
+ *
+ * - A pendulum gives its equation of motion, the solution, and its plot.
+ * - The Schrödinger equation explains the bonds of a molecule.
+ * - The entropy of a gas has the same form as the entropy of information.
+ * - The Fourier series is behind the uncertainty of position and momentum.
+ * - A population that outgrows its resources drives the evolution of species.
+ * - Gravity gives the orbit of a planet.
+ * - The load in a bridge gives the stress in its bars, and stress strains the material until it breaks.
+ */
+function blackboard(): QuickNoteBackgroundShape[] {
+  const fresh: BoardPlace[] = [
+    { strokes: pendulumSketch, x: 172, y: 158, size: 0.98 },
+    { strokes: chalkLink([205, 176], [226, 160], [248, 176]), x: 0, y: 0 },
+    { strokes: formula(angleRate([3.5, 9.5]), "+2λ", angleRate([6.5]), "+", fraction("g", "L"), "θ=0").strokes, x: 255, y: 189, size: 0.88, tilt: -0.03 },
+    { strokes: swingPlot, x: 244, y: 282, size: 1.02 },
+    { strokes: formula("iħ", fraction("∂ψ", "∂t"), "=Ĥψ").strokes, x: 4, y: 272, size: 1.08, tilt: -0.03 },
+    { strokes: treeSketch, x: -52, y: 288, size: 1.05 },
+    { strokes: orbitSketch, x: -168, y: 250, size: 0.95, tilt: -0.12 },
+    { strokes: trussSketch, x: -410, y: 264, size: 0.95 },
+  ];
+  const older: BoardPlace[] = [
+    { strokes: chalkLink([384, 178], [398, 156], [382, 134]), x: 0, y: 0 },
+    { strokes: formula("θ=Ae", raised("-λt"), "cosωt").strokes, x: 246, y: 130, size: 0.85, tilt: -0.03 },
+    { strokes: chalkLink([122, 238], [136, 222], [116, 206]), x: 0, y: 0 },
+    { strokes: caffeineSketch, x: 66, y: 180, size: 1.1 },
+    { strokes: formula(fraction("dN", "dt"), "=rN(1-", fraction("N", "K"), ")").strokes, x: -108, y: 162, size: 0.74, tilt: -0.02 },
+    { strokes: chalkLink([-62, 178], [-68, 188], [-59, 198]), x: 0, y: 0 },
+    { strokes: formula("F=G", fraction(formula("m", lowered("1"), "m", lowered("2")), formula("r", raised("2")))).strokes, x: -228, y: 166, size: 0.86, tilt: -0.02 },
+    { strokes: chalkLink([-190, 180], [-202, 192], [-194, 208]), x: 0, y: 0 },
+    { strokes: formula("σ=", fraction("F", "A")).strokes, x: -404, y: 176, size: 0.95, tilt: -0.02 },
+    { strokes: chalkLink([-398, 232], [-408, 214], [-396, 196]), x: 0, y: 0 },
+    { strokes: chalkLink([-352, 170], [-340, 158], [-326, 164]), x: 0, y: 0 },
+    { strokes: stressPlot, x: -314, y: 188 },
+  ];
+  const fading: BoardPlace[] = [
+    { strokes: chalkSigns("S=k log W").strokes, x: 150, y: 88, size: 0.85, tilt: -0.02 },
+    { strokes: chalkLink([242, 80], [256, 72], [270, 79]), x: 0, y: 0 },
+    { strokes: chalkSigns("H=-Σp log p").strokes, x: 276, y: 84, size: 0.85, tilt: -0.02 },
+    { strokes: formula("f(x)=Σc", lowered("n"), "e", raised("inx")).strokes, x: -150, y: 108, size: 0.85, tilt: -0.02 },
+    { strokes: chalkLink([-26, 100], [-12, 92], [2, 100]), x: 0, y: 0 },
+    { strokes: formula("ΔxΔp≥", fraction("ħ", "2")).strokes, x: 12, y: 110, size: 0.85, tilt: 0.02 },
+  ];
+  return [
+    { d: chalkPath(fading), tone: 0.12, stroke: 1.8 },
+    { d: chalkPath(older), tone: 0.17, stroke: 1.9 },
+    { d: chalkPath(fresh), tone: 0.22, stroke: 2 },
+  ];
+}
 
 export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, QuickNoteBackgroundScene>> = Object.freeze({
   clouds: {
@@ -661,7 +1411,6 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
   city: {
     focus: { x: 196, y: 96, size: 204 },
     shapes: [
-      { d: circle(214, 88, 17), tone: 0.09 },
       { d: cityBack.map(buildingBody).join(""), tone: 0.08 },
       { d: cityFront.filter((_, index) => index % 2 === 0).map(buildingBody).join(""), tone: 0.18 },
       { d: cityFront.filter((_, index) => index % 2 === 1).map(buildingBody).join(""), tone: 0.22 },
@@ -669,147 +1418,117 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
     ],
   },
   food: {
-    focus: { x: 196, y: 92, size: 196 },
+    focus: { x: 118, y: 32, size: 262 },
     shapes: [
-      { d: surface(256), tone: 0.07 },
-      { d: "M-132 256v-44q0 -12 8 -16v-24h8v24q8 4 8 16v44ZM70 256l2 -30h14l2 30Z", tone: 0.15 },
-      { d: `${rect(-132, 222, 24, 18)}`, tone: 0.07 },
-      { d: `${roundRect(-125.5, 164, 11, 8, 2)}${roundRect(71, 219, 16, 8, 3)}${roundRect(99, 209, 18, 8, 3)}`, tone: 0.27 },
-      { d: `${polygon([[-62, 248], [-22, 224], [-22, 248]])}${circleHole(-30, 240, 3.2)}${circleHole(-42, 243, 2.2)}`, tone: 0.13 },
-      { d: `${circle(2, 238, 10)}${circle(-8, 242, 7)}`, tone: 0.22 },
-      { d: `${sparkle(2, 229, 4.5)}${sparkle(-8, 235.5, 3.5)}`, tone: 0.32 },
-      { d: roundRect(-74, 248, 100, 8, 3), tone: 0.2 },
-      { d: "M98 256l2 -40h16l2 40Z", tone: 0.2 },
-      { d: "M146 182h46l-6 74h-34Z", tone: 0.11 },
-      { d: "M150 208h38l-3.6 46h-30.8Z", tone: 0.18 },
-      { d: polyline([[178, 250], [198, 148]]), tone: 0.26, stroke: 3.4 },
-      { d: circle(146, 184, 14), tone: 0.22 },
-      { d: circle(146, 184, 10.4), tone: 0.1 },
-      { d: "M146 174v20M136 184h20M139 177l14 14M153 177l-14 14", tone: 0.22, stroke: 1.5 },
-      { d: "M220 186C224 152 258 138 290 138S356 152 360 186Z", tone: 0.11 },
-      { d: `${nest(256, 170, 22, 2.6)}${nest(302, 160, 26, 3)}${nest(338, 174, 17, 2.2)}`, tone: 0.2, stroke: 2.6 },
-      { d: `${leaf(280, 150, -160, 24, 9)}${leaf(282, 150, -36, 26, 9)}${leaf(281, 150, -98, 15, 6)}`, tone: 0.3 },
-      { d: place(FORK, 326, 170, 32, 0.9), tone: 0.3 },
-      { d: "M210 190C212 236 250 252 290 252S368 236 370 190ZM262 249h56l-4 9h-48Z", tone: 0.19 },
-      { d: "M224 198C227 222 240 236 258 243C242 232 234 216 233 198Z", tone: 0.13 },
-      { d: roundRect(204, 182, 172, 10, 5), tone: 0.27 },
+      { d: surface(276), tone: 0.065 },
+      { d: rect(144, 84, 214, 122), tone: 0.09 },
+      { d: smoothLine([[322, 150], [317, 141], [324, 131], [318, 121], [322, 111]]) + smoothLine([[338, 150], [333, 141], [340, 131], [334, 121], [338, 111]]), tone: 0.04, stroke: 7 },
+      // The cat chef, with a round belly under its scarf.
+      { d: "M190 206C186 182 206 164 249 164S312 182 308 206Z", tone: 0.155 },
+      { d: "M218 206C216 188 228 178 249 178S282 188 280 206Z", tone: 0.09 },
+      { d: "M219 170Q249 188 279 170L280 177Q266 186 254 187L260 198H238L244 187Q232 186 218 177Z", tone: 0.24 },
+      { d: "M210 158C208 150 213 143 216 138C215 133 216 128 218 123Q220 120 223 122L235 131Q249 127 263 131L275 122Q278 120 280 123C282 128 283 133 282 138C285 143 290 150 288 158C286 173 268 179 249 179S212 173 210 158Z", tone: 0.14 },
+      { d: "M221 135L221 128L229 133ZM277 135L277 128L269 133Z", tone: 0.21 },
+      { d: "M241 153Q235.5 146.5 230 153M268 153Q262.5 146.5 257 153", tone: 0.3, stroke: 2.6 },
+      { d: "M245.5 158H252.5L249 162Z", tone: 0.3 },
+      { d: "M241.5 164Q245.5 169 249 164Q252.5 169 256.5 164", tone: 0.26, stroke: 2 },
+      { d: "M219 159L207 157M219 164L208 167M279 159L291 157M279 164L290 167", tone: 0.21, stroke: 1.6 },
+      { d: ellipse(227, 161, 5, 3) + ellipse(271, 161, 5, 3), tone: 0.195 },
+      { d: "M236 128C225 125 225 111 237 111C240 101 258 101 261 111C273 111 273 125 262 128Z", tone: 0.01 },
+      { d: "M236 126Q249 122 262 126V133Q249 129 236 133Z", tone: 0.2 },
+      // The tall stock pot, with noodle baskets hanging in it by their handles.
+      { d: "M322 152L318 128M336 152L340 128", tone: 0.24, stroke: 3.4 },
+      { d: roundRect(311, 156, 37, 50, 4), tone: 0.19 },
+      { d: roundRect(308, 150, 43, 7, 3), tone: 0.25 },
+      { d: "M313 178H346", tone: 0.15, stroke: 2.4 },
+      // A bowl of ramen: seaweed, noodles, half an egg, and a slice of fish cake, with chopsticks over the rim.
+      { d: polygon([[297, 158], [309, 160], [307, 184], [295, 184]]) + polygon([[310, 162], [320, 166], [314, 186], [306, 184]]), tone: 0.32 },
+      { d: ellipse(294, 182, 29, 7), tone: 0.27 },
+      { d: ellipse(294, 182, 25.5, 5), tone: 0.13 },
+      { d: "M271 182Q276 175 281 181Q286 174 291 181Q295 176 299 182Q290 187 283 186.5Q274 186 271 182Z", tone: 0.04 },
+      { d: ellipse(286, 177, 8, 6), tone: 0.03 },
+      { d: ellipse(286, 177.5, 4.4, 3.4), tone: 0.2 },
+      { d: circle(302, 178, 6.5), tone: 0.03 },
+      { d: "M302 178C303 176 305 177.5 304.5 179.5C303.5 182 299 181.5 298.5 178C298.5 174.5 302 173 304.5 174", tone: 0.24, stroke: 1.5 },
+      { d: "M265 183C272 191 316 191 323 183C322 194 315 201 306 203V206H282V203C273 201 266 194 265 183Z", tone: 0.27 },
+      { d: "M270 194C281 199 307 199 318 194", tone: 0.12, stroke: 2.4 },
+      // The stall.
+      { d: rect(144, 84, 7, 192) + rect(351, 84, 7, 192), tone: 0.2 },
+      { d: rect(144, 214, 214, 62), tone: 0.12 },
+      { d: [180, 216, 251, 286, 322].map((x) => `M${x} 215V276`).join(""), tone: 0.155, stroke: 2 },
+      { d: roundRect(132, 204, 238, 11, 4), tone: 0.21 },
+      { d: STALL_CURTAINS.map((x) => `M${x + 1} 86H${x + 39}V105Q${x + 20} 110 ${x + 1} 105Z`).join(""), tone: 0.15 },
+      { d: STALL_CURTAINS.map((x) => circle(x + 20, 96, 5.5)).join(""), tone: 0.06 },
+      { d: "M144 40H358C366 58 376 72 388 80V86H114V80C126 72 136 58 144 40Z", tone: 0.18 },
+      { d: roofSlats, tone: 0.14, stroke: 2 },
+      { d: roundRect(136, 35, 230, 8, 4) + roundRect(108, 80, 286, 8, 3), tone: 0.24 },
+      { d: STALL_LANTERNS.map((x) => `M${x} 88V104`).join(""), tone: 0.2, stroke: 2 },
+      { d: STALL_LANTERNS.map((x) => ellipse(x, 122, 14, 18)).join(""), tone: 0.1 },
+      { d: STALL_LANTERNS.flatMap((x) => [114, 122, 130].map((y) => `M${x - 12} ${y}Q${x} ${y + 3} ${x + 12} ${y}`)).join(""), tone: 0.16, stroke: 1.8 },
+      { d: STALL_LANTERNS.map((x) => roundRect(x - 7, 102, 14, 5, 2) + roundRect(x - 7, 137, 14, 5, 2)).join(""), tone: 0.24 },
+      // The stools and the waiting cat.
+      { d: STALL_STOOLS.map((x) => `M${x - 15} 270H${x + 15}`).join(""), tone: 0.24, stroke: 4 },
+      { d: STALL_STOOLS.map(stoolLegs).join(""), tone: 0.24 },
+      { d: STALL_STOOLS.map((x) => roundRect(x - 24, 240, 48, 8, 4)).join(""), tone: 0.24 },
+      { d: "M192 184C208 186 217 210 215 241H169C167 210 176 186 192 184Z", tone: 0.31 },
+      { d: "M172 186C171 178 172 170 174 162Q175 160 177 162L185 170Q192 168 199 170L207 162Q209 160 210 162C212 170 213 178 212 186C209 200 175 200 172 186Z", tone: 0.31 },
+      { d: "M208 237C223 239 226 250 221 260C217 268 221 275 228 272", tone: 0.31, stroke: 6 },
     ],
   },
-  groceries: {
-    focus: { x: 188, y: 76, size: 204 },
+  writing: {
+    focus: { x: 160, y: 96, size: 204 },
     shapes: [
-      { d: surface(256), tone: 0.07 },
-      { d: polygon([[238, 152], [268, 142], [384, 142], [354, 152]]), tone: 0.3 },
-      { d: polyline([[272, 172], [254, 88]]), tone: 0.11, stroke: 23 },
-      { d: "M247 100l12 -6M250 116l13 -6M253 132l14 -7M257 148l13 -6", tone: 0.21, stroke: 2.6 },
-      { d: `${leaf(300, 172, -122, 74, 15)}${leaf(306, 172, -64, 70, 15)}`, tone: 0.13 },
-      { d: `${leaf(302, 172, -94, 86, 16)}${leaf(298, 172, -146, 52, 12)}`, tone: 0.2 },
-      { d: "M334 164v-22q0 -12 8 -16v-26h13v26q8 4 8 16v22Z", tone: 0.22 },
-      { d: roundRect(340.5, 92, 16, 9, 2), tone: 0.31 },
-      { d: polygon([...zigzag(238, 354, 152, 5, 9), [360, 258], [232, 258]]), tone: 0.17 },
-      { d: polygon([[354, 152], [384, 142], [390, 250], [360, 258]]), tone: 0.24 },
-      { d: `${circle(296, 210, 17)}`, tone: 0.24 },
-      { d: `${leaf(296, 221, -62, 22, 8)}${leaf(296, 221, -118, 22, 8)}`, tone: 0.12 },
-      { d: `${rect(168, 204, 34, 54)}${polygon([[177, 184], [211, 184], [211, 175], [177, 175]])}`, tone: 0.13 },
-      { d: polygon([[168, 204], [177, 184], [211, 184], [202, 204]]), tone: 0.18 },
-      { d: polygon([[202, 204], [211, 184], [218, 198], [218, 252], [202, 258]]), tone: 0.24 },
-      { d: "M185 218q8 10 8 16a8 8 0 0 1 -16 0q0 -6 8 -16Z", tone: 0.26 },
-      { d: apple(137, 256, 15), tone: 0.2 },
-      { d: "M137 229q1 -9 7 -12", tone: 0.31, stroke: 2.6 },
-      { d: leaf(139, 222, -150, 15, 6), tone: 0.28 },
-      { d: place(BANANA, 66, 228, -16), tone: 0.13 },
-      { d: place(BANANA, 62, 236, 0), tone: 0.21 },
-      { d: rect(14, 222, 32, 36), tone: 0.17 },
-      { d: rect(14, 231, 32, 17), tone: 0.08 },
-      { d: `${roundRect(12, 217, 36, 6, 2)}${circle(30, 239.5, 5)}`, tone: 0.26 },
-      { d: `${leaf(-34, 212, -90, 36, 7)}${leaf(-34, 212, -122, 30, 6)}${leaf(-34, 212, -58, 30, 6)}${leaf(-34, 214, -152, 22, 5)}${leaf(-34, 214, -28, 22, 5)}`, tone: 0.28 },
-      { d: ellipse(-34, 234, 19, 24), tone: 0.19 },
-      { d: "M-46 224l22 22M-42 216l22 24M-48 236l12 12M-22 224l-22 22M-26 216l-22 24M-20 236l-12 12", tone: 0.1, stroke: 1.6 },
-      { d: "M-128 230a28 28 0 0 0 56 0Z", tone: 0.13 },
-      { d: "M-122 230a22 22 0 0 0 44 0Z", tone: 0.23 },
-      { d: `${circle(-108, 238, 1.8)}${circle(-98, 243, 1.8)}${circle(-90, 236, 1.8)}`, tone: 0.08 },
+      { d: seaWater(SEA_SWELLS.far), tone: 0.035 },
+      { d: seaWords(SEA_SWELLS.far, "nothing particular", 20, 0.58, 18), tone: 0.12, stroke: 1.2 },
+      { d: seaWater(SEA_SWELLS.middle), tone: 0.065 },
+      { d: seaWords(SEA_SWELLS.middle, "I thought I would", 0, 0.68, 20.5), tone: 0.16, stroke: 1.4 },
+      // The boat: its sail, then its hull, each with a side in the shade.
+      { d: boatFold([-34, -34], [0, -92], [34, -34]), tone: 0.13 },
+      { d: boatFold([0, -92], [34, -34], [0, -34]), tone: 0.19 },
+      { d: boatFold([-84, -46], [-34, -34], [0, -40], [34, -34], [84, -46], [54, 14], [-54, 14]), tone: 0.16 },
+      { d: boatFold([0, -40], [34, -34], [84, -46], [54, 14], [0, 14]), tone: 0.225 },
+      { d: boatWriting, tone: 0.27, stroke: 1.3 },
+      { d: seaWater(SEA_SWELLS.near), tone: 0.1 },
+      { d: seaWords(SEA_SWELLS.near, "Call me Ishmael", 14, 0.9, 27.5), tone: 0.23, stroke: 1.7 },
     ],
   },
   study: {
-    focus: { x: 190, y: 92, size: 200 },
+    focus: { x: 176, y: 88, size: 212 },
     shapes: [
-      { d: surface(256), tone: 0.07 },
-      { d: "M-132 250L-144 212L-114 190", tone: 0.25, stroke: 4 },
-      { d: `${roundRect(-154, 250, 46, 6, 3)}${circle(-144, 212, 4.5)}`, tone: 0.25 },
-      { d: polygon([[-126, 182], [-106, 170], [-84, 200], [-116, 206]]), tone: 0.18 },
-      { d: "M-46 200a16 14 0 0 1 32 0", tone: 0.26, stroke: 4 },
-      { d: roundRect(-64, 196, 68, 62, 20), tone: 0.17 },
-      { d: `${roundRect(-52, 228, 44, 30, 8)}${rect(-64, 212, 68, 4)}`, tone: 0.25 },
-      { d: rect(-36, 236, 12, 4), tone: 0.1 },
-      { d: apple(36, 256, 13), tone: 0.2 },
-      { d: "M36 233q1 -8 6 -11", tone: 0.31, stroke: 2.4 },
-      { d: leaf(38, 226, -150, 13, 5), tone: 0.28 },
-      { d: circle(98, 200, 29), tone: 0.1 },
-      { d: "M78 186q8 -10 20 -6q6 6 -2 12q-4 10 -12 6q-8 -4 -6 -12ZM104 202q10 -6 18 2q0 12 -8 16q-8 -2 -10 -18Z", tone: 0.19 },
-      { d: "M70 180A32 32 0 0 0 118 226M98 232v14", tone: 0.26, stroke: 3 },
-      { d: roundRect(76, 246, 44, 10, 4), tone: 0.26 },
-      { d: `${place(rect(-3.5, -52, 7, 52), 160, 216, -8)}${place(rect(-4, -62, 8, 62), 183, 216, 9)}${place(rect(-3, -42, 6, 42), 171, 216, 1)}`, tone: 0.12 },
-      { d: `${place("M-3.5 -52L0 -62L3.5 -52Z", 160, 216, -8)}${place("M-4 -62L0 -73L4 -62Z", 183, 216, 9)}${place(roundRect(-3, -52, 6, 12, 3), 171, 216, 1)}`, tone: 0.24 },
-      { d: "M150 212h44l-4 44h-36Z", tone: 0.17 },
-      { d: rect(151.5, 224, 41, 6), tone: 0.25 },
-      { d: `${bookLow.cover}`, tone: 0.2 },
-      { d: `${bookMid.cover}`, tone: 0.14 },
-      { d: `${bookTop.cover}`, tone: 0.25 },
-      { d: `${bookLow.pages}${bookMid.pages}${bookTop.pages}`, tone: 0.06 },
-      { d: `${bookLow.bands}${bookMid.bands}${bookTop.bands}`, tone: 0.32 },
-      { d: "M268 156v16q30 12 60 0v-16l-30 10Z", tone: 0.24 },
-      { d: polygon([[298, 132], [352, 149], [298, 166], [244, 149]]), tone: 0.31 },
-      { d: "M298 149L338 156V176", tone: 0.4, stroke: 2 },
-      { d: `${circle(298, 149, 3.4)}${roundRect(334.5, 174, 7, 13, 2)}`, tone: 0.4 },
+      ...bookShelf(),
+      { d: surface(SHELF_TOP), tone: 0.2 },
+      // The owl on the pile, with its wings at rest.
+      { d: "M253.3 207C239.6 185.5 243 156.3 255 140.8C251.6 133 250.7 125.3 251.6 117.6C259.3 121.9 266.2 125.3 273.1 126.2Q286 122.7 298.9 126.2C305.8 125.3 312.7 121.9 320.4 117.6C321.3 125.3 320.4 133 317 140.8C329 156.3 332.4 185.5 318.7 207Z", tone: 0.2 },
+      { d: "M261.9 207C253.3 185.5 263.6 166.6 286 166.6S318.7 185.5 310.1 207Z", tone: 0.1 },
+      { d: [[275.7, 174], [286, 174], [296.3, 174], [270.5, 180.5], [280.8, 180.5], [291.2, 180.5], [301.5, 180.5]].map(([x, y]) => `M${fixed(x - 3.9)} ${y}Q${x} ${fixed(y + 4.3)} ${fixed(x + 3.9)} ${y}`).join(""), tone: 0.18, stroke: 1.9 },
+      { d: "M253.3 156.3C241.3 168.3 239.6 190.7 250.7 207C261.9 199.3 264.5 175.2 253.3 156.3ZM318.7 156.3C330.7 168.3 332.4 190.7 321.3 207C310.1 199.3 307.5 175.2 318.7 156.3Z", tone: 0.26 },
+      { d: ellipse(271.4, 146.8, 15.5, 16.3) + ellipse(300.6, 146.8, 15.5, 16.3), tone: 0.09 },
+      { d: circle(271.4, 147.7, 11.2) + circle(300.6, 147.7, 11.2), tone: 0.33, stroke: 2.4 },
+      { d: "M282.6 145.1Q286 142.5 289.4 145.1M266.2 148.5Q271.4 153.7 276.6 148.5M295.4 148.5Q300.6 153.7 305.8 148.5", tone: 0.33, stroke: 2.4 },
+      { d: "M281.7 155.4H290.3L286 164Z", tone: 0.32 },
+      // The open book in front of it.
+      { d: "M286 188.5C277.4 182.4 265.4 181.6 255 184.2V207H317V184.2C306.6 181.6 294.6 182.4 286 188.5Z", tone: 0.31 },
+      { d: "M286 189.5V205.5", tone: 0.18, stroke: 1.9 },
     ],
   },
   science: {
-    focus: { x: 184, y: 76, size: 204 },
-    shapes: [
-      { d: surface(256), tone: 0.07 },
-      { d: `${circle(-44, 230, 22)}${rect(-50, 186, 12, 28)}${roundRect(-53, 182, 18, 6, 3)}M2 206h40v42q0 8 -8 8h-24q-8 0 -8 -8Z`, tone: 0.1 },
-      { d: "M-65.2 236A22 22 0 0 0 -22.8 236ZM4 226h36v22q0 6 -6 6h-24q-6 0 -6 -6Z", tone: 0.21 },
-      { d: "M34 250L48 188", tone: 0.27, stroke: 2.4 },
-      { d: `${roundRect(-60, 250, 32, 6, 3)}`, tone: 0.28 },
-      { d: "M4 214h8M4 222h5M4 230h8M4 238h5", tone: 0.28, stroke: 1.4 },
-      { d: "M106 250C126 232 124 202 102 190", tone: 0.2, stroke: 8 },
-      { d: `${place(roundRect(-6.5, -40, 13, 50, 3), 94, 212, -24)}${rect(70, 226, 36, 5)}`, tone: 0.26 },
-      { d: `${place(roundRect(-8.5, -48, 17, 9, 3), 94, 212, -24)}${place(roundRect(-4, 10, 8, 6, 2), 94, 212, -24)}${roundRect(62, 248, 60, 8, 3)}`, tone: 0.31 },
-      { d: orbits(192, 122, 40, 14), tone: 0.15, stroke: 2 },
-      { d: `${circle(192, 122, 7)}${circle(232, 122, 3.6)}${circle(172, 87.4, 3.6)}${circle(172, 156.6, 3.6)}`, tone: 0.26 },
-      { d: tubes.map((tube) => tube.glass).join(""), tone: 0.1 },
-      { d: tubes.map((tube) => tube.liquid).join(""), tone: 0.21 },
-      { d: `${roundRect(146, 196, 84, 7, 2)}${rect(150, 200, 5, 52)}${rect(221, 200, 5, 52)}${roundRect(144, 248, 88, 8, 3)}`, tone: 0.28 },
-      { d: `M288 168L246 244Q241 256 254 256H346Q359 256 354 244L312 168V130H288Z${roundRect(283, 123, 34, 8, 4)}`, tone: 0.11 },
-      { d: "M267 206L246 244Q241 256 254 256H346Q359 256 354 244L333 206Z", tone: 0.22 },
-      { d: `${circle(284, 228, 5)}${circle(312, 238, 3.4)}${circle(300, 216, 2.6)}${circle(326, 222, 2.2)}`, tone: 0.11 },
-      { d: `${circle(300, 106, 5.5)}${circle(311, 88, 4)}${circle(297, 74, 2.8)}`, tone: 0.16 },
-    ],
+    focus: { x: 222, y: 134, size: 166 },
+    shapes: blackboard(),
   },
   art: {
-    focus: { x: 190, y: 84, size: 204 },
+    focus: { x: 122, y: 14, size: 272 },
     shapes: [
-      { d: surface(262), tone: 0.07 },
-      { d: "M-132 262q-17 -22 -2 -40q7 -8 3 -17h22q-4 9 3 17q15 18 -2 40ZM42 224h44l-4 38h-36Z", tone: 0.17 },
-      { d: `${roundRect(-134, 200, 28, 6, 3)}${roundRect(40, 219, 48, 7, 3)}`, tone: 0.27 },
-      { d: "M-137.5 236q17.5 6 35 0", tone: 0.27, stroke: 2.4 },
-      { d: "M52 224v14a4 4 0 0 0 8 0v-5a3 3 0 0 1 6 0v9a3.5 3.5 0 0 0 7 0v-18Z", tone: 0.27 },
-      { d: `${place(TUBE, -62, 254)}${place(TUBE, -2, 254)}`, tone: 0.13 },
-      { d: `${place(TUBE_ENDS, -62, 254)}${place(TUBE_ENDS, -2, 254)}`, tone: 0.26 },
-      { d: "M268 108L228 264M284 108L324 264M276 82V250", tone: 0.24, stroke: 6 },
-      { d: rect(212, 104, 128, 98), tone: 0.21 },
-      { d: rect(217, 109, 118, 88), tone: 0.05 },
-      { d: circle(306, 134, 10), tone: 0.14 },
-      { d: "M217 180q28 -30 58 -8q26 -22 60 -4V197H217Z", tone: 0.12 },
-      { d: "M217 190q36 -18 68 -4q22 -10 50 0V197H217Z", tone: 0.19 },
-      { d: roundRect(206, 200, 140, 9, 2), tone: 0.31 },
-      { d: "M364 226L358 172M371 226L373 164M378 226L386 178", tone: 0.24, stroke: 3.2 },
-      { d: `${leaf(358, 174, -96, 20, 7)}${leaf(373, 166, -88, 22, 8)}${leaf(386, 180, -80, 20, 7)}`, tone: 0.33 },
-      { d: "M355 224h34l-3 40h-28Z", tone: 0.17 },
-      { d: place(`M-46 0C-46 -24 -14 -33 12 -31C38 -29 48 -14 46 2C44 14 30 11 24 18C18 26 26 35 6 35C-24 35 -46 22 -46 0Z${circleHole(18, 4, 6.5)}`, 140, 232, -12), tone: 0.15 },
-      { d: place(`${circle(-28, -6, 7)}${circle(-10, -19, 6.5)}`, 140, 232, -12), tone: 0.3 },
-      { d: place(`${circle(10, -20, 6)}${circle(-22, 14, 6)}`, 140, 232, -12), tone: 0.23 },
-      { d: place(circle(-2, 20, 5.5), 140, 232, -12), tone: 0.08 },
+      { d: surface(246), tone: 0.075 },
+      ...stillLife.map(({ outlines, behind }) => ({ d: outlines.map(polygon).join(""), tone: behind })),
+      { d: "M178 240L160 304M234 240L252 304", tone: 0.23, stroke: 5.5 },
+      { d: `${rect(203, 12, 6, BOTTOM)}${roundRect(195, 27, 22, 9, 2.5)}`, tone: 0.23 },
+      { d: rect(CANVAS.left - 2.5, CANVAS.top - 2.5, CANVAS.right - CANVAS.left + 5, CANVAS.bottom - CANVAS.top + 5), tone: 0.01 },
+      { d: rect(CANVAS.left, CANVAS.top, CANVAS.right - CANVAS.left, CANVAS.bottom - CANVAS.top), tone: 0.045 },
+      ...stillLife.map(({ outlines, painted }) => ({
+        d: outlines.map(onCanvas).filter((outline) => outline.length > 0).map(polygon).join(""),
+        tone: painted,
+      })),
+      { d: roundRect(CANVAS.left + 4, CANVAS.bottom + 2.5, CANVAS.right - CANVAS.left - 8, 7.5, 2.5), tone: 0.23 },
     ],
   },
   mind: {

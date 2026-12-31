@@ -1,6 +1,7 @@
 <script lang="ts">
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import { onMount, untrack } from "svelte";
+  import { enableLanguageOfLocale } from "$lib/dictation/enabled-languages";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
     clearPreVaultLanguagePreference,
@@ -70,14 +71,18 @@
     }
   }
 
-  async function persistPreVaultLanguagePreference(): Promise<void> {
+  /** Saves the language of the setup in the vault, with the dictation in that language. */
+  async function persistPreVaultLanguagePreference(created: boolean): Promise<void> {
     const storage = safeStorage();
     const preference = readPreVaultLanguagePreference(storage);
-    if (!preference) return;
+    if (!preference && !created) return;
     try {
       await ensureConfigLoaded();
-      const applied = await localization.setLanguagePreference(preference, { persist: true });
-      if (!applied) return;
+      if (preference) {
+        const applied = await localization.setLanguagePreference(preference, { persist: true });
+        if (!applied) return;
+      }
+      enableLanguageOfLocale(localization.locale);
       await flushConfig();
       clearPreVaultLanguagePreference(storage);
     } catch (err) {
@@ -96,7 +101,7 @@
             ? await pickCreateVault()
             : await pickOpenVault();
       if (info) {
-        const preparation = persistPreVaultLanguagePreference();
+        const preparation = persistPreVaultLanguagePreference(info.created);
         void preparation.catch(() => undefined);
         await onReady(info, preparation);
       }

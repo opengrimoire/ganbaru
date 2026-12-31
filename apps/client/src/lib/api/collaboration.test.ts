@@ -204,6 +204,8 @@ const sharedAccess = {
   members: [member],
   invitations: [issued],
   shareBlock: null,
+  privateBlock: null,
+  channelPrivacy: null,
   channelFrozen: false,
 };
 
@@ -275,6 +277,21 @@ describe("scoped collaboration client", () => {
     }
     expect(() => parseScopeAccess({ ...unshared, shareBlock: "maybe_later" })).toThrow();
     expect(() => parseScopeAccess({ ...unshared, shareBlock: undefined })).toThrow();
+    expect(parseScopeAccess(unshared).privateBlock).toBeNull();
+    expect(parseScopeAccess({ ...unshared, privateBlock: "not_parent_owner" }).privateBlock).toBe("not_parent_owner");
+    expect(() => parseScopeAccess({ ...unshared, privateBlock: "maybe_later" })).toThrow();
+    expect(() => parseScopeAccess({ ...unshared, privateBlock: undefined })).toThrow();
+  });
+
+  it("reads whether a private channel is open to its project and refuses an unknown reason", async () => {
+    const { CHANNEL_PRIVACY_BLOCKS, parseScopeAccess } = await import("./collaboration");
+    expect(parseScopeAccess(sharedAccess).channelPrivacy).toBeNull();
+    for (const block of [null, ...CHANNEL_PRIVACY_BLOCKS]) {
+      expect(parseScopeAccess({ ...sharedAccess, channelPrivacy: { opened: true, block } }).channelPrivacy).toEqual({ opened: true, block });
+    }
+    expect(() => parseScopeAccess({ ...sharedAccess, channelPrivacy: { opened: false, block: "maybe_later" } })).toThrow();
+    expect(() => parseScopeAccess({ ...sharedAccess, channelPrivacy: { block: null } })).toThrow();
+    expect(() => parseScopeAccess({ ...sharedAccess, channelPrivacy: undefined })).toThrow();
   });
 
   it.each([
@@ -936,6 +953,34 @@ describe("private conversations", () => {
     expect(notifyMock).toHaveBeenCalledTimes(1);
     expect(created.channel.id).toBe("channel:one");
     expect(created.notAdded).toEqual([{ personKey: bob, reason: "refused" }]);
+  });
+
+  it("makes a channel private as a change with the people who stay", async () => {
+    invokeMock.mockResolvedValue({
+      conversationId: "conversation:one",
+      state: "pending",
+      notAdded: [{ personKey: bob, reason: "founding" }],
+      stopped: null,
+    });
+    const { makeChannelPrivate } = await import("./collaboration");
+    const settled = await makeChannelPrivate("project-1", "channel:one", [bob]);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_make_channel_private", {
+      request: { projectId: "project-1", channelId: "channel:one", memberKeys: [bob] },
+    });
+    expect(notifyMock).toHaveBeenCalledTimes(1);
+    expect(settled.notAdded).toEqual([{ personKey: bob, reason: "founding" }]);
+  });
+
+  it("opens a private channel as a change, and tells whether the channel is open already", async () => {
+    const { makeChannelOpen } = await import("./collaboration");
+    invokeMock.mockResolvedValueOnce({ opened: true }).mockResolvedValueOnce({ opened: false }).mockResolvedValueOnce({ opened: "soon" });
+    expect(await makeChannelOpen("project-1", "channel:one")).toBe(true);
+    expect(invokeMock).toHaveBeenLastCalledWith("collaboration_make_channel_open", {
+      request: { projectId: "project-1", channelId: "channel:one" },
+    });
+    expect(notifyMock).toHaveBeenCalledTimes(1);
+    expect(await makeChannelOpen("project-1", "channel:one")).toBe(false);
+    await expect(makeChannelOpen("project-1", "channel:one")).rejects.toThrow();
   });
 
   it("refuses a created channel whose setup names another conversation", async () => {

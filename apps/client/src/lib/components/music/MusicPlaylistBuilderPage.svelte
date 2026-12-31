@@ -1,9 +1,8 @@
 <script lang="ts">
   import { isOnlineMusicSourceKind } from "$lib/music/online-eligibility";
   import { overflowTooltip } from "$lib/utils/overflow-tooltip";
-  import { onDestroy, onMount, tick } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import Check from "@lucide/svelte/icons/check";
-  import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import FolderSearch from "@lucide/svelte/icons/folder-search";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
@@ -80,9 +79,12 @@
   import MusicReviewTree from "$lib/components/music/builder/MusicReviewTree.svelte";
   import MusicBuilderHeader from "$lib/components/music/builder/MusicBuilderHeader.svelte";
   import MusicBuilderSearchField from "$lib/components/music/builder/MusicBuilderSearchField.svelte";
+  import MusicLocationHeader from "$lib/components/music/builder/MusicLocationHeader.svelte";
+  import MusicOnlineRefreshList from "$lib/components/music/builder/MusicOnlineRefreshList.svelte";
   import MusicPlaylistManager from "$lib/components/music/builder/MusicPlaylistManager.svelte";
   import MusicSoundscapeBuilder from "$lib/components/music/soundscape/MusicSoundscapeBuilder.svelte";
   import MusicPlaylistDialog from "$lib/components/music/builder/MusicPlaylistDialog.svelte";
+  import MusicSkipPartsDialog from "$lib/components/music/builder/MusicSkipPartsDialog.svelte";
   import MusicPlaylistCreateForm from "$lib/components/music/builder/MusicPlaylistCreateForm.svelte";
   import MusicInterchangeDialog from "$lib/components/music/builder/MusicInterchangeDialog.svelte";
   import type { MusicBuilderInitialAction } from "$lib/music/builder/loader";
@@ -96,6 +98,15 @@
     musicSourceBrowserPath,
     type MusicSourceBrowserNode,
   } from "$lib/music/sources/browser";
+  import {
+    canGoBackInMusicSources,
+    canGoForwardInMusicSources,
+    createMusicSourceHistory,
+    currentMusicSourceLocation,
+    existingMusicSourceHistory,
+    stepMusicSourceHistory,
+    visitMusicSourceLocation,
+  } from "$lib/music/sources/navigation-history";
   import { projectMusicSourceQueue } from "$lib/music/sources/playback";
   import { musicSourceLocalGroups } from "$lib/music/sources/device-groups";
   import { getCachedSuggestedDeviceName, readSuggestedDeviceName } from "$lib/api/sync-devices";
@@ -148,11 +159,16 @@
 
   let repairItemId = $state<string | null>(null);
   let pendingRefreshPlan = $state<MusicSourceRefreshPlan | null>(null);
+  /** Playlists opened one after another, starting at their list. */
+  let playlistHistory = $state.raw(createMusicSourceHistory());
+  /** Sources that the last refresh started from a playlist covers. */
+  let playlistRefreshSources = $state.raw<{ playlistId: string; collectionIds: ReadonlySet<string> } | null>(null);
   let playlistSurface = $state<"edit" | "duplicate" | "delete" | null>(null);
   const DEFAULT_NEW_PLAYLIST_ICON = "lucide:list-music";
   let playlistCreate = $state({ open: false, name: "", icon: DEFAULT_NEW_PLAYLIST_ICON });
   let playlistSurfaceReturnsToCurrentView = $state(false);
   let playlistSurfaceTargetId = $state<string | null>(null);
+  let skipPartsTarget = $state.raw<{ item: MusicItemListEntry; startMs: number; inReview: boolean } | null>(null);
   let reviewAutoplay = $state(parseMusicReviewAutoplay(getConfigKey<unknown>("music.review.autoplay", undefined)));
   let choosingFirstUseFolder = $state(false);
   let firstUseFolderError = $state<string | null>(null);
@@ -205,10 +221,15 @@
     },
     deviceNames(),
   ));
+  /** Review names only the other devices, since the heading of this one already says which it is. */
+  const reviewLocalGroups = $derived({
+    ...sourceLocalGroups,
+    thisDevice: { ...sourceLocalGroups.thisDevice, name: t("music.builder.localMusicOnThisDevice") },
+  });
   /** Built once per change and shared by the Review tree and workspace. */
   const reviewTree = $derived(buildMusicReviewTree(reviewItems, {
     collections: sources.collections,
-    localGroups: sourceLocalGroups,
+    localGroups: reviewLocalGroups,
     names: sourceBrowserNames,
     emptyServices: supportsOnlineMusic,
   }));
@@ -277,8 +298,21 @@
   const firstUseRefreshProgress = $derived(Object.values(sources.refreshStatuses).find((status) => status.kind === "local-root"));
   const localSourceCollectionIds = $derived(sources.collections.filter((collection) => collection.kind === "local-root").map((collection) => collection.id));
   const playlistRefreshes = $derived(Object.values(sources.refreshStatuses).filter((status) => status.kind !== "local-root"));
+  /** Refreshes that the open playlist started; those of other places stay in Sources. */
+  const openPlaylistRefreshes = $derived(destination.kind === "playlist" && playlistRefreshSources?.playlistId === destination.playlistId
+    ? playlistRefreshes.filter((status) => playlistRefreshSources?.collectionIds.has(status.collectionId))
+    : []);
+  const existingPlaylistHistory = $derived(existingMusicSourceHistory(playlistHistory, (playlistId) => routeContext.playlistIds.has(playlistId)));
   const sourceRefreshActive = $derived(Object.values(sources.refreshStatuses).some((status) => status.state === "queued" || status.state === "running"));
   const localSourceRefreshActive = $derived(Object.values(sources.refreshStatuses).some((status) => status.kind === "local-root" && (status.state === "queued" || status.state === "running")));
+
+  // Only opened playlists enter the history: their list has no back and forward buttons, so a step onto it between two
+  // playlists would leave no way on.
+  $effect(() => {
+    if (destination.kind !== "playlist") return;
+    const { playlistId } = destination;
+    untrack(() => { playlistHistory = visitMusicSourceLocation(playlistHistory, playlistId); });
+  });
 
   $effect(() => {
     if (!firstUseProjectionPending
@@ -379,6 +413,7 @@
   });
 
   $effect(() => {
+    if (!active) skipPartsTarget = null;
     if (!active && previouslyActive && audition.active) void audition.restore();
     previouslyActive = active;
   });
@@ -393,6 +428,7 @@
   }
 
   async function loadVault(vaultId: string): Promise<void> {
+    skipPartsTarget = null;
     const generation = ++firstUseFinalizationGeneration;
     builderInitializing = true;
     firstUsePreparationActive = false;
@@ -525,16 +561,45 @@
     sources.clearItemRepair();
   }
 
-  function requestSourceRefresh(collectionIds?: string[]): void {
+  /** Refreshes sources, or offers what one needs first. Returns false when none of them can refresh on this device. */
+  function requestSourceRefresh(collectionIds?: string[]): boolean {
     const plan = sources.prepareRefresh(collectionIds);
     if (plan.targets.length === 0) {
       // A source without a folder on this device cannot refresh, so offer to choose its folder instead.
       const unlinked = sources.unlinkedLocalSources(collectionIds);
-      if (unlinked.length === 1) void openRelink(unlinked[0].collection.id);
-      return;
+      if (unlinked.length !== 1) return false;
+      void openRelink(unlinked[0].collection.id);
+      return true;
     }
     if (plan.requiresNetworkConfirmation) pendingRefreshPlan = plan;
     else void runSourceRefresh(plan, false);
+    return true;
+  }
+
+  /** Refreshes the sources that hold the open playlist's tracks, or only its list when none can refresh here. */
+  async function refreshOpenPlaylist(): Promise<void> {
+    if (destination.kind !== "playlist") return;
+    const { playlistId } = destination;
+    const collectionIds = await library.playlistSourceCollectionIds(playlistId);
+    if (!collectionIds || destination.kind !== "playlist" || destination.playlistId !== playlistId) return;
+    // Folders that only other devices link are left out, since refreshing reads this device's folders.
+    const refreshable = collectionIds.filter((id) => collectionById(id)?.kind !== "local-root" || collectionLinkedHere(id));
+    playlistRefreshSources = { playlistId, collectionIds: new Set(refreshable) };
+    if (!requestSourceRefresh(refreshable)) await library.refresh();
+  }
+
+  function stepPlaylists(direction: -1 | 1): void {
+    playlistHistory = stepMusicSourceHistory(existingPlaylistHistory, direction);
+    const playlistId = currentMusicSourceLocation(playlistHistory);
+    navigate(playlistId ? { kind: "playlist", playlistId } : { kind: "playlists" });
+  }
+
+  function cancelOnlineRefresh(collectionId: string): void {
+    void sources.cancelRefresh(collectionId);
+  }
+
+  function retryOnlineRefresh(collectionId: string): void {
+    void runSourceRefresh(sources.prepareRefresh([collectionId]), true);
   }
 
   function refreshReviewFolders(): void {
@@ -633,6 +698,7 @@
 
   async function navigateNow(next: MusicBuilderDestination): Promise<void> {
     if (next.kind === "soundscapes" && !supportsSoundscapes) return;
+    skipPartsTarget = null;
     const token = beginDestinationChange();
     history = pushMusicBuilderRoute(history, { destination: next, inspectorItemId: null }, routeContext);
     library.navigate(next);
@@ -706,6 +772,24 @@
   async function openPlayerFromBuilder(): Promise<void> {
     if (audition.active) await audition.restore();
     onOpenPlayer();
+  }
+
+  /** Opens the skip editor of a track, at the moment it plays when it is the current one. */
+  function openSkipParts(item: MusicItemListEntry): void {
+    const playsNow = playingItemId === item.id && audition.musicPlayer.currentSource !== null;
+    skipPartsTarget = {
+      item,
+      startMs: playsNow ? audition.musicPlayer.snapshot.positionMs : 0,
+      inReview: destination.kind === "review",
+    };
+  }
+
+  function closeSkipParts(changed: boolean): void {
+    const inReview = skipPartsTarget?.inReview ?? false;
+    skipPartsTarget = null;
+    if (!changed) return;
+    if (inReview) void library.refreshSummariesAfterMutation();
+    else void library.refreshAfterMutation();
   }
 
   function takePlaybackOwnership(): void {
@@ -988,7 +1072,7 @@
     const target = event.target instanceof Element ? event.target : null;
     const shortcutDestination = event.defaultPrevented ? null : musicBuilderDestinationForShortcut(event, destination, supportsSoundscapes);
     const shortcutBlocked = isInNestedDialog(target)
-      || Boolean(sourceSurface || pendingRefreshPlan || playlistSurface || interchange.open);
+      || Boolean(sourceSurface || pendingRefreshPlan || playlistSurface || skipPartsTarget || interchange.open);
     if (shortcutDestination && !shortcutBlocked) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -1168,7 +1252,7 @@
             {/if}
           </div>
         {:else}
-          <MusicReviewWorkspace items={reviewItems} tree={reviewTree} totalCount={reviewItems.length} {library} {inspector} {sources} {audition} {review} {bulk} {active} selectedItemIds={reviewTreeViewState.selectedItemIds} selectedFolderIds={reviewTreeViewState.selectedFolderIds} onClearSelection={clearReviewSelection} autoplay={reviewAutoplay} onAutoplayChange={setReviewAutoplay} compact={layout.mode === "narrow"} browser={reviewBrowser} onEditPlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "edit"); }} onDeletePlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "delete"); }} onReorderPlaylists={reorderPlaylistSummaries} issue={activeReviewIssue} repairAvailable={activeReviewIssue ? canRepairIssue(activeReviewIssue) : false} onRepairIssue={repairIssue} onChooseFolder={chooseRootFolder} bind:viewState={reviewWorkspaceViewState} />
+          <MusicReviewWorkspace items={reviewItems} tree={reviewTree} totalCount={reviewItems.length} {library} {inspector} {sources} {audition} {review} {bulk} {active} selectedItemIds={reviewTreeViewState.selectedItemIds} selectedFolderIds={reviewTreeViewState.selectedFolderIds} openedFolderId={reviewTreeViewState.openedFolderId} onClearSelection={clearReviewSelection} autoplay={reviewAutoplay} onAutoplayChange={setReviewAutoplay} compact={layout.mode === "narrow"} browser={reviewBrowser} onEditPlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "edit"); }} onDeletePlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "delete"); }} onReorderPlaylists={reorderPlaylistSummaries} onSkipParts={openSkipParts} skipPartsOpen={skipPartsTarget !== null} issue={activeReviewIssue} repairAvailable={activeReviewIssue ? canRepairIssue(activeReviewIssue) : false} onRepairIssue={repairIssue} onChooseFolder={chooseRootFolder} bind:viewState={reviewWorkspaceViewState} />
         {/if}
       {:else if destination.kind === "playlists"}
         <div class="min-h-0 flex-1 overflow-y-auto p-3" data-music-scrollable="true">
@@ -1184,20 +1268,27 @@
           <MusicPlaylistManager playlists={library.playlistSummaries} onOpen={(playlistId) => navigate({ kind: "playlist", playlistId })} onEdit={(playlistId) => { void openPlaylistManagementSurface(playlistId, "edit"); }} onDelete={(playlistId) => { void openPlaylistManagementSurface(playlistId, "delete"); }} onReorder={reorderPlaylistSummaries} showHeader={false} />
         </div>
       {:else if destination.kind === "playlist"}
-        <header class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/45 py-1 pl-4 pr-1">
-          <div class="min-w-48 flex-1 py-2">
-            <nav class="mb-1.5 flex min-w-0 items-center gap-1 text-xs text-muted-foreground" aria-label={t("music.builder.playlistLocation")}>
-              <button type="button" onclick={() => navigate({ kind: "playlists" })} class="truncate hover:text-foreground">{t("music.builder.playlists")}</button>
-              <ChevronRight size={10} class="shrink-0" />
-              <span class="truncate" aria-current="page">{activePlaylistName}</span>
-            </nav>
-            <div class="flex min-w-0 items-baseline gap-2">
-              <h1 class="truncate text-sm font-semibold">{activePlaylistName}</h1>
-              {#if activePlaylistSummary}<span class="shrink-0 text-xs tabular-nums text-muted-foreground">{t("music.tracks", activePlaylistSummary.totalCount)}</span>{/if}
-            </div>
-          </div>
-          <div class="w-full max-w-72 min-w-0 flex-1"><MusicBuilderSearchField value={library.currentState.search} label={t("music.builder.search")} onInput={updateSearch} inputAttributes={{ "data-builder-context-search": "" }} /></div>
-        </header>
+        {@const openPlaylistId = destination.playlistId}
+        <MusicLocationHeader
+          label={t("music.builder.playlistLocation")}
+          crumbs={[
+            { key: "playlists", label: t("music.builder.playlists"), onSelect: () => navigate({ kind: "playlists" }) },
+            { key: openPlaylistId, label: activePlaylistName, shorten: true, onSelect: () => navigate({ kind: "playlist", playlistId: openPlaylistId }) },
+          ]}
+          canGoBack={canGoBackInMusicSources(existingPlaylistHistory)}
+          canGoForward={canGoForwardInMusicSources(existingPlaylistHistory)}
+          onStep={stepPlaylists}
+          refreshLabel={t("music.builder.refresh")}
+          refreshDisabled={activePlaylistSummary?.totalCount === 0}
+          refreshing={sourceRefreshActive}
+          onRefresh={() => { void refreshOpenPlaylist(); }}
+        >
+          {#snippet trailing()}<MusicBuilderSearchField class="" value={library.currentState.search} label={t("music.builder.search")} onInput={updateSearch} inputAttributes={{ "data-builder-context-search": "" }} />{/snippet}
+        </MusicLocationHeader>
+        <MusicOnlineRefreshList refreshes={openPlaylistRefreshes} refreshing={sourceRefreshActive} onCancel={cancelOnlineRefresh} onRetry={retryOnlineRefresh} />
+        {#if library.error && library.currentWindow.items.length > 0}
+          <Notice class="shrink-0 border-b border-border/55 px-4 py-2 text-xs" message={musicErrorMessage(library.error, t("music.errors.libraryLoadFailed"))} onRetry={() => { void library.refresh(); }} />
+        {/if}
         {#if playlist.detail && playlist.playbackIssue === "no-eligible-items"}
           <div class="mx-3 mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-warning/30 bg-warning/8 px-3 py-2 text-xs text-warning" role="status">
             <span class="min-w-0 flex-1">{t("music.builder.noEligiblePlaylistItems")}</span>
@@ -1250,6 +1341,7 @@
             onSnooze={snoozePlaylistItem}
             onRemoveSnooze={(item) => removeItemSnoozes(item, destination.kind === "playlist" ? destination.playlistId : null)}
             onWeight={setPlaylistItemWeight}
+            onSkipParts={openSkipParts}
             onRemove={removePlaylistItem}
             hasMore={library.currentWindow.items.length < library.currentWindow.totalCount}
             loadingMore={library.loadingMore}
@@ -1276,12 +1368,13 @@
           refreshDisabled={sources.collections.length === 0 || (!supportsOnlineMusic && selectedSourceNode !== null && selectedSourceNode.sourceType !== "local") || (selectedSourceNode?.deviceId != null && sourceCollectionIdsForSelection()?.length === 0)}
           refreshing={sourceRefreshActive}
           {playlistRefreshes}
-          onCancelRefresh={(collectionId) => { void sources.cancelRefresh(collectionId); }}
-          onRetryRefresh={(collectionId) => { void runSourceRefresh(sources.prepareRefresh([collectionId]), true); }}
+          onCancelRefresh={cancelOnlineRefresh}
+          onRetryRefresh={retryOnlineRefresh}
           onTogglePlayback={(item) => { void toggleSourceItem(item); }}
           onShowLocation={showItemLocation}
           onSnooze={async (item, duration) => snoozeSourceItem(item, duration)}
           onRemoveSnooze={(item) => removeItemSnoozes(item, null)}
+          onSkipParts={openSkipParts}
         />
       {:else if destination.kind === "soundscapes"}
         <MusicSoundscapeBuilder onPlaybackStart={takePlaybackOwnership} />
@@ -1332,6 +1425,17 @@
           if (neighboringPlaylistId) void navigateNow({ kind: "playlist", playlistId: neighboringPlaylistId });
           else void navigateNow({ kind: "playlists" });
         }}
+      />
+    {/if}
+    {#if skipPartsTarget}
+      <MusicSkipPartsDialog
+        item={skipPartsTarget.item}
+        startMs={skipPartsTarget.startMs}
+        bindings={sources.bindings}
+        {inspector}
+        {audition}
+        inReview={skipPartsTarget.inReview}
+        onClose={closeSkipParts}
       />
     {/if}
     {#if interchange.open}<MusicInterchangeDialog controller={interchange} playlists={library.playlistSummaries} onClose={() => interchange.close()} onImported={() => { void library.refreshAfterMutation(); void sources.load(); }} />{/if}

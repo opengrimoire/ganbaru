@@ -818,3 +818,167 @@ fn usage_flood_stops_a_merge_at_the_cap_keeping_earlier_rows() {
     assert_eq!(window.sources.len(), MAX_SOURCE_GROUPS);
     assert!(window.sources.contains(&local));
 }
+
+fn category_root() -> Value {
+    serde_json::json!({
+        "phoneApps": [{"name": "Tiny quest", "packageName": "com.example.quest", "kind": "game"}],
+        "distractions": {
+            "exceptionApps": [{"platform": "mobile", "identity": "com.chess", "name": "Chess", "matchNames": []}],
+            "limits": {"enabled": true, "items": [{
+                "id": "fun", "name": "Fun", "minutesPerDay": 60,
+                "entries": [{"id": "one", "mobileAppPackage": "com.instagram.android"}],
+                "categories": ["social-media", "gaming"]
+            }]}
+        }
+    })
+}
+
+#[test]
+fn a_category_limit_counts_sites_phone_apps_and_desktop_apps_once() {
+    let date = "2026-10-02";
+    let budgets = totals(
+        &parse_config(&category_root()).unwrap(),
+        &[
+            source("mobile-app", "com.instagram.android", date, 10),
+            source("website", "www.instagram.com", date, 20),
+            source("mobile-app", "com.example.quest", date, 30),
+            source("desktop-app", "steam_app_730", date, 40),
+            source("desktop-app", "steam", date, 500),
+            source("mobile-app", "com.chess", date, 500),
+            source("mobile-app", "com.example.files", date, 500),
+        ],
+        date,
+    )
+    .unwrap()
+    .budgets;
+    assert_eq!(budgets.len(), 1);
+    assert_eq!(budgets[0].used_seconds, 100);
+    assert_eq!(budgets[0].entries[0].used_seconds, 10);
+    let categories: Vec<_> = budgets[0]
+        .categories
+        .iter()
+        .map(|total| (total.category_id.as_str(), total.used_seconds))
+        .collect();
+    assert_eq!(categories, [("social-media", 20), ("gaming", 70)]);
+}
+
+fn fed(sources: &[SourceTotal]) -> Vec<(&str, &str, i64)> {
+    sources
+        .iter()
+        .map(|source| {
+            (
+                source.source_type.as_str(),
+                source.source_key.as_str(),
+                source.used_seconds,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn totals_list_the_sources_of_each_entry_and_category_per_period() {
+    let mut root = category_root();
+    root["distractions"]["limits"]["items"][0]["minutesPerWeek"] = 600.into();
+    let budgets = totals(
+        &parse_config(&root).unwrap(),
+        &[
+            source("mobile-app", "com.instagram.android", "2026-10-02", 10),
+            source("website", "x.com", "2026-10-02", 20),
+            source("website", "x.com", "2026-10-01", 45),
+            source("website", "www.reddit.com", "2026-10-01", 50),
+            source("website", "www.facebook.com", "2026-10-02", 0),
+            source("desktop-app", "steam_app_730", "2026-10-02", 40),
+            source("mobile-app", "com.example.files", "2026-10-02", 500),
+        ],
+        "2026-10-02",
+    )
+    .unwrap()
+    .budgets;
+    let (day, week) = (&budgets[0], &budgets[1]);
+    assert_eq!(
+        fed(&day.entries[0].sources),
+        [("mobile-app", "com.instagram.android", 10)]
+    );
+    assert_eq!(fed(&day.categories[0].sources), [("website", "x.com", 20)]);
+    assert_eq!(
+        fed(&week.categories[0].sources),
+        [("website", "x.com", 65), ("website", "www.reddit.com", 50)]
+    );
+    assert_eq!(
+        fed(&week.categories[1].sources),
+        [("desktop-app", "steam_app_730", 40)]
+    );
+    for budget in &budgets {
+        for (used, sources) in budget
+            .entries
+            .iter()
+            .map(|total| (total.used_seconds, &total.sources))
+            .chain(
+                budget
+                    .categories
+                    .iter()
+                    .map(|total| (total.used_seconds, &total.sources)),
+            )
+        {
+            assert_eq!(
+                used,
+                sources
+                    .iter()
+                    .map(|source| source.used_seconds)
+                    .sum::<i64>()
+            );
+        }
+    }
+}
+
+#[test]
+fn totals_keep_only_the_longest_used_sources_of_a_category() {
+    let date = "2026-10-02";
+    let root = category_root();
+    let samples: Vec<_> = (0..MAX_TOTAL_SOURCES as i64 + 5)
+        .map(|index| {
+            source(
+                "website",
+                &format!("s{index:02}.reddit.com"),
+                date,
+                100 + index,
+            )
+        })
+        .collect();
+    let budgets = totals(&parse_config(&root).unwrap(), &samples, date)
+        .unwrap()
+        .budgets;
+    let category = &budgets[0].categories[0];
+    assert_eq!(category.sources.len(), MAX_TOTAL_SOURCES);
+    assert_eq!(category.sources[0].source_key, "s16.reddit.com");
+    assert!(category.used_seconds > category.sources.iter().map(|s| s.used_seconds).sum::<i64>());
+}
+
+#[tokio::test]
+async fn a_category_limit_reads_the_recorded_sources_of_every_device() {
+    let pool = usage_pool().await;
+    sqlx::raw_sql(
+        "INSERT INTO distractions_usage_samples VALUES
+             ('website', 'www.instagram.com', '2026-10-02', 20),
+             ('website', 'example.com', '2026-10-02', 500);
+         INSERT INTO distractions_usage_totals VALUES
+             ('device-phone', 'mobile-app', 'com.example.quest', '2026-10-02', 30),
+             ('device-phone', 'mobile-app', 'com.example.files', '2026-10-02', 500),
+             ('device-own', 'website', 'www.instagram.com', '2026-10-02', 900);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let config = parse_config(&category_root()).unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    let (own, week, date) = ("device-own", "2026-09-28", "2026-10-02");
+    let scope = crate::limits::store::budget_scope(&mut tx, &config, own, week, date)
+        .await
+        .unwrap();
+    let window = crate::limits::store::read_source_days(&mut tx, own, week, date, &scope)
+        .await
+        .unwrap();
+    assert!(!window.truncated);
+    let budgets = totals(&config, &window.sources, date).unwrap().budgets;
+    assert_eq!(budgets[0].used_seconds, 50);
+}

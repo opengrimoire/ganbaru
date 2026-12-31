@@ -17,3 +17,7 @@ workspace = true
 ganbaru-music-library = { workspace = true }
 rodio = { workspace = true }
 serde = { workspace = true }
+tokio = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gstreamer = { workspace = true }

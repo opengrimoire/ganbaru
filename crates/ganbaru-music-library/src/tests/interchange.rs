@@ -111,7 +111,7 @@ fn interchange_import_commits_full_playlist_state_transactionally() {
                 .unwrap();
         assert_eq!(signals, vec!["calm", "repetitive"]);
         assert_eq!(
-            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM music_membership_skip_ranges")
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM music_item_skip_ranges")
                 .fetch_one(&pool)
                 .await
                 .unwrap(),
@@ -326,5 +326,36 @@ fn interchange_replace_keeps_derived_rows_and_removes_absent_memberships() {
         .await
         .unwrap();
         assert_eq!(remaining, vec![membership_id]);
+    });
+}
+
+#[test]
+fn interchange_import_keeps_the_skip_ranges_that_a_track_already_has() {
+    crate::test_support::block_on(async {
+        let pool = super::pool().await;
+        super::super::interchange::import(&pool, request(MusicImportPlaylistConflict::ImportCopy))
+            .await
+            .unwrap();
+        let mut changed = request(MusicImportPlaylistConflict::ImportCopy);
+        changed.document.playlists[0].memberships[0].snoozes.clear();
+        changed.document.playlists[0].memberships[0].skip_ranges = vec![
+            MusicInterchangeRange {
+                start_ms: 20_000,
+                end_ms: 22_000,
+            },
+            MusicInterchangeRange {
+                start_ms: 30_000,
+                end_ms: 32_000,
+            },
+        ];
+        super::super::interchange::import(&pool, changed)
+            .await
+            .unwrap();
+        let stored: Vec<(i64, i64)> =
+            sqlx::query_as("SELECT start_ms, end_ms FROM music_item_skip_ranges")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(stored, [(10_000, 12_000)]);
     });
 }

@@ -38,7 +38,7 @@
     mode?: DistractionsAppSelectorMode;
     existingNames: readonly string[];
     protectAppSelf?: boolean;
-    onAdd?: (app: DistractionsAppSelection) => boolean;
+    onAdd?: (app: DistractionsAppSelection) => void;
     onRemove?: (name: string) => void;
     onSelect?: (app: DistractionsAppSelection) => void;
     onCancel: () => void;

@@ -107,6 +107,30 @@ pub async fn scope_of_space(
     Ok(Some((kind, row.get("root_key"))))
 }
 
+/// The title of the scope `space` shares as this vault holds it: a project's or channel's
+/// name, a folder's name, or a page's title. `None` when this vault holds no root row for the
+/// space, its title is empty, or the scope is a conversation, which has no title.
+pub async fn space_title(
+    pool: &SqlitePool,
+    space: &SpaceId,
+) -> Result<Option<String>, SpaceReadError> {
+    let Some((kind, root_key)) = scope_of_space(pool, space).await? else {
+        return Ok(None);
+    };
+    let query = match kind {
+        ScopeKind::Project => "SELECT name FROM projects WHERE id = ?",
+        ScopeKind::NotesFolder => "SELECT name FROM notes_folders WHERE id = ?",
+        ScopeKind::NotesPage => "SELECT title FROM notes_pages WHERE id = ?",
+        ScopeKind::ChatChannel => "SELECT name FROM chat_channels WHERE id = ?",
+        ScopeKind::ChatConversation => return Ok(None),
+    };
+    let title: Option<String> = sqlx::query_scalar(query)
+        .bind(&root_key)
+        .fetch_optional(pool)
+        .await?;
+    Ok(title.filter(|title| !title.trim().is_empty()))
+}
+
 /// Where a member's effective access comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrantSource {
@@ -143,6 +167,9 @@ pub struct Member {
     pub status: MemberStatus,
     /// Where the effective access comes from.
     pub source: GrantSource,
+    /// Whether the space's own log records a grant to the person, live or not, whatever they
+    /// also inherit. The owner holds none.
+    pub direct: bool,
     /// The capabilities held now, none unless the status is active.
     pub capabilities: Capabilities,
     /// The preset level of the capabilities, `None` for a custom mask or an inactive member.
@@ -239,6 +266,22 @@ fn resolve(
     }
 }
 
+/// The person who owns `space` as its log records it, or `None` for a space this vault holds no
+/// people of.
+pub async fn owner_of_space(
+    pool: &SqlitePool,
+    space: &SpaceId,
+) -> Result<Option<PersonPublicKey>, SpaceReadError> {
+    let key: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT person_key FROM sync_people WHERE space_id = ? AND is_owner = 1",
+    )
+    .bind(space.as_bytes().as_slice())
+    .fetch_optional(pool)
+    .await?;
+    key.map(|key| PersonPublicKey::from_slice(&key).map_err(|_| SpaceReadError::Malformed))
+        .transpose()
+}
+
 /// Every person recorded in `space` with their access at `now_ms`, owner first and then by key.
 pub async fn members_of_space(
     pool: &SqlitePool,
@@ -300,6 +343,7 @@ pub async fn members_of_space_on(
             person,
             status: standing.status,
             source: standing.source,
+            direct: direct.is_some(),
             capabilities: standing.capabilities,
             level,
             access_end_ms: standing.access_end_ms,

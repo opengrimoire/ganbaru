@@ -6,6 +6,7 @@
   import MusicOnlineLinkGuide from "$lib/components/music/builder/MusicOnlineLinkGuide.svelte";
   import type { MusicTabService } from "$lib/api/music";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import type { OnlineMusicSource } from "$lib/music/sources";
   import { musicErrorMessage } from "$lib/music/user-errors";
   import type { MusicAddSourceKind, MusicLocalSourceSelection } from "$lib/music/sources/drafts";
   import type { MusicSourcesController } from "$lib/music/sources/controller.svelte";
@@ -40,7 +41,8 @@
   let saving = $state(false);
   let resolveRequest = 0;
   /** What the typed link leads to, or null while it is not a link that the library takes. */
-  const linkSource = $derived(online && link.trim() ? controller.parseOnlineInput(link).source : null);
+  let linkSource = $state.raw<OnlineMusicSource | null>(null);
+  let linkRequest = 0;
   const linkService = $derived.by((): MusicTabService | null => {
     if (!linkSource) return null;
     return linkSource.kind === "youtube-video" || linkSource.kind === "youtube-playlist" ? "youtube" : "spotify";
@@ -77,13 +79,14 @@
 
   /** Resolve the typed link into a preview, ignoring a result that lands after the link changed. */
   async function resolveLink(): Promise<void> {
-    const parsed = controller.parseOnlineInput(link);
+    const request = ++resolveRequest;
+    error = null;
+    const parsed = await controller.parseOnlineInput(link);
+    if (request !== resolveRequest) return;
     if (!parsed.source) {
       error = parsed.error;
       return;
     }
-    const request = ++resolveRequest;
-    error = null;
     preview = null;
     const resolved = await controller.resolveOnline(parsed.source);
     if (request !== resolveRequest) return;
@@ -118,9 +121,21 @@
     controller.cancelResolution();
   }
 
+  /** Read the link as it is typed, for the guidance of its service. The last link stays until the new one is read. */
+  async function readTypedLink(value: string): Promise<void> {
+    const request = ++linkRequest;
+    if (!value.trim()) {
+      linkSource = null;
+      return;
+    }
+    const { source } = await controller.parseOnlineInput(value);
+    if (request === linkRequest) linkSource = source;
+  }
+
   /** Drop the preview and any resolution still running for the previous link. */
-  function editLink(): void {
+  function editLink(value: string): void {
     stopResolving();
+    void readTypedLink(value);
     if (preview) name = "";
     preview = null;
     error = null;
@@ -184,7 +199,7 @@
       <label class="block shrink-0">
         <span class="sr-only">{t("music.builder.onlineLink")}</span>
         <span class="grid grid-cols-[minmax(0,1fr)_auto] gap-2 max-[480px]:grid-cols-1">
-          <input data-dialog-autofocus bind:value={link} oninput={editLink} class="source-input field min-w-0" placeholder={t("music.builder.onlineLink")} />
+          <input data-dialog-autofocus bind:value={link} oninput={(event) => { editLink(event.currentTarget.value); }} class="source-input field min-w-0" placeholder={t("music.builder.onlineLink")} />
           <button type="button" onclick={() => { void resolveLink(); }} disabled={controller.resolving || !link.trim() || waitsForAccess} class="source-action h-(--control-height)">{#if controller.resolving}<LoaderCircle class="animate-spin motion-reduce:animate-none" size={15} />{:else}{t("music.builder.resolveLink")}{/if}</button>
         </span>
       </label>

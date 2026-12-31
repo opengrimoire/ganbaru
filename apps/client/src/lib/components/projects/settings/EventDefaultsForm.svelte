@@ -1,15 +1,21 @@
 <!--
   @component
-  The fields of an event defaults draft with their footer: name, duration, Focus rhythm, idle pause, and playlists. The
-  panel that hosts it owns the draft and saves it.
+  The fields of an event defaults draft with their footer: name, color, duration, Focus rhythm, idle pause, and
+  playlists. The panel that hosts it owns the draft and saves it.
 -->
 <script lang="ts">
+  import type { EventPlace } from "$lib/calendar/event-place";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import type { MusicContextAssignmentDraft } from "$lib/music/context-assignment";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { pomodoroPresetChoices, type PomodoroPresetKey } from "$lib/pomodoro/rhythm";
+  import { avatarEventColor } from "$lib/projects/event-default-color";
+  import { eventPlaceName } from "$lib/projects/event-defaults";
+  import type { EventDefaultColor } from "$lib/projects/settings/event-default-color.svelte";
   import type { EventDefaultMusic } from "$lib/projects/settings/event-default-music.svelte";
   import type { EventDefaultsDraft } from "$lib/projects/settings/project-draft";
   import { getPreferences } from "$lib/stores/preferences.svelte";
+  import { useProjects } from "$lib/stores/projects.svelte";
   import ProjectSettingsDefaultsSection from "./ProjectSettingsDefaultsSection.svelte";
   import ProjectSettingsPanelShell from "./ProjectSettingsPanelShell.svelte";
 
@@ -22,6 +28,10 @@
     title,
     savedPreset,
     music,
+    color,
+    place,
+    groupMusic,
+    onOpenIdleSettings,
     editable = true,
     onDiscard,
     onClose,
@@ -36,6 +46,21 @@
     /** The saved rhythm preset. An experimental one stays listed while it is in use, so it remains selectable. */
     savedPreset: PomodoroPresetKey | undefined;
     music: EventDefaultMusic;
+    /** The event color of the viewer for this place, which is personal like the playlists. */
+    color: EventDefaultColor;
+    place: EventPlace;
+    /** The music of the group of a project and whether its new events take it, with the read behind it. */
+    groupMusic?: {
+      followed: boolean;
+      groupName: string;
+      assignments: readonly MusicContextAssignmentDraft[];
+      error: string | null;
+      onChange: (followed: boolean) => void;
+      onOpen?: () => void;
+      onRetry: () => void;
+    };
+    /** Opens the global idle settings, where the host can show them. */
+    onOpenIdleSettings?: () => void;
     /** Whether the viewer may change the defaults themselves; the playlists are always personal. */
     editable?: boolean;
     onDiscard: () => void;
@@ -45,6 +70,7 @@
 
   const { t } = getLocalization();
   const preferences = getPreferences();
+  const projects = useProjects();
   const idleDetectionAvailable = platformHasCapability(BUILD_PLATFORM_PROFILE, "pomodoro.native-idle-detection");
   const pomodoroOptions = $derived(pomodoroPresetChoices(preferences.focusAdaptivePresetEnabled, savedPreset));
 
@@ -76,6 +102,11 @@
     {pomodoroOptions}
     {pomodoroPresetLabel}
     bind:projectDefaultEventNameDraft={draft.defaultEventName}
+    eventNamePlaceholder={eventPlaceName(projects, place)}
+    eventColor={color.value}
+    avatarEventColor={avatarEventColor(projects, place)}
+    eventColorResetLabel={place.kind === "none" ? t("projects.settings.defaultEventColorResetNone") : t("projects.settings.defaultEventColorReset")}
+    onEventColorChange={color.change}
     bind:projectEventTimeModeDraft={draft.defaultEventTimeMode}
     bind:projectDurationDraft={draft.defaultEventDurationMinutes}
     bind:projectPomodoroModeDraft={draft.defaultPomodoroMode}
@@ -91,11 +122,16 @@
     musicPlaylists={music.playlists}
     onMusicAssignmentsChange={music.change}
     loadingMusicPlaylists={music.loading}
-    musicAssignmentsError={music.error}
+    musicAssignmentsError={music.error ?? groupMusic?.error ?? null}
     musicAssignmentsDisabled={saving || !music.ready}
     musicAssignmentsAvailable={music.available}
     {idleDetectionAvailable}
     projectEditable={editable}
-    onRetryMusicAssignments={music.load}
+    onRetryMusicAssignments={() => {
+      groupMusic?.onRetry();
+      return music.load();
+    }}
+    {groupMusic}
+    {onOpenIdleSettings}
   />
 </ProjectSettingsPanelShell>

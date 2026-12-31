@@ -31,6 +31,7 @@ const size = (patch: Partial<MusicPlaylistFileSyncSize> = {}): MusicPlaylistFile
 describe("MusicPlaylistDialog", () => {
   let component: ReturnType<typeof mount> | null = null;
   const onSaved = vi.fn();
+  const onClose = vi.fn();
 
   beforeEach(() => {
     vi.stubGlobal("ResizeObserver", class { observe(): void {} disconnect(): void {} });
@@ -58,7 +59,7 @@ describe("MusicPlaylistDialog", () => {
     } as unknown as MusicLibraryController;
     const controller = new MusicPlaylistController(library, () => 10);
     await controller.load("p1");
-    component = mount(MusicPlaylistDialog, { target: document.body, props: { controller, mode: "edit", playlists, onClose: vi.fn(), onSaved } });
+    component = mount(MusicPlaylistDialog, { target: document.body, props: { controller, mode: "edit", playlists, onClose, onSaved } });
     await tick();
   }
 
@@ -108,5 +109,21 @@ describe("MusicPlaylistDialog", () => {
   it("leaves the choice out of a playlist with only online tracks", async () => {
     await open(playlist(), [summary(0, 4)]);
     expect(fileSwitch()).toBeNull();
+  });
+
+  it("opens its menus above the dialog and stays open after a choice", async () => {
+    await open(playlist(), [summary(3, 0)]);
+    const trigger = document.querySelector<HTMLButtonElement>("#music-playlist-repeat")!;
+    trigger.click();
+    await tick();
+    const menu = document.querySelector<HTMLElement>("[role=listbox]")!;
+    expect(menu.closest("[aria-modal=true]")).not.toBeNull();
+    const choice = [...menu.querySelectorAll<HTMLButtonElement>("[role=option]")].at(-1)!;
+    choice.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    choice.click();
+    await tick();
+    expect(onClose).not.toHaveBeenCalled();
+    button("Save playlist")?.click();
+    await vi.waitFor(() => expect(api.updateMusicPlaylist).toHaveBeenCalledWith(expect.objectContaining({ repeatMode: "one" })));
   });
 });

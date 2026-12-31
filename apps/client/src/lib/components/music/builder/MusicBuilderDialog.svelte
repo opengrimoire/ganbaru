@@ -82,6 +82,7 @@
     aria-modal="true"
     aria-labelledby={titleId}
     tabindex="-1"
+    data-floating-root
     onclick={(event) => event.stopPropagation()}
   >
     <header class="flex shrink-0 items-start gap-3 px-5 pb-3 pt-5 sm:px-8 sm:pt-6">

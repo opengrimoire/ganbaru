@@ -188,7 +188,7 @@
 <div class="fixed z-90 flex items-center justify-center" style="left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height); padding: calc(var(--safe-area-top) + 1rem) calc(var(--safe-area-right) + 1rem) calc(var(--safe-area-bottom) + 1rem) calc(var(--safe-area-left) + 1rem);" onclick={close}>
   <div class="surface-backdrop absolute inset-0"></div>
   <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <div bind:this={dialog} role="dialog" aria-modal="true" aria-label={t("projects.move.title")} tabindex="-1" class="surface-dialog relative z-10 flex max-h-full w-full max-w-md flex-col gap-4 overflow-y-auto px-5 py-5 outline-none sm:px-8" style="--foreground: var(--card-foreground);" onclick={(event) => event.stopPropagation()} onkeydown={handleKeydown}>
+  <div bind:this={dialog} role="dialog" aria-modal="true" aria-label={t("projects.move.title")} tabindex="-1" data-floating-root class="surface-dialog relative z-10 flex max-h-full w-full max-w-md flex-col gap-4 overflow-y-auto px-5 py-5 outline-none sm:px-8" style="--foreground: var(--card-foreground);" onclick={(event) => event.stopPropagation()} onkeydown={handleKeydown}>
     <h2 class="text-[1rem] font-semibold text-foreground">{t("projects.move.title")}</h2>
 
     {#if destinations.length === 0}

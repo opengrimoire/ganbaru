@@ -95,10 +95,20 @@ async fn deliver(
     requester: &Person,
     request_id: &str,
 ) -> PeerReply {
+    deliver_at(pool, recipient, requester, request_id, store::now()).await
+}
+
+async fn deliver_at(
+    pool: &SqlitePool,
+    recipient: &Person,
+    requester: &Person,
+    request_id: &str,
+    now: chrono::DateTime<chrono::Utc>,
+) -> PeerReply {
     requests::receive_request(
         pool,
         &recipient.identity,
-        store::now(),
+        now,
         &encode_nonce(&recipient.nonce()),
         &requester.card().text(),
         request_id,
@@ -369,13 +379,15 @@ async fn a_request_delivered_again_after_its_row_was_deleted_gets_a_fresh_local_
 async fn pending_received_requests_are_capped() {
     let pool = migrated_memory_pool().await;
     let recipient = Person::new("Recipient");
+    // Requests that arrive in the same millisecond still leave in the order they came.
+    let now = store::now();
     let total = usize::try_from(MAX_PENDING_RECEIVED).unwrap() + 3;
     let requesters: Vec<Person> = (0..total).map(|_| Person::new("Many")).collect();
 
     for (index, requester) in requesters.iter().enumerate() {
         let id = format!("contact-{index:03}");
         assert_eq!(
-            deliver(&pool, &recipient, requester, &id).await,
+            deliver_at(&pool, &recipient, requester, &id, now).await,
             received(&id)
         );
     }

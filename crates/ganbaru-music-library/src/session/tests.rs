@@ -335,6 +335,78 @@ fn native_music_starts_past_a_skipped_intro_and_joins_touching_parts() {
     assert!(playing.effects.is_empty());
 }
 
+/// Plays the first track of 200 seconds, of which 60 to 90 and everything from 180 seconds are skipped.
+fn playing_with_skips(position_ms: u64) -> SessionPolicy {
+    let mut state = session(2);
+    Arc::make_mut(&mut state.queue)[0].skip_ranges =
+        vec![skip(60_000, 90_000), skip(180_000, SKIP_TO_END_MS)];
+    state.initial(Some("item-0"), None, true, 100);
+    let SessionIntent::Observe { mut observation } =
+        observe(&state, 1, SessionStatus::Playing, position_ms)
+    else {
+        unreachable!("observe builds an observation");
+    };
+    observation.duration_ms = Some(200_000);
+    state.apply(SessionIntent::Observe { observation }, 200);
+    state
+}
+
+#[test]
+fn a_seek_into_a_skipped_part_goes_to_the_nearest_position_that_plays() {
+    for (target, expected) in [
+        (59_900, 59_900),
+        (60_000, 59_000),
+        (70_000, 59_000),
+        (80_000, 90_000),
+        (90_000, 90_000),
+        (195_000, 179_000),
+    ] {
+        let mut state = playing_with_skips(10_000);
+        let sought = state.apply(
+            SessionIntent::Seek {
+                position_ms: target,
+            },
+            300,
+        );
+        assert_eq!(state.position_ms, expected, "seek to {target}");
+        assert!(sought.effects.iter().any(|effect| matches!(
+            effect,
+            SessionEffect::Seek { position_ms, .. } if *position_ms == expected
+        )));
+        assert_eq!(state.current, Some(0));
+    }
+}
+
+#[test]
+fn a_relative_seek_counts_only_the_time_that_plays() {
+    for (from, delta_ms, expected) in [
+        (58_000, 5_000, 93_000),
+        (93_000, -5_000, 58_000),
+        (20_000, 10_000, 30_000),
+        (5_000, -10_000, 0),
+        (175_000, 10_000, 179_000),
+        (179_500, 10_000, 179_500),
+    ] {
+        let mut state = playing_with_skips(from);
+        state.apply(SessionIntent::SeekBy { delta_ms }, 300);
+        assert_eq!(state.position_ms, expected, "{delta_ms} from {from}");
+    }
+}
+
+#[test]
+fn a_seek_ignores_skips_that_leave_nothing_to_play() {
+    let mut state = session(1);
+    Arc::make_mut(&mut state.queue)[0].skip_ranges = vec![skip(0, SKIP_TO_END_MS)];
+    state.initial(Some("item-0"), None, true, 100);
+    state.apply(
+        SessionIntent::Seek {
+            position_ms: 70_000,
+        },
+        200,
+    );
+    assert_eq!(state.position_ms, 70_000);
+}
+
 #[test]
 fn native_music_completes_a_track_when_a_skipped_part_reaches_its_end() {
     // The first end is one shown second short of the 100 second track, the second has no known length.

@@ -3,11 +3,14 @@ import { translate } from "$lib/i18n/translator.svelte";
 import type { MusicBuilderInspectorController } from "$lib/music/builder/inspector.svelte";
 import type { MusicInspectorDetail, MusicSkipRange } from "$lib/music/library/contracts";
 import {
+  addMusicPart,
   beginMusicPartAt,
   endMusicPartAt,
+  joinKeptParts,
   keptMusicParts,
   moveMusicPartEdge,
   skippedMusicParts,
+  MUSIC_KEPT_PART_LIMIT,
   type MusicKeptPart,
   type MusicPartEdge,
 } from "$lib/music/builder/skip-parts";
@@ -58,9 +61,21 @@ export class MusicSkipPartsEditor {
   /** Begins a kept part at a position. */
   beginAt(positionMs: number, durationMs: number): void {
     const kept = this.kept(durationMs);
-    const next = beginMusicPartAt(kept, positionMs, durationMs);
-    this.full = next === null;
-    if (next) this.keep(kept, next);
+    this.keep(kept, beginMusicPartAt(kept, positionMs, durationMs));
+  }
+
+  /**
+   * Keeps the skipped sound after a position as one more part.
+   *
+   * @returns The new part, or null when there is nothing to add or the track already keeps the most parts.
+   */
+  addAfter(positionMs: number, durationMs: number): MusicKeptPart | null {
+    const kept = this.kept(durationMs);
+    const addition = addMusicPart(kept, positionMs, durationMs);
+    this.full = addition !== null && kept.length >= MUSIC_KEPT_PART_LIMIT;
+    if (!addition || this.full) return null;
+    this.keep(kept, addition.kept);
+    return addition.added;
   }
 
   /** Ends a kept part at a position. */
@@ -69,10 +84,10 @@ export class MusicSkipPartsEditor {
     this.keep(kept, endMusicPartAt(kept, positionMs, durationMs));
   }
 
-  /** Moves an edge of a kept part. */
+  /** Moves an edge of a kept part. Two parts that meet become one. */
   move(index: number, edge: MusicPartEdge, targetMs: number, durationMs: number): void {
     const kept = this.kept(durationMs);
-    this.keep(kept, moveMusicPartEdge(kept, index, edge, targetMs, durationMs));
+    this.keep(kept, joinKeptParts(moveMusicPartEdge(kept, index, edge, targetMs, durationMs)));
   }
 
   /** Skips a kept part. Without any part left, the whole track plays. */

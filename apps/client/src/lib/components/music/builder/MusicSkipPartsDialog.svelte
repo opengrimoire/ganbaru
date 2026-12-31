@@ -13,6 +13,7 @@
   import type { LocalRootBinding, MusicInspectorDetail, MusicItemListEntry } from "$lib/music/library/contracts";
   import { musicReviewArtworkDataUrl, musicReviewDurationMs, musicReviewVideoPath } from "$lib/music/review";
   import type { MusicReviewAuditionController } from "$lib/music/review/audition.svelte";
+  import { followMusicSkipParts } from "$lib/music/review/skip-parts-playback.svelte";
   import { musicErrorMessage } from "$lib/music/user-errors";
   import MusicBuilderDialog from "./MusicBuilderDialog.svelte";
   import MusicReviewArtwork from "./MusicReviewArtwork.svelte";
@@ -58,6 +59,8 @@
   const durationMs = $derived(musicReviewDurationMs(ready ? player.snapshot.durationMs : null, item.durationMs));
   const playbackError = $derived(audition.errorFor(item.id));
 
+  const seeker = followMusicSkipParts(() => player, () => ({ active: ready && editor !== null, parts: editor?.parts ?? [] }));
+
   onMount(() => { void open(); });
   onDestroy(() => {
     destroyed = true;
@@ -79,7 +82,7 @@
     phase = { kind: "editing", detail, editor: editMusicSkipParts(detail, inspector) };
     void musicReviewArtworkDataUrl(detail, bindings).then((url) => { artworkUrl = url; }, () => { artworkUrl = null; });
     const alreadyHeld = ready;
-    void start(detail).then((playing) => playing && !alreadyHeld && startMs > 0 ? player.seekToMs(startMs) : undefined);
+    void start(detail).then((playing) => { if (playing && !alreadyHeld && startMs > 0) seeker.seekTo(startMs); });
     return true;
   }
 
@@ -122,7 +125,7 @@
     {:else if phase.kind === "failed"}
       <Notice class="text-xs" message={phase.message} onRetry={open} />
     {:else}
-      <MusicSkipPartsEditor editor={phase.editor} {player} {ready} starting={starting || (ready && player.tabLoading)} {durationMs} onTogglePlay={togglePlay} />
+      <MusicSkipPartsEditor editor={phase.editor} {player} {seeker} {ready} starting={starting || (ready && player.tabLoading)} {durationMs} onTogglePlay={togglePlay} />
       {#if playbackError}<Notice class="mt-2 text-xs" message={playbackError} onRetry={() => phase.kind === "editing" && start(phase.detail)} />{/if}
     {/if}
   </div>

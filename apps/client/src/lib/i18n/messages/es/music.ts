@@ -80,6 +80,7 @@ export const music = {
     startOf: (position: number) => `Inicio de la parte ${position}`,
     endOf: (position: number) => `Final de la parte ${position}`,
     goTo: (position: number) => `Ir a la parte ${position}`,
+    add: "Conservar otra parte",
     remove: (position: number) => `Quitar parte ${position}`,
     limit: (count: number) => `Una pista puede conservar hasta ${count} partes`,
   },

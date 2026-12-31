@@ -1,21 +1,23 @@
 <!--
   @component
   Chooses the parts of a track that play, so playback skips the rest. The two pointers around the play button set where
-  a part begins and ends to the exact moment of the player, and pressing one again moves that edge. Changes save by
-  themselves through `editor`. The host loads the track in the Review player, which plays it whole here, so a person
-  can listen past an end and move it.
+  a part begins and ends to the exact moment of the player. A cut applies at once: the player cannot reach a skipped
+  part, so a person brings one back by dragging an edge over it or by adding a part. Changes save by themselves through
+  `editor`. The host loads the track in the Review player.
 -->
 <script lang="ts">
   import { onMount } from "svelte";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Pause from "@lucide/svelte/icons/pause";
   import Play from "@lucide/svelte/icons/play";
+  import Plus from "@lucide/svelte/icons/plus";
   import Pointer from "@lucide/svelte/icons/pointer";
   import X from "@lucide/svelte/icons/x";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { MusicSkipPartsEditor } from "$lib/music/builder/skip-parts-editor.svelte";
   import {
+    addMusicPart,
     formatMusicSkipTime,
     keepsWholeMusicTrack,
     moveMusicPartEdge,
@@ -25,6 +27,7 @@
     type MusicPartEdge,
   } from "$lib/music/builder/skip-parts";
   import { formatPlaybackTime } from "$lib/music/playback";
+  import type { MusicSkipSeeker } from "$lib/music/review/skip-parts-playback.svelte";
   import type { getMusicPlayer } from "$lib/stores/music-player.svelte";
 
   /** How far the arrow keys move the player. */
@@ -35,6 +38,7 @@
   let {
     editor,
     player,
+    seeker,
     ready,
     starting,
     durationMs,
@@ -42,6 +46,8 @@
   }: {
     editor: MusicSkipPartsEditor;
     player: ReturnType<typeof getMusicPlayer>;
+    /** Moves the player inside the kept parts of `editor`. */
+    seeker: MusicSkipSeeker;
     /** Whether the player holds this track. */
     ready: boolean;
     /** Whether the track is being loaded. */
@@ -72,9 +78,26 @@
     playButton?.focus({ preventScroll: true });
   }
 
+  /** Changes the parts and takes the player out of a part that this skips. */
+  function change(edit: () => void): void {
+    edit();
+    if (ready) seeker.leaveSkippedPart();
+  }
+
+  function moveEdge(index: number, edge: MusicPartEdge, targetMs: number): void {
+    const count = savedParts.length;
+    change(() => editor.move(index, edge, targetMs, durationMs));
+    if (savedParts.length < count) focusPlay();
+  }
+
   function removePart(index: number): void {
-    editor.remove(index, durationMs);
+    change(() => editor.remove(index, durationMs));
     focusPlay();
+  }
+
+  function addPart(): void {
+    const added = editor.addAfter(positionMs, durationMs);
+    if (added) seekTo(added.startMs);
   }
 
   function percent(ms: number): string {
@@ -82,7 +105,11 @@
   }
 
   function seekTo(targetMs: number): void {
-    if (ready) void player.seekToMs(Math.min(Math.max(0, targetMs), durationMs));
+    if (ready) seeker.seekTo(targetMs);
+  }
+
+  function seekBy(deltaMs: number): void {
+    if (ready) seeker.seekBy(deltaMs);
   }
 
   function pointerMs(event: PointerEvent): number {
@@ -107,7 +134,7 @@
     if (drag?.pointerId !== event.pointerId) return;
     const { index, edge, targetMs } = drag;
     drag = null;
-    if (commit) editor.move(index, edge, targetMs, durationMs);
+    if (commit) moveEdge(index, edge, targetMs);
   }
 
   function handleEdgeKeydown(event: KeyboardEvent, index: number, edge: MusicPartEdge): void {
@@ -118,15 +145,15 @@
     event.preventDefault();
     event.stopPropagation();
     const step = event.shiftKey ? EDGE_LEAP_MS : MUSIC_SKIP_NUDGE_MS;
-    editor.move(index, edge, musicPartEdgeMs(part, edge, durationMs) + direction * step, durationMs);
+    moveEdge(index, edge, musicPartEdgeMs(part, edge, durationMs) + direction * step);
   }
 
   /** Space plays from every control, as in Review, so a press never repeats the button that was used last. */
   function handleKeydown(event: KeyboardEvent): void {
     if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.code === "Space") onTogglePlay();
-    else if (event.key === "ArrowLeft") seekTo(positionMs - SEEK_STEP_MS);
-    else if (event.key === "ArrowRight") seekTo(positionMs + SEEK_STEP_MS);
+    else if (event.key === "ArrowLeft") seekBy(-SEEK_STEP_MS);
+    else if (event.key === "ArrowRight") seekBy(SEEK_STEP_MS);
     else return;
     event.preventDefault();
     event.stopPropagation();
@@ -189,11 +216,11 @@
   <div class="mt-1 grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-3 text-xs tabular-nums text-muted-foreground pointer-coarse:px-6">
     <span>{formatMusicSkipTime(positionMs)}</span>
     <div class="flex items-center gap-2">
-      <button type="button" class="part-pointer" disabled={!markable} aria-label={t("music.skipParts.startHere")} title={t("music.skipParts.startHere")} onclick={() => editor.beginAt(positionMs, durationMs)}><Pointer size={16} class="-scale-x-100" /></button>
+      <button type="button" class="part-pointer" disabled={!markable} aria-label={t("music.skipParts.startHere")} title={t("music.skipParts.startHere")} onclick={() => change(() => editor.beginAt(positionMs, durationMs))}><Pointer size={16} class="-scale-x-100" /></button>
       <button bind:this={playButton} type="button" data-skip-play class="grid size-8 place-items-center rounded-full bg-primary text-primary-foreground aria-disabled:opacity-40 pointer-coarse:size-10" aria-disabled={starting} aria-label={starting ? t("music.builder.loading") : playing ? t("music.pause") : t("music.play")} onclick={onTogglePlay}>
         {#if starting}<LoaderCircle size={16} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />{:else if playing}<Pause size={14} fill="currentColor" />{:else}<Play size={14} fill="currentColor" />{/if}
       </button>
-      <button type="button" class="part-pointer" disabled={!markable} aria-label={t("music.skipParts.endHere")} title={t("music.skipParts.endHere")} onclick={() => editor.endAt(positionMs, durationMs)}><Pointer size={16} /></button>
+      <button type="button" class="part-pointer" disabled={!markable} aria-label={t("music.skipParts.endHere")} title={t("music.skipParts.endHere")} onclick={() => change(() => editor.endAt(positionMs, durationMs))}><Pointer size={16} /></button>
     </div>
     <span class="text-right">{formatPlaybackTime(durationMs)}</span>
   </div>
@@ -207,6 +234,9 @@
           <button type="button" class="grid h-full w-7 place-items-center text-muted-foreground hover:bg-accent hover:text-foreground pointer-coarse:w-10" aria-label={t("music.skipParts.remove", index + 1)} title={t("music.skipParts.remove", index + 1)} onclick={() => removePart(index)}><X size={13} /></button>
         </li>
       {/each}
+      {#if addMusicPart(savedParts, positionMs, durationMs)}
+        <li><button type="button" class="grid size-7 place-items-center rounded-md bg-secondary text-secondary-foreground hover:bg-accent disabled:opacity-40 pointer-coarse:size-10" disabled={!markable} aria-label={t("music.skipParts.add")} title={t("music.skipParts.add")} onclick={addPart}><Plus size={14} /></button></li>
+      {/if}
     </ul>
   {/if}
 

@@ -18,6 +18,8 @@ const JUMP_LOOKAHEAD_MS = 1_500;
 const OBSERVATION_SLACK_MS = 250;
 /** Edges keep tenths of a second, as they are shown. */
 const EDGE_STEP_MS = 100;
+/** How much of a part plays before its end when the end is chosen. Mirrors `KEPT_END_CUE_MS` of the native policy. */
+const END_CUE_MS = 1_000;
 
 export type MusicPartEdge = "start" | "end";
 
@@ -91,7 +93,7 @@ function storedEnd(endMs: number, durationMs: number): number {
 }
 
 /** Joins the parts with too little sound between them to skip. */
-function joinKeptParts(kept: readonly MusicKeptPart[]): readonly MusicKeptPart[] {
+export function joinKeptParts(kept: readonly MusicKeptPart[]): readonly MusicKeptPart[] {
   const joined: MusicKeptPart[] = [];
   for (const part of kept) {
     const previous = joined.at(-1);
@@ -107,22 +109,19 @@ function replaceKeptPart(kept: readonly MusicKeptPart[], index: number, part: Mu
 }
 
 /**
- * Sets the beginning of a kept part to a position: of the part that plays there, or else of the next part. After the
- * last part it begins one more, which runs to the end of the track.
+ * Sets the beginning of a kept part to a position: of the part that plays there, or else of the next part.
  *
- * @returns The same parts when the position cannot begin a part, or null when the track already keeps the most parts.
+ * @returns The same parts when the position cannot begin a part.
  */
 export function beginMusicPartAt(
   kept: readonly MusicKeptPart[],
   positionMs: number,
   durationMs: number,
-): readonly MusicKeptPart[] | null {
+): readonly MusicKeptPart[] {
   const startMs = storedStart(positionMs);
   const index = kept.findIndex((part) => positionMs < musicPartEdgeMs(part, "end", durationMs));
-  const part = index < 0 ? { startMs, endMs: MUSIC_SKIP_TO_END_MS } : { ...kept[index], startMs };
-  if (musicPartEdgeMs(part, "end", durationMs) - startMs < KEPT_PART_MIN_MS) return kept;
-  const next = joinKeptParts(index < 0 ? [...kept, part] : replaceKeptPart(kept, index, part));
-  return next.length > MUSIC_KEPT_PART_LIMIT && next.length > kept.length ? null : next;
+  if (index < 0 || musicPartEdgeMs(kept[index], "end", durationMs) - startMs < KEPT_PART_MIN_MS) return kept;
+  return joinKeptParts(replaceKeptPart(kept, index, { ...kept[index], startMs }));
 }
 
 /**
@@ -140,7 +139,10 @@ export function endMusicPartAt(
   return joinKeptParts(replaceKeptPart(kept, index, { ...kept[index], endMs: storedEnd(positionMs, durationMs) }));
 }
 
-/** Moves one edge of a kept part as far as its other edge, the parts beside it, and the track allow. */
+/**
+ * Moves one edge of a kept part as far as its other edge, the parts beside it, and the track allow. An edge that reaches
+ * the part beside it touches it, and `joinKeptParts` makes one part of both.
+ */
 export function moveMusicPartEdge(
   kept: readonly MusicKeptPart[],
   index: number,
@@ -151,20 +153,92 @@ export function moveMusicPartEdge(
   const part = kept[index];
   if (!part) return kept;
   if (edge === "start") {
-    const minimumMs = index > 0 ? kept[index - 1].endMs + SKIP_PART_MIN_MS : 0;
+    const minimumMs = index > 0 ? kept[index - 1].endMs : 0;
     const maximumMs = Math.max(minimumMs, musicPartEdgeMs(part, "end", durationMs) - KEPT_PART_MIN_MS);
     return replaceKeptPart(kept, index, { ...part, startMs: storedStart(clamp(targetMs, minimumMs, maximumMs)) });
   }
-  const maximumMs = index < kept.length - 1 ? kept[index + 1].startMs - SKIP_PART_MIN_MS : durationMs;
+  const maximumMs = index < kept.length - 1 ? kept[index + 1].startMs : durationMs;
   const minimumMs = Math.min(part.startMs + KEPT_PART_MIN_MS, maximumMs);
   return replaceKeptPart(kept, index, { ...part, endMs: storedEnd(clamp(targetMs, minimumMs, maximumMs), durationMs) });
 }
 
-/** A jump over a part that playback is about to run into, or has just run into. */
+/** A kept part that was added, among the others. */
+export interface MusicPartAddition {
+  kept: readonly MusicKeptPart[];
+  added: MusicKeptPart;
+}
+
+/**
+ * Keeps the skipped sound after a position as one more part, or the first skipped sound when none follows. The new part
+ * stays apart from the parts beside it, so a person can trim it.
+ *
+ * @returns Null when no skipped sound is long enough to keep.
+ */
+export function addMusicPart(
+  kept: readonly MusicKeptPart[],
+  positionMs: number,
+  durationMs: number,
+): MusicPartAddition | null {
+  const candidates = skippedMusicParts(kept)
+    .map((gap): MusicKeptPart => ({
+      startMs: gap.startMs === 0 ? 0 : gap.startMs + SKIP_PART_MIN_MS,
+      endMs: musicSkipReachesEnd(gap, durationMs) ? MUSIC_SKIP_TO_END_MS : gap.endMs - SKIP_PART_MIN_MS,
+    }))
+    .filter((part) => musicPartEdgeMs(part, "end", durationMs) - part.startMs >= KEPT_PART_MIN_MS);
+  const added = candidates.find((part) => part.startMs > positionMs) ?? candidates[0];
+  if (!added) return null;
+  return { kept: [...kept, added].sort((left, right) => left.startMs - right.startMs), added };
+}
+
+/** Where to play from to hear the end of a part. */
+function endCueMs(part: MusicKeptPart, durationMs: number): number {
+  return Math.max(part.startMs, musicPartEdgeMs(part, "end", durationMs) - END_CUE_MS);
+}
+
+/**
+ * Moves a position in a skipped part to the nearest edge that plays, and keeps every other position. A position at an
+ * edge counts as that edge, since edges are rounded.
+ */
+export function nearestKeptMusicMs(kept: readonly MusicKeptPart[], positionMs: number): number {
+  let nearestMs = positionMs;
+  let distanceMs = Number.POSITIVE_INFINITY;
+  for (const part of kept) {
+    if (positionMs >= part.startMs - EDGE_STEP_MS && positionMs < part.endMs - EDGE_STEP_MS) return positionMs;
+    const before = positionMs < part.startMs;
+    const partDistanceMs = Math.abs(positionMs - (before ? part.startMs : part.endMs));
+    if (partDistanceMs >= distanceMs) continue;
+    distanceMs = partDistanceMs;
+    nearestMs = before ? part.startMs : endCueMs(part, MUSIC_SKIP_TO_END_MS);
+  }
+  return nearestMs;
+}
+
+/** Moves a position by an amount of time that plays, as if the skipped parts were not in the track. */
+export function movedKeptMusicMs(
+  kept: readonly MusicKeptPart[],
+  positionMs: number,
+  deltaMs: number,
+  durationMs: number,
+): number {
+  const fromMs = nearestKeptMusicMs(kept, positionMs);
+  const lengthOf = (part: MusicKeptPart): number => Math.max(0, musicPartEdgeMs(part, "end", durationMs) - part.startMs);
+  const playedMs = kept.reduce((total, part) => total + clamp(fromMs - part.startMs, 0, lengthOf(part)), 0);
+  let leftMs = Math.max(0, playedMs + deltaMs);
+  for (const part of kept) {
+    if (leftMs < lengthOf(part)) return part.startMs + leftMs;
+    leftMs -= lengthOf(part);
+  }
+  const last = kept.at(-1);
+  return last ? Math.max(fromMs, endCueMs(last, durationMs)) : positionMs;
+}
+
+/** A jump over a part that playback is about to run into, or is in. */
 export interface MusicSkipJump {
   /** Track time left before the part. */
   aheadMs: number;
   part: MusicSkipRange;
+  /** Whether playback runs into the part, instead of having been moved into it. */
+  ranInto: boolean;
 }
 
 /** One playback position and when it was seen. */
@@ -180,8 +254,7 @@ export function musicPlaybackRanOn(before: MusicSkipObservation, after: MusicSki
 }
 
 /**
- * Finds the jump that playback needs next. Only running into a part from before it, or starting the track on it,
- * jumps, so a person who seeks inside a part hears it.
+ * Finds the jump that playback needs next.
  *
  * @param ranFromMs Where playback ran from without a seek or a pause, or null when it did not.
  */
@@ -193,11 +266,9 @@ export function nextMusicSkipJump(
   for (const part of parts) {
     const aheadMs = part.startMs - positionMs;
     if (aheadMs > JUMP_LOOKAHEAD_MS) return null;
-    if (aheadMs > 0) return { aheadMs, part };
-    if (positionMs >= part.endMs) continue;
-    const ranInto = ranFromMs !== null && ranFromMs < part.startMs;
-    const opening = part.startMs === 0 && positionMs < SKIP_PART_MIN_MS;
-    return ranInto || opening ? { aheadMs: 0, part } : null;
+    if (aheadMs > 0) return { aheadMs, part, ranInto: true };
+    if (positionMs >= part.endMs - EDGE_STEP_MS) continue;
+    return { aheadMs: 0, part, ranInto: ranFromMs !== null && ranFromMs < part.startMs };
   }
   return null;
 }

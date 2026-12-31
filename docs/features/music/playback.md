@@ -37,6 +37,8 @@ Playback order has three exclusive modes:
 
 The queue skips snoozed, disabled, missing, or unavailable items with an explainable reason. Selecting an inactive queue item starts it from its membership start. A skipped part that reaches the end of the track finishes it, so the next track starts.
 
+A skipped part cannot be reached. Seek bars mark it. A seek into it goes to the nearest position that plays: the start of the next kept part, or one second before the end of the previous one. A relative seek, such as 10 seconds forward, counts only the time that plays. The same rules apply to media keys and to the lock screen.
+
 ### Track preferences
 
 Track preferences hold Mix frequency and Snooze with one shared scope: the playing playlist when the track belongs to it, otherwise Everywhere.

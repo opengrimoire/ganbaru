@@ -1139,7 +1139,8 @@ where
 }
 
 /// Deletes pending received requests until at most `keep` remain: those of strangers first, and
-/// the oldest first among each. A deleted request looks pending to its requester until it
+/// the oldest first among each. Requests received at the same time count the one stored last as
+/// newer, because ids are random. A deleted request looks pending to its requester until it
 /// expires on their side.
 pub async fn delete_oldest_pending_received<'e, E>(
     executor: E,
@@ -1154,7 +1155,7 @@ where
          WHERE id IN (
             SELECT r.id FROM contact_requests r
             WHERE r.direction = 'received' AND r.state = 'pending'
-            ORDER BY {FROM_KNOWN_PERSON} DESC, r.created_at DESC, r.id DESC
+            ORDER BY {FROM_KNOWN_PERSON} DESC, r.created_at DESC, r.rowid DESC
             LIMIT -1 OFFSET ?
          )"
     )))

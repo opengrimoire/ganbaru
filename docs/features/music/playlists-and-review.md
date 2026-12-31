@@ -41,7 +41,7 @@ Newly discovered items enter review. Review shows source hierarchy, metadata, ar
 - Ignored items are hidden by default, can be revealed, and can return to unreviewed one at a time or in bulk.
 - The Review badge counts unique unreviewed canonical items, not per-source totals, because one item can belong to several collections.
 - The builder shows a complete projection, not a progressively filling list. It keeps its workspace, active item, and drafts while the app shell is alive.
-- The review tree groups tracks by where they come from. Each device has a heading with its local folders, this device first. The Online heading holds YouTube and Spotify. Each service shows its added playlists as folders, and tracks added alone stand beside them. A heading only groups, so it cannot be selected and the search skips its name.
+- The review tree groups tracks by where they come from. Each device has a heading with its local folders, this device first. The heading of this device omits the device name, and the others show theirs. The Online heading holds YouTube and Spotify. Each service shows its added playlists as folders, and tracks added alone stand beside them. A heading only groups, so it cannot be selected and the search skips its name.
 - The top level of the review tree always stays in view and opens one group at a time, so no group needs a long scroll. A search lists the matches of every group together.
 - A folder linked on several devices shows once, under this device when it is linked here, so a local track has one place.
 - An online track shows in every added playlist that holds it, because a playlist must look complete. All rows of the track share one review state, and counts include the track once. Review goes on in the playlist where the user opened the track.
@@ -65,6 +65,8 @@ Opening the builder does not interrupt current playback unless Review autoplay i
 ## Playlist management
 
 Built-in and custom playlists share one stored order. Reordering works with pointer, touch, and keyboard. A failed save restores the prior order and reports the error. Unavailable built-in actions stay visible with an explanation.
+
+An open playlist has the same header as Sources, with the search at the right. Back and forward move through the playlists that the user opened. Refresh reads again the sources that hold the tracks of the playlist, and asks first when a source is online.
 
 ## Sources explorer
 

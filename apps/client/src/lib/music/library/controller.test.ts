@@ -387,4 +387,29 @@ describe("Music library controller", () => {
     expect(controller.error?.message).toBe("The music library could not be loaded, so try again.");
     expect(itemWindow).toHaveBeenCalledTimes(2);
   });
+
+  it("collects the sources of a whole playlist without its open filters", async () => {
+    const pages = [["one", ["a", "b"]], ["two", ["b"]], ["three", ["c"]]] as const;
+    const itemWindow = vi.fn(async (request) => {
+      const page = window(pages[request.offset][0]);
+      page.items[0].sourceCollectionIds = [...pages[request.offset][1]];
+      return { ...page, totalCount: pages.length, offset: request.offset };
+    });
+    const controller = createMusicLibraryController(api(itemWindow));
+    controller.setVault("vault-1");
+    controller.navigate({ kind: "playlist", playlistId: "focus" });
+    controller.patchCurrentState({ search: "rain" });
+
+    expect(await controller.playlistSourceCollectionIds("focus")).toEqual(["a", "b", "c"]);
+    expect(itemWindow).toHaveBeenCalledTimes(3);
+    expect(itemWindow).toHaveBeenCalledWith(expect.objectContaining({ destination: "playlist", playlistId: "focus", search: "" }));
+  });
+
+  it("reports why the sources of a playlist could not be read", async () => {
+    const controller = createMusicLibraryController(api(async () => { throw new Error("disk"); }));
+    controller.setVault("vault-1");
+
+    expect(await controller.playlistSourceCollectionIds("focus")).toBeNull();
+    expect(controller.error?.message).toBe("The music library could not be loaded, so try again.");
+  });
 });

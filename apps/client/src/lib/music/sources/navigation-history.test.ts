@@ -4,6 +4,7 @@ import {
   canGoForwardInMusicSources,
   createMusicSourceHistory,
   currentMusicSourceLocation,
+  existingMusicSourceHistory,
   stepMusicSourceHistory,
   visitMusicSourceLocation,
 } from "./navigation-history";
@@ -40,5 +41,17 @@ describe("Sources navigation history", () => {
   it("ignores a visit to the folder already shown", () => {
     const history = visitMusicSourceLocation(createMusicSourceHistory(), "a");
     expect(visitMusicSourceLocation(history, "a")).toBe(history);
+  });
+
+  it("steps over places that are gone and never repeats a place", () => {
+    const history = ["a", "gone", "a", "b"].reduce(visitMusicSourceLocation, createMusicSourceHistory());
+    const existing = existingMusicSourceHistory(history, (location) => location !== "gone");
+    expect(existing).toEqual({ entries: [null, "a", "b"], index: 2 });
+    expect(currentMusicSourceLocation(stepMusicSourceHistory(existing, -1))).toBe("a");
+  });
+
+  it("keeps the current place even when it is gone", () => {
+    const history = visitMusicSourceLocation(visitMusicSourceLocation(createMusicSourceHistory(), "a"), "gone");
+    expect(existingMusicSourceHistory(history, (location) => location !== "gone")).toEqual({ entries: [null, "a", "gone"], index: 2 });
   });
 });

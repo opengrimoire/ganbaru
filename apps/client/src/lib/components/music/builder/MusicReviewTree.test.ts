@@ -70,19 +70,19 @@ describe("MusicReviewTree", () => {
   it("keeps every group in reach and opens one at a time", async () => {
     mountGroups();
     await tick();
-    expect(groupHeaders()).toEqual(["Collapse Local (Laptop) (this device)", "Expand Online"]);
+    expect(groupHeaders()).toEqual(["Collapse Local (this device)", "Expand Online"]);
     expect(target?.textContent).toContain("Local 0");
     expect(target?.textContent).not.toContain("Online song");
 
     clickRow("Expand Online");
     await tick();
-    expect(groupHeaders()).toEqual(["Expand Local (Laptop) (this device)", "Collapse Online"]);
+    expect(groupHeaders()).toEqual(["Expand Local (this device)", "Collapse Online"]);
     expect(target?.textContent).toContain("Online song");
     expect(target?.textContent).not.toContain("Local 0");
 
     clickRow("Collapse Online");
     await tick();
-    expect(groupHeaders()).toEqual(["Expand Local (Laptop) (this device)", "Expand Online"]);
+    expect(groupHeaders()).toEqual(["Expand Local (this device)", "Expand Online"]);
     expect(target?.querySelector("[data-review-item-id]")).toBeNull();
   });
 
@@ -104,7 +104,7 @@ describe("MusicReviewTree", () => {
   it("opens the group of the active track, but not again when the user comes back to the tree", async () => {
     mountGroups({ activeItemId: "song" });
     await tick();
-    expect(groupHeaders()).toEqual(["Expand Local (Laptop) (this device)", "Collapse Online"]);
+    expect(groupHeaders()).toEqual(["Expand Local (this device)", "Collapse Online"]);
     if (component) await unmount(component);
     target?.remove();
 
@@ -268,7 +268,7 @@ describe("MusicReviewTree", () => {
       [...target.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")]
         .map((button) => button.getAttribute("aria-label")),
     ).toEqual([
-      "Collapse Local (Laptop) (this device)",
+      "Collapse Local (this device)",
       "Collapse Music",
       "Collapse Games",
       "Collapse Nier",
@@ -442,7 +442,7 @@ describe("MusicReviewTree", () => {
     await tick();
     const row = (name: string) => target?.querySelector(`button[aria-label="Collapse ${name}"]`)?.parentElement;
     expect(row("Album")?.className).toContain("bg-primary/10");
-    expect(row("Local (Laptop) (this device)")?.className).not.toContain("bg-primary/10");
+    expect(row("Local (this device)")?.className).not.toContain("bg-primary/10");
   });
 
   it("adds online music from the Online heading alone, without folding it", async () => {

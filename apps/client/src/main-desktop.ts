@@ -146,6 +146,12 @@ const appPromise = (async () => {
       target: document.getElementById("app")!,
     });
   }
+  if (windowKind === "dictationStatus") {
+    const { default: DictationStatusWindow } = await import(
+      "$lib/components/dictation/DictationStatusWindow.svelte"
+    );
+    return mount(DictationStatusWindow, { target });
+  }
 
   /** Shows that the vault database stayed busy, with a retry, and resolves when the user retries. */
   async function waitForBusyRetry(): Promise<void> {

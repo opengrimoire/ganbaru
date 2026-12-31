@@ -1,6 +1,7 @@
 //! The input method that writes the words.
 
-use crate::state::{Focus, KeyAction, Moved, State, TypingEvent};
+use crate::focus::{Focus, Moved};
+use crate::state::{KeyAction, State, TypingEvent};
 use crate::{TypingError, address, wire};
 use gio::glib::{self, ToVariant, Variant};
 use gio::{DBusCallFlags, DBusConnection, DBusConnectionFlags, DBusMethodInvocation, DBusNodeInfo};

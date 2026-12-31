@@ -7,10 +7,7 @@
   import { DICTATION_LANGUAGES, DICTATION_LANGUAGE_NAMES, isDictationLanguage } from "$lib/dictation/types";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getDictation } from "$lib/stores/dictation.svelte";
-
-  /** How much each bar answers to the voice. */
-  const BAR_WEIGHTS = [0.6, 1, 0.8, 0.5] as const;
-  const BAR_REST = 0.18;
+  import VoiceBars from "./VoiceBars.svelte";
 
   const { t } = getLocalization();
   const dictation = getDictation();
@@ -38,14 +35,7 @@
         <MicOff size={14} strokeWidth={2} aria-hidden="true" />
       </span>
     {:else}
-      <span class="flex h-4 items-center gap-0.5">
-        {#each BAR_WEIGHTS as weight, index (index)}
-          <span
-            class="h-full w-0.5 rounded-full bg-current transition-transform duration-100 ease-linear motion-reduce:transition-none"
-            style:transform={`scaleY(${Math.max(BAR_REST, Math.min(1, dictation.level * weight))})`}
-          ></span>
-        {/each}
-      </span>
+      <VoiceBars level={dictation.level} />
     {/if}
   </span>
   <!-- svelte-ignore a11y_no_static_element_interactions -->

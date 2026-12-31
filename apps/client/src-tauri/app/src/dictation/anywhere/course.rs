@@ -3,8 +3,6 @@
 use ganbaru_system_typing::Place;
 use std::time::{Duration, Instant};
 
-/// How long the app under the caret may take to tell that a text has the focus.
-const ARRIVAL_LIMIT: Duration = Duration::from_millis(500);
 /// How long the user may be outside of every text, such as while they change windows.
 const AWAY_LIMIT: Duration = Duration::from_secs(4);
 /// The last words normally follow within a second.
@@ -21,6 +19,8 @@ pub enum Problem {
     Secret,
     Unavailable,
     NoMicrophone,
+    /// The system refuses the microphone to the app.
+    Denied,
     MicrophoneLost,
     Failed,
 }
@@ -53,12 +53,15 @@ enum Phase {
 
 pub struct Course {
     phase: Phase,
+    arrival_limit: Duration,
 }
 
 impl Course {
-    pub fn new(now: Instant) -> Self {
+    /// Starts a dictation that needs a text within `arrival_limit`.
+    pub fn new(now: Instant, arrival_limit: Duration) -> Self {
         Self {
             phase: Phase::Arriving { since: now },
+            arrival_limit,
         }
     }
 
@@ -85,6 +88,11 @@ impl Course {
         true
     }
 
+    /// Whether no text has had the focus yet.
+    pub fn arriving(&self) -> bool {
+        matches!(self.phase, Phase::Arriving { .. })
+    }
+
     pub fn finishing(&self) -> bool {
         matches!(self.phase, Phase::Finishing { .. })
     }
@@ -107,7 +115,9 @@ impl Course {
                     Step::Wait
                 }
                 Place::Secret => Step::End(Some(Problem::Secret)),
-                Place::Nowhere if now - *since >= ARRIVAL_LIMIT => Step::End(Some(Problem::NoText)),
+                Place::Nowhere if now - *since >= self.arrival_limit => {
+                    Step::End(Some(Problem::NoText))
+                }
                 Place::Nowhere => Step::Wait,
             },
             Phase::Listening {
@@ -137,12 +147,14 @@ impl Course {
 mod tests {
     use super::*;
 
+    const ARRIVAL_LIMIT: Duration = Duration::from_millis(500);
+
     fn after(start: Instant, seconds: f32) -> Instant {
         start + Duration::from_secs_f32(seconds)
     }
 
     fn listening(start: Instant) -> Course {
-        let mut course = Course::new(start);
+        let mut course = Course::new(start, ARRIVAL_LIMIT);
         assert_eq!(course.step(Place::Text, start), Step::Wait);
         course
     }
@@ -150,14 +162,16 @@ mod tests {
     #[test]
     fn a_dictation_needs_a_text_soon_after_the_shortcut() {
         let start = Instant::now();
-        let mut course = Course::new(start);
+        let mut course = Course::new(start, ARRIVAL_LIMIT);
         assert_eq!(course.step(Place::Nowhere, after(start, 0.2)), Step::Wait);
         assert_eq!(
             course.step(Place::Nowhere, after(start, 0.6)),
             Step::End(Some(Problem::NoText))
         );
-        let mut late = Course::new(start);
+        let mut late = Course::new(start, ARRIVAL_LIMIT);
+        assert!(late.arriving());
         assert_eq!(late.step(Place::Text, after(start, 0.4)), Step::Wait);
+        assert!(!late.arriving());
         assert_eq!(late.step(Place::Nowhere, after(start, 1.0)), Step::Wait);
     }
 
@@ -165,7 +179,7 @@ mod tests {
     fn a_password_field_is_refused_at_once() {
         let start = Instant::now();
         assert_eq!(
-            Course::new(start).step(Place::Secret, start),
+            Course::new(start, ARRIVAL_LIMIT).step(Place::Secret, start),
             Step::End(Some(Problem::Secret))
         );
     }

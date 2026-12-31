@@ -306,7 +306,10 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .plugin(tauri_plugin_opener::init())
         .plugin(navigation_guard::init())
         .plugin(web_process_recovery::init())
-        .plugin(dictation::init())
+        .plugin(dictation::init());
+    #[cfg(target_os = "windows")]
+    let app = app.plugin(tauri_plugin_global_shortcut::Builder::new().build());
+    let app = app
         .manage(updates::PendingUpdate::default())
         .manage(super::peers_host::events::SyncSubscribers::default())
         .manage(
@@ -1290,6 +1293,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             #[cfg(target_os = "linux")]
             tauri::async_runtime::spawn(ganbaru_chat_providers::process::probe_resource_scope());
             distractions::extension_install::refresh_installed(app.handle());
+            #[cfg(target_os = "windows")]
+            dictation::anywhere::register(app.handle());
             Ok(())
         })
         .build(context)

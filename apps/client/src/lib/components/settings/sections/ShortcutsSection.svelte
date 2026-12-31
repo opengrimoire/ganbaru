@@ -22,9 +22,9 @@
   const shortcutGroups = $derived(localizedShortcutGroups(SHORTCUT_GROUPS, t));
   const filteredGroups = $derived(filterShortcutGroups(shortcutGroups, search));
   const hasSearch = $derived(search.trim().length > 0);
-  /** Only Linux has a way to write into other apps. */
   const showsDictation = $derived(
-    BUILD_PLATFORM === "linux" && t("dictationShortcut.label").toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
+    (BUILD_PLATFORM === "linux" || BUILD_PLATFORM === "windows")
+      && t("dictationShortcut.label").toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
   );
 
   async function focusSearchInput(): Promise<void> {

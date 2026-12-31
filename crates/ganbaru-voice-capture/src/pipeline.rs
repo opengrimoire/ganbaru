@@ -14,7 +14,7 @@ use gstreamer::prelude::*;
 use crate::cleanup::VoiceCleanup;
 use crate::monitor::{BusOutcome, Monitor, watch_bus};
 use crate::{
-    CAPTURE_BITRATE, CAPTURE_SAMPLE_RATE, CaptureError, CaptureEvent, DeviceCandidate, VoiceInput,
+    CAPTURE_BITRATE, CAPTURE_SAMPLE_RATE, CaptureError, DeviceCandidate, EventSink, VoiceInput,
     device_id, resolve_input, select_inputs,
 };
 
@@ -24,9 +24,6 @@ const FINISH_TIMEOUT: Duration = Duration::from_secs(3);
 const AUDIO_SOURCE_CLASS: &str = "Audio/Source";
 /// Type name of devices from the PulseAudio provider.
 const PULSE_DEVICE_TYPE: &str = "GstPulseDevice";
-
-/// Receives capture events on GStreamer streaming threads.
-pub type EventSink = Arc<dyn Fn(CaptureEvent) + Send + Sync>;
 
 pub(crate) fn init() -> Result<(), CaptureError> {
     gst::init().map_err(|error| CaptureError::Unavailable(error.to_string()))
@@ -378,6 +375,7 @@ impl Drop for VoiceCapture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::CaptureEvent;
 
     fn test_source(wave: &str) -> gst::Element {
         init().expect("GStreamer initializes");

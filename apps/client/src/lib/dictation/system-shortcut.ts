@@ -58,10 +58,14 @@ export function systemShortcutOf(event: ShortcutKeyEvent, superHeld: boolean): S
   return { control: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, meta, key };
 }
 
-/** The keys of a shortcut as keyboards print them, in the order the desktop shows them. */
-export function systemShortcutKeys(shortcut: SystemShortcut, spaceName: string): string[] {
+/**
+ * The keys of a shortcut as keyboards print them, in the order the desktop shows them.
+ *
+ * @param metaName What the desktop calls the key with its logo.
+ */
+export function systemShortcutKeys(shortcut: SystemShortcut, spaceName: string, metaName: "Super" | "Win"): string[] {
   const keys: string[] = [];
-  if (shortcut.meta) keys.push("Super");
+  if (shortcut.meta) keys.push(metaName);
   if (shortcut.control) keys.push("Ctrl");
   if (shortcut.alt) keys.push("Alt");
   if (shortcut.shift) keys.push("Shift");

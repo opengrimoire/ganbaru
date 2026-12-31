@@ -95,7 +95,7 @@ apps/
         src/collaboration.rs, collaboration/: Collaboration command adapters
         src/sync.rs, sync/: sync, pairing, and server command adapters
         src/quick_notes.rs, quick_notes/: Quick notes command adapters and native Linux voice capture
-        src/dictation.rs, dictation/: dictation command adapters, native microphone and recording sources, and the model location
+        src/dictation.rs, dictation/: dictation command adapters, native microphone and recording sources, dictation into other apps with its system shortcut, and the model location
         src/navigation.rs: search tab session commands over the place index
         src/view_snapshot.rs: Android window copies that preview tabs in the tab switcher
         src/tray.rs, app_windows.rs, themes.rs, updates.rs, profile_images.rs: tray, window raising, theme command adapters, updates, and profile images
@@ -139,9 +139,9 @@ crates/
   ganbaru-chat-providers/: provider processes, transports, drivers, cancellation, and registry
   ganbaru-chat-services/: Tauri-free Chat services of a host: provider settings and secrets, workspaces and terminals, agent runs, internal MCP tools, channels and organization, and background work
   ganbaru-chat/: Chat persistence, runtime, Git workspaces, checkpoints, review, and application services
-  ganbaru-voice-capture/: Tauri-free Linux microphone listing, Ogg Opus voice capture, and speech samples for dictation through GStreamer with low-cut filtering and RNNoise noise suppression, used because WebKitGTK cannot record audio reliably
+  ganbaru-voice-capture/: Tauri-free Linux microphone listing, Ogg Opus voice capture, and speech samples for dictation through GStreamer with low-cut filtering and RNNoise noise suppression, used because WebKitGTK cannot record audio reliably; on Windows only speech samples from the system microphone, for dictation into other apps
   ganbaru-dictation/: Tauri-free offline speech to text with the vendored TinyASR recognizer: the helper binary that runs one dictation, installed under /usr/lib/ganbaru/, its protocol, and the handle the app holds; the models are downloaded into models/ by builds
-  ganbaru-system-typing/: Tauri-free text entry at the caret of any app on Linux, as a temporary IBus input method for dictation
+  ganbaru-system-typing/: Tauri-free text entry at the caret of any app for dictation: a temporary IBus input method on Linux, UI Automation and typed characters on Windows
   ganbaru-working-folders/: Tauri-free working-folder IDs, bindings, and device-state operations
   ganbaru-contacts/: Tauri-free person key pairs, signed contact cards, request signatures, and trust kinds
   ganbaru-collaboration/: Tauri-free invitations, acceptances, invitation codes and their approval, mailbox contact message checks, trust scope filtering on receipt, limits, and the shareable scope kinds

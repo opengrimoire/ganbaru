@@ -172,7 +172,7 @@ jobs:
         run: cargo fetch --locked
 
       - name: lint Windows Rust
-        run: cargo clippy -p ganbaru -p ganbaru-tauri-app -p ganbaru-vault -p ganbaru-people -p ganbaru-focus-services -p ganbaru-distractions-services -p ganbaru-music-services -p ganbaru-notifications -p ganbaru-chat -p ganbaru-chat-providers -p ganbaru-chat-services -p ganbaru-peers -p ganbaru-vault-backup -p ganbaru-host -p ganbaru-native-messaging -p ganbaru-dictation --locked --all-targets -- -D warnings
+        run: cargo clippy -p ganbaru -p ganbaru-tauri-app -p ganbaru-vault -p ganbaru-people -p ganbaru-focus-services -p ganbaru-distractions-services -p ganbaru-music-services -p ganbaru-notifications -p ganbaru-chat -p ganbaru-chat-providers -p ganbaru-chat-services -p ganbaru-peers -p ganbaru-vault-backup -p ganbaru-host -p ganbaru-native-messaging -p ganbaru-dictation -p ganbaru-system-typing -p ganbaru-voice-capture --locked --all-targets -- -D warnings
 
   android:
     name: Android ARM64 build

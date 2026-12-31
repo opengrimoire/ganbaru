@@ -10,14 +10,8 @@ use gstreamer as gst;
 use gstreamer::prelude::*;
 
 use crate::monitor::{Monitor, watch_bus};
-use crate::pipeline::{
-    EventSink, discard, each_buffer, element, failed, init, microphone, mono_filter,
-};
-use crate::{CaptureError, SPEECH_SAMPLE_RATE, VoiceInput};
-
-/// Receives signed 16-bit little-endian mono audio on a streaming thread. It may wait, which holds
-/// the decoding of a recording back. Returning `false` means it takes no more audio.
-pub type AudioSink = Box<dyn FnMut(&[u8]) -> bool + Send>;
+use crate::pipeline::{discard, each_buffer, element, failed, init, microphone, mono_filter};
+use crate::{AudioSink, CaptureError, EventSink, SPEECH_SAMPLE_RATE, VoiceInput};
 
 /// A microphone that delivers audio for speech recognition. Dropping it releases the microphone.
 pub struct SpeechCapture {

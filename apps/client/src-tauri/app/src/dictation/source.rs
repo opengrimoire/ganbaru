@@ -8,11 +8,11 @@ use std::path::Path;
 use std::sync::Arc;
 use tauri::{AppHandle, Runtime};
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 pub use ganbaru_voice_capture::SpeechCapture as Source;
 
 /// The webview reads the microphone, so the app holds none.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 pub enum Source {}
 
 /// The recognizer of this installation: a helper process on desktop.
@@ -49,17 +49,18 @@ pub async fn recognizer<R: Runtime>(
     })))
 }
 
-/// Opens the microphone and feeds it to `dictation`, and returns it with its name.
-#[cfg(target_os = "linux")]
-pub fn microphone(
+/// Opens the microphone and feeds it to `dictation`. `requested` is the id of a microphone on
+/// Linux and its name on Windows, where the ids of the webview mean nothing to the system.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub fn system_microphone(
     requested: Option<&str>,
     dictation: Arc<Dictation>,
     report: Report,
-) -> Result<Option<(Source, Option<String>)>, DictationCommandError> {
+) -> Result<Source, DictationCommandError> {
     use super::{SessionEvent, SessionMessage};
     use ganbaru_voice_capture::CaptureEvent;
 
-    let capture = Source::start(
+    Ok(Source::start(
         requested,
         Box::new(move |audio| dictation.push(audio).is_ok()),
         Arc::new(move |event| {
@@ -69,12 +70,22 @@ pub fn microphone(
             };
             report(SessionMessage::Session(event));
         }),
-    )?;
+    )?)
+}
+
+/// Opens the microphone for a page and feeds it to `dictation`, and returns it with its name.
+#[cfg(target_os = "linux")]
+pub fn microphone(
+    requested: Option<&str>,
+    dictation: Arc<Dictation>,
+    report: Report,
+) -> Result<Option<(Source, Option<String>)>, DictationCommandError> {
+    let capture = system_microphone(requested, dictation, report)?;
     let input = capture.input().map(|input| input.label.clone());
     Ok(Some((capture, input)))
 }
 
-/// The webview reads the microphone on this platform.
+/// The page reads the microphone on this platform.
 #[cfg(not(target_os = "linux"))]
 #[allow(clippy::unnecessary_wraps, clippy::needless_pass_by_value)]
 pub fn microphone(
@@ -138,13 +149,14 @@ impl Recording {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 impl From<ganbaru_voice_capture::CaptureError> for DictationCommandError {
     fn from(error: ganbaru_voice_capture::CaptureError) -> Self {
         use ganbaru_voice_capture::CaptureError;
         match error {
             CaptureError::Unavailable(detail) => Self::Unavailable(detail),
             CaptureError::NoMicrophone => Self::NoMicrophone,
+            CaptureError::Denied => Self::Denied,
             CaptureError::TooLarge => Self::Failed("the audio is too long".into()),
             CaptureError::Failed(detail) => Self::Failed(detail),
         }

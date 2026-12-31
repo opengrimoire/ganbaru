@@ -33,6 +33,8 @@ impl From<CaptureError> for VoiceCaptureError {
         match error {
             CaptureError::Unavailable(detail) => Self::Unavailable(detail),
             CaptureError::NoMicrophone => Self::NoMicrophone,
+            // Only Windows reports this.
+            CaptureError::Denied => Self::Failed("the microphone is not allowed".into()),
             CaptureError::TooLarge => Self::TooLarge,
             CaptureError::Failed(detail) => Self::Failed(detail),
         }

@@ -10,17 +10,12 @@ use std::time::{Duration, Instant};
 use gstreamer as gst;
 use gstreamer::prelude::*;
 
-use crate::pipeline::{EventSink, failed};
-use crate::{CaptureError, CaptureEvent, LEVEL_INTERVAL_MS, rms_level};
+use crate::level::LevelWindow;
+use crate::pipeline::failed;
+use crate::{CaptureError, CaptureEvent, EventSink, rms_level};
 
 /// How often the bus watcher checks whether the capture ended.
 const BUS_POLL: Duration = Duration::from_millis(100);
-
-/// The loudest audio since the last level event.
-struct LevelWindow {
-    peak: f32,
-    last_sent: Option<Instant>,
-}
 
 /// State the streaming threads and the bus watcher share with one capture.
 pub(crate) struct Monitor {
@@ -35,10 +30,7 @@ impl Monitor {
         Self {
             bytes: AtomicU64::new(0),
             stopping: AtomicBool::new(false),
-            level: Mutex::new(LevelWindow {
-                peak: 0.0,
-                last_sent: None,
-            }),
+            level: Mutex::default(),
             events,
         }
     }
@@ -72,22 +64,17 @@ impl Monitor {
     }
 
     fn record_level(&self, level: f32) {
-        let mut window = self.level.lock().unwrap_or_else(PoisonError::into_inner);
-        window.peak = window.peak.max(level);
-        let due = window
-            .last_sent
-            .is_none_or(|sent| sent.elapsed() >= Duration::from_millis(LEVEL_INTERVAL_MS));
-        if !due {
-            return;
+        let level = self
+            .level
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .record(level, Instant::now());
+        if let Some(level) = level {
+            (self.events)(CaptureEvent::Level {
+                level,
+                bytes: self.bytes.load(Ordering::Relaxed),
+            });
         }
-        let peak = window.peak;
-        window.peak = 0.0;
-        window.last_sent = Some(Instant::now());
-        drop(window);
-        (self.events)(CaptureEvent::Level {
-            level: peak,
-            bytes: self.bytes.load(Ordering::Relaxed),
-        });
     }
 }
 

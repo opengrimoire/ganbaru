@@ -1,41 +1,56 @@
 //! Dictation into other apps, which a system shortcut starts and stops.
 //!
-//! The system runs `ganbaru --dictate` for the shortcut, and that process tells the running app.
-//! When a Ganbaru window has the focus, its page dictates as its microphone button does. Otherwise
-//! the page answers with its language, microphone, and texts, and a session writes into the app
-//! that has the focus. Only Linux has a way to do this so far.
+//! On Linux the desktop runs `ganbaru --dictate` for the shortcut, and that process tells the
+//! running app. On Windows the running app holds the shortcut itself. When a Ganbaru window has the
+//! focus, its page dictates as its microphone button does. Otherwise the page answers with its
+//! language, microphone, and texts, and a session writes into the app that has the focus.
 
 use super::DictationCommandError;
 use ganbaru_dictation::Language;
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 mod course;
 #[cfg(target_os = "linux")]
-mod gnome;
-#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod presses;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 mod session;
-#[cfg(target_os = "linux")]
-mod shortcut;
+#[cfg(any(target_os = "windows", test))]
+mod stored;
+#[cfg(target_os = "windows")]
+mod windows;
 
 #[cfg(target_os = "linux")]
-pub use shortcut::{AnywhereDictation, is_shortcut_launch, press, tell_running_app};
+use linux as system;
+#[cfg(target_os = "windows")]
+use windows as system;
+
+#[cfg(target_os = "linux")]
+pub use linux::{is_shortcut_launch, tell_running_app};
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub use presses::{AnywhereDictation, press};
+#[cfg(target_os = "windows")]
+pub use windows::register;
 
 /// What the user reads while they dictate in another app, in their language.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 pub struct AnywhereTexts {
     title: String,
-    /// Stands beside the caret while the microphone is open.
+    /// Shows while the microphone is open.
     listening: String,
-    /// Stands beside the caret while the microphone delivers silence.
+    /// Shows while the microphone delivers silence.
     no_sound: String,
     no_text: String,
     secret: String,
     unavailable: String,
     no_microphone: String,
+    /// The system refuses the microphone to the app.
+    denied: String,
     microphone_lost: String,
     failed: String,
 }
@@ -67,7 +82,7 @@ pub enum ShortcutSetup {
 /// Why a shortcut was not set.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "code", content = "message", rename_all = "snake_case")]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 pub enum ShortcutError {
     /// Something else on this desktop answers to it.
     Taken,
@@ -78,7 +93,7 @@ pub enum ShortcutError {
 /// answer to a press of the system shortcut.
 #[tauri::command]
 #[cfg_attr(
-    not(target_os = "linux"),
+    not(any(target_os = "linux", target_os = "windows")),
     allow(clippy::needless_pass_by_value, clippy::unused_async)
 )]
 pub async fn dictation_anywhere(
@@ -87,11 +102,11 @@ pub async fn dictation_anywhere(
     input_id: Option<String>,
     texts: AnywhereTexts,
 ) -> Result<(), DictationCommandError> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     {
-        shortcut::answer(&app, language, input_id, texts)
+        presses::answer(&app, language, input_id, texts)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         let _ = (app, language, input_id, texts);
         Err(DictationCommandError::Unavailable(
@@ -103,15 +118,15 @@ pub async fn dictation_anywhere(
 /// How dictation starts in other apps on this desktop.
 #[tauri::command]
 #[cfg_attr(
-    not(target_os = "linux"),
+    not(any(target_os = "linux", target_os = "windows")),
     allow(clippy::needless_pass_by_value, clippy::unused_async)
 )]
 pub async fn dictation_shortcut(app: AppHandle) -> Result<ShortcutSetup, ShortcutError> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     {
-        in_background(move || shortcut::setup(&app)).await
+        in_background(move || system::setup(&app)).await
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         let _ = app;
         Ok(ShortcutSetup::Unavailable)
@@ -121,18 +136,18 @@ pub async fn dictation_shortcut(app: AppHandle) -> Result<ShortcutSetup, Shortcu
 /// Sets the system shortcut, or removes it when `shortcut` is absent.
 #[tauri::command]
 #[cfg_attr(
-    not(target_os = "linux"),
+    not(any(target_os = "linux", target_os = "windows")),
     allow(clippy::needless_pass_by_value, clippy::unused_async)
 )]
 pub async fn dictation_set_shortcut(
     app: AppHandle,
     shortcut: Option<SystemShortcut>,
 ) -> Result<(), ShortcutError> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     {
-        in_background(move || shortcut::set(&app, shortcut.as_ref())).await
+        in_background(move || system::set(&app, shortcut.as_ref())).await
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         let _ = (app, shortcut);
         Err(ShortcutError::Failed(
@@ -142,7 +157,7 @@ pub async fn dictation_set_shortcut(
 }
 
 /// Runs system commands off the async executor.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 async fn in_background<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, ShortcutError> + Send + 'static,
 ) -> Result<T, ShortcutError> {

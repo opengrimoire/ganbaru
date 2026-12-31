@@ -1,35 +1,7 @@
 //! What the engine knows about the text that has the focus.
 
+use crate::focus::{Focus, Moved, Place, last_characters};
 use crate::wire;
-
-/// Most characters before the caret that are kept.
-const MAX_BEFORE: usize = 64;
-
-/// The kind of text that has the focus.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Place {
-    /// No text has the focus.
-    Nowhere,
-    /// Words can be written.
-    Text,
-    /// A password or a PIN, where nothing is ever written.
-    Secret,
-}
-
-/// The text that has the focus.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Focus {
-    pub place: Place,
-    /// The characters before the caret, when the app of the text tells them.
-    pub before: Option<String>,
-    /// Counts how often the pending words became final or the caret went elsewhere. A write that
-    /// was planned for another visit does not happen.
-    pub visit: u64,
-}
-
-/// The focus or the caret changed since the write was planned.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Moved;
 
 /// What happens in the session while it writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,12 +127,6 @@ impl State {
     }
 }
 
-fn last_characters(characters: &[char]) -> String {
-    characters[characters.len().saturating_sub(MAX_BEFORE)..]
-        .iter()
-        .collect()
-}
-
 /// Shift, Control, Caps Lock, Meta, Alt, Super, and Hyper, and the level and group shifts.
 fn is_modifier(symbol: u32) -> bool {
     matches!(symbol, 0xffe1..=0xffee | 0xfe01..=0xfe13 | 0xff7e | 0xff7f)
@@ -169,6 +135,7 @@ fn is_modifier(symbol: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::focus::MAX_BEFORE;
 
     fn focused() -> State {
         let mut state = State::default();

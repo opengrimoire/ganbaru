@@ -171,13 +171,23 @@ Builds bundle the models and check them against pinned digests ([Vendored source
 
 ## Dictation into other apps
 
-On Linux, a dictation that the user starts with the [shortcut for any app](../../features/dictation.md#shortcut-for-any-app) makes Ganbaru the IBus input method of the session. An input method sees every key press and the text around the caret, so these rules apply:
+Only the user starts a dictation into another app, with the [shortcut for any app](../../features/dictation.md#shortcut-for-any-app).
 
-- Ganbaru is the input method only while that dictation runs, and only the user starts it. It gives the previous input method back when the dictation ends or the app exits.
-- It looks at keys only for Escape and for whether a key arrived. It passes every other key to the app and neither keeps nor logs any.
 - It uses the text before the caret only to choose spaces and capital letters. That text stays in memory for the dictation.
-- It writes nothing into a field that its app marks as a password or a PIN.
+- It writes nothing into a field that its app marks as a password. On Linux this includes a PIN.
+
+On Linux, the dictation makes Ganbaru the IBus input method of the session. An input method sees every key press and the text around the caret, so these rules apply:
+
+- Ganbaru is the input method only while that dictation runs. It gives the previous input method back when the dictation ends or the app exits.
+- It looks at keys only for Escape and for whether a key arrived. It passes every other key to the app and neither keeps nor logs any.
 - The shortcut starts the installed app with `--dictate`. That process can only tell the running app that the user pressed the shortcut, and carries no other data.
+
+On Windows, Ganbaru asks UI Automation for the focused field and types with `SendInput`:
+
+- It sees no key presses. Windows only reports the registered shortcut, and Escape while a dictation runs. Before it types, Ganbaru only asks whether Ctrl, Alt, or the Windows key is down.
+- It asks a field first whether it is a password. It reads nothing else from a password field, or from a field that does not answer.
+- It looks at the focus again right before each write. Another app can still take the focus between that check and the characters.
+- The window that shows the dictation has its own capability. That window can only listen to events and cannot call a command.
 
 ## Privileged Linux helpers
 

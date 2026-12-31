@@ -57,6 +57,7 @@ export const RUST_DEPENDENCY_CREDITS: readonly DependencyCredit[] = [
   { name: "tauri-plugin", authors: ["Tauri Programme within The Commons Conservancy"], license: "Apache-2.0 OR MIT" },
   { name: "tauri-plugin-dialog", authors: ["Tauri Programme within The Commons Conservancy"], license: "Apache-2.0 OR MIT" },
   { name: "tauri-plugin-fs", authors: ["Tauri Programme within The Commons Conservancy"], license: "Apache-2.0 OR MIT" },
+  { name: "tauri-plugin-global-shortcut", authors: ["Tauri Programme within The Commons Conservancy"], license: "Apache-2.0 OR MIT" },
   { name: "tauri-plugin-notification", authors: ["Tauri Programme within The Commons Conservancy"], license: "Apache-2.0 OR MIT" },
   { name: "tauri-plugin-opener", authors: ["Tauri Programme within The Commons Conservancy"], license: "Apache-2.0 OR MIT" },
   { name: "tauri-plugin-single-instance", authors: ["Tauri Programme within The Commons Conservancy"], license: "Apache-2.0 OR MIT" },

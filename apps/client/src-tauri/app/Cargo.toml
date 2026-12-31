@@ -97,6 +97,9 @@ gtk = { workspace = true }
 webkit2gtk = { workspace = true, features = ["v2_20"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+ganbaru-system-typing = { workspace = true }
+ganbaru-voice-capture = { workspace = true }
+tauri-plugin-global-shortcut = { workspace = true }
 webview2-com = { workspace = true }
 windows = { workspace = true }
 

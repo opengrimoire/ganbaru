@@ -4,6 +4,7 @@ import { createDictationController, type DictationController, type DictationPhas
 import { readDictationLanguage, writeDictationLanguage } from "$lib/dictation/language-preference";
 import { createDocumentDictationPage, dictationTargetOf, dictationTargetsIn } from "$lib/dictation/page";
 import type { DictationFailure, DictationLanguage } from "$lib/dictation/types";
+import { easedVoiceLevel } from "$lib/dictation/voice-level";
 import { getLocalization } from "$lib/i18n/translator.svelte";
 import { BUILD_PLATFORM, BUILD_PLATFORM_PROFILE } from "$lib/platform";
 
@@ -13,10 +14,6 @@ export type DictationPlace = HTMLElement | null;
 /** WebKitGTK cannot record reliably, so the Linux app reads the microphone itself. */
 const WEB_MICROPHONE = BUILD_PLATFORM !== "linux";
 const MOBILE = BUILD_PLATFORM_PROFILE.shell === "mobile";
-/** Speech sits far below full scale, so the bars answer to quiet voices too. */
-const LEVEL_GAIN = 6;
-/** How much of the last loudness stays when the voice gets quieter, so the bars ease down. */
-const LEVEL_DECAY = 0.7;
 
 let phase = $state.raw<DictationPhase<DictationPlace>>({ kind: "idle" });
 let level = $state(0);
@@ -79,8 +76,7 @@ function createRuntime(root: Document): DictationRuntime {
       if (next.kind === "idle" || next.kind === "failed") allowKeyboard();
     },
     (loudness) => {
-      const target = Math.min(1, loudness * LEVEL_GAIN);
-      level = target >= level ? target : level * LEVEL_DECAY + target * (1 - LEVEL_DECAY);
+      level = easedVoiceLevel(level, loudness);
     },
   );
 

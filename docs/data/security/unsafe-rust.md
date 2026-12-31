@@ -21,7 +21,7 @@ These have no first-party unsafe code: build scripts, examples, tracked generate
 - Treat platform documentation as part of the proof. Review upstream versions when an invariant depends on the representation or callback behavior of Tauri, Wry, `windows`, `objc2`, SQLx, libc, or another binding.
 - Add focused tests for the success, failure, cleanup, and race-sensitive behavior of the safe wrapper. Tests support a proof but do not replace it. Compile and validate platform-gated boundaries on the owning target.
 
-Five libraries own retained boundaries: `ganbaru-tauri-app`, `ganbaru-chat`, `ganbaru-chat-providers`, `ganbaru-mobile-notifications`, and `ganbaru-mobile-media`. The `companion` test of `ganbaru-server` owns one more. They deny `clippy::undocumented_unsafe_blocks` and `unsafe_op_in_unsafe_fn`. These lints enforce local structure, but they do not prove a safety comment correct.
+Six libraries own retained boundaries: `ganbaru-tauri-app`, `ganbaru-chat`, `ganbaru-chat-providers`, `ganbaru-system-typing`, `ganbaru-mobile-notifications`, and `ganbaru-mobile-media`. The `companion` test of `ganbaru-server` owns one more. They deny `clippy::undocumented_unsafe_blocks` and `unsafe_op_in_unsafe_fn`. These lints enforce local structure, but they do not prove a safety comment correct.
 
 The workspace denies `unsafe_code`, and every member inherits workspace lints. Each owned module below allows it with `#![allow(unsafe_code, reason = ...)]`. When the boundary is one function in a larger safe module, the allowance is on that function. `pnpm -w run check:unsafe` fails in these cases:
 
@@ -216,6 +216,25 @@ Temporary, backup, and recovery names carry a 256-bit token from the safe system
 
 **Required validation:** On Windows: structure initialization and failed calls, process sampling cleanup, foreground identity changes, keyboard modifier transitions and blocked chords, hook shutdown, idle failure, balanced execution state, SMTC creation for valid and stale windows, callback panics, overlapping lifecycle operations, reconciliation during close, and process exit and restart with an active overlay.
 
+### Windows typing into other apps
+
+**Owned modules:** `crates/ganbaru-system-typing/src/windows.rs`.
+
+**Contract:** Dictation reads the focused text field through UI Automation and types characters into it. Primary contracts: [`IUIAutomation`](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nn-uiautomationclient-iuiautomation), [`CoInitializeEx`](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-coinitializeex), [`SendInput`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput), [`GetGUIThreadInfo`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getguithreadinfo), and [`GetAsyncKeyState`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getasynckeystate). Tauri and stable Rust do not expose these capabilities. An input simulation crate wraps only the typing, and adds a dependency that can press any key.
+
+**Safety invariants:**
+
+- COM starts and stops on one thread. The type that owns it cannot leave that thread, and every interface is released before COM stops.
+- Each interface is requested with the pattern or class that it belongs to. An absent one is an error, not a null reference.
+- Input structures are complete, and their size and count match the array. Windows keeps no pointer after a call.
+- Window handles serve only as identities and are never dereferenced.
+- The module registers no callback or hook.
+- A write sends only characters, never key codes. It first checks that no shortcut key is down, and that the focus is still on the same text that is not a password.
+
+**Replacement trigger:** A safe `windows` or standard-library wrapper for UI Automation and keyboard input.
+
+**Required validation:** On Windows: start and stop on one thread, fields of classic, WinUI, browser, and Electron apps, password fields, a focus change during a write, characters outside the keyboard layout, held modifier keys, and an app that does not answer.
+
 ### Native webview and window bridges
 
 **Owned modules:** `apps/client/src-tauri/app/src/chat/preview/capture.rs`, the preview page request bridges in `apps/client/src-tauri/app/src/chat/preview/page_requests/` (`webview2.rs`; `webkit.rs` is safe but follows the same containment), and the macOS window portion of `apps/client/src-tauri/app/src/pomodoro/overlay/enforcement.rs`.
@@ -306,7 +325,7 @@ Temporary, backup, and recovery names carry a 256-bit token from the safe system
 
 Linux-host tests and Android ARM64 checks cover much of the inventory. Windows and macOS boundaries still need compilation and native tests on correctly provisioned hosts. The WebView2 page request bridge was type-checked and linted for the Windows target against the locked `webview2-com` bindings, outside the app crate. Its runtime acceptance is pending. Linux-host tests do not replace runtime acceptance on the owning platforms for capture, keyboard hooks, system media, power, window lifecycle, and process exit. Neither `pnpm -w run validate` nor `validate:full` replaces manual unsafe review.
 
-Pull request CI runs clippy with denied warnings on a Windows runner. It covers every target of the crates that own Windows boundaries: `ganbaru`, `ganbaru-tauri-app`, `ganbaru-chat`, `ganbaru-chat-providers`, `ganbaru-native-messaging`, and `ganbaru-dictation`. No CI job compiles the macOS boundaries: IOKit power assertions, macOS window presentation, and macOS foreground inspection. macOS is future platform work. Compile and lint those modules on a macOS host before any change to them merges. A macOS check job belongs with macOS platform delivery.
+Pull request CI runs clippy with denied warnings on a Windows runner. It covers every target of the crates that own Windows boundaries: `ganbaru`, `ganbaru-tauri-app`, `ganbaru-chat`, `ganbaru-chat-providers`, `ganbaru-native-messaging`, `ganbaru-dictation`, `ganbaru-system-typing`, and `ganbaru-voice-capture`. No CI job compiles the macOS boundaries: IOKit power assertions, macOS window presentation, and macOS foreground inspection. macOS is future platform work. Compile and lint those modules on a macOS host before any change to them merges. A macOS check job belongs with macOS platform delivery.
 
 ## Change discipline
 

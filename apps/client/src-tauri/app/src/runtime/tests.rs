@@ -372,6 +372,10 @@ const FOCUS_OVERLAY_CAPABILITY: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../capabilities/focus-overlays.json"
 ));
+const DICTATION_STATUS_CAPABILITY: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../capabilities/dictation-status.json"
+));
 const ANDROID_CAPABILITY: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../capabilities/android.json"
@@ -509,6 +513,7 @@ fn no_capability_grants_the_updater_plugin_commands() {
     for (name, source) in [
         ("desktop", DESKTOP_CAPABILITY),
         ("focus-overlays", FOCUS_OVERLAY_CAPABILITY),
+        ("dictation-status", DICTATION_STATUS_CAPABILITY),
         ("android", ANDROID_CAPABILITY),
     ] {
         let capability = capability(source);
@@ -535,6 +540,7 @@ fn desktop_capabilities_target_webviews_without_window_creation() {
     for (name, source) in [
         ("desktop", DESKTOP_CAPABILITY),
         ("focus-overlays", FOCUS_OVERLAY_CAPABILITY),
+        ("dictation-status", DICTATION_STATUS_CAPABILITY),
     ] {
         let capability = capability(source);
         assert!(
@@ -576,6 +582,17 @@ fn desktop_capabilities_target_webviews_without_window_creation() {
             "focus overlays must not receive {permission}"
         );
     }
+
+    let status = capability(DICTATION_STATUS_CAPABILITY);
+    assert_eq!(
+        status["webviews"],
+        serde_json::json!(["dictation-status-*"])
+    );
+    assert_eq!(
+        status["permissions"],
+        serde_json::json!(["core:event:allow-listen", "core:event:allow-unlisten"]),
+        "the status of a dictation only shows what it is told"
+    );
 
     let android = capability(ANDROID_CAPABILITY);
     assert!(capability_string_permissions(&android).contains(&"app-commands"));

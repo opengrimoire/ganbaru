@@ -17,6 +17,7 @@
     type SystemShortcutSetup,
   } from "$lib/dictation/system-shortcut";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { BUILD_PLATFORM } from "$lib/platform";
   import { activateModalKeyboardLayer } from "$lib/modal-focus";
   import ShortcutKeys from "./ShortcutKeys.svelte";
 
@@ -38,7 +39,7 @@
   const keys = $derived(keysOf(current ?? offered));
 
   function keysOf(shortcut: SystemShortcut): string[] {
-    return systemShortcutKeys(shortcut, t("dictationShortcut.space"));
+    return systemShortcutKeys(shortcut, t("dictationShortcut.space"), BUILD_PLATFORM === "windows" ? "Win" : "Super");
   }
 
   async function read(): Promise<void> {

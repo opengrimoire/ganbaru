@@ -42,7 +42,8 @@ describe("systemShortcutOf", () => {
 
 describe("systemShortcutKeys", () => {
   it("shows the modifiers first and the localized space bar", () => {
-    expect(systemShortcutKeys(shortcut("space", { control: true, alt: true }), "Espacio")).toEqual(["Ctrl", "Alt", "Espacio"]);
-    expect(systemShortcutKeys(shortcut("d", { meta: true, shift: true }), "Space")).toEqual(["Super", "Shift", "D"]);
+    expect(systemShortcutKeys(shortcut("space", { control: true, alt: true }), "Espacio", "Super")).toEqual(["Ctrl", "Alt", "Espacio"]);
+    expect(systemShortcutKeys(shortcut("d", { meta: true, shift: true }), "Space", "Super")).toEqual(["Super", "Shift", "D"]);
+    expect(systemShortcutKeys(shortcut("d", { meta: true }), "Space", "Win")).toEqual(["Win", "D"]);
   });
 });

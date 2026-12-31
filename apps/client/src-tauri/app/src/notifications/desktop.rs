@@ -214,7 +214,7 @@ fn response_action(response: &notify_rust::NotificationResponse) -> Option<&str>
 }
 
 /// Tells why a dictation into another app did not work, where Ganbaru has no window to show it in.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 pub(crate) fn show_dictation_problem(title: &str, message: &str) {
     let mut notification = notification_with_text(title, "Ganbaru", Some(message));
     notification.appname("Ganbaru");

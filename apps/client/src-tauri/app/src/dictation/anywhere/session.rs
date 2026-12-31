@@ -2,11 +2,13 @@
 
 use super::AnywhereTexts;
 use super::course::{Course, Problem, Step};
+use super::system::Desk;
 use crate::dictation::{
     DictationCommandError, DictationSessions, Report, SessionEvent, SessionMessage, begin, source,
 };
-use ganbaru_dictation::{DictationEvent, Language, Phrasing, Settings};
-use ganbaru_system_typing::{Place, SystemTextInput, TypingError, TypingEvent};
+use ganbaru_dictation::{DictationEvent, Language, Phrasing, Settings, Word};
+use ganbaru_system_typing::{Place, TypingError};
+use serde::Serialize;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
@@ -14,15 +16,43 @@ use tauri::{AppHandle, Manager};
 
 /// How often the session looks at the clock when nothing happens.
 const TICK: Duration = Duration::from_millis(100);
+/// How long the last words may wait for a text that cannot take them yet, such as while the user
+/// still holds the keys of the shortcut.
+const LAST_WORDS_LIMIT: Duration = Duration::from_secs(2);
+const LAST_WORDS_RETRY: Duration = Duration::from_millis(50);
 
 /// What reaches the thread of the session.
 pub enum Signal {
-    /// The user pressed the shortcut again.
+    /// The user pressed the shortcut again, or Escape.
     Stop,
-    /// The app exits, so the input method of the user has to return at once.
+    /// The app exits, or the way into other apps is gone.
+    #[cfg_attr(target_os = "windows", allow(dead_code))]
     Abort,
+    /// Another text may have the focus. Windows does not tell, so the session looks at each tick.
+    #[cfg_attr(target_os = "windows", allow(dead_code))]
+    FocusChanged,
     Heard(SessionMessage),
-    Typing(TypingEvent),
+}
+
+/// What the microphone does while a dictation runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Listening {
+    Hearing,
+    /// The microphone delivers silence.
+    Silent,
+    /// The microphone is closed, and the last words are on their way.
+    Finishing,
+}
+
+/// What the user sees of a dictation beside its text.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+pub struct Status {
+    pub listening: Listening,
+    /// The words that can still change, where they do not stand in the text.
+    pub pending: String,
+    /// Loudness of the microphone, between 0 and 1.
+    pub level: f32,
 }
 
 /// What the user chose for the session.
@@ -48,6 +78,7 @@ pub fn run(
         Problem::Secret => &texts.secret,
         Problem::Unavailable => &texts.unavailable,
         Problem::NoMicrophone => &texts.no_microphone,
+        Problem::Denied => &texts.denied,
         Problem::MicrophoneLost => &texts.microphone_lost,
         Problem::Failed => &texts.failed,
     };
@@ -60,12 +91,7 @@ fn dictate(
     sender: &Sender<Signal>,
     signals: &Receiver<Signal>,
 ) -> Result<(), Problem> {
-    // A closed channel means the session ended, so nobody waits for the signal.
-    let typing = sender.clone();
-    let text = SystemTextInput::open(&choices.texts.title, move |event| {
-        let _ = typing.send(Signal::Typing(event));
-    })
-    .map_err(|error| {
+    let desk = Desk::open(app, &choices.texts, sender).map_err(|error| {
         eprintln!("[dictation] writing into other apps: {error}");
         match error {
             TypingError::Unavailable => Problem::Unavailable,
@@ -78,15 +104,17 @@ fn dictate(
         match error {
             DictationCommandError::Unavailable(_) => Problem::Unavailable,
             DictationCommandError::NoMicrophone => Problem::NoMicrophone,
+            DictationCommandError::Denied => Problem::Denied,
             _ => Problem::Failed,
         }
     })?;
     let result = Writing {
-        text: &text,
-        choices,
+        desk,
+        language: choices.language,
         phrasing: Phrasing::default(),
-        course: Course::new(Instant::now()),
-        status: None,
+        course: Course::new(Instant::now(), Desk::ARRIVAL_LIMIT),
+        pending: String::new(),
+        level: 0.0,
     }
     .follow(signals, || {
         // A session that already ended has reported it.
@@ -110,11 +138,9 @@ fn listen(
     });
     let settings = Settings::live(choices.language);
     let (session, dictation) = begin(sessions, recognizer, settings, None, &report)?;
-    match source::microphone(choices.input_id.as_deref(), dictation, report) {
+    match source::system_microphone(choices.input_id.as_deref(), dictation, report) {
         Ok(microphone) => {
-            if let Some((microphone, _)) = microphone {
-                sessions.running.attach(session, microphone);
-            }
+            sessions.running.attach(session, microphone);
             Ok(session)
         }
         Err(error) => {
@@ -124,16 +150,16 @@ fn listen(
     }
 }
 
-struct Writing<'a> {
-    text: &'a SystemTextInput,
-    choices: &'a Choices,
+struct Writing {
+    desk: Desk,
+    language: Language,
     phrasing: Phrasing,
     course: Course,
-    /// The caret position and the status that stands beside it.
-    status: Option<(u64, String)>,
+    pending: String,
+    level: f32,
 }
 
-impl Writing<'_> {
+impl Writing {
     /// Writes until the dictation ends. `close_microphone` makes the last words final.
     fn follow(
         mut self,
@@ -149,18 +175,23 @@ impl Writing<'_> {
             let now = Instant::now();
             let mut finish = false;
             match signal {
-                None | Some(Signal::Typing(TypingEvent::FocusChanged)) => {}
-                Some(Signal::Stop | Signal::Typing(TypingEvent::Escape)) => finish = true,
-                Some(Signal::Abort | Signal::Typing(TypingEvent::Lost)) => return Ok(()),
+                None | Some(Signal::FocusChanged) => {}
+                Some(Signal::Stop) => finish = true,
+                Some(Signal::Abort) => return Ok(()),
                 Some(Signal::Heard(SessionMessage::Recognition(event))) => match event {
                     DictationEvent::Text { committed, pending } => {
                         if !(committed.is_empty() && pending.is_empty()) {
                             self.course.recognize(now);
                         }
-                        self.phrasing.receive(committed, pending);
+                        if Desk::WRITES_PENDING {
+                            self.phrasing.receive(committed, pending);
+                        } else {
+                            self.pending = joined(&pending);
+                            self.phrasing.receive(committed, Vec::new());
+                        }
                     }
                     DictationEvent::Finished => {
-                        self.write();
+                        self.write_last(signals);
                         return Ok(());
                     }
                     DictationEvent::Failed { message } => {
@@ -170,13 +201,16 @@ impl Writing<'_> {
                     DictationEvent::Ready { .. } | DictationEvent::Progress { .. } => {}
                 },
                 Some(Signal::Heard(SessionMessage::Session(event))) => match event {
-                    SessionEvent::Level { level } => self.course.hear(level, now),
+                    SessionEvent::Level { level } => {
+                        self.level = level;
+                        self.course.hear(level, now);
+                    }
                     SessionEvent::MicrophoneLost => return Err(Problem::MicrophoneLost),
                     SessionEvent::Replaced => return Ok(()),
                 },
             }
             self.write();
-            match self.course.step(self.text.focus().place, now) {
+            match self.course.step(self.desk.focus().place, now) {
                 Step::Wait => {}
                 Step::Finish => finish = true,
                 Step::End(None) => return Ok(()),
@@ -191,20 +225,19 @@ impl Writing<'_> {
 
     /// Brings the text under the caret up to date. Words wait while no text has the focus.
     fn write(&mut self) {
-        let focus = self.text.focus();
+        let focus = self.desk.focus();
         if focus.place != Place::Text {
             return;
         }
-        let language = self.choices.language;
         let Some(passage) = self
             .phrasing
-            .next(focus.visit, focus.before.as_deref(), language)
+            .next(focus.visit, focus.before.as_deref(), self.language)
         else {
             return;
         };
-        // After a move, the words go to the next text.
+        // Words that the text does not take wait for the next try.
         if self
-            .text
+            .desk
             .write(focus.visit, &passage.commit, &passage.pending)
             .is_ok()
         {
@@ -212,28 +245,72 @@ impl Writing<'_> {
         }
     }
 
+    /// Writes the words that no recognition will change any more.
+    fn write_last(&mut self, signals: &Receiver<Signal>) {
+        let asked = Instant::now();
+        loop {
+            self.write();
+            if !self.phrasing.has_waiting()
+                || self.desk.focus().place != Place::Text
+                || asked.elapsed() >= LAST_WORDS_LIMIT
+            {
+                return;
+            }
+            if let Ok(Signal::Abort) | Err(RecvTimeoutError::Disconnected) =
+                signals.recv_timeout(LAST_WORDS_RETRY)
+            {
+                return;
+            }
+        }
+    }
+
     fn show_status(&mut self, now: Instant) {
-        let focus = self.text.focus();
-        if focus.place != Place::Text {
-            self.status = None;
+        if self.course.arriving() {
             return;
         }
-        let texts = &self.choices.texts;
-        let status = if self.course.finishing() {
-            ""
+        let listening = if self.course.finishing() {
+            Listening::Finishing
         } else if self.course.silent(now) {
-            &texts.no_sound
+            Listening::Silent
         } else {
-            &texts.listening
+            Listening::Hearing
         };
-        // The desktop hides the status when the focus changes.
-        if self
-            .status
-            .as_ref()
-            .is_none_or(|(visit, shown)| *visit != focus.visit || shown != status)
-        {
-            self.text.show_status(status);
-            self.status = Some((focus.visit, status.to_owned()));
+        self.desk.show(&Status {
+            listening,
+            pending: self.pending.clone(),
+            level: self.level,
+        });
+    }
+}
+
+/// `words` as one line.
+fn joined(words: &[Word]) -> String {
+    let mut line = String::new();
+    for word in words {
+        if !word.join && !line.is_empty() {
+            line.push(' ');
         }
+        line.push_str(&word.text);
+    }
+    line
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_words_keep_their_joins() {
+        let word = |text: &str, join| Word {
+            text: text.into(),
+            join,
+            start: 0.0,
+            end: 0.0,
+        };
+        assert_eq!(joined(&[]), "");
+        assert_eq!(
+            joined(&[word("好", true), word("的", true), word("well", false)]),
+            "好的 well"
+        );
     }
 }

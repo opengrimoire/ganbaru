@@ -25,7 +25,7 @@
       }
     ],
     "security": {
-      "capabilities": ["desktop", "focus-overlays"],
+      "capabilities": ["desktop", "focus-overlays", "dictation-status"],
       "csp": {
         "default-src": "'self'",
         "script-src": "'self'",

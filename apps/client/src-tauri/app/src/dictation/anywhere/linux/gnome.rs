@@ -2,7 +2,7 @@
 //!
 //! GNOME is the only place that stores it, so a change there shows in Ganbaru.
 
-use super::{ShortcutError, SystemShortcut};
+use crate::dictation::anywhere::{ShortcutError, SystemShortcut};
 use ganbaru_focus_services::system_command::{fixed_command_output, fixed_command_status};
 use gtk::glib::{self, prelude::*};
 

@@ -4,7 +4,7 @@ Dictation writes what the user says into a text, while the user speaks. It also 
 
 ## Status
 
-Partial. Dictation in Chat, Notes, and Quick notes, the transcription of recordings, and the Linux shortcut for any app are implemented in source. Acceptance on physical devices is pending. A shortcut for other apps on Windows is planned.
+Partial. Dictation in Chat, Notes, and Quick notes, the transcription of recordings, and the shortcut for any app on Linux and Windows are implemented in source. Acceptance on physical devices is pending. The Windows part is only compiled so far.
 
 ## Languages
 
@@ -32,23 +32,35 @@ Dictation does not keep audio. Use a voice recording in a Quick note when the au
 
 ## Shortcut for any app
 
-On Linux, one keyboard shortcut starts and stops a dictation in the text with the caret, in any app. It is off until the user turns it on in Settings > Shortcuts.
+On Linux and Windows, one keyboard shortcut starts and stops a dictation in the text with the caret, in any app. It is off until the user turns it on in Settings > Shortcuts.
 
-- On GNOME, Ganbaru registers the shortcut as a custom shortcut of the desktop, which works on Wayland and X11. GNOME is the only place that stores it, so a change there shows in Ganbaru.
-- Ganbaru refuses a shortcut that GNOME already uses for something else.
-- On other desktops, Settings shows the command to assign in the system settings.
-- When Ganbaru does not run, the shortcut opens it.
-- In a Ganbaru window, the shortcut works like the microphone button of the focused text. A text without that button gets a floating pill.
+In a Ganbaru window, the shortcut works like the microphone button of the focused text. A text without that button gets a floating pill.
 
-In another app, words go through IBus, the input method service of GNOME. A desktop where IBus does not run cannot dictate into other apps, and a notification says so.
+These rules apply in every other app:
 
-- Words that can still change show underlined at the caret.
 - Escape or the shortcut stops the dictation and keeps the text.
 - The user can go to another text during a dictation. It ends after four seconds without a focused text.
 - It does not write in password fields.
 - Notifications show the problems, because Ganbaru has no window there.
 
+### Linux
+
+- On GNOME, Ganbaru registers the shortcut as a custom shortcut of the desktop, which works on Wayland and X11. GNOME is the only place that stores it, so a change there shows in Ganbaru.
+- Ganbaru refuses a shortcut that GNOME already uses for something else.
+- On other desktops, Settings shows the command to assign in the system settings.
+- When Ganbaru does not run, the shortcut opens it.
+
+Words go through IBus, the input method service of GNOME. A desktop where IBus does not run cannot dictate into other apps, and a notification says so. Words that can still change show underlined at the caret.
+
 Ganbaru is the input method of the session during such a dictation, and gives the previous one back afterwards. If Ganbaru crashes in the middle, the user must select the input source again.
+
+### Windows
+
+- Ganbaru holds the shortcut while it runs, also in the tray. When Ganbaru does not run, the shortcut does nothing.
+- Ganbaru refuses a shortcut that another app holds. The device stores the choice.
+- Ganbaru types the words as characters, so they work with every keyboard layout. It waits while the user holds Ctrl, Alt, or the Windows key.
+- A small window at the bottom of the screen shows the voice level and the words that can still change. It never takes the focus or a click.
+- Windows does not let Ganbaru type into an app that runs as administrator.
 
 ## Transcribing a recording
 

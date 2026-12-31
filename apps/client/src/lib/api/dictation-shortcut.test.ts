@@ -4,7 +4,7 @@ const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: vi.fn() }));
 
-import { mapSystemShortcutSetup, setDictationShortcut } from "./dictation-shortcut";
+import { mapDictationStatus, mapSystemShortcutSetup, setDictationShortcut } from "./dictation-shortcut";
 
 const shortcut = { control: true, alt: true, shift: false, meta: false, key: "space" };
 
@@ -24,6 +24,22 @@ describe("mapSystemShortcutSetup", () => {
     expect(() => mapSystemShortcutSetup({ kind: "managed" })).toThrow();
     expect(() => mapSystemShortcutSetup({ kind: "manual" })).toThrow();
     expect(() => mapSystemShortcutSetup({ kind: "other" })).toThrow();
+  });
+});
+
+describe("mapDictationStatus", () => {
+  const status = { listening: "hearing", text: "Listening", pending: "hello wor", level: 0.2 };
+
+  it("reads what the microphone does and the words that can change", () => {
+    expect(mapDictationStatus(status)).toEqual(status);
+    expect(mapDictationStatus({ ...status, listening: "finishing", pending: "" }).listening).toBe("finishing");
+  });
+
+  it("refuses incomplete statuses", () => {
+    expect(() => mapDictationStatus(null)).toThrow();
+    expect(() => mapDictationStatus({ ...status, listening: "other" })).toThrow();
+    expect(() => mapDictationStatus({ ...status, pending: undefined })).toThrow();
+    expect(() => mapDictationStatus({ ...status, level: null })).toThrow();
   });
 });
 

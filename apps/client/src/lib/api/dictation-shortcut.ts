@@ -12,10 +12,23 @@ export interface DictationAnywhereTexts {
   secret: string;
   unavailable: string;
   noMicrophone: string;
+  denied: string;
   microphoneLost: string;
   failed: string;
 }
 
+/** What a dictation in another app does, where it shows in a window of its own. */
+export interface DictationStatus {
+  /** `silent` when the microphone delivers no sound, `finishing` when it is closed already. */
+  listening: "hearing" | "silent" | "finishing";
+  text: string;
+  /** The words that can still change. */
+  pending: string;
+  /** Loudness of the microphone, between 0 and 1. */
+  level: number;
+}
+
+const STATUS_EVENT = "dictation-status";
 const PRESSED_EVENT = "dictation-shortcut";
 const PRESSED_ELSEWHERE_EVENT = "dictation-anywhere-shortcut";
 
@@ -48,6 +61,18 @@ export function mapSystemShortcutSetup(value: unknown): SystemShortcutSetup {
   }
 }
 
+/** Validates what the native side tells about a dictation in another app. */
+export function mapDictationStatus(value: unknown): DictationStatus {
+  if (!isRecord(value)) throw new Error("dictation status must be an object");
+  const { listening, text, pending, level } = value;
+  if (listening !== "hearing" && listening !== "silent" && listening !== "finishing") {
+    throw new Error("dictation status.listening is invalid");
+  }
+  if (typeof text !== "string" || typeof pending !== "string") throw new Error("dictation status texts must be strings");
+  if (typeof level !== "number" || !Number.isFinite(level)) throw new Error("dictation status.level must be a number");
+  return { listening, text, pending, level };
+}
+
 /** Reads the system shortcut, and points it to the app when the app moved. */
 export async function readDictationShortcut(): Promise<SystemShortcutSetup> {
   return mapSystemShortcutSetup(await invoke<unknown>("dictation_shortcut"));
@@ -64,7 +89,11 @@ export async function setDictationShortcut(shortcut: SystemShortcut | null): Pro
   }
 }
 
-/** Writes what the user says into the app that has the focus. Works only as the answer to a press of the shortcut. */
+/**
+ * Writes what the user says into the app that has the focus. Works only as the answer to a press of the shortcut.
+ *
+ * @param inputId The id of the microphone on Linux, and its name on Windows, or null for the default one.
+ */
 export async function dictateAnywhere(
   language: DictationLanguage,
   inputId: string | null,
@@ -81,4 +110,9 @@ export function onDictationShortcut(listener: () => void): Promise<() => void> {
 /** Calls `listener` in the host window when the user presses the shortcut in another app. */
 export function onDictationShortcutElsewhere(listener: () => void): Promise<() => void> {
   return getCurrentWindow().listen<unknown>(PRESSED_ELSEWHERE_EVENT, () => listener());
+}
+
+/** Calls `listener` in the status window with each status of the dictation it shows. */
+export function onDictationStatus(listener: (status: DictationStatus) => void): Promise<() => void> {
+  return getCurrentWindow().listen<unknown>(STATUS_EVENT, ({ payload }) => listener(mapDictationStatus(payload)));
 }

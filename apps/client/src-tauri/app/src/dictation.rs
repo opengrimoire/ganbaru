@@ -3,7 +3,8 @@
 //!
 //! On Linux the app reads the microphone and decodes recordings itself, because WebKitGTK does
 //! neither reliably. Elsewhere the webview does both and pushes the samples. They travel as base64
-//! text on every platform, because Android IPC cannot carry raw request bodies.
+//! text on every platform, because Android IPC cannot carry raw request bodies. A dictation into
+//! another app has no page of its own, so there the app reads the microphone on Windows too.
 
 use base64::{Engine as _, engine::general_purpose};
 use ganbaru_dictation::{
@@ -71,7 +72,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
     tauri::plugin::Builder::new("app-dictation")
         .setup(|app, _api| {
             app.manage(DictationSessions::default());
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             app.manage(anywhere::AnywhereDictation::default());
             Ok(())
         })
@@ -92,6 +93,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
                     dictation.abort();
                 }
             }
+            // The end of a dictation needs this thread, so Windows cannot wait for it at the exit.
+            // Windows takes back the keys and the microphone of a process that ended.
             _ => {}
         })
         .build()
@@ -111,9 +114,12 @@ fn release<R: Runtime>(app: &AppHandle<R>, label: &str) {
 pub enum DictationCommandError {
     /// This build has no recognizer, or the system lacks an audio component.
     Unavailable(String),
-    /// Only Linux captures audio natively; elsewhere the page opens the microphone.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    /// Where the app opens no microphone itself, the page notices this.
+    #[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
     NoMicrophone,
+    /// The system refuses the microphone to the app.
+    #[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
+    Denied,
     /// The recording is not on this device.
     RecordingUnavailable,
     /// The session already ended.
@@ -144,7 +150,7 @@ impl From<QuickNoteRecordingError> for DictationCommandError {
 /// What a session reports beside the recognized words.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 pub enum SessionEvent {
     /// Loudness of the microphone, between 0 and 1.
     Level { level: f32 },
@@ -436,6 +442,10 @@ mod tests {
             (
                 DictationCommandError::NoMicrophone,
                 serde_json::json!({ "code": "no_microphone" }),
+            ),
+            (
+                DictationCommandError::Denied,
+                serde_json::json!({ "code": "denied" }),
             ),
             (
                 DictationCommandError::from(DictationError::Ended),

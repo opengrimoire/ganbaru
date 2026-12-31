@@ -56,9 +56,9 @@
       inline
       appearance="quiet"
       class="w-auto"
-      value={dictation.fixedLanguage ?? AUTOMATIC}
+      value={dictation.language ?? AUTOMATIC}
       options={languageOptions}
-      triggerLabel={dictation.fixedLanguage?.split("-", 1)[0]?.toUpperCase() ?? t("dictation.automaticLanguageShort")}
+      triggerLabel={dictation.language?.split("-", 1)[0]?.toUpperCase() ?? t("dictation.automaticLanguageShort")}
       ariaLabel={t("dictation.language")}
       onChange={chooseLanguage}
     />

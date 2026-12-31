@@ -7,9 +7,14 @@ export const dictation = {
   language: "Dictation language",
   automaticLanguage: "Automatic",
   automaticLanguageShort: "AUTO",
+  defaultLanguage: {
+    description: "Language that every dictation starts in",
+    display: "Same as display language",
+    automaticSummary: "Detected as you speak",
+  },
   languages: {
-    label: "Dictation languages",
-    description: "Languages that dictation recognizes as you speak",
+    label: "Enabled dictation languages",
+    description: "Languages that you can choose or have detected",
     count: (count: number) => pluralCategory("en", count) === "one" ? "1 language" : `${count} languages`,
     search: "Search languages",
     none: "No languages found",

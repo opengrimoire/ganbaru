@@ -61,7 +61,7 @@ async function transcribe(job: Job): Promise<void> {
   const { sha256 } = recording;
   transcripts.set(sha256, { kind: "transcribing", seconds: 0 });
   try {
-    const words = await transcribeRecording(recording, getDictation().recordingCandidates(), (seconds) => {
+    const words = await transcribeRecording(recording, getDictation().candidates(), (seconds) => {
       if (isCurrent(job)) transcripts.set(sha256, { kind: "transcribing", seconds });
     }, control.signal);
     try {

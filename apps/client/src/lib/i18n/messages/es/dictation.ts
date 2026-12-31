@@ -9,9 +9,14 @@ export const dictation = {
   language: "Idioma del dictado",
   automaticLanguage: "Automático",
   automaticLanguageShort: "AUTO",
+  defaultLanguage: {
+    description: "Idioma en el que empieza cada dictado",
+    display: "Igual que el idioma de la interfaz",
+    automaticSummary: "Se detecta mientras hablas",
+  },
   languages: {
-    label: "Idiomas del dictado",
-    description: "Idiomas que el dictado reconoce mientras hablas",
+    label: "Idiomas de dictado activados",
+    description: "Idiomas que puedes elegir o que se detectan",
     count: (count: number) => pluralCategory("es", count) === "one" ? "1 idioma" : `${count} idiomas`,
     search: "Buscar idiomas",
     none: "No se encontraron idiomas",

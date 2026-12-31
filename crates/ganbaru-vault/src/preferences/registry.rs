@@ -262,6 +262,10 @@ pub const REGISTRY: &[PreferenceSpec] = &[
     portable("preferences.language", ValueRule::Text { max_bytes: 64 }),
     portable("preferences.dictationLanguages", IDS),
     portable(
+        "preferences.dictationLanguage",
+        ValueRule::Text { max_bytes: 64 },
+    ),
+    portable(
         "preferences.eventTimezoneDisplay",
         ValueRule::Choice(&["device", "homeZone"]),
     ),
@@ -522,6 +526,7 @@ mod tests {
             "profile.imageCrop",
             "preferences.language",
             "preferences.dictationLanguages",
+            "preferences.dictationLanguage",
             "preferences.focusBreakEndEscPresses",
             "contacts.trustDefaults.invite",
             "theme.quickToggleDarkId",
@@ -553,7 +558,7 @@ mod tests {
         for key in device {
             assert!(device_spec(key).is_some(), "{key}");
         }
-        assert_eq!(specs(Scope::Portable).count(), 67);
+        assert_eq!(specs(Scope::Portable).count(), 68);
         assert_eq!(specs(Scope::Device).count(), 25);
     }
 

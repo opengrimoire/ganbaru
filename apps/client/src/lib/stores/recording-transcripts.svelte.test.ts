@@ -7,7 +7,7 @@ import { getRecordingTranscripts } from "./recording-transcripts.svelte";
 
 vi.mock("$lib/api/dictation", () => ({ transcribeRecording: vi.fn() }));
 vi.mock("$lib/api/recording-transcripts", () => ({ readRecordingTranscript: vi.fn(), saveRecordingTranscript: vi.fn() }));
-vi.mock("$lib/stores/dictation.svelte", () => ({ getDictation: () => ({ recordingCandidates: () => ["en"] }) }));
+vi.mock("$lib/stores/dictation.svelte", () => ({ getDictation: () => ({ candidates: () => ["en"] }) }));
 
 interface Run {
   sha256: string;

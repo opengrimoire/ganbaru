@@ -8,10 +8,18 @@ Partial. Dictation in Chat, Notes, and Quick notes, the transcription of recordi
 
 ## Languages
 
-Dictation finds the spoken language by itself, among the languages that the user enabled.
+Every dictation starts in the default language, which is the display language until the user sets another one. A known language gives better words than detection, above all for people who speak a second language.
+
+- The user sets the default in Settings > Appearance, under the display language. The choice is the portable vault preference `preferences.dictationLanguage`.
+- The default can also be automatic. Then dictation finds the spoken language among the enabled languages.
+- The user can pick another language, or automatic, in the pill. That choice counts only for the running dictation, and the open sentence changes to it too.
+- Dictation in other apps and the transcription of recordings use the default.
+- While the device cannot hear the chosen language, dictation uses the display language, or else finds the language.
+
+### Enabled languages
 
 - English, Spanish, Italian, and Portuguese are always enabled. One model for these four languages ships with the app, so dictation works from the first launch and downloads nothing.
-- The user enables more languages in Settings > Appearance, under the display language. The choice is the portable vault preference `preferences.dictationLanguages`, so it reaches every device in sync.
+- The user enables more languages in Settings > Appearance, under the default language. The choice is the portable vault preference `preferences.dictationLanguages`, so it reaches every device in sync.
 - A user who sets up the app in another language gets that dictation language enabled.
 
 ### Speech models
@@ -23,14 +31,14 @@ Each other language needs a speech model of about 30 to 40 MB, and related langu
 - Dictation uses a language only after its model is on the device.
 - Turning a language off removes its model from every device, unless another enabled language needs it.
 
-### Detection
+### Automatic language
+
+These rules apply only while the language is automatic.
 
 - A dictation starts at once in the last language that the device heard, or in the language of the app. Its words can still change until the language is clear, which takes one to four seconds of speech.
 - A short answer that ends sooner gets the most likely language.
 - One dictation has one language after that. The pill shows AUTO all the time, because the user has nothing to select.
-- The user can fix one language in the pill. The open sentence changes to that language too.
-- A fixed language stays on the device for every later dictation, also in other apps, until the user picks automatic again. Dictation does not detect the language in that time.
-- The transcription of a recording always detects the language, because another person can speak there.
+- In a recording, the language comes from the start of the audio.
 
 ## Live dictation
 
@@ -85,7 +93,7 @@ Ganbaru is the input method of the session during such a dictation, and gives th
 
 ## Transcribing a recording
 
-Ganbaru transcribes a new recording of a Quick note as soon as it is saved. It finds the spoken language from the start of the recording.
+Ganbaru transcribes a new recording of a Quick note as soon as it is saved.
 
 - A button on the recording shows the transcription below it, with a copy action, and hides it again. The text of the note never changes.
 - During playback, the word being said is marked. A press on a word plays the recording from there.

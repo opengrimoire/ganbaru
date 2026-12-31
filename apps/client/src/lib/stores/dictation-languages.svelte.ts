@@ -5,6 +5,12 @@ import {
   type WantedDictationModel,
 } from "$lib/api/dictation-models";
 import {
+  DEFAULT_DICTATION_LANGUAGE_CONFIG_KEY,
+  readDefaultLanguage,
+  saveDefaultLanguage,
+  type DefaultDictationLanguage,
+} from "$lib/dictation/default-language";
+import {
   DICTATION_LANGUAGES_CONFIG_KEY,
   enabledLanguages,
   languagesToDownload,
@@ -16,15 +22,21 @@ import { isIncludedDictationLanguage, type DictationLanguage } from "$lib/dictat
 import { configKeyChanged, ensureConfigLoaded, onConfigChangedElsewhere } from "$lib/vault/config";
 
 let added = $state.raw<readonly string[]>(readAddedLanguages());
+let chosenDefault = $state<DefaultDictationLanguage>(readDefaultLanguage());
 /** Every model the recognizer offers, or null until this window read them. */
 let models = $state.raw<readonly DictationModel[] | null>(null);
 let following: Promise<void> | null = null;
 
 const enabled = $derived(enabledLanguages(added));
 const usable = $derived(enabled.filter(isUsable));
+/** A default language that the user turned off does not count. */
+const defaultLanguage = $derived<DefaultDictationLanguage>(
+  chosenDefault === "automatic" || enabled.some((language) => language === chosenDefault) ? chosenDefault : "display",
+);
 
 onConfigChangedElsewhere((keys) => {
   if (configKeyChanged(keys, DICTATION_LANGUAGES_CONFIG_KEY)) added = readAddedLanguages();
+  if (configKeyChanged(keys, DEFAULT_DICTATION_LANGUAGE_CONFIG_KEY)) chosenDefault = readDefaultLanguage();
 });
 
 function modelOf(language: DictationLanguage): DictationModel | null {
@@ -63,6 +75,12 @@ export function getDictationLanguages() {
      */
     get usable(): readonly DictationLanguage[] { return usable; },
     get isDefault(): boolean { return added.length === 0; },
+    /** What every dictation starts in. */
+    get defaultLanguage(): DefaultDictationLanguage { return defaultLanguage; },
+    setDefaultLanguage(choice: DefaultDictationLanguage): void {
+      chosenDefault = choice;
+      saveDefaultLanguage(choice);
+    },
     /** The speech model of `language`, or null until this window knows the models. */
     modelOf,
     /** Enables `language`, or disables it when it is enabled. */
@@ -89,6 +107,7 @@ export function getDictationLanguages() {
         // Before the saved choice is known, this would remove the models of its languages.
         await ensureConfigLoaded();
         added = readAddedLanguages();
+        chosenDefault = readDefaultLanguage();
         await wantDictationLanguages(languagesToDownload(added));
       } catch (error: unknown) {
         console.error("dictation models could not be requested", error);

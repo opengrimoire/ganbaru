@@ -47,9 +47,9 @@ Newly discovered items enter review. Review shows source hierarchy, metadata, ar
 - On desktop, YouTube and Spotify always show. One button on the online heading adds a link of either service. Android shows a service only when it has tracks.
 - Review tree search matches folder names, titles, artists, albums, and paths. It keeps the spaces that the user types. Folders show matching and total track counts. Selecting a folder during a search selects only its matches.
 
-The player of Review shows the thumbnail of a video. A local video without artwork shows one of its frames. On Linux, a short-lived helper process reads that frame, because the webview copies only noise when a graphics card decodes the video, and because decoders keep memory in the process that used them. A local video then plays in the same place, in its own shape from a square to a wide rectangle. A YouTube video keeps its thumbnail, because it plays in the browser tab.
+The player of Review shows the thumbnail of a video. A local video without artwork shows one of its frames. On Linux, a short-lived helper process reads that frame, because the webview copies only noise when a graphics card decodes the video, and because decoders keep memory in the process that used them. A local video then plays in the same place, in its own shape from a square to a wide rectangle. A YouTube video keeps its thumbnail, because it plays in the browser tab. On desktop, the lists of playlists and Sources show a small frame in the same case.
 
-A person finds a skipped part by ear, because nobody knows the exact times of a cut. Review therefore edits skipped parts next to its player, and the track menus of a playlist and of Sources open the same editor with the same player in a dialog.
+A person finds a skipped part by ear, because nobody knows the exact times of a cut. The editor is therefore a dialog with its own player. A button in Review and the track menus of a playlist and of Sources open it. Review goes on with the track when the dialog closes.
 
 - The person chooses the parts to keep, at most three, and playback skips the rest. The track stores only what it skips.
 - One button beside play starts a kept part at the exact moment of the player, and one ends it there. To press a button again moves that edge, earlier or later.

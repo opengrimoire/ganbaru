@@ -16,7 +16,6 @@ const api = vi.hoisted(() => ({
   getMusicPlaylistSummaries: vi.fn(),
   getMusicSourceSummaries: vi.fn(),
   removeMusicMemberships: vi.fn(),
-  saveMusicItemSkipRanges: vi.fn(),
   setMusicItemSignals: vi.fn(),
   setMusicReviewState: vi.fn(),
   upsertMusicMemberships: vi.fn(),
@@ -143,6 +142,8 @@ describe("MusicReviewWorkspace preparing the next item", () => {
     });
     const sources = { bindings: [] } as unknown as MusicSourcesController;
     const viewState = $state(createMusicReviewWorkspaceViewState());
+    /** The page around Review, which owns the dialog of the skipped parts. */
+    const skipParts = $state({ open: false, onOpen: vi.fn((_item: MusicItemListEntry) => { skipParts.open = true; }) });
 
     target = document.createElement("div");
     document.body.append(target);
@@ -166,13 +167,15 @@ describe("MusicReviewWorkspace preparing the next item", () => {
         onEditPlaylist: vi.fn(),
         onDeletePlaylist: vi.fn(),
         onReorderPlaylists: vi.fn(async () => true),
+        onSkipParts: skipParts.onOpen,
+        get skipPartsOpen() { return skipParts.open; },
         viewState,
         compact,
       },
     });
     await settle();
     expect(inspector.detail?.item.id).toBe(currentId);
-    return { library, inspector, previousId, nextId, nextArtwork, viewState };
+    return { library, inspector, previousId, nextId, nextArtwork, viewState, skipParts };
   }
 
   function actionButton(label: string): HTMLButtonElement {
@@ -258,34 +261,27 @@ describe("MusicReviewWorkspace preparing the next item", () => {
     }
   });
 
-  it("edits skipped parts beside the player and saves them when another track takes its place", async () => {
-    vi.stubGlobal("ResizeObserver", class { observe(): void {} unobserve(): void {} disconnect(): void {} });
-    try {
-      api.saveMusicItemSkipRanges.mockImplementation(async (itemId: string, skipRanges: unknown) => ({ itemId, skipRanges }));
-      const { library, inspector, previousId } = await mountOnMiddleItem("unreviewed");
-      const currentId = library.selectedItem!.id;
-      inspector.setSkipRanges(currentId, [{ startMs: 200, endMs: 800 }]);
-      await settle();
-      expect(target?.querySelectorAll("[data-skip-mark]")).toHaveLength(1);
+  it("marks the skipped parts and leaves the keyboard to the dialog that edits them", async () => {
+    const { library, inspector, skipParts } = await mountOnMiddleItem("unreviewed");
+    const current = library.selectedItem!;
+    inspector.setSkipRanges(current.id, [{ startMs: 200, endMs: 800 }]);
+    await settle();
+    expect(target?.querySelectorAll("[data-skip-mark]")).toHaveLength(1);
 
-      const skipParts = [...target!.querySelectorAll<HTMLButtonElement>(".review-toolbar-action")]
-        .find((button) => button.textContent?.trim() === "Skip parts")!;
-      skipParts.click();
-      await settle();
-      expect(skipParts.textContent?.trim()).toBe("Done");
-      expect(target?.querySelectorAll("[data-kept-part]")).toHaveLength(2);
-      for (let remaining = 2; remaining > 0; remaining -= 1) {
-        target?.querySelector<HTMLButtonElement>("button[aria-label='Remove part 1']")?.click();
-        await settle();
-      }
+    [...target!.querySelectorAll<HTMLButtonElement>(".review-toolbar-action")]
+      .find((button) => button.textContent?.trim() === "Skip parts")!
+      .click();
+    await settle();
+    expect(skipParts.onOpen).toHaveBeenCalledExactlyOnceWith(current);
 
-      selectPreviousWithKeyboard();
-      await settle();
-      expect(library.selectedItem?.id).toBe(previousId);
-      expect(target?.querySelector("[data-skip-play]")).toBeNull();
-      await vi.waitFor(() => expect(api.saveMusicItemSkipRanges).toHaveBeenCalledWith(currentId, []));
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    selectPreviousWithKeyboard();
+    await settle();
+    expect(library.selectedItem?.id).toBe(current.id);
+
+    skipParts.open = false;
+    await settle();
+    selectPreviousWithKeyboard();
+    await settle();
+    expect(library.selectedItem?.id).not.toBe(current.id);
   });
 });

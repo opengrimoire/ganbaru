@@ -1,7 +1,7 @@
 <!--
   @component
-  Chooses the parts of one track that play, outside Review. The track plays here through the Review player, and the
-  playback it interrupts comes back when the dialog closes.
+  Chooses the parts of one track that play. The track plays here through the Review player. Review goes on with it when
+  the dialog closes, and anywhere else the playback that it interrupted comes back.
 -->
 <script lang="ts">
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
@@ -29,6 +29,7 @@
     bindings,
     inspector,
     audition,
+    inReview,
     onClose,
   }: {
     item: MusicItemListEntry;
@@ -37,6 +38,8 @@
     bindings: readonly LocalRootBinding[];
     inspector: MusicBuilderInspectorController;
     audition: MusicReviewAuditionController;
+    /** Whether Review opened the dialog, so Review owns the player before and after it. */
+    inReview: boolean;
     /** Closes the dialog, reporting whether the parts changed. */
     onClose: (changed: boolean) => void;
   } = $props();
@@ -46,6 +49,8 @@
   let artworkUrl = $state<string | null>(null);
   let starting = $state(false);
   let destroyed = false;
+  /** Read once, because the page clears what the dialog is for while it closes. */
+  const reviewKeepsPlayer = untrack(() => inReview);
 
   const player = $derived(audition.musicPlayer);
   const editor = $derived(phase.kind === "editing" ? phase.editor : null);
@@ -57,7 +62,7 @@
   onDestroy(() => {
     destroyed = true;
     void untrack(() => editor)?.saveDetached((message) => { audition.musicPlayer.playerError = message; });
-    void audition.restore();
+    if (!reviewKeepsPlayer) void audition.restore();
   });
 
   async function open(): Promise<boolean> {
@@ -73,7 +78,8 @@
     if (destroyed) return false;
     phase = { kind: "editing", detail, editor: editMusicSkipParts(detail, inspector) };
     void musicReviewArtworkDataUrl(detail, bindings).then((url) => { artworkUrl = url; }, () => { artworkUrl = null; });
-    void start(detail).then((playing) => playing && startMs > 0 ? player.seekToMs(startMs) : undefined);
+    const alreadyHeld = ready;
+    void start(detail).then((playing) => playing && !alreadyHeld && startMs > 0 ? player.seekToMs(startMs) : undefined);
     return true;
   }
 
@@ -81,7 +87,7 @@
     starting = true;
     try {
       const playing = await audition.preview(detail, bindings, true);
-      if (destroyed) await audition.restore();
+      if (destroyed && !reviewKeepsPlayer) await audition.restore();
       return playing && !destroyed;
     } finally {
       starting = false;

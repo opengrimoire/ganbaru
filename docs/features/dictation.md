@@ -32,7 +32,7 @@ Dictation does not keep audio. Use a voice recording in a Quick note when the au
 
 ## Shortcut for any app
 
-On Linux and Windows, one keyboard shortcut starts and stops a dictation in the text with the caret, in any app. It is off until the user turns it on in Settings > Shortcuts.
+On Linux and Windows, one keyboard shortcut starts and stops a dictation in the text with the caret, in any app. It is off until the user turns it on in the configuration section of Settings > Shortcuts.
 
 In a Ganbaru window, the shortcut works like the microphone button of the focused text. A text without that button gets a floating pill.
 

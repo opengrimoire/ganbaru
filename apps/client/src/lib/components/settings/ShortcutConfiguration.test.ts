@@ -6,14 +6,14 @@ import type { SystemShortcut } from "$lib/dictation/system-shortcut";
 const { readMock, setMock } = vi.hoisted(() => ({ readMock: vi.fn(), setMock: vi.fn() }));
 vi.mock("$lib/api/dictation-shortcut", () => ({ readDictationShortcut: readMock, setDictationShortcut: setMock }));
 
-import DictationShortcutRow from "./DictationShortcutRow.svelte";
+import ShortcutConfiguration from "./ShortcutConfiguration.svelte";
 
 const suggested: SystemShortcut = { control: true, alt: true, shift: false, meta: false, key: "space" };
 let host: HTMLElement;
 let component: ReturnType<typeof mount> | null = null;
 
 async function show(): Promise<void> {
-  component = mount(DictationShortcutRow, { target: host });
+  component = mount(ShortcutConfiguration, { target: host });
   await vi.waitFor(() => {
     flushSync();
     expect(host.textContent?.trim()).not.toBe("");
@@ -49,7 +49,7 @@ afterEach(async () => {
   document.body.innerHTML = "";
 });
 
-describe("DictationShortcutRow", () => {
+describe("ShortcutConfiguration", () => {
   it("turns on the suggested shortcut and off again", async () => {
     await show();
     expect(toggle().getAttribute("aria-checked")).toBe("false");

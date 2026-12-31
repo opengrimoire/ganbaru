@@ -310,8 +310,8 @@ export const dataFolderError = {
 } as const;
 
 export const language = {
-  preferenceLabel: "Language",
-  preferenceDescription: "Choose the app language.",
+  preferenceLabel: "Display language",
+  preferenceDescription: "Language of the menus, buttons, and messages",
   systemOption: "System language",
 } as const;
 

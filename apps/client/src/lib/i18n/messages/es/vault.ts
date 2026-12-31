@@ -318,8 +318,8 @@ export const dataFolderError = {
 } as const satisfies MessageShape<typeof enDataFolderError>;
 
 export const language = {
-  preferenceLabel: "Idioma",
-  preferenceDescription: "Elige el idioma de la aplicación.",
+  preferenceLabel: "Idioma de la interfaz",
+  preferenceDescription: "Idioma de los menús, botones y mensajes",
   systemOption: "Idioma del sistema",
 } as const satisfies MessageShape<typeof enLanguage>;
 

@@ -1,7 +1,8 @@
 <!--
   @component
-  Turns the system shortcut that dictates in any app on and off, and records another one. On a desktop that manages its
-  own shortcuts it shows the command to use there. It shows nothing where no text of other apps can be written.
+  The configuration section above the shortcut list. It turns the system shortcut that dictates in any app on and off,
+  and records another one. On a desktop that manages its own shortcuts it shows the command to use there. The section
+  is absent where no text of other apps can be written.
 -->
 <script lang="ts">
   import { onMount } from "svelte";
@@ -111,49 +112,55 @@
   </div>
 {/snippet}
 
-{#if reading.kind === "failed"}
-  <div class="flex items-center justify-between gap-4 px-1 py-1" role="alert">
-    {@render text(t("dictationShortcut.readFailed"))}
-    <button type="button" class="rounded-md px-2.5 py-1 text-[0.8rem] text-foreground transition-colors hover:bg-accent" onclick={() => void read()}>
-      {t("common.retry")}
-    </button>
-  </div>
-{:else if reading.kind === "read" && reading.setup.kind === "manual"}
-  <div class="flex flex-col gap-2 px-1 py-1">
-    {@render text(t("dictationShortcut.manualDescription"))}
-    <CommandBox command={reading.setup.command} />
-  </div>
-{:else if reading.kind === "read" && reading.setup.kind === "managed"}
-  <div class="flex flex-col gap-1 px-1 py-1">
-    <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-      {@render text(t("dictationShortcut.description"))}
-      <div class="flex shrink-0 items-center gap-3">
-        <button
-          type="button"
-          class={["flex min-h-8 items-center rounded-md px-1.5 transition-colors hover:bg-accent disabled:opacity-45", current === null && edit.kind !== "recording" && "opacity-60 hover:opacity-100"]}
-          aria-label={edit.kind === "recording" ? t("dictationShortcut.recording") : t("dictationShortcut.change", keys.join(" + "))}
-          disabled={edit.kind === "saving"}
-          onclick={() => { edit = edit.kind === "recording" ? { kind: "none" } : { kind: "recording" }; }}
-          onblur={stopRecording}
-        >
-          {#if edit.kind === "recording"}
-            <span class="px-1 text-[0.8rem] text-primary">{t("dictationShortcut.recording")}</span>
-          {:else}
-            <ShortcutKeys {keys} />
-          {/if}
+{#if reading.kind === "failed" || (reading.kind === "read" && reading.setup.kind !== "unavailable")}
+  <section class="flex shrink-0 flex-col gap-4">
+    <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("dictationShortcut.configurationHeading")}</h2>
+    {#if reading.kind === "failed"}
+      <div class="flex items-center justify-between gap-4 px-1 py-1" role="alert">
+        {@render text(t("dictationShortcut.readFailed"))}
+        <button type="button" class="rounded-md px-2.5 py-1 text-[0.8rem] text-foreground transition-colors hover:bg-accent" onclick={() => void read()}>
+          {t("common.retry")}
         </button>
-        <Switch
-          checked={current !== null}
-          disabled={edit.kind === "saving"}
-          ariaLabel={t("dictationShortcut.label")}
-          onChange={(on) => void save(on ? offered : null)}
-        />
       </div>
-    </div>
-    {#if edit.kind === "taken" || edit.kind === "failed"}
-      <div class="text-[0.8rem] text-destructive" role="alert">
-        {edit.kind === "taken" ? t("dictationShortcut.taken", keysOf(edit.shortcut).join(" + ")) : t("dictationShortcut.saveFailed")}
+    {:else if reading.kind === "read" && reading.setup.kind === "manual"}
+      <div class="flex flex-col gap-2 px-1 py-1">
+        {@render text(t("dictationShortcut.manualDescription"))}
+        <CommandBox command={reading.setup.command} />
+      </div>
+    {:else if reading.kind === "read" && reading.setup.kind === "managed"}
+      <div class="flex flex-col gap-1 px-1 py-1">
+        <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          {@render text(t("dictationShortcut.description"))}
+          <div class="flex shrink-0 items-center gap-3">
+            <button
+              type="button"
+              class={["flex min-h-8 items-center rounded-md px-1.5 transition-colors hover:bg-accent disabled:opacity-45", current === null && edit.kind !== "recording" && "opacity-60 hover:opacity-100"]}
+              aria-label={edit.kind === "recording" ? t("dictationShortcut.recording") : t("dictationShortcut.change", keys.join(" + "))}
+              disabled={edit.kind === "saving"}
+              onclick={() => { edit = edit.kind === "recording" ? { kind: "none" } : { kind: "recording" }; }}
+              onblur={stopRecording}
+            >
+              {#if edit.kind === "recording"}
+                <span class="px-1 text-[0.8rem] text-primary">{t("dictationShortcut.recording")}</span>
+              {:else}
+                <ShortcutKeys {keys} />
+              {/if}
+            </button>
+            <Switch
+              checked={current !== null}
+              disabled={edit.kind === "saving"}
+              ariaLabel={t("dictationShortcut.label")}
+              onChange={(on) => void save(on ? offered : null)}
+            />
+          </div>
+        </div>
+        {#if edit.kind === "taken" || edit.kind === "failed"}
+          <div class="text-[0.8rem] text-destructive" role="alert">
+            {edit.kind === "taken" ? t("dictationShortcut.taken", keysOf(edit.shortcut).join(" + ")) : t("dictationShortcut.saveFailed")}
+          </div>
+        {/if}
       </div>
     {/if}
-  </div>
+  </section>
+  <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
 {/if}

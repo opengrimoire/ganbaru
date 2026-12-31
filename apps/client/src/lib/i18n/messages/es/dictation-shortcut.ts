@@ -2,6 +2,7 @@ import type { MessageShape } from "../types";
 import type { dictationShortcut as enDictationShortcut } from "../en/dictation-shortcut";
 
 export const dictationShortcut = {
+  configurationHeading: "Configuración",
   label: "Dictar en cualquier aplicación",
   description: "Púlsalo con el cursor en un texto para empezar o parar",
   manualDescription: "Asigna un atajo de teclado a este comando en los ajustes de tu sistema",

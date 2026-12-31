@@ -1,5 +1,6 @@
 /** Texts of the system shortcut that dictates in other apps, which only desktop builds have. */
 export const dictationShortcut = {
+  configurationHeading: "Configuration",
   label: "Dictate in any app",
   description: "Press it with the cursor in a text to start or stop",
   manualDescription: "Give this command a keyboard shortcut in your system settings",

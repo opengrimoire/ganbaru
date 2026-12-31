@@ -111,6 +111,8 @@ fn release<R: Runtime>(app: &AppHandle<R>, label: &str) {
 pub enum DictationCommandError {
     /// This build has no recognizer, or the system lacks an audio component.
     Unavailable(String),
+    /// Only Linux captures audio natively; elsewhere the page opens the microphone.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     NoMicrophone,
     /// The recording is not on this device.
     RecordingUnavailable,

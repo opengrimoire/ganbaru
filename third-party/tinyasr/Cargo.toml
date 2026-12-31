@@ -24,3 +24,7 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 panic = "abort"
+
+# Added by Ganbaru: a field that only the C interface reads fails builds that deny warnings.
+[lints.rust]
+dead_code = "allow"

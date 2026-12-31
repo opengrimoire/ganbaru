@@ -162,12 +162,14 @@ Speech recognition runs a third-party recognizer over audio of the microphone or
 
 - The app starts one `ganbaru-dictation` process for each dictation and ends it with the dictation. On Linux and macOS it starts with an empty environment.
 - The app sends audio through standard input and reads recognized words from standard output. Both directions have a closed message format with size limits.
-- On Linux the helper confines itself with Landlock and seccomp before it reads any audio. It keeps read access to its model folder and has no network, no other files, and no write access. An older kernel cannot confine it. Dictation still works there, and the app logs it.
+- On Linux the helper confines itself with Landlock and seccomp before it reads any audio. It keeps read access to its model folders and has no network, no other files, and no write access. An older kernel cannot confine it. Dictation still works there, and the app logs it.
 - On Windows the helper is a separate process without a sandbox.
 - Android cannot ship a second program, so the recognizer runs on a thread of the app there.
 - Audio and text never leave the device, and the helper stores nothing.
 
-Builds bundle the models and check them against pinned digests ([Vendored source and models](supply-chain.md#vendored-source-and-models)). The app never downloads a model.
+Builds bundle the models and check them against pinned digests ([Vendored source and models](supply-chain.md#vendored-source-and-models)).
+
+The app, not the helper, downloads the models of the other languages that the user enables. It gets each file over TLS from Hugging Face, at a fixed revision, and sends nothing about the user or the vault. A file reaches the model folder only when its size and digest match the ones in the source.
 
 ## Dictation into other apps
 

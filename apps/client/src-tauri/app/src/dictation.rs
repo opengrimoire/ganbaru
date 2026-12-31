@@ -5,11 +5,14 @@
 //! neither reliably. Elsewhere the webview does both and pushes the samples. They travel as base64
 //! text on every platform, because Android IPC cannot carry raw request bodies. A dictation into
 //! another app has no page of its own, so there the app reads the microphone on Windows too.
+//!
+//! The page also says which languages the user wants to dictate in, and the app downloads their
+//! speech models.
 
 use base64::{Engine as _, engine::general_purpose};
 use ganbaru_dictation::{
-    BYTES_PER_SECOND, Dictation, DictationError, DictationEvent, Dictations, Language, Listener,
-    Settings,
+    BYTES_PER_SECOND, Dictation, DictationError, DictationEvent, Dictations, DownloadState,
+    Language, Listener, Settings, SpeechModel, SpeechModels, WantedModel,
 };
 use ganbaru_quick_notes::{QuickNoteRecordingError, QuickNoteRecordingFile};
 use serde::Serialize;
@@ -18,7 +21,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use tauri::ipc::Channel;
 use tauri::plugin::TauriPlugin;
 use tauri::webview::PageLoadEvent;
-use tauri::{AppHandle, Manager, Runtime, State, Webview};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State, Webview};
 
 #[cfg(desktop)]
 pub mod anywhere;
@@ -28,6 +31,11 @@ use source::Source;
 
 /// Most audio one push carries, ten seconds.
 const MAX_PUSH_BYTES: usize = BYTES_PER_SECOND * 10;
+
+/// Tells every page how far the wanted speech models are.
+const MODELS_EVENT: &str = "dictation-models";
+/// Folder of the downloaded speech models in the local data of the app.
+const MODELS_FOLDER_NAME: &str = "speech-models";
 
 /// The running dictations, and the webview each one belongs to. A dictation into other apps belongs
 /// to none.
@@ -72,6 +80,15 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
     tauri::plugin::Builder::new("app-dictation")
         .setup(|app, _api| {
             app.manage(DictationSessions::default());
+            let pages = app.clone();
+            app.manage(SpeechModels::new(
+                app.path().app_local_data_dir()?.join(MODELS_FOLDER_NAME),
+                Box::new(move |models| {
+                    if let Err(error) = pages.emit(MODELS_EVENT, models) {
+                        eprintln!("[dictation] telling the pages about the models: {error}");
+                    }
+                }),
+            ));
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             app.manage(anywhere::AnywhereDictation::default());
             Ok(())
@@ -178,6 +195,57 @@ fn report_to(page: Channel<SessionMessage>) -> Report {
     })
 }
 
+/// A speech model that the user can choose languages of.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OfferedModel {
+    languages: Vec<Language>,
+    /// `null` for the model that comes with the app.
+    download_bytes: Option<u64>,
+    /// `null` for the model that comes with the app and for one that nobody wants.
+    state: Option<DownloadState>,
+}
+
+/// Every speech model, the one that comes with the app first.
+#[tauri::command]
+pub async fn dictation_models(
+    models: State<'_, SpeechModels>,
+) -> Result<Vec<OfferedModel>, DictationCommandError> {
+    let models = models.inner().clone();
+    blocking(move || Ok(offered_models(&models.wanted()))).await
+}
+
+fn offered_models(wanted: &[WantedModel]) -> Vec<OfferedModel> {
+    SpeechModel::all()
+        .map(|model| {
+            let languages: Vec<Language> = Language::of(model).collect();
+            OfferedModel {
+                state: wanted
+                    .iter()
+                    .find(|wanted| wanted.languages == languages)
+                    .map(|wanted| wanted.state),
+                download_bytes: (!model.is_included()).then_some(model.download_bytes),
+                languages,
+            }
+        })
+        .collect()
+}
+
+/// Downloads the speech models of `languages` that this device misses, and removes the other
+/// downloaded ones. A `dictation-models` event follows, also when nothing changes.
+#[tauri::command]
+pub async fn dictation_want_languages(
+    models: State<'_, SpeechModels>,
+    languages: Vec<Language>,
+) -> Result<(), DictationCommandError> {
+    let models = models.inner().clone();
+    blocking(move || {
+        models.want(&languages);
+        Ok(())
+    })
+    .await
+}
+
 /// A live session that started.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -189,18 +257,19 @@ pub struct DictationStarted {
     needs_audio: bool,
 }
 
-/// Starts to hear a person in `language` and streams the words to `on_event`. Another live session
-/// stops.
+/// Starts to hear a person who speaks one of `languages`, most likely the first, and streams the
+/// words to `on_event`. Another live session stops.
 #[tauri::command]
 pub async fn dictation_start<R: Runtime>(
     app: AppHandle<R>,
     webview: Webview<R>,
     state: State<'_, DictationSessions>,
-    language: Language,
+    languages: Vec<Language>,
     input_id: Option<String>,
     on_event: Channel<SessionMessage>,
 ) -> Result<DictationStarted, DictationCommandError> {
     let recognizer = source::recognizer(&app).await?;
+    let models = app.state::<SpeechModels>().inner().clone();
     let sessions = state.inner().clone();
     let label = webview.label().to_owned();
     let report = report_to(on_event);
@@ -208,7 +277,7 @@ pub async fn dictation_start<R: Runtime>(
         let (session, dictation) = begin(
             &sessions,
             recognizer,
-            Settings::live(language),
+            Settings::live(models.usable(languages)),
             Some(label),
             &report,
         )?;
@@ -245,18 +314,19 @@ pub struct TranscriptionStarted {
     needs_audio: bool,
 }
 
-/// Starts to recognize a Quick note recording in `language` and streams the words to `on_event`.
-/// Another transcription stops.
+/// Starts to recognize a Quick note recording of speech in one of `languages`, most likely the
+/// first, and streams the words to `on_event`. Another transcription stops.
 #[tauri::command]
 pub async fn dictation_transcribe<R: Runtime>(
     app: AppHandle<R>,
     webview: Webview<R>,
     state: State<'_, DictationSessions>,
-    language: Language,
+    languages: Vec<Language>,
     file: QuickNoteRecordingFile,
     on_event: Channel<SessionMessage>,
 ) -> Result<TranscriptionStarted, DictationCommandError> {
     let recognizer = source::recognizer(&app).await?;
+    let models = app.state::<SpeechModels>().inner().clone();
     let vault = crate::vault::active_vault_path(&app).map_err(DictationCommandError::Failed)?;
     let sessions = state.inner().clone();
     let label = webview.label().to_owned();
@@ -266,7 +336,7 @@ pub async fn dictation_transcribe<R: Runtime>(
         let (session, dictation) = begin(
             &sessions,
             recognizer,
-            Settings::recording(language),
+            Settings::recording(models.usable(languages)),
             Some(label),
             &report,
         )?;
@@ -304,7 +374,8 @@ pub async fn dictation_push(
     blocking(move || Ok(running.push(session, &audio)?)).await
 }
 
-/// Hears the audio after this call in `language`.
+/// Hears the current sentence again and everything after it in `language`, and stops to look for
+/// the language.
 #[tauri::command]
 pub async fn dictation_set_language(
     state: State<'_, DictationSessions>,
@@ -433,6 +504,33 @@ mod tests {
                 serde_json::to_value(&message).expect("serializes"),
                 expected
             );
+        }
+    }
+
+    #[test]
+    fn the_included_model_comes_first_and_only_wanted_models_have_a_state() {
+        let french = Language::from_code("fr").expect("is a language");
+        let wanted = WantedModel {
+            languages: Language::of(french.model()).collect(),
+            state: DownloadState::Downloading { percent: 40 },
+        };
+        let models = serde_json::to_value(offered_models(&[wanted])).expect("serializes");
+        assert_eq!(
+            models[0],
+            serde_json::json!({
+                "languages": ["en", "es", "it", "pt"],
+                "downloadBytes": null,
+                "state": null,
+            })
+        );
+        for model in &models.as_array().expect("is a list")[1..] {
+            assert!(model["downloadBytes"].is_u64());
+            let state = if model["languages"][0] == "fr" {
+                serde_json::json!({ "kind": "downloading", "percent": 40 })
+            } else {
+                serde_json::Value::Null
+            };
+            assert_eq!(model["state"], state);
         }
     }
 

@@ -1,3 +1,4 @@
+import { pluralCategory } from "$lib/i18n/formatters";
 import type { MessageShape } from "../types";
 import type { dictation as enDictation } from "../en/dictation";
 
@@ -6,6 +7,16 @@ export const dictation = {
   stop: "Dejar de dictar",
   listening: "Escuchando",
   language: "Idioma del dictado",
+  languages: {
+    label: "Idiomas del dictado",
+    description: "Idiomas que el dictado reconoce mientras hablas",
+    count: (count: number) => pluralCategory("es", count) === "one" ? "1 idioma" : `${count} idiomas`,
+    search: "Buscar idiomas",
+    none: "No se encontraron idiomas",
+    included: "Siempre incluido",
+    downloading: (language: string) => `Descargando ${language}`,
+    failed: (language: string) => `No se pudo descargar ${language}`,
+  },
   noSound: "No llega sonido de este micrófono",
   failure: {
     unavailable: "El dictado no está disponible en este dispositivo",

@@ -1,12 +1,15 @@
 //! The `ganbaru-dictation` helper: hears one dictation on standard input and writes the words on
-//! standard output. On Linux it keeps only read access to the model folder and no network.
+//! standard output. On Linux it keeps only read access to the model folders and no network.
 
 use std::io::{BufReader, stdin, stdout};
 use std::process::ExitCode;
 use std::sync::mpsc;
 
 use ganbaru_dictation::protocol::{Input, Invocation, read_input, write_event};
-use ganbaru_dictation::{DictationEvent, engine};
+use ganbaru_dictation::{
+    DictationEvent,
+    engine::{self, IncludedModels, ModelFiles},
+};
 
 fn main() -> ExitCode {
     let mut output = stdout();
@@ -30,13 +33,13 @@ fn dictate(emit: &mut dyn FnMut(DictationEvent) -> bool) -> Result<(), String> {
         .name("dictation-input".into())
         .spawn(move || read_inputs(&sender))
         .map_err(|error| format!("start the input thread: {error}"))?;
-    let mut models = engine::load_folder(&invocation.models)?;
-    if !emit(DictationEvent::Ready { confined }) {
-        return Ok(());
-    }
     engine::run(
-        &mut models,
-        invocation.settings,
+        ModelFiles {
+            included: IncludedModels::Folder(invocation.models),
+            downloads: invocation.downloads,
+        },
+        &invocation.settings,
+        confined,
         &mut || inputs.recv().ok(),
         &mut |event| {
             if !emit(event) {
@@ -61,7 +64,10 @@ fn read_inputs(sender: &mpsc::Sender<Input>) {
 #[cfg(target_os = "linux")]
 fn confine(invocation: &Invocation) -> bool {
     let policy = ganbaru_sandbox::SandboxPolicy {
-        read: vec![invocation.models.clone()],
+        read: std::iter::once(&invocation.models)
+            .chain(&invocation.downloads)
+            .cloned()
+            .collect(),
         ..ganbaru_sandbox::SandboxPolicy::deny_all()
     };
     // An older kernel cannot confine the helper. Dictation still works there, and the app logs it.

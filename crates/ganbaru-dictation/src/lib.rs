@@ -1,8 +1,10 @@
 //! Offline speech to text for dictation and for recordings.
 //!
-//! The recognizer is TinyASR with one bundled model for English, Spanish, Italian, and Portuguese.
-//! It hears 16 kHz mono audio and reports words while the user speaks: pending words can still
-//! change, and committed words are final. No audio and no text leaves the device.
+//! The recognizer is TinyASR. One model for English, Spanish, Italian, and Portuguese comes with
+//! the app, and the app downloads the models of the other languages that the user adds. A second,
+//! small model finds out which of those languages is spoken. The recognizer hears 16 kHz mono audio
+//! and reports words while the user speaks: pending words can still change, and committed words are
+//! final. No audio and no text leaves the device.
 //!
 //! On desktop the recognizer runs in the `ganbaru-dictation` helper process, one for each
 //! dictation, so the app keeps no recognition memory between dictations and a fault in the
@@ -10,16 +12,20 @@
 //! audio. Android cannot ship a second program, so there the recognizer runs on a thread.
 
 mod dictation;
+#[cfg(feature = "downloads")]
+mod downloads;
 #[cfg(feature = "engine")]
 pub mod engine;
+mod language;
 mod locate;
 mod phrasing;
 pub mod protocol;
 mod sessions;
 
-#[cfg(feature = "engine")]
-pub use dictation::ModelBytes;
 pub use dictation::{Dictation, DictationError, EventSink, Recognizer};
+#[cfg(feature = "downloads")]
+pub use downloads::{DownloadState, ModelListener, SpeechModels, WantedModel};
+pub use language::{Language, SpeechModel};
 pub use phrasing::{Passage, Phrasing};
 pub use sessions::{Dictations, Listener};
 
@@ -29,42 +35,10 @@ use serde::{Deserialize, Serialize};
 pub const SAMPLE_RATE: u32 = 16_000;
 /// Bytes of one second of signed 16-bit mono audio.
 pub const BYTES_PER_SECOND: usize = SAMPLE_RATE as usize * 2;
-/// File name of the recognition model.
-pub const RECOGNITION_MODEL_FILE: &str = "en-es-it-pt.tzf";
+/// File name of the model that tells languages apart.
+pub const DETECTION_MODEL_FILE: &str = "tinylid.bin";
 /// File name of the voice activity model.
 pub const VOICE_MODEL_FILE: &str = "silero_vad.onnx";
-
-/// A language the bundled model recognizes. One dictation hears one language at a time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Language {
-    En,
-    Es,
-    It,
-    Pt,
-}
-
-impl Language {
-    /// Every language of the bundled model.
-    pub const ALL: [Self; 4] = [Self::En, Self::Es, Self::It, Self::Pt];
-
-    /// The code the model names the language with.
-    pub fn code(self) -> &'static str {
-        match self {
-            Self::En => "en",
-            Self::Es => "es",
-            Self::It => "it",
-            Self::Pt => "pt",
-        }
-    }
-
-    /// The language with this code.
-    pub fn from_code(code: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|language| language.code() == code)
-    }
-}
 
 /// What the recognizer hears.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,9 +53,11 @@ pub enum Mode {
 }
 
 /// How one dictation runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
-    pub language: Language,
+    /// The languages the user can speak, the preferred one first. With more than one, the
+    /// recognizer finds out which one it hears. Their models are on this device.
+    pub languages: Vec<Language>,
     pub mode: Mode,
     /// Threads the recognizer computes on.
     pub threads: usize,
@@ -89,10 +65,10 @@ pub struct Settings {
 
 impl Settings {
     /// Live dictation settings for this device.
-    pub fn live(language: Language) -> Self {
+    pub fn live(languages: Vec<Language>) -> Self {
         let processors = processors();
         Self {
-            language,
+            languages,
             mode: Mode::Live {
                 low_cpu: cfg!(target_os = "android") || processors <= LOW_CPU_PROCESSORS,
             },
@@ -101,9 +77,9 @@ impl Settings {
     }
 
     /// Settings that recognize a recording on this device.
-    pub fn recording(language: Language) -> Self {
+    pub fn recording(languages: Vec<Language>) -> Self {
         Self {
-            language,
+            languages,
             mode: Mode::Recording,
             threads: threads_for(processors()),
         }
@@ -143,6 +119,8 @@ pub enum DictationEvent {
         /// Whether the kernel keeps the helper from files and the network.
         confined: bool,
     },
+    /// The language of the words that follow. Pending words are in it too.
+    Language { language: Language },
     /// New final words, and the words after them that can still change. `pending` replaces the
     /// pending words of the previous event.
     Text {
@@ -160,14 +138,6 @@ pub enum DictationEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn every_language_is_found_by_its_code() {
-        for language in Language::ALL {
-            assert_eq!(Language::from_code(language.code()), Some(language));
-        }
-        assert_eq!(Language::from_code("fr"), None);
-    }
 
     #[test]
     fn the_recognizer_leaves_processors_for_the_rest_of_the_device() {
@@ -195,6 +165,13 @@ mod tests {
                 "committed": [],
                 "pending": [{ "text": "Hola", "join": false, "start": 0.5, "end": 1.0 }],
             })
+        );
+        assert_eq!(
+            serde_json::to_value(DictationEvent::Language {
+                language: Language::ENGLISH
+            })
+            .expect("serializes"),
+            serde_json::json!({ "kind": "language", "language": "en" })
         );
     }
 }

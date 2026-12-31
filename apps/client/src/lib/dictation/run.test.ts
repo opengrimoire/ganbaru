@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { endsMidSentence, planDictationEdit, startDictationRun, type DictationRun } from "./run";
-import type { DictationLanguage, DictationWord } from "./types";
+import type { DictationLanguage } from "./languages";
+import type { DictationWord } from "./types";
 
 /** Words of 0.4 seconds each, one after another from `start`. A leading `+` joins a word to the one before it. */
 function words(text: string, start = 0): DictationWord[] {
@@ -80,6 +81,20 @@ describe("planning dictated text", () => {
     const italian = editor("poi", "it");
     italian.hear("I ragazzi", "");
     expect(italian.text).toBe("poi i ragazzi");
+    const german = editor("und", "de");
+    german.hear("Hunde bellen", "");
+    expect(german.text).toBe("und Hunde bellen");
+  });
+
+  it("writes Chinese and Japanese without spaces", () => {
+    const chinese = editor("你好。", "zh-Hans");
+    chinese.hear("世界", "再见");
+    expect(chinese.text).toBe("你好。世界再见");
+    chinese.hear("再见", "Hello world");
+    expect(chinese.text).toBe("你好。世界再见Hello world");
+    const japanese = editor("Hi", "ja");
+    japanese.hear("", "世界");
+    expect(japanese.text).toBe("Hi世界");
   });
 
   it("leaves out words said before the run started", () => {

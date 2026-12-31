@@ -545,8 +545,6 @@ describe("QuickNoteEditorModal voice", () => {
   async function transcribe(): Promise<void> {
     buttonWithLabel("Transcribe recording").click();
     await settle();
-    buttonWithText("Español").click();
-    await settle();
   }
 
   it("adds the text of a recording to the body and keeps the audio", async () => {
@@ -554,7 +552,7 @@ describe("QuickNoteEditorModal voice", () => {
     vi.mocked(transcribeRecording).mockResolvedValue(words("Comprar", "pan."));
     mountEditor({ note: { ...note, recordings: [recording], runs: [{ content: "Hoy", bold: false, italic: false, underline: false }] } });
     await transcribe();
-    expect(vi.mocked(transcribeRecording).mock.calls[0]?.slice(0, 2)).toEqual([recording, "es"]);
+    expect(vi.mocked(transcribeRecording).mock.calls[0]?.slice(0, 2)).toEqual([recording, ["en", "es", "it", "pt"]]);
     expect(body().textContent?.replaceAll("\n", "|")).toContain("Comprar pan.");
     expect(buttonWithLabel("Play recording")).toBeTruthy();
     buttonWithLabel("Undo editing").click();
@@ -572,7 +570,7 @@ describe("QuickNoteEditorModal voice", () => {
   it("stops a transcription, and offers another try after a failure", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     let signal: AbortSignal | undefined;
-    vi.mocked(transcribeRecording).mockImplementationOnce((_recording, _language, _progress, control) => {
+    vi.mocked(transcribeRecording).mockImplementationOnce((_recording, _languages, _progress, control) => {
       signal = control;
       return new Promise(() => undefined);
     });
@@ -593,7 +591,7 @@ describe("QuickNoteEditorModal voice", () => {
 
   it("dictates into a new item of a checklist and stops on Escape before the note closes", async () => {
     let send: (message: DictationMessage) => void = () => undefined;
-    vi.mocked(startDictation).mockImplementation(async (_language, _web, onMessage) => {
+    vi.mocked(startDictation).mockImplementation(async (_languages, _web, onMessage) => {
       send = onMessage;
       return { setLanguage: async () => undefined, finish: async () => { onMessage({ kind: "finished" }); }, cancel: () => undefined };
     });

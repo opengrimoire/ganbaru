@@ -22,7 +22,7 @@ const FINISH: u8 = 3;
 pub enum Input {
     /// Signed 16-bit little-endian mono audio at [`crate::SAMPLE_RATE`].
     Audio(Vec<u8>),
-    /// The audio after this is in another language.
+    /// The user chose the language: it is this one from the words that are still pending.
     Language(Language),
     /// No audio follows.
     Finish,
@@ -112,8 +112,10 @@ pub fn read_event(reader: &mut impl BufRead) -> io::Result<Option<DictationEvent
 /// The command line of one helper process.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invocation {
-    /// Folder that holds both model files.
+    /// Folder of the models that come with the app.
     pub models: PathBuf,
+    /// Folder of the models that the app downloaded.
+    pub downloads: Option<PathBuf>,
     pub settings: Settings,
 }
 
@@ -127,7 +129,14 @@ impl Invocation {
         };
         vec![
             self.models.clone().into_os_string(),
-            self.settings.language.code().into(),
+            self.downloads.clone().unwrap_or_default().into_os_string(),
+            self.settings
+                .languages
+                .iter()
+                .map(|language| language.code())
+                .collect::<Vec<_>>()
+                .join(LANGUAGE_SEPARATOR)
+                .into(),
             mode.into(),
             self.settings.threads.to_string().into(),
         ]
@@ -140,13 +149,18 @@ impl Invocation {
     /// Fails when an argument is missing, unknown, or left over.
     pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Self, String> {
         let arguments: Vec<OsString> = arguments.into_iter().collect();
-        let [models, language, mode, threads] = arguments.as_slice() else {
-            return Err("expected the model folder, language, mode, and thread count".into());
+        let [models, downloads, languages, mode, threads] = arguments.as_slice() else {
+            return Err("expected two model folders, languages, mode, and thread count".into());
         };
-        let language = language
+        let languages = languages
             .to_str()
-            .and_then(Language::from_code)
-            .ok_or("the language is unknown")?;
+            .and_then(|codes| {
+                codes
+                    .split(LANGUAGE_SEPARATOR)
+                    .map(Language::from_code)
+                    .collect()
+            })
+            .ok_or("a language is unknown")?;
         let mode = match mode.to_str() {
             Some("live") => Mode::Live { low_cpu: false },
             Some("live-low") => Mode::Live { low_cpu: true },
@@ -160,8 +174,9 @@ impl Invocation {
             .ok_or("the thread count is invalid")?;
         Ok(Self {
             models: models.into(),
+            downloads: (!downloads.is_empty()).then(|| PathBuf::from(downloads)),
             settings: Settings {
-                language,
+                languages,
                 mode,
                 threads,
             },
@@ -169,6 +184,8 @@ impl Invocation {
     }
 }
 
+/// Separates the language codes of one argument.
+const LANGUAGE_SEPARATOR: &str = ",";
 /// Most threads the helper accepts.
 const MAX_THREADS: usize = 64;
 
@@ -179,6 +196,10 @@ fn invalid(message: &str) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn language(code: &str) -> Language {
+        Language::from_code(code).expect("is listed")
+    }
 
     fn round_trip(input: &Input) -> Option<Input> {
         let mut bytes = Vec::new();
@@ -191,7 +212,7 @@ mod tests {
         for input in [
             Input::Audio(vec![1, 2, 3, 4]),
             Input::Audio(Vec::new()),
-            Input::Language(Language::Pt),
+            Input::Language(language("pt")),
             Input::Finish,
         ] {
             assert_eq!(round_trip(&input), Some(input));
@@ -235,15 +256,16 @@ mod tests {
 
     #[test]
     fn invocations_survive_a_round_trip_and_reject_unknown_arguments() {
-        for mode in [
-            Mode::Live { low_cpu: false },
-            Mode::Live { low_cpu: true },
-            Mode::Recording,
+        for (mode, downloads) in [
+            (Mode::Live { low_cpu: false }, None),
+            (Mode::Live { low_cpu: true }, Some("/downloaded models")),
+            (Mode::Recording, None),
         ] {
             let invocation = Invocation {
                 models: "/models of the app".into(),
+                downloads: downloads.map(Into::into),
                 settings: Settings {
-                    language: Language::Es,
+                    languages: vec![language("es"), language("sr-Cyrl")],
                     mode,
                     threads: 2,
                 },
@@ -251,10 +273,11 @@ mod tests {
             assert_eq!(Invocation::parse(invocation.arguments()), Ok(invocation));
         }
         for arguments in [
-            vec!["/m", "es", "live"],
-            vec!["/m", "xx", "live", "1"],
-            vec!["/m", "es", "fast", "1"],
-            vec!["/m", "es", "live", "0"],
+            vec!["/m", "", "es", "live"],
+            vec!["/m", "", "", "live", "1"],
+            vec!["/m", "", "es,xx", "live", "1"],
+            vec!["/m", "", "es", "fast", "1"],
+            vec!["/m", "", "es", "live", "0"],
         ] {
             assert!(Invocation::parse(arguments.into_iter().map(OsString::from)).is_err());
         }

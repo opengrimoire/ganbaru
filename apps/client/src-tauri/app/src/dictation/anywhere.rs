@@ -3,7 +3,7 @@
 //! On Linux the desktop runs `ganbaru --dictate` for the shortcut, and that process tells the
 //! running app. On Windows the running app holds the shortcut itself. When a Ganbaru window has the
 //! focus, its page dictates as its microphone button does. Otherwise the page answers with its
-//! language, microphone, and texts, and a session writes into the app that has the focus.
+//! languages, microphone, and texts, and a session writes into the app that has the focus.
 
 use super::DictationCommandError;
 use ganbaru_dictation::Language;
@@ -89,8 +89,8 @@ pub enum ShortcutError {
     Failed(String),
 }
 
-/// Writes what the user says in `language` into the app that has the focus. Works only as the
-/// answer to a press of the system shortcut.
+/// Writes what the user says in one of `languages`, most likely the first, into the app that has
+/// the focus. Works only as the answer to a press of the system shortcut.
 #[tauri::command]
 #[cfg_attr(
     not(any(target_os = "linux", target_os = "windows")),
@@ -98,17 +98,17 @@ pub enum ShortcutError {
 )]
 pub async fn dictation_anywhere(
     app: AppHandle,
-    language: Language,
+    languages: Vec<Language>,
     input_id: Option<String>,
     texts: AnywhereTexts,
 ) -> Result<(), DictationCommandError> {
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     {
-        presses::answer(&app, language, input_id, texts)
+        presses::answer(&app, languages, input_id, texts)
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
-        let _ = (app, language, input_id, texts);
+        let _ = (app, languages, input_id, texts);
         Err(DictationCommandError::Unavailable(
             "this system has no way to write into other apps".into(),
         ))

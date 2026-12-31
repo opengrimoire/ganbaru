@@ -45,6 +45,7 @@
 
   let {
     value,
+    selected,
     options,
     onChange,
     label,
@@ -78,6 +79,11 @@
     optionKeys,
   }: {
     value: string;
+    /**
+     * The chosen values of a control that takes several. The menu then stays open, `onChange` gets the option to turn
+     * on or off, and the trigger needs a `triggerLabel`.
+     */
+    selected?: ReadonlySet<string>;
     options: readonly Option[];
     onChange: (value: string) => void;
     label?: string;
@@ -154,7 +160,7 @@
   const query = $derived(onSearchChange ? searchValue : localSearch);
   const visibleOptions = $derived(onSearchChange || !searchPlaceholder
     ? options
-    : options.filter((option) => option.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
+    : options.filter((option) => `${option.label} ${option.summary ?? ""}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
   const current = $derived(options.find((o) => o.value === value));
 
   function computePosition() {
@@ -206,6 +212,7 @@
     const option = options.find((candidate) => candidate.value === next);
     if (disabled || option?.disabled || option?.unavailableReason) return;
     onChange(next);
+    if (selected) return;
     open = false;
     triggerEl?.focus({ preventScroll: true });
   }
@@ -217,6 +224,8 @@
       return;
     }
     select(option.value);
+    // WebKit does not focus a pressed button, and the open menu needs the focus for its keys.
+    if (selected && !popoverEl?.contains(document.activeElement)) anchor.focus({ preventScroll: true });
   }
 
   /** Keep menu navigation and dismissal local to the open control. */
@@ -374,6 +383,7 @@
         use:portal={triggerEl?.closest<HTMLElement>("[data-floating-root]") ?? "body"}
         id={menuId}
         role={searchPlaceholder ? "dialog" : "listbox"}
+        aria-multiselectable={selected && !searchPlaceholder ? "true" : undefined}
         aria-label={ariaLabel ?? label}
         data-app-floating-surface
         class="surface-floating fixed z-80 flex flex-col overflow-hidden"
@@ -391,9 +401,9 @@
             }}
           />
         {/if}
-        <div bind:this={scrollEl} use:scrollEdgeFadeAction class="surface-floating-body min-h-0 overflow-x-hidden overflow-y-auto" role={searchPlaceholder ? "listbox" : undefined} aria-label={searchPlaceholder ? (ariaLabel ?? label) : undefined}>
+        <div bind:this={scrollEl} use:scrollEdgeFadeAction class="surface-floating-body min-h-0 overflow-x-hidden overflow-y-auto" role={searchPlaceholder ? "listbox" : undefined} aria-multiselectable={selected && searchPlaceholder ? "true" : undefined} aria-label={searchPlaceholder ? (ariaLabel ?? label) : undefined}>
         {#each visibleOptions as option (option.value)}
-          {@const isActive = option.value === value}
+          {@const isActive = selected ? selected.has(option.value) : option.value === value}
           {@const reason = option.unavailableReason}
           <button
             type="button"

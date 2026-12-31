@@ -1,6 +1,6 @@
 # Dictation
 
-Dictation writes what the user says into a text, while the user speaks. It also turns the voice recordings of Quick notes into text. The recognition runs on the device, without Internet, on desktop and Android.
+Dictation writes what the user says into a text, while the user speaks. It also turns the voice recordings of Quick notes into text. The recognition runs on the device, on desktop and Android. It needs the Internet only once for each language that does not ship with the app.
 
 ## Status
 
@@ -8,10 +8,27 @@ Partial. Dictation in Chat, Notes, and Quick notes, the transcription of recordi
 
 ## Languages
 
-Dictation knows English, Spanish, Italian, and Portuguese. One model for these four languages ships with the app, so dictation works from the first launch and downloads nothing.
+Dictation finds the spoken language by itself, among the languages that the user enabled.
 
-- One language is active at a time. The first choice follows the language of the app, and the last choice stays on the device.
-- The user can change the language during a dictation. The next words use the new language.
+- English, Spanish, Italian, and Portuguese are always enabled. One model for these four languages ships with the app, so dictation works from the first launch and downloads nothing.
+- The user enables more languages in Settings > Appearance, under the display language. The choice is the portable vault preference `preferences.dictationLanguages`, so it reaches every device in sync.
+- A user who sets up the app in another language gets that dictation language enabled.
+
+### Speech models
+
+Each other language needs a speech model of about 30 to 40 MB, and related languages share one. Each device downloads the models that it misses, also when the choice comes from another device.
+
+- The files come from the page of TinyASR on Hugging Face, at one fixed revision. The app refuses a file with another digest.
+- Settings shows the progress of a download, and a failure with a retry. The app also tries again when the Internet comes back or the app starts.
+- Dictation uses a language only after its model is on the device.
+- Turning a language off removes its model from every device, unless another enabled language needs it.
+
+### Detection
+
+- A dictation starts at once in the last language that the device heard, or in the language of the app. Its words can still change until the language is clear, which takes one to four seconds of speech.
+- A short answer that ends sooner gets the most likely language.
+- One dictation has one language after that. The pill shows it.
+- The user can pick another language in the pill when the guess is wrong. The open sentence changes to that language too, and detection ends for that dictation.
 
 ## Live dictation
 
@@ -64,7 +81,7 @@ Ganbaru is the input method of the session during such a dictation, and gives th
 
 ## Transcribing a recording
 
-A recording in a Quick note has a transcribe action, which first asks for the spoken language.
+A recording in a Quick note has a transcribe action. It finds the spoken language from the start of the recording.
 
 - The text goes to the end of the body, or to the end of the checklist as new items. One Undo removes it.
 - The recording always stays, because the recognizer can miss words.

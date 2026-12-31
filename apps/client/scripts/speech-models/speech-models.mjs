@@ -22,7 +22,7 @@ const REVISION = "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239";
 const SOURCE = `https://huggingface.co/TelegramMessenger/TinyASR/resolve/${REVISION}/models`;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
 
-/** The models of TinyASR for English, Spanish, Italian, and Portuguese speech, at one published revision. */
+/** The models of TinyASR for English, Spanish, Italian, and Portuguese speech and for telling languages apart, at one published revision. */
 export const SPEECH_MODELS = /** @type {const} */ ([
   {
     file: "en-es-it-pt.tzf",
@@ -31,6 +31,14 @@ export const SPEECH_MODELS = /** @type {const} */ ([
     downloadBytes: 32_201_841,
     sha256: "93d31b5893148bc52012611ad0075fd84d1b51eee5b32bac8fca39fa1c8afdf3",
     bytes: 36_923_569,
+  },
+  {
+    file: "tinylid.bin",
+    url: `${SOURCE}/tinylid.bin.gz`,
+    downloadSha256: "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876",
+    downloadBytes: 3_877_996,
+    sha256: "fd4535843d26625a3267b5ca269e145007c62188da718672930bb409653e64bc",
+    bytes: 4_443_098,
   },
   {
     file: "silero_vad.onnx",

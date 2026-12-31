@@ -1,8 +1,20 @@
+import { pluralCategory } from "$lib/i18n/formatters";
+
 export const dictation = {
   start: "Dictate",
   stop: "Stop dictating",
   listening: "Listening",
   language: "Dictation language",
+  languages: {
+    label: "Dictation languages",
+    description: "Languages that dictation recognizes as you speak",
+    count: (count: number) => pluralCategory("en", count) === "one" ? "1 language" : `${count} languages`,
+    search: "Search languages",
+    none: "No languages found",
+    included: "Always included",
+    downloading: (language: string) => `Downloading ${language}`,
+    failed: (language: string) => `${language} could not be downloaded`,
+  },
   noSound: "No sound is coming from this microphone",
   failure: {
     unavailable: "Dictation is not available on this device",

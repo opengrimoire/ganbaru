@@ -1,9 +1,9 @@
 import { createDictationWriter, type DictationClock, type DictationWriter } from "./writer";
 import type { DictationPage } from "./page";
+import type { DictationCandidates, DictationLanguage } from "./languages";
 import {
   dictationFailureOf,
   type DictationFailure,
-  type DictationLanguage,
   type DictationMessage,
   type DictationSession,
 } from "./types";
@@ -33,16 +33,16 @@ export type DictationPhase<Place> =
 export interface DictationDependencies<Target> {
   page: DictationPage<Target>;
   clock: DictationClock;
-  /** Opens the microphone and starts to recognize it; rejects with a `DictationError`. */
-  open(language: DictationLanguage, onMessage: (message: DictationMessage) => void): Promise<DictationSession>;
+  /** Opens the microphone and starts to recognize it in one of `languages`; rejects with a `DictationError`. */
+  open(languages: DictationCandidates, onMessage: (message: DictationMessage) => void): Promise<DictationSession>;
 }
 
 /** Hears the user and writes the words where the caret is. One dictation runs at a time. */
 export interface DictationController<Place> {
   readonly phase: DictationPhase<Place>;
-  /** Starts to dictate. A running dictation finishes first. The caller puts the caret in a text before the call. */
-  start(place: Place, language: DictationLanguage): Promise<void>;
-  /** Hears the words after this call in `language`. */
+  /** Starts to dictate in one of `languages`. A running dictation finishes first. The caller puts the caret in a text before the call. */
+  start(place: Place, languages: DictationCandidates): Promise<void>;
+  /** Hears the open sentence and the words after it in `language`, for a guess that is wrong. */
   setLanguage(language: DictationLanguage): void;
   /** Closes the microphone. Resolves when the last words are in the text. */
   finish(): Promise<void>;
@@ -56,7 +56,10 @@ export interface DictationController<Place> {
 
 interface ActiveDictation<Place> {
   place: Place;
+  /** The language of the words, as far as it is known. */
   language: DictationLanguage;
+  /** The language the user picked, which ends the guessing. */
+  chosen: DictationLanguage | null;
   writer: DictationWriter;
   session: DictationSession | null;
   /** Shown once the dictation ended, for a microphone that stopped by itself. */
@@ -68,11 +71,18 @@ interface ActiveDictation<Place> {
   end(): void;
 }
 
-/** Creates a controller that reports each phase to `onPhase` and the loudness of the microphone to `onLevel`. */
+/**
+ * Creates a controller.
+ *
+ * @param onPhase Hears each phase.
+ * @param onLevel Hears the loudness of the microphone.
+ * @param onLanguage Hears the language the recognizer found in the voice.
+ */
 export function createDictationController<Place, Target>(
   { page, clock, open }: DictationDependencies<Target>,
   onPhase: (phase: DictationPhase<Place>) => void,
   onLevel: (level: number) => void = () => undefined,
+  onLanguage: (language: DictationLanguage) => void = () => undefined,
 ): DictationController<Place> {
   let phase: DictationPhase<Place> = { kind: "idle" };
   let active: ActiveDictation<Place> | null = null;
@@ -140,6 +150,12 @@ export function createDictationController<Place, Target>(
         if (message.level >= DICTATION_SOUND_LEVEL) dictation.lastSoundAt = clock.now();
         if (phase.kind === "listening") onLevel(message.level);
         return;
+      case "language":
+        // A guess can be on its way when the user picks a language.
+        if (dictation.chosen !== null && dictation.chosen !== message.language) return;
+        dictation.language = message.language;
+        onLanguage(message.language);
+        return;
       case "text":
         dictation.lastWordAt = clock.now();
         dictation.writer.receive(message.committed, message.pending);
@@ -175,7 +191,7 @@ export function createDictationController<Place, Target>(
     get phase() {
       return phase;
     },
-    async start(place, language) {
+    async start(place, languages) {
       const waited = finish();
       const token = attempt;
       await waited;
@@ -185,7 +201,8 @@ export function createDictationController<Place, Target>(
       const now = clock.now();
       const dictation: ActiveDictation<Place> = {
         place,
-        language,
+        language: languages[0],
+        chosen: null,
         writer: createDictationWriter(page, clock, () => dictation.language),
         session: null,
         failure: null,
@@ -199,7 +216,7 @@ export function createDictationController<Place, Target>(
       enter({ kind: "starting", place });
       let session: DictationSession;
       try {
-        session = await open(language, (message) => hear(dictation, message));
+        session = await open(languages, (message) => hear(dictation, message));
       } catch (error: unknown) {
         end(dictation, dictationFailureOf(error));
         return;
@@ -211,13 +228,13 @@ export function createDictationController<Place, Target>(
       dictation.session = session;
       dictation.lastSoundAt = dictation.lastWordAt = clock.now();
       enter({ kind: "listening", place, silent: false });
-      if (dictation.language !== language) changeLanguage(dictation, session);
+      if (dictation.chosen !== null) changeLanguage(dictation, session, dictation.chosen);
       schedule(dictation, () => tick(dictation), TICK_MS);
     },
     setLanguage(language) {
-      if (active === null || active.language === language) return;
-      active.language = language;
-      if (active.session !== null) changeLanguage(active, active.session);
+      if (active === null || active.chosen === language) return;
+      active.language = active.chosen = language;
+      if (active.session !== null) changeLanguage(active, active.session, language);
     },
     finish,
     refuse(place, failure) {
@@ -231,8 +248,12 @@ export function createDictationController<Place, Target>(
     },
   };
 
-  function changeLanguage(dictation: ActiveDictation<Place>, session: DictationSession): void {
-    session.setLanguage(dictation.language).catch((error: unknown) => {
+  function changeLanguage(
+    dictation: ActiveDictation<Place>,
+    session: DictationSession,
+    language: DictationLanguage,
+  ): void {
+    session.setLanguage(language).catch((error: unknown) => {
       if (active !== dictation || phase.kind !== "listening") return;
       session.cancel();
       end(dictation, dictationFailureOf(error));

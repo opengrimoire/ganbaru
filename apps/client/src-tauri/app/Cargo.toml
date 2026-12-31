@@ -26,7 +26,7 @@ ganbaru-calendar = { workspace = true }
 ganbaru-chat-contracts = { workspace = true }
 ganbaru-chat = { workspace = true }
 ganbaru-chat-services = { workspace = true }
-ganbaru-dictation = { workspace = true }
+ganbaru-dictation = { workspace = true, features = ["downloads"] }
 ganbaru-distractions = { workspace = true }
 ganbaru-distractions-services = { workspace = true }
 ganbaru-sync-network = { workspace = true }

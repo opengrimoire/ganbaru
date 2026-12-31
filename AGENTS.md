@@ -140,7 +140,7 @@ crates/
   ganbaru-chat-services/: Tauri-free Chat services of a host: provider settings and secrets, workspaces and terminals, agent runs, internal MCP tools, channels and organization, and background work
   ganbaru-chat/: Chat persistence, runtime, Git workspaces, checkpoints, review, and application services
   ganbaru-voice-capture/: Tauri-free Linux microphone listing, Ogg Opus voice capture, and speech samples for dictation through GStreamer with low-cut filtering and RNNoise noise suppression, used because WebKitGTK cannot record audio reliably; on Windows only speech samples from the system microphone, for dictation into other apps
-  ganbaru-dictation/: Tauri-free offline speech to text with the vendored TinyASR recognizer: the helper binary that runs one dictation, installed under /usr/lib/ganbaru/, its protocol, and the handle the app holds; the models are downloaded into models/ by builds
+  ganbaru-dictation/: Tauri-free offline speech to text with the vendored TinyASR recognizer: the helper binary that runs one dictation, installed under /usr/lib/ganbaru/, its protocol, and the handle the app holds; builds download the included models into models/, and the crate downloads the models of other languages on the device
   ganbaru-system-typing/: Tauri-free text entry at the caret of any app for dictation: a temporary IBus input method on Linux, UI Automation and typed characters on Windows
   ganbaru-working-folders/: Tauri-free working-folder IDs, bindings, and device-state operations
   ganbaru-contacts/: Tauri-free person key pairs, signed contact cards, request signatures, and trust kinds
@@ -300,7 +300,7 @@ Read `docs/testing/README.md` when changing tests, validation scripts, task orde
 
 ### Project philosophy
 
-- The project is donation-funded and does not sell a hosted service. Core behavior must not depend on project-operated infrastructure. Optional third-party integrations (YouTube, Spotify, update delivery, user-configured AI providers) may use their documented services. Product infrastructure such as sync must be user-provisioned and self-hostable, with setup guidance accessible to non-technical users and no project-operated lock-in.
+- The project is donation-funded and does not sell a hosted service. Core behavior must not depend on project-operated infrastructure. Optional third-party integrations (YouTube, Spotify, speech model downloads, update delivery, user-configured AI providers) may use their documented services. Product infrastructure such as sync must be user-provisioned and self-hostable, with setup guidance accessible to non-technical users and no project-operated lock-in.
 
 ### Development workflow
 
@@ -315,4 +315,4 @@ Read `docs/testing/README.md` when changing tests, validation scripts, task orde
   - Prefer official packages from standards bodies or well-known maintainers, and native browser APIs (Intl, Temporal, fetch) over libraries when effort is similar.
   - Use the Temporal API (via `@js-temporal/polyfill` until browsers ship it) for date and time handling.
   - Add dependencies only when actually needed and remove unused ones promptly.
-  - No analytics or telemetry. Core local behavior must work offline. Network access is limited to documented feature flows such as update checks, YouTube, Spotify, remote imports, and user-configured providers.
+  - No analytics or telemetry. Core local behavior must work offline. Network access is limited to documented feature flows such as update checks, YouTube, Spotify, speech models of added dictation languages, remote imports, and user-configured providers.

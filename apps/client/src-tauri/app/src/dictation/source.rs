@@ -1,12 +1,12 @@
 //! Where the audio of a dictation comes from, and where its recognizer runs, on each platform.
 
 use super::{DictationCommandError, Report};
-use ganbaru_dictation::{Dictation, Recognizer};
+use ganbaru_dictation::{Dictation, Recognizer, SpeechModels};
 use ganbaru_quick_notes::QuickNoteRecordingFile;
 use ganbaru_quick_notes::recordings;
 use std::path::Path;
 use std::sync::Arc;
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Manager, Runtime};
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub use ganbaru_voice_capture::SpeechCapture as Source;
@@ -19,34 +19,46 @@ pub enum Source {}
 #[cfg(not(target_os = "android"))]
 #[allow(clippy::unused_async)]
 pub async fn recognizer<R: Runtime>(
-    _app: &AppHandle<R>,
+    app: &AppHandle<R>,
 ) -> Result<Recognizer, DictationCommandError> {
-    Ok(Recognizer::installed()?)
+    Ok(Recognizer::installed(app.state::<SpeechModels>().folder())?)
 }
 
-/// The recognizer of this app: a thread that reads the models out of the installed package.
+/// The recognizer of this app: a thread that reads the included models out of the installed
+/// package.
 #[cfg(target_os = "android")]
 pub async fn recognizer<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<Recognizer, DictationCommandError> {
-    use ganbaru_dictation::{ModelBytes, RECOGNITION_MODEL_FILE, VOICE_MODEL_FILE};
+    use ganbaru_dictation::{
+        DETECTION_MODEL_FILE, SpeechModel, VOICE_MODEL_FILE,
+        engine::{IncludedModels, ModelFiles},
+    };
     use ganbaru_mobile_media::MobileMediaExt;
 
     let media = app.mobile_media();
-    let recognition = media
-        .asset_location(RECOGNITION_MODEL_FILE)
-        .await
-        .map_err(DictationCommandError::Unavailable)?;
-    let voice = media
-        .asset_location(VOICE_MODEL_FILE)
-        .await
-        .map_err(DictationCommandError::Unavailable)?;
-    Ok(Recognizer::InProcess(Arc::new(move || {
-        Ok(ModelBytes {
-            recognition: recognition.read()?,
-            voice: voice.read()?,
-        })
-    })))
+    let mut locations = Vec::new();
+    for file in [
+        SpeechModel::included().file(),
+        DETECTION_MODEL_FILE.into(),
+        VOICE_MODEL_FILE.into(),
+    ] {
+        let location = media
+            .asset_location(&file)
+            .await
+            .map_err(DictationCommandError::Unavailable)?;
+        locations.push((file, location));
+    }
+    Ok(Recognizer::InProcess(ModelFiles {
+        included: IncludedModels::Package(Arc::new(move |file| {
+            let (_, location) = locations
+                .iter()
+                .find(|(name, _)| name == file)
+                .ok_or_else(|| format!("the package has no model {file}"))?;
+            location.read()
+        })),
+        downloads: app.state::<SpeechModels>().folder(),
+    }))
 }
 
 /// Opens the microphone and feeds it to `dictation`. `requested` is the id of a microphone on

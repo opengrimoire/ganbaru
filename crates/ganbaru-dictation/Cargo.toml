@@ -11,6 +11,15 @@ rust-version.workspace = true
 default = ["engine"]
 # Links the recognizer. Desktop apps leave it out and run the helper binary instead.
 engine = ["dep:tinyasr"]
+# Downloads the models of the languages a person adds. Only the app does, never the helper.
+downloads = [
+    "dep:flate2",
+    "dep:ganbaru-atomic-files",
+    "dep:reqwest",
+    "dep:rustls",
+    "dep:sha2",
+    "dep:tokio",
+]
 
 [lib]
 doctest = false
@@ -24,9 +33,15 @@ required-features = ["engine"]
 workspace = true
 
 [dependencies]
+flate2 = { workspace = true, optional = true }
+ganbaru-atomic-files = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true, optional = true }
 tinyasr = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ganbaru-sandbox = { workspace = true }

@@ -200,7 +200,6 @@ export const quickNotes = {
     count: (count: number) => count === 1 ? "1 recording" : `${count} recordings`,
     limit: (count: number) => `A note can have up to ${count} recordings`,
     transcribe: "Transcribe recording",
-    spokenLanguage: "Spoken language",
     transcribing: "Transcribing recording",
     stopTranscribing: "Stop transcribing",
     transcribeFailed: "This recording could not be transcribed",

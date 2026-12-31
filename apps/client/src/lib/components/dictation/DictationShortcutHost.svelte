@@ -46,7 +46,7 @@
   }
 
   async function dictateElsewhere(): Promise<void> {
-    await dictateAnywhere(dictation.language, await preferredMicrophone(), {
+    await dictateAnywhere(dictation.candidates(), await preferredMicrophone(), {
       title: t("dictationShortcut.anywhere.title"),
       listening: t("dictationShortcut.anywhere.listening"),
       noSound: t("dictation.noSound"),

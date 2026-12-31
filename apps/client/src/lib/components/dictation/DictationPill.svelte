@@ -4,14 +4,16 @@
   import MicOff from "@lucide/svelte/icons/mic-off";
   import Square from "@lucide/svelte/icons/square";
   import Select from "$lib/components/ui/Select.svelte";
-  import { DICTATION_LANGUAGES, DICTATION_LANGUAGE_NAMES, isDictationLanguage } from "$lib/dictation/types";
+  import { dictationLanguageName, isDictationLanguage } from "$lib/dictation/languages";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getDictation } from "$lib/stores/dictation.svelte";
+  import { getDictationLanguages } from "$lib/stores/dictation-languages.svelte";
   import VoiceBars from "./VoiceBars.svelte";
 
   const { t } = getLocalization();
   const dictation = getDictation();
-  const languageOptions = DICTATION_LANGUAGES.map((language) => ({ value: language, label: DICTATION_LANGUAGE_NAMES[language] }));
+  const languages = getDictationLanguages();
+  const languageOptions = $derived(languages.usable.map((language) => ({ value: language, label: dictationLanguageName(language).nativeLabel })));
 
   const silent = $derived(dictation.phase.kind === "listening" && dictation.phase.silent);
 
@@ -46,7 +48,7 @@
       class="w-auto"
       value={dictation.language}
       options={languageOptions}
-      triggerLabel={dictation.language.toUpperCase()}
+      triggerLabel={dictation.language.split("-", 1)[0]?.toUpperCase()}
       ariaLabel={t("dictation.language")}
       onChange={(value) => { if (isDictationLanguage(value)) void dictation.chooseLanguage(value); }}
     />

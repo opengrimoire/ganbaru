@@ -58,6 +58,7 @@ pub(crate) fn helper_script(script: &str) -> (Recognizer, TestFolder) {
     let recognizer = Recognizer::Helper {
         program,
         models: folder.0.clone(),
+        downloads: None,
     };
     (recognizer, folder)
 }
@@ -67,8 +68,8 @@ pub(crate) fn helper_script(script: &str) -> (Recognizer, TestFolder) {
 fn scripted(script: &str) -> (Dictation, mpsc::Receiver<DictationEvent>, TestFolder) {
     let (recognizer, folder) = helper_script(script);
     let (sink, events) = collector();
-    let dictation =
-        Dictation::start(recognizer, Settings::live(Language::En), sink).expect("starts");
+    let dictation = Dictation::start(recognizer, Settings::live(vec![Language::ENGLISH]), sink)
+        .expect("starts");
     (dictation, events, folder)
 }
 
@@ -128,8 +129,9 @@ fn a_missing_helper_does_not_start() {
         Recognizer::Helper {
             program: "/nonexistent/ganbaru-dictation".into(),
             models: "/nonexistent".into(),
+            downloads: None,
         },
-        Settings::live(Language::En),
+        Settings::live(vec![Language::ENGLISH]),
         sink,
     );
     assert!(matches!(result, Err(DictationError::Failed(_))));
@@ -140,8 +142,11 @@ fn a_missing_helper_does_not_start() {
 fn a_recognizer_without_models_fails_the_dictation() {
     let (sink, events) = collector();
     let _dictation = Dictation::start(
-        Recognizer::InProcess(Arc::new(|| Err("no models".into()))),
-        Settings::live(Language::En),
+        Recognizer::InProcess(crate::engine::ModelFiles {
+            included: crate::engine::IncludedModels::Package(Arc::new(|_| Err("no models".into()))),
+            downloads: None,
+        }),
+        Settings::live(vec![Language::ENGLISH]),
         sink,
     )
     .expect("starts");

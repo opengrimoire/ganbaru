@@ -6,7 +6,7 @@ use super::system::Desk;
 use crate::dictation::{
     DictationCommandError, DictationSessions, Report, SessionEvent, SessionMessage, begin, source,
 };
-use ganbaru_dictation::{DictationEvent, Language, Phrasing, Settings, Word};
+use ganbaru_dictation::{DictationEvent, Language, Phrasing, Settings, SpeechModels, Word};
 use ganbaru_system_typing::{Place, TypingError};
 use serde::Serialize;
 use std::sync::Arc;
@@ -57,7 +57,8 @@ pub struct Status {
 
 /// What the user chose for the session.
 pub struct Choices {
-    pub language: Language,
+    /// The languages the user can speak, the most likely one first.
+    pub languages: Vec<Language>,
     pub input_id: Option<String>,
     pub texts: AnywhereTexts,
 }
@@ -110,7 +111,11 @@ fn dictate(
     })?;
     let result = Writing {
         desk,
-        language: choices.language,
+        language: choices
+            .languages
+            .first()
+            .copied()
+            .unwrap_or(Language::ENGLISH),
         phrasing: Phrasing::default(),
         course: Course::new(Instant::now(), Desk::ARRIVAL_LIMIT),
         pending: String::new(),
@@ -136,7 +141,10 @@ fn listen(
     let report: Report = Arc::new(move |message| {
         let _ = heard.send(Signal::Heard(message));
     });
-    let settings = Settings::live(choices.language);
+    let settings = Settings::live(
+        app.state::<SpeechModels>()
+            .usable(choices.languages.clone()),
+    );
     let (session, dictation) = begin(sessions, recognizer, settings, None, &report)?;
     match source::system_microphone(choices.input_id.as_deref(), dictation, report) {
         Ok(microphone) => {
@@ -152,6 +160,7 @@ fn listen(
 
 struct Writing {
     desk: Desk,
+    /// The language of the words that arrive.
     language: Language,
     phrasing: Phrasing,
     course: Course,
@@ -190,6 +199,7 @@ impl Writing {
                             self.phrasing.receive(committed, Vec::new());
                         }
                     }
+                    DictationEvent::Language { language } => self.language = language,
                     DictationEvent::Finished => {
                         self.write_last(signals);
                         return Ok(());

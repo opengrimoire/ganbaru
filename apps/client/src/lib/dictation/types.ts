@@ -1,14 +1,4 @@
-/** The languages the bundled speech recognizer understands, in the order menus show them. */
-export const DICTATION_LANGUAGES = ["en", "es", "it", "pt"] as const;
-export type DictationLanguage = (typeof DICTATION_LANGUAGES)[number];
-
-/** Each language in its own words, as language selectors show them. */
-export const DICTATION_LANGUAGE_NAMES: Readonly<Record<DictationLanguage, string>> = Object.freeze({
-  en: "English",
-  es: "Español",
-  it: "Italiano",
-  pt: "Português",
-});
+import type { DictationLanguage } from "./languages";
 
 /** A recognized word with its punctuation, and when it was said. */
 export interface DictationWord {
@@ -23,6 +13,8 @@ export interface DictationWord {
 /** What the recognizer and the microphone of a session report, in order. */
 export type DictationMessage =
   | { kind: "ready" }
+  /** The recognizer hears `language` from here on. The text that follows can replace pending words in another one. */
+  | { kind: "language"; language: DictationLanguage }
   /** New final words, and the words after them that can still change. `pending` replaces the earlier pending words. */
   | { kind: "text"; committed: DictationWord[]; pending: DictationWord[] }
   /** Seconds of a recording that are recognized. */
@@ -67,15 +59,10 @@ export function dictationFailureOf(error: unknown): DictationFailure {
 
 /** A session that hears one microphone or reads one recording. */
 export interface DictationSession {
-  /** Hears the audio after this call in `language`. */
+  /** Hears the open sentence again and everything after it in `language`, whatever language the voice seems to have. */
   setLanguage(language: DictationLanguage): Promise<void>;
   /** Stops the audio. The last words and a `finished` message follow. */
   finish(): Promise<void>;
   /** Stops at once. No message follows. */
   cancel(): void;
-}
-
-/** Whether `value` is the code of a language the recognizer understands. */
-export function isDictationLanguage(value: unknown): value is DictationLanguage {
-  return DICTATION_LANGUAGES.some((language) => language === value);
 }

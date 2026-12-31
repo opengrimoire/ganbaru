@@ -10,6 +10,7 @@
   import { languageOptions } from "$lib/i18n/language-options";
   import { browserLocaleCandidates } from "$lib/i18n/pre-vault-language";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import DictationLanguagesSetting from "$lib/components/dictation/DictationLanguagesSetting.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import ThemeList from "$lib/components/themes/ThemeList.svelte";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
@@ -136,6 +137,7 @@
         canReset={preferences.languagePreference !== "system"}
         onReset={() => void preferences.setLanguagePreference("system")}
       />
+      <DictationLanguagesSetting />
     </div>
   </section>
 </div>

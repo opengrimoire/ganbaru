@@ -1,6 +1,7 @@
 import type { DictationPage } from "./page";
 import { planDictationEdit, startDictationRun, type DictationRun } from "./run";
-import type { DictationLanguage, DictationWord } from "./types";
+import type { DictationLanguage } from "./languages";
+import type { DictationWord } from "./types";
 
 /** How long an editor may take to show an edit before a different text means that the caret moved. */
 export const DICTATION_SETTLE_MS = 150;

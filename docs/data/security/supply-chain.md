@@ -102,7 +102,7 @@ Attribution and license obligations still apply. Reimplement a small idea when c
 
 `third-party/` holds copies of reviewed source that a registry does not offer in the needed version. `third-party/README.md` records the origin, commit, reason, changes, and update steps of each copy. Its license is in the shipped notices like that of any other crate. cargo-audit sees no advisory for a copied crate, so check its upstream repository for security fixes before a release.
 
-The speech models are not in Git. The Tauri command wrapper downloads them before a build, at one fixed revision, and `apps/client/scripts/speech-models/` pins the digest of each archive and of each model. A build stops when a digest differs.
+The speech models are not in Git. The Tauri command wrapper downloads the ones that ship with the app before a build, at one fixed revision, and `apps/client/scripts/speech-models/` pins the digest of each archive and of each model. A build stops when a digest differs. The app downloads the models of other languages itself, and `crates/ganbaru-dictation/src/language.rs` pins their digests.
 
 ## Generated and downloaded artifacts
 

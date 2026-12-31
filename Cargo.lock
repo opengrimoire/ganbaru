@@ -2015,10 +2015,16 @@ dependencies = [
 name = "ganbaru-dictation"
 version = "0.1.0"
 dependencies = [
+ "flate2",
+ "ganbaru-atomic-files",
  "ganbaru-sandbox",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tinyasr",
+ "tokio",
 ]
 
 [[package]]

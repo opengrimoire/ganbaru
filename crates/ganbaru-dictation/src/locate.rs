@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::{RECOGNITION_MODEL_FILE, VOICE_MODEL_FILE};
+use crate::{DETECTION_MODEL_FILE, SpeechModel, VOICE_MODEL_FILE};
 
 #[cfg(windows)]
 const HELPER_FILE_NAME: &str = "ganbaru-dictation.exe";
@@ -60,9 +60,13 @@ fn candidates(folder: &Path) -> Vec<Installation> {
 
 fn is_complete(installation: &Installation) -> bool {
     installation.program.is_file()
-        && [RECOGNITION_MODEL_FILE, VOICE_MODEL_FILE]
-            .iter()
-            .all(|file| installation.models.join(file).is_file())
+        && [
+            SpeechModel::included().file().as_str(),
+            DETECTION_MODEL_FILE,
+            VOICE_MODEL_FILE,
+        ]
+        .iter()
+        .all(|file| installation.models.join(file).is_file())
 }
 
 #[cfg(test)]

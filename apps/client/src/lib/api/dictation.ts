@@ -2,10 +2,10 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { QuickNoteRecordingError, readQuickNoteRecording } from "$lib/api/quick-notes";
 import { createDictationAudioQueue } from "$lib/dictation/audio";
 import { decodeRecording, recordingAudio } from "$lib/dictation/recording-audio";
+import { isDictationLanguage, type DictationCandidates } from "$lib/dictation/languages";
 import {
   DictationError,
   type DictationFailure,
-  type DictationLanguage,
   type DictationMessage,
   type DictationSession,
   type DictationWord,
@@ -55,6 +55,9 @@ export function mapDictationMessage(value: unknown): DictationMessage {
         committed: words(row.committed, "dictation message.committed"),
         pending: words(row.pending, "dictation message.pending"),
       };
+    case "language":
+      if (!isDictationLanguage(row.language)) throw new Error("dictation message.language is invalid");
+      return { kind: "language", language: row.language };
     case "progress":
       return { kind: "progress", seconds: Math.max(0, finiteNumber(row.seconds, "dictation message.seconds")) };
     case "failed":
@@ -111,11 +114,12 @@ function cancelSession(session: number): void {
 /**
  * Hears the microphone the user prefers and streams the words to `onMessage`.
  *
+ * @param languages The languages the user may speak, the most likely one first.
  * @param webMicrophone Whether the webview reads the microphone, because the native side does not on this platform.
  * @throws DictationError When the microphone or the recognizer does not open.
  */
 export async function startDictation(
-  language: DictationLanguage,
+  languages: DictationCandidates,
   webMicrophone: boolean,
   onMessage: (message: DictationMessage) => void,
 ): Promise<DictationSession> {
@@ -132,7 +136,7 @@ export async function startDictation(
   const closeMicrophone = webMicrophone ? await openWebMicrophone(events) : () => undefined;
   try {
     const started = record(
-      await invokeDictation("dictation_start", { language, inputId: readPreferredVoiceInput(), onEvent: channel }),
+      await invokeDictation("dictation_start", { languages, inputId: readPreferredVoiceInput(), onEvent: channel }),
       "dictation start",
     );
     session = finiteNumber(started.session, "dictation start.session");
@@ -171,6 +175,7 @@ export async function startDictation(
 /**
  * Recognizes a voice recording. A later transcription stops this one.
  *
+ * @param languages The languages the speaker may use, the most likely one first.
  * @param onProgress Hears how many seconds of the recording are recognized.
  * @returns The words of the whole recording.
  * @throws DictationError When the recording cannot be read or recognized.
@@ -178,7 +183,7 @@ export async function startDictation(
  */
 export async function transcribeRecording(
   recording: QuickNoteRecordingFile,
-  language: DictationLanguage,
+  languages: DictationCandidates,
   onProgress: (seconds: number) => void,
   signal: AbortSignal,
 ): Promise<DictationWord[]> {
@@ -201,7 +206,7 @@ export async function transcribeRecording(
   try {
     const { sha256, contentType, byteSize } = recording;
     const started = record(
-      await invokeDictation("dictation_transcribe", { language, file: { sha256, contentType, byteSize }, onEvent: channel }),
+      await invokeDictation("dictation_transcribe", { languages, file: { sha256, contentType, byteSize }, onEvent: channel }),
       "dictation transcribe",
     );
     session = finiteNumber(started.session, "dictation transcribe.session");

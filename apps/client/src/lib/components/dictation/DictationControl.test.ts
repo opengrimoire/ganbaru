@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DictationError, type DictationLanguage, type DictationMessage } from "$lib/dictation/types";
+import type { DictationCandidates } from "$lib/dictation/languages";
+import { DictationError, type DictationMessage } from "$lib/dictation/types";
 
 interface OpenedSession {
-  language: DictationLanguage;
+  languages: DictationCandidates;
   send(message: DictationMessage): void;
 }
 
@@ -48,8 +49,8 @@ function say(session: OpenedSession, text: string): void {
 beforeEach(() => {
   localStorage.clear();
   opened.length = 0;
-  startMock.mockReset().mockImplementation(async (language: DictationLanguage, _web: boolean, send: OpenedSession["send"]) => {
-    opened.push({ language, send });
+  startMock.mockReset().mockImplementation(async (languages: DictationCandidates, _web: boolean, send: OpenedSession["send"]) => {
+    opened.push({ languages, send });
     return {
       setLanguage: async () => undefined,
       finish: async () => { send({ kind: "finished" }); },
@@ -117,11 +118,23 @@ describe("DictationControl", () => {
     expect(document.querySelector<HTMLTextAreaElement>("#last")?.value).toBe("Kept");
   });
 
-  it("dictates in the remembered language and remembers a new choice", async () => {
+  it("expects the last language first, shows the one it hears, and remembers it", async () => {
     localStorage.setItem("ganbaru-dictation-language", "it");
     show();
     button("Dictate").click();
-    expect((await heard(1)).language).toBe("it");
+    const session = await heard(1);
+    expect(session.languages).toEqual(["it", "en", "es", "pt"]);
+    expect(button("Dictation language").textContent).toContain("IT");
+    session.send({ kind: "language", language: "es" });
+    flushSync();
+    expect(button("Dictation language").textContent).toContain("ES");
+    expect(localStorage.getItem("ganbaru-dictation-language")).toBe("es");
+  });
+
+  it("remembers a language the user picks for a wrong guess", async () => {
+    show();
+    button("Dictate").click();
+    await heard(1);
     await getDictation().chooseLanguage("pt");
     flushSync();
     expect(localStorage.getItem("ganbaru-dictation-language")).toBe("pt");

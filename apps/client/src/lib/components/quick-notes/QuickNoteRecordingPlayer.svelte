@@ -9,6 +9,7 @@
 </script>
 
 <script lang="ts">
+  import Captions from "@lucide/svelte/icons/captions";
   import CirclePause from "@lucide/svelte/icons/circle-pause";
   import CirclePlay from "@lucide/svelte/icons/circle-play";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
@@ -20,12 +21,12 @@
   import { transcribeRecording } from "$lib/api/dictation";
   import { QuickNoteRecordingError, readQuickNoteRecording } from "$lib/api/quick-notes";
   import ProgressBar from "$lib/components/ui/ProgressBar.svelte";
-  import { dictationFailureOf, type DictationFailure, type DictationLanguage } from "$lib/dictation/types";
+  import { dictationFailureOf, type DictationFailure } from "$lib/dictation/types";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { formatPlaybackTime } from "$lib/music/playback";
   import { transcriptText } from "$lib/quick-notes/transcript";
   import type { QuickNoteRecording } from "$lib/quick-notes/types";
-  import QuickNoteTranscribeMenu from "./QuickNoteTranscribeMenu.svelte";
+  import { getDictation } from "$lib/stores/dictation.svelte";
 
   let {
     recording,
@@ -57,7 +58,7 @@
   type Transcription =
     | { kind: "idle" }
     | { kind: "running"; control: AbortController; seconds: number }
-    | { kind: "failed"; reason: DictationFailure | "no_speech"; language: DictationLanguage };
+    | { kind: "failed"; reason: DictationFailure | "no_speech" };
 
   let transcription = $state.raw<Transcription>({ kind: "idle" });
   let source = $state.raw<Source>({ kind: "idle" });
@@ -169,19 +170,19 @@
     if (audio) audio.currentTime = next / 1000;
   }
 
-  async function transcribe(language: DictationLanguage): Promise<void> {
+  async function transcribe(): Promise<void> {
     if (transcription.kind === "running") return;
     const control = new AbortController();
     const current = (): boolean => transcription.kind === "running" && transcription.control === control;
     transcription = { kind: "running", control, seconds: 0 };
     try {
-      const words = await transcribeRecording(recording, language, (seconds) => {
+      const words = await transcribeRecording(recording, getDictation().candidates(), (seconds) => {
         if (current()) transcription = { kind: "running", control, seconds };
       }, control.signal);
       if (!current()) return;
       const text = transcriptText(words);
       if (text === "") {
-        transcription = { kind: "failed", reason: "no_speech", language };
+        transcription = { kind: "failed", reason: "no_speech" };
         return;
       }
       transcription = { kind: "idle" };
@@ -193,7 +194,7 @@
         return;
       }
       console.warn("quick note recording could not be transcribed", error);
-      transcription = { kind: "failed", reason: dictationFailureOf(error), language };
+      transcription = { kind: "failed", reason: dictationFailureOf(error) };
     }
   }
 
@@ -270,7 +271,9 @@
         <Square class="size-4 fill-current" strokeWidth={1.5} aria-hidden="true" />
       </button>
     {:else if onTranscript}
-      <QuickNoteTranscribeMenu {buttonClass} {mobileLayout} onChoose={(language) => void transcribe(language)} />
+      <button class={buttonClass} type="button" aria-label={t("quickNotes.recordings.transcribe")} title={t("quickNotes.recordings.transcribe")} onclick={() => void transcribe()}>
+        <Captions class="size-5" strokeWidth={1.5} aria-hidden="true" />
+      </button>
     {/if}
     {#if onRemove}
       <button class={buttonClass} type="button" aria-label={t("quickNotes.recordings.remove")} title={t("quickNotes.recordings.remove")} onclick={onRemove}>
@@ -283,11 +286,11 @@
       <ProgressBar value={transcription.seconds > 0 && durationMs > 0 ? transcription.seconds * 1000 / durationMs : null} label={t("quickNotes.recordings.transcribing")} />
     </div>
   {:else if transcription.kind === "failed"}
-    {@const { reason, language } = transcription}
+    {@const { reason } = transcription}
     <div class={["flex items-center text-xs", mobileLayout ? "gap-1" : "gap-1.5"]}>
       <span class="min-w-0 flex-1 px-2 py-1" role={reason === "no_speech" ? "status" : "alert"}>{transcriptionFailure(reason)}</span>
       {#if reason !== "no_speech" && reason !== "unavailable"}
-        <button class={buttonClass} type="button" aria-label={t("common.retry")} title={t("common.retry")} onclick={() => void transcribe(language)}>
+        <button class={buttonClass} type="button" aria-label={t("common.retry")} title={t("common.retry")} onclick={() => void transcribe()}>
           <RotateCcw class="size-4" strokeWidth={1.5} aria-hidden="true" />
         </button>
       {/if}

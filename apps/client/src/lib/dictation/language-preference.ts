@@ -1,4 +1,9 @@
-import { isDictationLanguage, type DictationLanguage } from "./types";
+import {
+  dictationLanguageOfLocale,
+  isDictationLanguage,
+  type DictationCandidates,
+  type DictationLanguage,
+} from "./languages";
 
 /** Device-local key of the language the user last dictated in. */
 export const DICTATION_LANGUAGE_STORAGE_KEY = "ganbaru-dictation-language";
@@ -11,24 +16,28 @@ function defaultStorage(): DictationLanguageStorage | null {
 }
 
 /**
- * The language to dictate in: the last choice on this device, else the first of `locales` the recognizer understands,
- * else English.
+ * The languages to expect in a dictation. The first one is the last one heard on this device, else the first of
+ * `locales` that is enabled, else English.
+ *
+ * @param enabled The languages the user dictates in.
  */
-export function readDictationLanguage(
+export function readDictationCandidates(
+  enabled: readonly DictationLanguage[],
   locales: readonly string[],
   storage: DictationLanguageStorage | null = defaultStorage(),
-): DictationLanguage {
-  let chosen: string | null = null;
+): DictationCandidates {
+  let last: string | null = null;
   try {
-    chosen = storage?.getItem(DICTATION_LANGUAGE_STORAGE_KEY) ?? null;
+    last = storage?.getItem(DICTATION_LANGUAGE_STORAGE_KEY) ?? null;
   } catch {
-    // Storage the webview refuses behaves like a device without a choice.
+    // Storage the webview refuses behaves like a device where nobody dictated.
   }
-  if (isDictationLanguage(chosen)) return chosen;
-  return locales.map((locale) => locale.toLowerCase().split("-")[0]).find(isDictationLanguage) ?? "en";
+  const likely = [last, ...locales.map(dictationLanguageOfLocale)]
+    .find((language): language is DictationLanguage => isDictationLanguage(language) && enabled.includes(language)) ?? "en";
+  return [likely, ...enabled.filter((language) => language !== likely)];
 }
 
-/** Remembers the language the user chose; returns whether the choice was stored. */
+/** Remembers the language the user spoke; returns whether it was stored. */
 export function writeDictationLanguage(
   language: DictationLanguage,
   storage: DictationLanguageStorage | null = defaultStorage(),

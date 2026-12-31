@@ -104,7 +104,8 @@ impl<S: Send + 'static> Dictations<S> {
         listener: impl FnOnce(u64) -> Listener,
     ) -> Result<(u64, Arc<Dictation>), DictationError> {
         // Its microphone is free before the next session opens one.
-        let running = self.lock().of(settings.mode).take();
+        let mode = settings.mode;
+        let running = self.lock().of(mode).take();
         replace(running);
 
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
@@ -130,7 +131,7 @@ impl<S: Send + 'static> Dictations<S> {
         // A session that fails at once waits here until it is in its slot.
         let mut slots = self.lock();
         let dictation = Arc::new(Dictation::start(recognizer, settings, sink)?);
-        let raced = slots.of(settings.mode).replace(Session {
+        let raced = slots.of(mode).replace(Session {
             id,
             dictation: Arc::clone(&dictation),
             source: None,
@@ -268,7 +269,7 @@ mod tests {
     #[test]
     fn finishing_stops_the_source_and_ends_the_session() {
         let sessions = Dictations::default();
-        let run = begin(&sessions, Settings::live(Language::En), LISTENS);
+        let run = begin(&sessions, Settings::live(vec![Language::ENGLISH]), LISTENS);
         let (sender, stopped) = mpsc::channel();
         assert!(sessions.attach(run.id, Source(sender)));
         sessions.push(run.id, &[0; 100]).expect("takes audio");
@@ -286,10 +287,10 @@ mod tests {
     #[test]
     fn another_live_session_stops_the_running_one_and_tells_it() {
         let sessions = Dictations::default();
-        let first = begin(&sessions, Settings::live(Language::En), LISTENS);
+        let first = begin(&sessions, Settings::live(vec![Language::ENGLISH]), LISTENS);
         let (sender, stopped) = mpsc::channel();
         assert!(sessions.attach(first.id, Source(sender)));
-        let second = begin(&sessions, Settings::live(Language::Es), LISTENS);
+        let second = begin(&sessions, Settings::live(vec![Language::ENGLISH]), LISTENS);
         assert_eq!(stopped.try_recv(), Ok("source stopped"));
         assert_eq!(first.replaced.try_recv(), Ok(()));
         assert_ne!(first.id, second.id);
@@ -300,8 +301,12 @@ mod tests {
     #[test]
     fn a_recording_and_live_speech_run_side_by_side() {
         let sessions = Dictations::default();
-        let recording = begin(&sessions, Settings::recording(Language::En), LISTENS);
-        let live = begin(&sessions, Settings::live(Language::En), LISTENS);
+        let recording = begin(
+            &sessions,
+            Settings::recording(vec![Language::ENGLISH]),
+            LISTENS,
+        );
+        let live = begin(&sessions, Settings::live(vec![Language::ENGLISH]), LISTENS);
         assert!(recording.replaced.try_recv().is_err());
         assert!(sessions.cancel(live.id));
         sessions.finish(recording.id).expect("finishes");
@@ -314,7 +319,7 @@ mod tests {
     #[test]
     fn a_failure_stops_the_source() {
         let sessions = Dictations::default();
-        let run = begin(&sessions, Settings::live(Language::En), "exit 1");
+        let run = begin(&sessions, Settings::live(vec![Language::ENGLISH]), "exit 1");
         let (sender, stopped) = mpsc::channel();
         // The failure can come before or after the source; it stops in both orders.
         sessions.attach(run.id, Source(sender));

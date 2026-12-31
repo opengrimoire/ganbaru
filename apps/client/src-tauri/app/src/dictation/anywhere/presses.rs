@@ -107,7 +107,7 @@ pub fn press(app: &AppHandle) {
 /// Starts the dictation that the last press asked for.
 pub fn answer(
     app: &AppHandle,
-    language: Language,
+    languages: Vec<Language>,
     input_id: Option<String>,
     texts: AnywhereTexts,
 ) -> Result<(), DictationCommandError> {
@@ -117,7 +117,7 @@ pub fn answer(
         return Err(DictationCommandError::Ended);
     }
     let choices = Choices {
-        language,
+        languages,
         input_id,
         texts,
     };

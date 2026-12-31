@@ -1449,6 +1449,10 @@
     {@const DictationToastHost = module.default}
     <DictationToastHost />
   {/await}
+  {#await import("$lib/components/dictation/DictationModelsHost.svelte") then module}
+    {@const DictationModelsHost = module.default}
+    <DictationModelsHost host={isMainWindow} />
+  {/await}
   {#if BUILD_PLATFORM === "linux" || BUILD_PLATFORM === "windows"}
     {#await import("$lib/components/dictation/DictationShortcutHost.svelte") then module}
       {@const DictationShortcutHost = module.default}

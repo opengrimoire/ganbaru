@@ -22,6 +22,8 @@ struct Run {
     shown: String,
     /// What separates the next word from the text before it.
     gap: &'static str,
+    /// The character before the pending words, when it is known.
+    last: Option<char>,
     /// Whether the next word starts in lowercase.
     lower: bool,
     /// Words said before this time, in seconds, stand somewhere else.
@@ -61,6 +63,7 @@ impl Phrasing {
                     || if self.run.until > 0.0 { " " } else { "" },
                     gap_after,
                 ),
+                last: before.and_then(|before| before.chars().next_back()),
                 lower: before.is_some_and(ends_mid_sentence),
                 from: self.run.until,
                 until: self.run.until,
@@ -73,13 +76,16 @@ impl Phrasing {
 
         let mut commit = String::new();
         let mut shown = String::new();
+        let mut previous = run.last;
         for (index, word) in committed.iter().chain(&pending).enumerate() {
             let part = if index < committed.len() {
                 &mut commit
             } else {
                 &mut shown
             };
-            if !word.join {
+            let unspaced = previous.is_some_and(is_unspaced)
+                || word.text.chars().next().is_some_and(is_unspaced);
+            if !word.join && !unspaced {
                 part.push_str(if index == 0 { run.gap } else { " " });
             }
             if index == 0 && run.lower {
@@ -87,12 +93,14 @@ impl Phrasing {
             } else {
                 part.push_str(&word.text);
             }
+            previous = word.text.chars().next_back().or(previous);
         }
         if commit.is_empty() && shown == run.shown {
             return None;
         }
         if !committed.is_empty() {
             run.gap = " ";
+            run.last = commit.chars().next_back();
             run.lower = false;
         }
         run.shown.clone_from(&shown);
@@ -128,7 +136,12 @@ fn ends_mid_sentence(before: &str) -> bool {
     }
     let text =
         before.trim_end_matches(|c: char| c.is_whitespace() || "\"'”’»)]}([{¿¡“«‘".contains(c));
-    !text.is_empty() && !text.ends_with(['.', '!', '?', '…', ':'])
+    !text.is_empty() && !text.ends_with(['.', '!', '?', '…', ':', '։'])
+}
+
+/// Whether `c` belongs to Chinese or Japanese text, which has no spaces.
+fn is_unspaced(c: char) -> bool {
+    matches!(c, '\u{3000}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}')
 }
 
 fn gap_after(before: &str) -> &'static str {
@@ -138,15 +151,21 @@ fn gap_after(before: &str) -> &'static str {
     }
 }
 
+/// Language that writes every noun with a capital, which therefore says nothing about sentences.
+const CAPITAL_NOUNS: &str = "de";
+
 /// Lowercases the first letter of a word the recognizer capitalized as the start of a sentence.
 fn lower_first_letter(text: &str, language: Language) -> String {
     let keep = || text.to_owned();
+    if language.code() == CAPITAL_NOUNS {
+        return keep();
+    }
     let Some((at, first)) = text.char_indices().find(|(_, c)| c.is_alphabetic()) else {
         return keep();
     };
     let rest = &text[at + first.len_utf8()..];
     let second = rest.chars().next();
-    let pronoun = language == Language::En
+    let pronoun = language == Language::ENGLISH
         && at == 0
         && first == 'I'
         && second.is_none_or(|c| !c.is_alphabetic());
@@ -160,6 +179,10 @@ fn lower_first_letter(text: &str, language: Language) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn language(code: &str) -> Language {
+        Language::from_code(code).expect("is listed")
+    }
 
     /// Words of 0.4 seconds each, one after another from `start`. A leading `+` joins a word to the
     /// one before it.
@@ -234,7 +257,7 @@ mod tests {
 
     #[test]
     fn final_words_replace_the_pending_ones() {
-        let mut page = Page::new("", Language::En);
+        let mut page = Page::new("", Language::ENGLISH);
         page.hear("", "The whether");
         assert_eq!(
             (page.text.as_str(), page.pending.as_str()),
@@ -254,10 +277,10 @@ mod tests {
 
     #[test]
     fn an_unchanged_text_needs_no_write() {
-        let mut page = Page::new("", Language::En);
-        assert_eq!(page.phrasing.next(1, None, Language::En), None);
+        let mut page = Page::new("", Language::ENGLISH);
+        assert_eq!(page.phrasing.next(1, None, Language::ENGLISH), None);
         page.hear("", "Hello");
-        assert_eq!(page.phrasing.next(1, None, Language::En), None);
+        assert_eq!(page.phrasing.next(1, None, Language::ENGLISH), None);
         // Taking a pending word back is a change.
         page.hear("", "");
         assert_eq!(page.shown(), "");
@@ -273,25 +296,47 @@ mod tests {
             ("One\n", "One\nNext"),
         ] {
             assert_eq!(
-                Page::new(before, Language::En).hear("", "Next").shown(),
+                Page::new(before, Language::ENGLISH)
+                    .hear("", "Next")
+                    .shown(),
                 after
             );
         }
     }
 
     #[test]
+    fn chinese_and_japanese_text_gets_no_spaces() {
+        let mut page = Page::new("你好。", language("zh-Hans"));
+        assert_eq!(page.hear("世界", "再见").shown(), "你好。世界再见");
+        assert_eq!(
+            page.hear("再见", "Hello world").shown(),
+            "你好。世界再见Hello world"
+        );
+        assert_eq!(
+            Page::new("Hi", language("ja")).hear("", "世界").shown(),
+            "Hi世界"
+        );
+    }
+
+    #[test]
     fn the_first_word_fits_the_sentence_it_continues() {
-        let mut page = Page::new("mañana voy", Language::Es);
+        let mut page = Page::new("mañana voy", language("es"));
         assert_eq!(page.hear("", "Al").shown(), "mañana voy al");
         assert_eq!(
             page.hear("Al mercado.", "Luego").shown(),
             "mañana voy al mercado. Luego"
         );
         for (before, language, said, after) in [
-            ("and then", Language::En, "I'm sure", "and then I'm sure"),
-            ("the", Language::En, "NASA launch", "the NASA launch"),
-            ("poi", Language::It, "I ragazzi", "poi i ragazzi"),
-            ("y", Language::Es, "¿Él viene?", "y ¿él viene?"),
+            (
+                "and then",
+                Language::ENGLISH,
+                "I'm sure",
+                "and then I'm sure",
+            ),
+            ("the", Language::ENGLISH, "NASA launch", "the NASA launch"),
+            ("poi", language("it"), "I ragazzi", "poi i ragazzi"),
+            ("und", language("de"), "Hunde bellen", "und Hunde bellen"),
+            ("y", language("es"), "¿Él viene?", "y ¿él viene?"),
         ] {
             assert_eq!(Page::new(before, language).hear(said, "").text, after);
         }
@@ -299,7 +344,7 @@ mod tests {
 
     #[test]
     fn words_that_stayed_in_one_text_do_not_repeat_in_the_next() {
-        let mut page = Page::new("", Language::En);
+        let mut page = Page::new("", Language::ENGLISH);
         page.hear("One", "two");
         assert_eq!(page.leave("Dear"), "One two");
         // `two` becomes final after the caret left.
@@ -314,7 +359,9 @@ mod tests {
         phrasing.receive(words("Hello", 0.0), Vec::new());
         phrasing.receive(words("there", 0.4), words("friend", 0.8));
         assert!(phrasing.has_waiting());
-        let passage = phrasing.next(3, None, Language::En).expect("has words");
+        let passage = phrasing
+            .next(3, None, Language::ENGLISH)
+            .expect("has words");
         assert_eq!(
             (passage.commit.as_str(), passage.pending.as_str()),
             ("Hello there", " friend")
@@ -329,7 +376,9 @@ mod tests {
         for (visit, expected) in [(1, "Hello"), (2, " Hello")] {
             #[allow(clippy::cast_precision_loss)]
             phrasing.receive(words("Hello", visit as f32), Vec::new());
-            let passage = phrasing.next(visit, None, Language::En).expect("has words");
+            let passage = phrasing
+                .next(visit, None, Language::ENGLISH)
+                .expect("has words");
             assert_eq!(passage.commit, expected);
             phrasing.written(passage);
         }

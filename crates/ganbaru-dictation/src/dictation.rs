@@ -20,34 +20,35 @@ const QUEUED_BLOCKS: usize = 1_200;
 /// Receives events on a thread of the dictation.
 pub type EventSink = Box<dyn FnMut(DictationEvent) + Send>;
 
-/// Both models in memory.
-#[cfg(feature = "engine")]
-pub struct ModelBytes {
-    pub recognition: Vec<u8>,
-    pub voice: Vec<u8>,
-}
-
 /// Where the recognizer runs.
 #[derive(Clone)]
 pub enum Recognizer {
-    /// In a helper process with the models of `models`.
-    Helper { program: PathBuf, models: PathBuf },
-    /// On a thread of this process, with the models the function reads.
+    /// In a helper process.
+    Helper {
+        program: PathBuf,
+        /// Folder of the models that come with the app.
+        models: PathBuf,
+        /// Folder of the models that the app downloaded.
+        downloads: Option<PathBuf>,
+    },
+    /// On a thread of this process.
     #[cfg(feature = "engine")]
-    InProcess(Arc<dyn Fn() -> Result<ModelBytes, String> + Send + Sync>),
+    InProcess(crate::engine::ModelFiles),
 }
 
 impl Recognizer {
-    /// The helper process of this installation.
+    /// The helper process of this installation, with the folder of the downloaded models when it
+    /// exists.
     ///
     /// # Errors
     ///
     /// Fails when this build does not include the helper or its models.
-    pub fn installed() -> Result<Self, DictationError> {
+    pub fn installed(downloads: Option<PathBuf>) -> Result<Self, DictationError> {
         let installation = installation().map_err(DictationError::Unavailable)?;
         Ok(Self::Helper {
             program: installation.program,
             models: installation.models,
+            downloads,
         })
     }
 }
@@ -113,16 +114,24 @@ impl Dictation {
         let shared = Arc::new(Shared::default());
         let (sender, inputs) = sync_channel(QUEUED_BLOCKS);
         match recognizer {
-            Recognizer::Helper { program, models } => start_helper(
+            Recognizer::Helper {
+                program,
+                models,
+                downloads,
+            } => start_helper(
                 &program,
-                &Invocation { models, settings },
+                &Invocation {
+                    models,
+                    downloads,
+                    settings,
+                },
                 inputs,
                 Arc::clone(&shared),
                 sink,
             )?,
             #[cfg(feature = "engine")]
-            Recognizer::InProcess(models) => {
-                start_thread(models, settings, inputs, Arc::clone(&shared), sink)?;
+            Recognizer::InProcess(files) => {
+                start_thread(files, settings, inputs, Arc::clone(&shared), sink)?;
             }
         }
         Ok(Self {
@@ -153,7 +162,7 @@ impl Dictation {
         Ok(())
     }
 
-    /// Hears the audio after this call in `language`.
+    /// Hears the words that are still pending and the audio after this call in `language`.
     ///
     /// # Errors
     ///
@@ -314,7 +323,7 @@ impl Drop for StopOnDrop {
 
 #[cfg(feature = "engine")]
 fn start_thread(
-    models: Arc<dyn Fn() -> Result<ModelBytes, String> + Send + Sync>,
+    files: crate::engine::ModelFiles,
     settings: Settings,
     inputs: Receiver<Input>,
     shared: Arc<Shared>,
@@ -329,14 +338,8 @@ fn start_thread(
                 }
             };
             let mut next = || inputs.recv().ok().filter(|_| !shared.is_cancelled());
-            let result = (|| {
-                let bytes = models()?;
-                let mut loaded = crate::engine::load_bytes(&bytes.recognition, &bytes.voice)?;
-                drop(bytes);
-                report(DictationEvent::Ready { confined: false });
-                crate::engine::run(&mut loaded, settings, &mut next, &mut report)
-            })();
-            if let Err(message) = result {
+            let ended = crate::engine::run(files, &settings, false, &mut next, &mut report);
+            if let Err(message) = ended {
                 report(DictationEvent::Failed { message });
             }
         })

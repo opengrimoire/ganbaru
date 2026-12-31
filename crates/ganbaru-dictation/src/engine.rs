@@ -1,124 +1,208 @@
-//! The recognizer itself: loading the models and turning audio into words.
+//! The recognizer itself: loading the models, finding out the language, and turning audio into
+//! words.
 
-use std::path::Path;
+mod ear;
+mod live;
 
-use tinyasr::{DEFAULT_BEAM, Event, Files, Models, Options, Session, Transcription};
+use std::path::PathBuf;
+use std::sync::Arc;
 
+use tinyasr::{DEFAULT_BEAM, Files, Models, Transcription, lid};
+
+use crate::language::{Language, SpeechModel};
 use crate::protocol::Input;
 use crate::{
-    DictationEvent, Language, Mode, RECOGNITION_MODEL_FILE, SAMPLE_RATE, Settings,
-    VOICE_MODEL_FILE, Word,
+    DETECTION_MODEL_FILE, DictationEvent, Mode, SAMPLE_RATE, Settings, VOICE_MODEL_FILE, Word,
 };
+use ear::Detector;
 
-/// Loads both models from `folder`. The recognition model is read one tensor at a time.
-///
-/// # Errors
-///
-/// Fails when a file is missing or is not a model.
-pub fn load_folder(folder: &Path) -> Result<Models, String> {
-    Models::load_file(
-        folder.join(RECOGNITION_MODEL_FILE),
-        folder.join(VOICE_MODEL_FILE),
-    )
-    .map_err(|error| format!("load the speech models: {error}"))
+/// Reads one included model file by its name.
+pub type ReadModel = Arc<dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync>;
+
+/// Where the files that come with the app are.
+#[derive(Clone)]
+pub enum IncludedModels {
+    Folder(PathBuf),
+    /// Inside the app package, which only the function can read.
+    Package(ReadModel),
 }
 
-/// Loads both models from memory.
-///
-/// # Errors
-///
-/// Fails when the bytes are not models.
-pub fn load_bytes(recognition: &[u8], voice: &[u8]) -> Result<Models, String> {
-    Models::load(Files {
-        asr: recognition,
-        vad: voice,
-    })
-    .map_err(|error| format!("load the speech models: {error}"))
+/// Where the model files are.
+#[derive(Clone)]
+pub struct ModelFiles {
+    pub included: IncludedModels,
+    /// Folder of the models that the app downloaded.
+    pub downloads: Option<PathBuf>,
 }
 
-/// Recognizes the audio that `next` delivers until it finishes, and reports to `emit`. `None` from
-/// `next` cancels: nothing more is recognized or reported.
-///
-/// # Errors
-///
-/// Fails when the models do not have a requested language.
-pub fn run(
-    models: &mut Models,
-    settings: Settings,
-    next: &mut dyn FnMut() -> Option<Input>,
-    emit: &mut dyn FnMut(DictationEvent),
-) -> Result<(), String> {
-    models.set_threads(settings.threads);
-    match settings.mode {
-        Mode::Live { low_cpu } => live(models, settings.language, low_cpu, next, emit),
-        Mode::Recording => recording(models, settings.language, next, emit),
+impl ModelFiles {
+    fn read(&self, file: &str) -> Result<Vec<u8>, String> {
+        match &self.included {
+            IncludedModels::Folder(folder) => {
+                std::fs::read(folder.join(file)).map_err(|error| unloaded(file, error))
+            }
+            IncludedModels::Package(read) => read(file),
+        }
+    }
+
+    fn load(&self, model: &SpeechModel) -> Result<Models, String> {
+        let downloaded = if model.is_included() {
+            None
+        } else {
+            let folder = self.downloads.as_ref();
+            Some(folder.ok_or_else(|| unloaded(model.name, "no folder of downloads"))?)
+        };
+        match &self.included {
+            // Read one tensor at a time, so the file is never in memory beside the model.
+            IncludedModels::Folder(included) => Models::load_file(
+                downloaded.unwrap_or(included).join(model.file()),
+                included.join(VOICE_MODEL_FILE),
+            ),
+            IncludedModels::Package(read) => {
+                let recognition = match downloaded {
+                    Some(folder) => std::fs::read(folder.join(model.file()))
+                        .map_err(|error| unloaded(model.name, error))?,
+                    None => read(&model.file())?,
+                };
+                Models::load(Files {
+                    asr: &recognition,
+                    vad: &read(VOICE_MODEL_FILE)?,
+                })
+            }
+        }
+        .map_err(|error| unloaded(model.name, error))
+    }
+
+    fn load_detector(&self) -> Result<lid::Model, String> {
+        let mut detector = lid::Model::from_bytes(&self.read(DETECTION_MODEL_FILE)?)
+            .map_err(|error| unloaded(DETECTION_MODEL_FILE, error))?;
+        detector
+            .set_vad(&self.read(VOICE_MODEL_FILE)?)
+            .map_err(|error| unloaded(VOICE_MODEL_FILE, error))?;
+        Ok(detector)
     }
 }
 
-fn live(
-    models: &Models,
-    mut language: Language,
-    low_cpu: bool,
+fn unloaded(what: &str, error: impl std::fmt::Display) -> String {
+    format!("load the speech models: {what}: {error}")
+}
+
+/// The speech model in memory. One is loaded at a time.
+struct Library {
+    files: ModelFiles,
+    threads: usize,
+    loaded: Option<(&'static SpeechModel, Models)>,
+}
+
+impl Library {
+    /// The model that hears `language`.
+    fn hearing(&mut self, language: Language) -> Result<&Models, String> {
+        let model = language.model();
+        let current = self.loaded.take().filter(|(loaded, _)| *loaded == model);
+        let current = match current {
+            Some(current) => current,
+            None => {
+                let mut models = self.files.load(model)?;
+                models.set_threads(self.threads);
+                (model, models)
+            }
+        };
+        Ok(&self.loaded.insert(current).1)
+    }
+}
+
+/// Loads the models, then recognizes the audio that `next` delivers until it finishes, and reports
+/// to `emit`. `None` from `next` cancels: nothing more is recognized or reported. `confined` is
+/// what [`DictationEvent::Ready`] reports.
+///
+/// # Errors
+///
+/// Fails when a model file is missing or is not a model, or when there is no language to hear.
+pub fn run(
+    files: ModelFiles,
+    settings: &Settings,
+    confined: bool,
     next: &mut dyn FnMut() -> Option<Input>,
     emit: &mut dyn FnMut(DictationEvent),
 ) -> Result<(), String> {
-    let mut heard_samples = 0_usize;
-    // Each pass of this loop hears one language.
-    loop {
-        let options = Options {
-            low_cpu,
-            ..Options::default()
-        };
-        let mut session = Session::new(models, language.code(), options)?;
-        let mut text = LiveText::starting_at(seconds(heard_samples));
+    let preferred = *settings
+        .languages
+        .first()
+        .ok_or("a dictation needs a language")?;
+    let detector = if Detector::is_needed(&settings.languages) {
+        let mut model = files.load_detector()?;
+        model.set_threads(settings.threads);
+        Some(Detector::new(model, settings.languages.clone()))
+    } else {
+        None
+    };
+    let mut library = Library {
+        files,
+        threads: settings.threads,
+        loaded: None,
+    };
+    library.hearing(preferred)?;
+    emit(DictationEvent::Ready { confined });
+    match settings.mode {
+        Mode::Live { low_cpu } => {
+            live::hear(&mut library, detector, preferred, low_cpu, next, emit)
+        }
+        Mode::Recording => recording(&mut library, detector, preferred, next, emit),
+    }
+}
+
+/// Speech that settles the language of a recording.
+const RECORDING_SPEECH: usize = 10 * SAMPLE_RATE as usize;
+/// Audio of a recording after which its language is settled with the speech it has.
+const RECORDING_WAIT: usize = 60 * SAMPLE_RATE as usize;
+/// New audio of a recording between two looks for speech.
+const RECORDING_LOOK: usize = 10 * SAMPLE_RATE as usize;
+
+fn recording(
+    library: &mut Library,
+    detector: Option<Detector>,
+    mut language: Language,
+    next: &mut dyn FnMut() -> Option<Input>,
+    emit: &mut dyn FnMut(DictationEvent),
+) -> Result<(), String> {
+    let mut audio = Vec::new();
+    let mut finished = false;
+    if let Some(detector) = detector {
+        let mut looked_at = 0;
         loop {
             match next() {
                 None => return Ok(()),
-                Some(Input::Audio(audio)) => {
-                    let samples = samples(&audio);
-                    heard_samples += samples.len();
-                    if let Some(event) = text.apply(session.push(&samples)) {
-                        emit(event);
-                    }
-                }
-                Some(Input::Language(other)) if other == language => {}
-                Some(Input::Language(other)) => {
-                    emit(text.finish(session.finish()));
-                    language = other;
-                    break;
-                }
-                Some(Input::Finish) => {
-                    emit(text.finish(session.finish()));
-                    emit(DictationEvent::Finished);
-                    return Ok(());
-                }
+                Some(Input::Audio(bytes)) => audio.extend(samples(&bytes)),
+                Some(Input::Language(_)) => return Err(ONE_LANGUAGE.into()),
+                Some(Input::Finish) => finished = true,
+            }
+            if !finished && audio.len() < looked_at + RECORDING_LOOK {
+                continue;
+            }
+            looked_at = audio.len();
+            if finished
+                || audio.len() >= RECORDING_WAIT
+                || detector.speech(&audio) >= RECORDING_SPEECH
+            {
+                break;
             }
         }
+        if let Some((heard, _)) = detector.detect(&audio) {
+            language = heard;
+        }
+        emit(DictationEvent::Language { language });
     }
-}
-
-fn recording(
-    models: &Models,
-    language: Language,
-    next: &mut dyn FnMut() -> Option<Input>,
-    emit: &mut dyn FnMut(DictationEvent),
-) -> Result<(), String> {
-    let mut transcription = Transcription::new(models, language.code(), DEFAULT_BEAM)?;
+    let mut transcription = Transcription::new(
+        library.hearing(language)?,
+        language.in_model(),
+        DEFAULT_BEAM,
+    )?;
+    transcription.push(&audio);
+    drop(audio);
     loop {
-        let finished = match next() {
-            None => return Ok(()),
-            Some(Input::Audio(audio)) => {
-                transcription.push(&samples(&audio));
-                false
-            }
-            Some(Input::Language(_)) => {
-                return Err("a recording is recognized in one language".into());
-            }
-            Some(Input::Finish) => {
-                transcription.finish();
-                true
-            }
-        };
+        if finished {
+            transcription.finish();
+        }
         while let Some(words) = transcription.next() {
             emit(DictationEvent::Text {
                 committed: words.into_iter().map(|word| shifted(word, 0.0)).collect(),
@@ -132,63 +216,16 @@ fn recording(
             emit(DictationEvent::Finished);
             return Ok(());
         }
-    }
-}
-
-/// The words of one live session, timed from the start of the whole dictation.
-struct LiveText {
-    start: f32,
-    pending: Vec<Word>,
-}
-
-impl LiveText {
-    fn starting_at(start: f32) -> Self {
-        Self {
-            start,
-            pending: Vec::new(),
-        }
-    }
-
-    /// The change that `events` make, or `None` when they change nothing.
-    fn apply(&mut self, events: Vec<Event>) -> Option<DictationEvent> {
-        let mut committed = Vec::new();
-        let mut changed = false;
-        for event in events {
-            match event {
-                Event::Commit(words) => {
-                    changed = true;
-                    committed.extend(words.into_iter().map(|word| shifted(word, self.start)));
-                }
-                Event::Partial { open, tail } => {
-                    changed = true;
-                    self.pending = open
-                        .into_iter()
-                        .chain(tail)
-                        .map(|word| shifted(word, self.start))
-                        .collect();
-                }
-                // Replace exists only with a paragraph model, and Eou is diagnostics.
-                Event::Replace(_) | Event::Eou { .. } => {}
-            }
-        }
-        changed.then(|| DictationEvent::Text {
-            committed,
-            pending: self.pending.clone(),
-        })
-    }
-
-    /// The last change of a finished session, which leaves nothing pending.
-    fn finish(mut self, events: Vec<Event>) -> DictationEvent {
-        let committed = match self.apply(events) {
-            Some(DictationEvent::Text { committed, .. }) => committed,
-            _ => Vec::new(),
-        };
-        DictationEvent::Text {
-            committed,
-            pending: Vec::new(),
+        match next() {
+            None => return Ok(()),
+            Some(Input::Audio(bytes)) => transcription.push(&samples(&bytes)),
+            Some(Input::Language(_)) => return Err(ONE_LANGUAGE.into()),
+            Some(Input::Finish) => finished = true,
         }
     }
 }
+
+const ONE_LANGUAGE: &str = "a recording is recognized in one language";
 
 fn shifted(word: tinyasr::Word, by: f32) -> Word {
     Word {
@@ -215,53 +252,6 @@ fn samples(audio: &[u8]) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn word(text: &str, start: f32) -> tinyasr::Word {
-        tinyasr::Word {
-            text: text.into(),
-            start,
-            end: start + 0.5,
-            join: false,
-        }
-    }
-
-    fn texts(words: &[Word]) -> Vec<&str> {
-        words.iter().map(|word| word.text.as_str()).collect()
-    }
-
-    #[test]
-    fn pending_words_are_replaced_and_kept_until_the_next_change() {
-        let mut text = LiveText::starting_at(0.0);
-        text.apply(vec![Event::Partial {
-            open: vec![word("Hola", 0.0)],
-            tail: vec![word("mudo", 0.5)],
-        }]);
-        let Some(DictationEvent::Text { committed, pending }) = text.apply(vec![Event::Partial {
-            open: vec![word("Hola", 0.0), word("mundo", 0.5)],
-            tail: Vec::new(),
-        }]) else {
-            panic!("the partial changes the text");
-        };
-        assert!(committed.is_empty());
-        assert_eq!(texts(&pending), ["Hola", "mundo"]);
-        assert_eq!(text.apply(vec![Event::Eou { at: 1.0, p: 0.9 }]), None);
-    }
-
-    #[test]
-    fn a_later_session_continues_the_times_and_finishes_with_nothing_pending() {
-        let mut text = LiveText::starting_at(10.0);
-        text.apply(vec![Event::Partial {
-            open: vec![word("Good", 1.0)],
-            tail: Vec::new(),
-        }]);
-        let DictationEvent::Text { committed, pending } =
-            text.finish(vec![Event::Commit(vec![word("Good.", 1.0)])])
-        else {
-            panic!("a finished session reports text");
-        };
-        assert_eq!(committed[0].start, 11.0);
-        assert!(pending.is_empty());
-    }
 
     #[test]
     fn audio_bytes_become_samples_between_minus_one_and_one() {

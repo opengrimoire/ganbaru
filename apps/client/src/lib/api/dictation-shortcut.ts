@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { SystemShortcut, SystemShortcutSetup } from "$lib/dictation/system-shortcut";
-import type { DictationLanguage } from "$lib/dictation/types";
+import type { DictationCandidates } from "$lib/dictation/languages";
 
 /** What the user reads while they dictate in another app. */
 export interface DictationAnywhereTexts {
@@ -92,14 +92,15 @@ export async function setDictationShortcut(shortcut: SystemShortcut | null): Pro
 /**
  * Writes what the user says into the app that has the focus. Works only as the answer to a press of the shortcut.
  *
+ * @param languages The languages the user may speak, the most likely one first.
  * @param inputId The id of the microphone on Linux, and its name on Windows, or null for the default one.
  */
 export async function dictateAnywhere(
-  language: DictationLanguage,
+  languages: DictationCandidates,
   inputId: string | null,
   texts: DictationAnywhereTexts,
 ): Promise<void> {
-  await invoke<unknown>("dictation_anywhere", { language, inputId, texts });
+  await invoke<unknown>("dictation_anywhere", { languages, inputId, texts });
 }
 
 /** Calls `listener` when the user presses the shortcut in this window. */

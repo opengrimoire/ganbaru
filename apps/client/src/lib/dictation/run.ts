@@ -1,4 +1,5 @@
-import type { DictationLanguage, DictationWord } from "./types";
+import type { DictationLanguage } from "./languages";
+import type { DictationWord } from "./types";
 
 /** How much inserted text a run remembers to find its place again. */
 const LANDED_LENGTH = 64;
@@ -44,15 +45,24 @@ export function startDictationRun(from = 0): DictationRun {
 export function endsMidSentence(before: string): boolean {
   if (/\n[^\S\n]*$/u.test(before)) return false;
   const text = before.replace(/[\s"'”’»)\]}([{¿¡“«‘]+$/u, "");
-  return text !== "" && !/[.!?…:]$/u.test(text);
+  return text !== "" && !/[.!?…:։]$/u.test(text);
 }
 
 function gapAfter(before: string): string {
   return before === "" || /[\s([{¿¡“«‘/#@]$/u.test(before) ? "" : " ";
 }
 
+/** Chinese and Japanese characters and punctuation, which stand without spaces. */
+const UNSPACED = "[\\u3000-\\u30ff\\u3400-\\u4dbf\\u4e00-\\u9fff\\uff00-\\uffef]";
+const ENDS_UNSPACED = new RegExp(`${UNSPACED}$`, "u");
+const STARTS_UNSPACED = new RegExp(`^${UNSPACED}`, "u");
+
+/** Language that writes every noun with a capital, which therefore says nothing about sentences. */
+const CAPITAL_NOUNS: DictationLanguage = "de";
+
 /** Lowercases the first letter of a word the recognizer capitalized as the start of a sentence. */
 function lowerFirstLetter(text: string, language: DictationLanguage): string {
+  if (language === CAPITAL_NOUNS) return text;
   if (language === "en" && /^I(?:\P{L}|$)/u.test(text)) return text;
   // A second capital marks an acronym.
   if (/^\P{L}*\p{Lu}\p{Lu}/u.test(text)) return text;
@@ -90,9 +100,12 @@ export function planDictationEdit(
   const gap = fresh ? gapAfter(before) : run.gap;
   const lower = run.opening && fresh ? endsMidSentence(before) : run.lower;
   const lowered = run.opening && lower;
+  let previous = before.slice(0, Math.max(0, before.length - run.tail.length));
   const written = [...committed, ...pending].map((word, index) => {
     const text = index === 0 && lowered ? lowerFirstLetter(word.text, language) : word.text;
-    return (word.join ? "" : index === 0 ? gap : " ") + text;
+    const spaced = !word.join && !ENDS_UNSPACED.test(previous) && !STARTS_UNSPACED.test(text);
+    previous = text;
+    return (!spaced ? "" : index === 0 ? gap : " ") + text;
   });
   const final = written.slice(0, committed.length).join("");
   const tail = written.slice(committed.length).join("");

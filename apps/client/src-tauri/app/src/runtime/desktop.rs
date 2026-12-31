@@ -1185,6 +1185,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::collaboration::commands::agent_grants::collaboration_set_agent_grant,
             crate::collaboration::commands::agent_grants::collaboration_revoke_agent_grant,
             crate::collaboration::commands::private_chat::collaboration_create_private_channel,
+            crate::collaboration::commands::private_chat::collaboration_make_channel_open,
             crate::collaboration::commands::private_chat::collaboration_make_channel_private,
             crate::collaboration::commands::private_chat::collaboration_open_direct_conversation,
             crate::collaboration::commands::private_chat::collaboration_finish_private_conversation,

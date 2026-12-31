@@ -74,6 +74,8 @@ desktop_only!(
     collaboration_create_private_channel,
     /// Making an open channel private, which founds a child space and signs admissions.
     collaboration_make_channel_private,
+    /// Opening a private channel to its project, which signs an entry of the channel's log.
+    collaboration_make_channel_open,
     /// Making a person of a private channel an admin or taking admin away.
     collaboration_set_channel_admin,
     /// Leaving a private channel, which may name its next admin.

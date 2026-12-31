@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Switch from "$lib/components/ui/Switch.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
 
@@ -7,11 +8,14 @@
     checked,
     hint = null,
     disabled = false,
+    busy = false,
     onChange,
   }: {
     checked: boolean;
     hint?: string | null;
     disabled?: boolean;
+    /** Whether a change of the switch runs, which shows beside it. */
+    busy?: boolean;
     onChange: (checked: boolean) => void;
   } = $props();
 
@@ -23,7 +27,10 @@
     <span class="text-sm">{t("collaboration.privateChat.privateOption")}</span>
     {#if hint}<span class="private-hint">{hint}</span>{/if}
   </span>
-  <Switch {checked} ariaLabel={t("collaboration.privateChat.privateOption")} {disabled} {onChange} />
+  <span class="flex shrink-0 items-center gap-2" aria-busy={busy}>
+    {#if busy}<LoaderCircle size={14} class="animate-spin text-muted-foreground" />{/if}
+    <Switch {checked} ariaLabel={t("collaboration.privateChat.privateOption")} {disabled} {onChange} />
+  </span>
 </div>
 
 <style>

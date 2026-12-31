@@ -43,6 +43,7 @@ function access(members: ScopeMember[]): ScopeAccess {
     isChild: false,
     shareBlock: null,
     privateBlock: null,
+    channelPrivacy: null,
     earlierShares: [],
     channelFrozen: false,
   };

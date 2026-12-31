@@ -110,8 +110,10 @@
     | { kind: "access"; row: AccessRow }
     | (TieredPerson & { kind: "project"; hue: number });
 
-  /** Whether the section lists the project's members, because the channel itself has no access list yet. */
-  const listsProject = $derived(share.hidden || share.isPrivate);
+  /** Whether the channel was private and is open to its project now, so its people are the project's. */
+  const openedToProject = $derived(!isPrivateChannel && share.access?.channelPrivacy?.opened === true);
+  /** Whether the section lists the project's members, because the channel has no people of its own. */
+  const listsProject = $derived(share.hidden || share.isPrivate || openedToProject);
   const projectRead = $derived(listsProject && !isPrivateChannel ? projectPeople.read(projectId) : null);
 
   $effect(() => {
@@ -205,6 +207,7 @@
     if (share.view === null) return { kind: "hidden" };
     if (admins?.frozen) return { kind: "blocked", reason: t("chat.organization.channelFrozen") };
     if (isPrivateChannel) return { kind: "blocked", reason: t("chat.organization.privatePeopleFixed") };
+    if (openedToProject) return { kind: "blocked", reason: t("chat.organization.projectPeopleJoin") };
     if (share.shareBlock !== null) return { kind: "blocked", reason: t(`collaboration.share.block.${share.shareBlock}`) };
     if (!share.view.canInvite) return { kind: "hidden" };
     if (!desktopActions) return { kind: "blocked", reason: t("collaboration.share.desktopOnly") };
@@ -251,7 +254,7 @@
   });
   const pickedSuccessor = $derived(leaving.phase === "picking" ? (leaving.successorKey ?? nextAdmins[0]?.personKey ?? null) : null);
   const leaveBusy = $derived(leaving.phase === "running" || leaving.phase === "deleting");
-  const canStopSharing = $derived(desktopActions && share.view !== null && share.view.canStopSharing && share.view.anchoredHere);
+  const canStopSharing = $derived(desktopActions && share.view !== null && share.view.canStopSharing && share.view.anchoredHere && !openedToProject);
 
   /** Opens the leave step: the last admin picks the next one there, and anyone else confirms. */
   function startLeave(): void {

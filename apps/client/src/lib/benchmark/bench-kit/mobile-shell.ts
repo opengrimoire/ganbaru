@@ -72,7 +72,7 @@ function shellHandlers(): Record<string, IpcHandler> {
     // The Projects section reads contacts, the open project's sharing, and its task agents.
     contacts_list: () => ({ identity: null, contacts: [], requests: [] }),
     collaboration_scope_access: () => ({
-      sharing: "private", ownCapabilities: [], isOwner: false, members: [], invitations: [], shareBlock: null, privateBlock: null,
+      sharing: "private", ownCapabilities: [], isOwner: false, members: [], invitations: [], shareBlock: null, privateBlock: null, channelPrivacy: null,
       channelFrozen: false,
     }),
     projects_task_agents: () => [],

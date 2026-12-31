@@ -42,6 +42,7 @@ function shared(overrides: Partial<ScopeAccess> = {}): ScopeAccess {
     isChild: false,
     shareBlock: null,
     privateBlock: null,
+    channelPrivacy: null,
     earlierShares: [],
     channelFrozen: false,
     ...overrides,

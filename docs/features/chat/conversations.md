@@ -45,10 +45,20 @@ The project's owner makes an open channel private from its edit dialog, on the d
 - The people who stay keep the channel with all its messages.
 - The app removes the channel from the devices of everyone else, once each reaches the channel's desktop or relay. New messages never reach them.
 - Their devices still hold the earlier messages in the project's log. The dialog says so before anything changes.
-- As in every private channel, nobody can be added afterwards.
+- As in every private channel, nobody can be added while it is private.
 - An agent that people could ask in the project must be shared again in the channel.
 - `#general` always stays open. Reason: a device without it creates its own empty copy.
 - A channel already shared with someone outside the project, or one that holds a row its creator does not sign for, cannot become private.
+
+### Opening a private channel
+
+An admin of a private channel opens it to the whole project from its edit dialog, on a computer. Everyone else sees the switch turned off, with the reason.
+
+- The app asks for confirmation first. It says that everyone in the project will read all messages, including those sent while the channel was private.
+- An agent shared with everyone in the channel then also takes requests from the whole project.
+- When the computer that keeps the channel is away, the dialog says that the channel opens once that computer syncs.
+- An opened channel follows the project's people. Nobody is added to it or removed from it on its own, and it shows no admins.
+- Its owner makes it private again on the computer that keeps it, and chooses again who stays. Reason: that computer keeps the channel's people and its key.
 
 ### Direct messages
 

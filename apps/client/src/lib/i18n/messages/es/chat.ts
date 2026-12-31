@@ -476,6 +476,7 @@ export const chat = {
     noAgentsInChannel: "Los agentes no pueden leer ni responder en este canal",
     everyoneInChannel: "Todas las personas del proyecto están en este canal",
     privatePeopleFixed: "Un canal privado conserva a las personas con las que empezó",
+    projectPeopleJoin: "Las personas se unen a este canal cuando se unen al proyecto",
     summaryLead: (name: string) => `${name} y`,
     otherMembers: (count: number) => (pluralCategory("es", count) === "one" ? "otro miembro" : `${count} miembros más`),
     otherAgents: (count: number) => (pluralCategory("es", count) === "one" ? "otro agente" : `${count} agentes más`),

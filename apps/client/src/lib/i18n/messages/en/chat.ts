@@ -474,6 +474,7 @@ export const chat = {
     noAgentsInChannel: "Agents can't read or answer in this channel",
     everyoneInChannel: "Everyone in the project is in this channel",
     privatePeopleFixed: "A private channel keeps the people it started with",
+    projectPeopleJoin: "People join this channel when they join the project",
     summaryLead: (name: string) => `${name} and`,
     otherMembers: (count: number) => (pluralCategory("en", count) === "one" ? "another member" : `${count} other members`),
     otherAgents: (count: number) => (pluralCategory("en", count) === "one" ? "another agent" : `${count} other agents`),

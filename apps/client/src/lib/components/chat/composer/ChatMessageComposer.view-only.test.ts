@@ -34,6 +34,7 @@ function access(sharing: ScopeAccess["sharing"], ownCapabilities: CollaborationC
     invitationsReady: true,
     shareBlock: null,
     privateBlock: null,
+    channelPrivacy: null,
     earlierShares: [],
     channelFrozen: false,
   };

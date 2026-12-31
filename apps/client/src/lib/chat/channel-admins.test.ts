@@ -36,6 +36,7 @@ function channel(members: ScopeMember[], overrides: Partial<ScopeAccess> = {}): 
     invitationsReady: true,
     shareBlock: null,
     privateBlock: null,
+    channelPrivacy: null,
     earlierShares: [],
     channelFrozen: false,
     ...overrides,

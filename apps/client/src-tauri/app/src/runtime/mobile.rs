@@ -675,6 +675,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             #[cfg(mobile)]
             crate::collaboration::commands::mobile::collaboration_create_private_channel,
             #[cfg(mobile)]
+            crate::collaboration::commands::mobile::collaboration_make_channel_open,
+            #[cfg(mobile)]
             crate::collaboration::commands::mobile::collaboration_make_channel_private,
             #[cfg(mobile)]
             crate::collaboration::commands::mobile::collaboration_open_direct_conversation,

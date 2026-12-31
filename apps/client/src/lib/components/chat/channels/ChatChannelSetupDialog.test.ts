@@ -28,10 +28,17 @@ vi.mock("$lib/stores/project-people.svelte", () => ({ getProjectPeople: () => pe
 
 const loadScopeAccess = vi.hoisted(() => vi.fn<(scope: unknown) => Promise<ScopeAccess>>());
 const makeChannelPrivate = vi.hoisted(() => vi.fn<(projectId: string, channelId: string, memberKeys: readonly string[]) => Promise<PrivateSettled>>());
+const makeChannelOpen = vi.hoisted(() => vi.fn<(projectId: string, channelId: string) => Promise<boolean>>());
 vi.mock("$lib/api/collaboration", async (importOriginal) => ({
   ...(await importOriginal<typeof import("$lib/api/collaboration")>()),
   loadScopeAccess,
   makeChannelPrivate,
+  makeChannelOpen,
+}));
+const requestConfirmation = vi.hoisted(() => vi.fn<(request: { title: string; message: string }) => Promise<boolean>>());
+vi.mock("$lib/components/ui/confirmation.svelte", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("$lib/components/ui/confirmation.svelte")>()),
+  requestConfirmation,
 }));
 vi.mock("$lib/stores/invitations.svelte", () => ({
   getInvitations: () => ({ data: null, start: () => undefined }),
@@ -119,6 +126,7 @@ const privateAccess: ScopeAccess = {
   invitationsReady: true,
   shareBlock: null,
   privateBlock: null,
+  channelPrivacy: null,
   earlierShares: [],
   channelFrozen: false,
 };
@@ -141,6 +149,8 @@ describe("ChatChannelSetupDialog", () => {
     people.reload.mockReset().mockResolvedValue(true);
     loadScopeAccess.mockReset().mockResolvedValue(privateAccess);
     makeChannelPrivate.mockReset();
+    makeChannelOpen.mockReset();
+    requestConfirmation.mockReset().mockResolvedValue(true);
     privateReads.read.mockReset().mockReturnValue({ phase: "loaded", view: { ...openView, projectShared: false } });
     privateReads.ensure.mockReset();
     privateReads.reload.mockReset();
@@ -389,12 +399,13 @@ describe("ChatChannelSetupDialog", () => {
 
   it("shows whether an existing channel is private, with the reason it can't change", async () => {
     privateReads.read.mockReturnValue({ phase: "loaded", view: openView });
+    loadScopeAccess.mockResolvedValue({ ...privateAccess, channelPrivacy: { opened: false, block: "not_admin" } });
     const host = await mountDialog({ ...created, audience: "private" });
     const row = host.querySelector<HTMLElement>("[data-channel-private]");
     const toggle = row?.querySelector<HTMLButtonElement>('[role="switch"]');
     expect(toggle?.getAttribute("aria-checked")).toBe("true");
     expect(toggle?.disabled).toBe(true);
-    expect(row?.textContent).toContain("A private channel can't be opened to the whole project");
+    expect(row?.textContent).toContain("Only an admin of this channel can open it to the project");
   });
 
   it("keeps #general open and says so", async () => {
@@ -462,7 +473,7 @@ describe("ChatChannelSetupDialog", () => {
     const host = await mountMakePrivate();
     expect(rowNames(step(host))).toEqual(["You"]);
     expect(step(host).textContent).toContain("their devices keep the messages they already received");
-    expect(step(host).textContent).toContain("Nobody can be added after the channel is private");
+    expect(step(host).textContent).toContain("Nobody can be added while the channel is private");
 
     host.querySelector<HTMLButtonElement>('[aria-label="Back"]')?.click();
     flushSync();
@@ -509,6 +520,80 @@ describe("ChatChannelSetupDialog", () => {
     expect(dialogTitle(host)).toBe("Make #design private");
     expect(host.querySelector<HTMLButtonElement>("[data-make-private]")?.disabled).toBe(false);
     expect(onMadePrivate).not.toHaveBeenCalled();
+  });
+
+  const privateChannel: ChatChannelRead = { ...created, audience: "private" };
+  const ownPrivateAccess: ScopeAccess = {
+    ...privateAccess,
+    sharing: "shared",
+    isOwner: true,
+    isChild: true,
+    restricted: true,
+    channelPrivacy: { opened: false, block: null },
+  };
+
+  async function mountPrivateChannel(): Promise<HTMLElement> {
+    privateReads.read.mockReturnValue({ phase: "loaded", view: openView });
+    loadScopeAccess.mockResolvedValue(ownPrivateAccess);
+    const host = await mountDialog(privateChannel);
+    await vi.waitFor(() => expect(privateSwitch(host).disabled).toBe(false));
+    expect(privateSwitch(host).getAttribute("aria-checked")).toBe("true");
+    return host;
+  }
+
+  it("opens a private channel only after the reader confirms that the project reads its whole history", async () => {
+    const host = await mountPrivateChannel();
+    requestConfirmation.mockResolvedValueOnce(false);
+    privateSwitch(host).click();
+    await settle();
+    expect(requestConfirmation.mock.lastCall?.[0].message).toContain("including those sent while it was private");
+    expect(makeChannelOpen).not.toHaveBeenCalled();
+    expect(privateSwitch(host).getAttribute("aria-checked")).toBe("true");
+
+    makeChannelOpen.mockResolvedValue(true);
+    chat.channelAgentsChanged.mockResolvedValue(undefined);
+    privateSwitch(host).click();
+    await vi.waitFor(() => expect(chat.channelAgentsChanged).toHaveBeenCalledWith("channel:design"));
+    expect(makeChannelOpen).toHaveBeenCalledExactlyOnceWith("project:alpha", "channel:design");
+  });
+
+  it("says that the channel opens later when the computer that keeps it is away", async () => {
+    const host = await mountPrivateChannel();
+    makeChannelOpen.mockResolvedValue(false);
+    chat.channelAgentsChanged.mockResolvedValue(undefined);
+    privateSwitch(host).click();
+    await vi.waitFor(() => expect(host.querySelector("[data-channel-private]")?.textContent).toContain("Opens when the computer that keeps this channel next syncs"));
+    expect(privateSwitch(host).getAttribute("aria-checked")).toBe("true");
+    expect(privateSwitch(host).disabled).toBe(true);
+  });
+
+  it("keeps the channel private with the reason when it can't be opened", async () => {
+    const host = await mountPrivateChannel();
+    makeChannelOpen.mockRejectedValue(new CollaborationError("not_permitted", "refused"));
+    privateSwitch(host).click();
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).not.toBeNull());
+    expect(privateSwitch(host).getAttribute("aria-checked")).toBe("true");
+    expect(privateSwitch(host).disabled).toBe(false);
+  });
+
+  it("shows an opened channel as a project channel that its owner can make private again", async () => {
+    privateReads.read.mockReturnValue({ phase: "loaded", view: openView });
+    people.read.mockReturnValue(loadedMembers([member("Me", { isSelf: true, source: "owner", level: "owner" }), member("Bea")]));
+    loadScopeAccess.mockResolvedValue({
+      ...ownPrivateAccess,
+      restricted: false,
+      members: [member("Me", { isSelf: true, source: "owner", level: "owner" })],
+      channelPrivacy: { opened: true, block: null },
+    });
+    const host = await mountDialog(created);
+    await vi.waitFor(() => expect(privateSwitch(host).disabled).toBe(false));
+    expect(privateSwitch(host).getAttribute("aria-checked")).toBe("false");
+    expect(rowNames(section(host, "People"))).toHaveLength(2);
+    expect(host.querySelector("[data-leave-channel]")).toBeNull();
+    expect(host.querySelector("[data-stop-sharing]")).toBeNull();
+    privateSwitch(host).click();
+    await settle();
+    expect(dialogTitle(host)).toBe("Make #design private");
   });
 
   it("leaves the private row out of the members view", async () => {

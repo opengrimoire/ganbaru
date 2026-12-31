@@ -122,6 +122,8 @@
   let textElement: HTMLElement | undefined = $state();
   let surfaceElement: HTMLElement | undefined = $state();
   let motion: ComposerMotion | null = null;
+  /** Whether the tools other than the ends of the row are gone. They follow `collapsed` once the motion starts. */
+  let toolsAway = $state(untrack(() => collapsed));
   let composing = $state(false);
   let formattingToolbar: ChatFormattingToolbar | undefined = $state();
 
@@ -137,7 +139,11 @@
 
   $effect(() => {
     void collapsed;
-    untrack(() => motion?.play());
+    untrack(() => {
+      const settle = () => { toolsAway = collapsed; };
+      if (motion) motion.play(settle);
+      else settle();
+    });
   });
 
   function handleKeydown(event: KeyboardEvent): void {
@@ -237,7 +243,7 @@
   }
 </script>
 
-<section bind:this={boxElement} class:hero class:collapsible class:collapsed={collapsible && collapsed} class="chat-composer" data-chat-composer-container role="group" ondragover={(event) => event.preventDefault()} ondrop={handleDrop}>
+<section bind:this={boxElement} class:hero class:collapsible class:collapsed={collapsible && collapsed} class:tools-away={collapsible && toolsAway} class="chat-composer" data-chat-composer-container role="group" ondragover={(event) => event.preventDefault()} ondrop={handleDrop}>
   {#if collapsible}
     <div class="surface surface-top" aria-hidden="true"><div bind:this={surfaceElement} class="surface-face"></div></div>
     <div class="surface surface-bottom surface-face" aria-hidden="true"></div>
@@ -346,7 +352,7 @@
   .chat-composer.collapsed .composer-editor:global([data-empty="true"])::before { inset-inline: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chat-composer.collapsed .composer-toolbar { min-height: var(--composer-row); margin-top: calc(var(--composer-row) * -1); padding: var(--composer-row-inset); pointer-events: none; }
   .chat-composer.collapsed .toolbar-left > :global(*), .chat-composer.collapsed .toolbar-right > :global(*) { pointer-events: auto; }
-  .chat-composer.collapsed .toolbar-left > :global(:not(:first-child)), .chat-composer.collapsed .toolbar-right > :global(:not(:last-child)) { visibility: hidden; opacity: 0; transition: opacity 100ms ease, visibility 0s linear 100ms; }
+  .chat-composer.tools-away .toolbar-left > :global(:not(:first-child)), .chat-composer.tools-away .toolbar-right > :global(:not(:last-child)) { visibility: hidden; opacity: 0; transition: opacity 100ms ease, visibility 0s linear 100ms; }
   /*
     On phones the composer has the color of the page, and round tools the size of the main button sit concentric with its
     round corners. Each tool keeps its touch size, and only the circle inside it is painted.
@@ -373,5 +379,5 @@
   /* The dictation pill is wider than its button, so on a narrow composer the tools between it and the first one give it their room. */
   @container chat-composer (max-width: 330px) { .toolbar-left:has(> :global([role="group"][data-dictation-control])) > :global(:not(:first-child, [data-dictation-control])) { display: none; } }
   @media (pointer: coarse) { @container chat-composer (max-width: 450px) { .toolbar-left:has(> :global([role="group"][data-dictation-control])) > :global(:not(:first-child, [data-dictation-control])) { display: none; } } }
-  @media (prefers-reduced-motion: reduce) { .chat-composer { scroll-behavior: auto; } .chat-composer.collapsible .toolbar-left > :global(*), .chat-composer.collapsible .toolbar-right > :global(*), .chat-composer.collapsed .toolbar-left > :global(:not(:first-child)), .chat-composer.collapsed .toolbar-right > :global(:not(:last-child)) { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .chat-composer { scroll-behavior: auto; } .chat-composer.collapsible .toolbar-left > :global(*), .chat-composer.collapsible .toolbar-right > :global(*), .chat-composer.tools-away .toolbar-left > :global(:not(:first-child)), .chat-composer.tools-away .toolbar-right > :global(:not(:last-child)) { transition: none; } }
 </style>

@@ -56,6 +56,7 @@ export class ComposerMotion {
   readonly #observer: ResizeObserver | null;
   #rest: ComposerRest | null = null;
   #running: Animation[] = [];
+  #frame = 0;
 
   /**
    * @param box The composer box, whose bottom edge stays in place.
@@ -69,31 +70,51 @@ export class ComposerMotion {
     this.#surface = surface;
     // The observer reads each resting layout after the browser made it, so a motion never forces the old layout again.
     this.#observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
-      if (!this.#running.some((animation) => animation.playState === "running")) this.#rest = this.#measure();
+      if (!this.#running.some((animation) => animation.playState !== "finished")) this.#rest = this.#measure();
     });
     this.#observer?.observe(box);
   }
 
-  /** Plays the way from the last resting layout to the current one. */
-  play(): void {
-    for (const animation of this.#running) animation.cancel();
-    this.#running = [];
+  /**
+   * Holds the last resting layout until the page shows the current one, then plays the way to it. The new layout often
+   * arrives with the keyboard, in a frame long enough to hide the start of a motion that did not wait.
+   *
+   * @param onStart Called as the motion starts, or at once when there is nothing to play.
+   */
+  play(onStart: () => void): void {
+    this.#stop();
     const from = this.#rest;
-    if (!from) return;
-    const to = this.#measure();
-    this.#rest = to;
-    if (from.height === to.height || prefersReducedMotion()) return;
+    const to = from && this.#measure();
+    if (to) this.#rest = to;
+    if (!from || !to || from.height === to.height || prefersReducedMotion()) {
+      onStart();
+      return;
+    }
     const growth = to.height - from.height;
     this.#surface.style.setProperty("--composer-surface-reach", `${Math.max(0, -growth)}px`);
     this.#running = [
       this.#surface.animate({ translate: [`0px ${growth}px`, "0px 0px"] }, MOTION),
       this.#text.animate({ translate: composerTextPath(from, to) }, MOTION),
     ];
+    for (const animation of this.#running) animation.pause();
+    // The first callback can still run before the new layout is painted, the second one cannot.
+    this.#frame = requestAnimationFrame(() => {
+      this.#frame = requestAnimationFrame(() => {
+        for (const animation of this.#running) animation.play();
+        onStart();
+      });
+    });
   }
 
   destroy(): void {
     this.#observer?.disconnect();
+    this.#stop();
+  }
+
+  #stop(): void {
+    cancelAnimationFrame(this.#frame);
     for (const animation of this.#running) animation.cancel();
+    this.#running = [];
   }
 
   #measure(): ComposerRest {

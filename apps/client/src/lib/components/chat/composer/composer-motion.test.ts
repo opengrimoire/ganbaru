@@ -28,9 +28,17 @@ function composerAt(start: ComposerRest) {
   const box = document.createElement("section");
   const text = document.createElement("div");
   const surface = document.createElement("div");
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
+  vi.stubGlobal("cancelAnimationFrame", () => { frames.length = 0; });
   const animations: { playState: string; cancel: ReturnType<typeof vi.fn> }[] = [];
   const animate = () => vi.fn(() => {
-    const animation = { playState: "running", cancel: vi.fn() };
+    const animation = {
+      playState: "running",
+      play() { animation.playState = "running"; },
+      pause() { animation.playState = "paused"; },
+      cancel: vi.fn(() => { animation.playState = "idle"; }),
+    };
     animations.push(animation);
     return animation as unknown as Animation;
   });
@@ -46,6 +54,9 @@ function composerAt(start: ComposerRest) {
     animateSurface,
     animateText,
     animations,
+    onStart: vi.fn(),
+    /** Run the callbacks of the next frame. */
+    paint() { for (const callback of frames.splice(0)) callback(0); },
     resize(next: ComposerRest) { rest = next; },
     observe: () => observed(),
   };
@@ -83,7 +94,7 @@ describe("ComposerMotion", () => {
     const composer = composerAt(row);
     composer.observe();
     composer.resize(full);
-    composer.motion.play();
+    composer.motion.play(composer.onStart);
     expect(composer.animateSurface).toHaveBeenCalledWith({ translate: ["0px 40px", "0px 0px"] }, expect.any(Object));
     expect(composer.animateText).toHaveBeenCalledWith({ translate: composerTextPath(row, full) }, expect.any(Object));
     const timings = [composer.animateSurface, composer.animateText].map((animate) => (animate.mock.calls[0] as unknown[])[1]);
@@ -95,28 +106,45 @@ describe("ComposerMotion", () => {
     const composer = composerAt(full);
     composer.observe();
     composer.resize(row);
-    composer.motion.play();
+    composer.motion.play(composer.onStart);
     expect(composer.animateSurface).toHaveBeenCalledWith({ translate: ["0px -40px", "0px 0px"] }, expect.any(Object));
     expect(composer.surface.style.getPropertyValue("--composer-surface-reach")).toBe("40px");
   });
 
   it("does not move before it knows a resting layout or when the height stays the same", () => {
     const composer = composerAt(row);
-    composer.motion.play();
+    composer.motion.play(composer.onStart);
     composer.observe();
-    composer.motion.play();
+    composer.motion.play(composer.onStart);
     expect(composer.animateSurface).not.toHaveBeenCalled();
     expect(composer.animateText).not.toHaveBeenCalled();
+    expect(composer.onStart).toHaveBeenCalledTimes(2);
+  });
+
+  it("holds the old layout until the page has painted the new one, then starts everything together", () => {
+    const composer = composerAt(row);
+    composer.observe();
+    composer.resize(full);
+    composer.motion.play(composer.onStart);
+    composer.paint();
+    expect(composer.animations.map(({ playState }) => playState)).toEqual(["paused", "paused"]);
+    expect(composer.onStart).not.toHaveBeenCalled();
+    composer.paint();
+    expect(composer.animations.map(({ playState }) => playState)).toEqual(["running", "running"]);
+    expect(composer.onStart).toHaveBeenCalledOnce();
   });
 
   it("replaces a motion that is still running", () => {
     const composer = composerAt(row);
     composer.observe();
     composer.resize(full);
-    composer.motion.play();
+    composer.motion.play(composer.onStart);
     composer.resize(row);
-    composer.motion.play();
+    composer.motion.play(composer.onStart);
     expect(composer.animations.slice(0, 2).every(({ cancel }) => cancel.mock.calls.length === 1)).toBe(true);
     expect(composer.animateText).toHaveBeenLastCalledWith({ translate: composerTextPath(full, row) }, expect.any(Object));
+    composer.paint();
+    composer.paint();
+    expect(composer.onStart).toHaveBeenCalledOnce();
   });
 });

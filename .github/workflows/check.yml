@@ -211,10 +211,10 @@ jobs:
           corepack enable
           corepack install
 
-      - name: install pinned Rust toolchain and Android target
+      - name: install pinned Rust toolchain and Android targets
         run: |
           rustup show
-          rustup target add aarch64-linux-android
+          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
 
       - name: install Android command line tools
         run: |
@@ -252,6 +252,17 @@ jobs:
 
       - name: validate committed Android project
         run: pnpm --dir apps/client run check:android-project
+
+      # The recognizer has code for each processor, and only a full compile finds errors in its
+      # assembly. The release builds every target, so this step covers the ones that the APK below
+      # leaves out. RUSTFLAGS would replace the target flags of .cargo/config.toml.
+      - name: compile the speech recognizer for the other Android targets
+        run: |
+          unset RUSTFLAGS
+          cargo build --locked -p ganbaru-dictation --lib \
+            --target armv7-linux-androideabi \
+            --target i686-linux-android \
+            --target x86_64-linux-android
 
       - name: build Android ARM64 debug APK
         run: pnpm --dir apps/client tauri android build --debug --apk --target aarch64 --ci

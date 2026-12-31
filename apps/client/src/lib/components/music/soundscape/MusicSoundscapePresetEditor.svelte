@@ -15,7 +15,7 @@
     type MusicSoundscapePreset,
     type MusicSoundscapePresetSound,
   } from "$lib/music/soundscape/contracts";
-  import { orderedGeneratedSounds, SOUNDSCAPE_CHIP_CLASS, soundscapeChipBackground } from "$lib/music/soundscape/presentation";
+  import { orderedBuiltInSounds, SOUNDSCAPE_CHIP_CLASS, soundscapeChipBackground } from "$lib/music/soundscape/presentation";
   import {
     formatPresetSoundPause,
     PRESET_SOUND_PAUSE_STEPS,
@@ -134,9 +134,9 @@
     return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
 
-  /** Layers in builder order: generated noise first, then local loops. */
+  /** Layers in builder order: the sounds that come with the app first, then local loops. */
   function orderedLayers(definitions: readonly MusicSoundscapeDefinition[]): MusicSoundscapeDefinition[] {
-    return [...orderedGeneratedSounds(definitions), ...definitions.filter((entry) => entry.sourceKind === "local-loop")];
+    return [...orderedBuiltInSounds(definitions), ...definitions.filter((entry) => entry.sourceKind === "local-loop")];
   }
 
   /** Keeps the stored name of an unrenamed seeded preset so it stays localized in every language. */

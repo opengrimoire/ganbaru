@@ -2,6 +2,7 @@ import { formatNumber } from "$lib/i18n/formatters";
 import type { AppLocale } from "$lib/i18n/locales";
 import type { Translate } from "$lib/i18n/translator.svelte";
 import {
+  BUNDLED_RECORDINGS,
   MAX_SOUNDSCAPE_LAYERS,
   MAX_SOUNDSCAPE_PRESET_LEVEL,
   SOUNDSCAPE_PAUSE_SECONDS,
@@ -81,9 +82,11 @@ export function presetDisplayName(preset: Pick<MusicSoundscapePreset, "id" | "na
   return seeded && preset.name === seeded.storedName ? t(`music.soundscape.seededName.${seeded.name}`) : preset.name;
 }
 
-/** Display name of a layer: a generated sound uses its localized name. */
+/** Display name of a layer: a sound that comes with the app uses its localized name. */
 export function soundDisplayName(definition: MusicSoundscapeDefinition, t: Translate): string {
-  return definition.generatedKind ? t(`music.soundscape.generatedName.${definition.generatedKind}`) : definition.name;
+  if (definition.generatedKind) return t(`music.soundscape.generatedName.${definition.generatedKind}`);
+  const recording = BUNDLED_RECORDINGS.find((identity) => identity === definition.bundledIdentity);
+  return recording ? t(`music.soundscape.bundledName.${recording}`) : definition.name;
 }
 
 /** Add or remove one sound from a preset draft, keeping order and never growing past the layer limit. */
@@ -100,7 +103,7 @@ export function setPresetDraftSoundVariation(sounds: readonly MusicSoundscapePre
 }
 
 /** Generated sounds that rest between one time and the next. */
-const KINDS_WITH_PAUSES: ReadonlySet<MusicGeneratedNoiseKind | null> = new Set<MusicGeneratedNoiseKind>(["thunder", "owl", "espresso", "pages"]);
+const KINDS_WITH_PAUSES: ReadonlySet<MusicGeneratedNoiseKind | null> = new Set<MusicGeneratedNoiseKind>(["thunder", "owl"]);
 
 /** Whether a layer sounds now and then, with a pause the listener can choose, instead of all the time. */
 export function soundComesNowAndThen(definition: Pick<MusicSoundscapeDefinition, "generatedKind">): boolean {

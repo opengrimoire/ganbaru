@@ -11,11 +11,27 @@ pub const MAX_SOUNDSCAPE_LAYERS: usize = 16;
 /// Kinds of generated sounds that the app does not make.
 ///
 /// A device with an older version can still sync such a sound, which then stays out of every list.
-const RETIRED_GENERATED_KINDS: [&str; 2] = ["rain-roof", "rain-puddles"];
+const RETIRED_GENERATED_KINDS: [&str; 7] = [
+    "rain-roof",
+    "rain-puddles",
+    "voices",
+    "cups",
+    "espresso",
+    "pages",
+    "pencil",
+];
 
 /// Whether a stored sound is one that the app does not make.
 pub fn is_retired_generated_kind(kind: Option<&str>) -> bool {
     kind.is_some_and(|kind| RETIRED_GENERATED_KINDS.contains(&kind))
+}
+
+/// Whether this version ships the recording that a sound names. A newer device can sync one that it does not.
+fn has_known_recording(definition: &MusicSoundscapeDefinition) -> bool {
+    definition
+        .bundled_identity
+        .as_deref()
+        .is_none_or(|identity| MusicBundledRecording::try_from(identity).is_ok())
 }
 
 type DefinitionRow = (
@@ -44,18 +60,17 @@ pub async fn definitions(
         "SELECT id, source_kind, generated_kind, bundled_identity, name, icon,
                 availability, created_at_ms, updated_at_ms, version
          FROM music_soundscapes
-         ORDER BY CASE generated_kind
+         ORDER BY CASE coalesce(generated_kind, bundled_identity)
                     WHEN 'rain-distant' THEN 0 WHEN 'rain-steady' THEN 1
                     WHEN 'rain-heavy' THEN 2 WHEN 'rain-leaves' THEN 3
                     WHEN 'rain-window' THEN 4 WHEN 'rain-dripping' THEN 5
                     WHEN 'thunder' THEN 6 WHEN 'wind' THEN 7
                     WHEN 'stream' THEN 8 WHEN 'waves' THEN 9
                     WHEN 'birds' THEN 10 WHEN 'crickets' THEN 11 WHEN 'owl' THEN 12
-                    WHEN 'fire' THEN 13 WHEN 'voices' THEN 14 WHEN 'cups' THEN 15
-                    WHEN 'espresso' THEN 16 WHEN 'pages' THEN 17
-                    WHEN 'pencil' THEN 18 WHEN 'ventilation' THEN 19
-                    WHEN 'train' THEN 20 WHEN 'brown' THEN 21
-                    WHEN 'pink' THEN 22 WHEN 'white' THEN 23 ELSE 24 END,
+                    WHEN 'fire' THEN 13 WHEN 'cafe' THEN 14
+                    WHEN 'reading-room' THEN 15 WHEN 'ventilation' THEN 16
+                    WHEN 'train' THEN 17 WHEN 'brown' THEN 18
+                    WHEN 'pink' THEN 19 WHEN 'white' THEN 20 ELSE 21 END,
                   lower(name), id",
     )
     .fetch_all(pool)
@@ -68,6 +83,9 @@ pub async fn definitions(
             if definition.source_kind == MusicSoundscapeSourceKind::LocalLoop {
                 definition.local_path = local_paths.get(&definition.id).cloned();
                 definition.availability = local_path_availability(definition.local_path.as_deref());
+            }
+            if !has_known_recording(&definition) {
+                definition.availability = MusicSoundscapeAvailability::Unsupported;
             }
             Ok(definition)
         })
@@ -541,11 +559,8 @@ mod tests {
                     "Crickets",
                     "Owl",
                     "Burning wood",
-                    "Murmuring voices",
-                    "Cups and saucers",
-                    "Espresso machine",
-                    "Turning pages",
-                    "Pencil on paper",
+                    "People in a café",
+                    "Reading room",
                     "Room ventilation",
                     "Train wheels",
                     "Brown noise",
@@ -745,6 +760,41 @@ mod tests {
                     .unwrap()
                     .iter()
                     .all(|entry| entry.id != saved.id)
+            );
+        });
+    }
+
+    #[test]
+    fn a_recording_from_a_newer_version_stays_listed_but_cannot_play() {
+        crate::test_support::block_on(async {
+            let pool = pool().await;
+            sqlx::query(
+                "INSERT INTO music_soundscapes
+                    (id, source_kind, bundled_identity, name, icon, availability, created_at_ms, updated_at_ms)
+                 VALUES ('bundled-harbour', 'bundled-loop', 'harbour', 'Harbour', 'lucide:ship', 'available', 1, 1)",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            let recordings: Vec<_> = definitions(&pool, &BTreeMap::new())
+                .await
+                .unwrap()
+                .into_iter()
+                .filter_map(|entry| Some((entry.bundled_identity?, entry.availability)))
+                .collect();
+            assert_eq!(
+                recordings,
+                [
+                    ("cafe".to_owned(), MusicSoundscapeAvailability::Available),
+                    (
+                        "reading-room".to_owned(),
+                        MusicSoundscapeAvailability::Available
+                    ),
+                    (
+                        "harbour".to_owned(),
+                        MusicSoundscapeAvailability::Unsupported
+                    ),
+                ]
             );
         });
     }

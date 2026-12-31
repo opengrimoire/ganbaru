@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseMusicSoundscapePresets, presetWriteWire, parseMusicSoundscapeSnapshot, parseMusicSoundscapes, parseMusicSoundscapeState } from "./contracts";
-import { orderedGeneratedSounds } from "./presentation";
+import { orderedBuiltInSounds } from "./presentation";
 
 describe("soundscape boundary contracts", () => {
   it("parses generated and device-local definitions", () => {
@@ -38,17 +38,23 @@ describe("soundscape boundary contracts", () => {
     expect(parseMusicSoundscapeSnapshot({ status: "playing", sourceId: "rain", errorCode: null })).toEqual({ status: "playing", sourceId: "rain", errorCode: null });
   });
 
-  it("accepts picker icons, rejects malformed icons, and lists generated sounds from rain to plain noise", () => {
+  it("accepts picker icons, rejects malformed icons, and lists built-in sounds from rain to plain noise", () => {
     const preset = { id: "rain", name: "Rain", icon: "lucide:cloud-rain", levelMilli: 1000, sounds: [], createdAtMs: 1, updatedAtMs: 1, version: 1 };
     expect(parseMusicSoundscapePresets([preset])[0].icon).toBe("lucide:cloud-rain");
     expect(parseMusicSoundscapePresets([{ ...preset, icon: "emoji:🌧️" }])[0].icon).toBe("emoji:🌧️");
     expect(() => parseMusicSoundscapePresets([{ ...preset, icon: "unknown" }])).toThrow("icon");
-    const definitions = ["white", "waves", "brown", "fire", "rain-dripping", "pink", "rain-distant"].map((generatedKind) => ({
-      id: generatedKind, sourceKind: "generated-noise", generatedKind, bundledIdentity: null,
-      name: generatedKind, icon: "lucide:audio-lines", availability: "available", localPath: null,
+    const definition = (id: string, sourceKind: string) => ({
+      id, sourceKind, generatedKind: sourceKind === "generated-noise" ? id : null, bundledIdentity: sourceKind === "bundled-loop" ? id : null,
+      name: id, icon: "lucide:audio-lines", availability: "available", localPath: null,
       createdAtMs: 1, updatedAtMs: 1, version: 1,
-    }));
-    expect(orderedGeneratedSounds(parseMusicSoundscapes(definitions)).map((entry) => entry.generatedKind)).toEqual(["rain-distant", "rain-dripping", "waves", "fire", "brown", "pink", "white"]);
+    });
+    const definitions = [
+      ...["white", "ventilation", "waves", "brown", "fire", "rain-dripping", "pink", "rain-distant"].map((kind) => definition(kind, "generated-noise")),
+      ...["harbor", "reading-room", "cafe"].map((identity) => definition(identity, "bundled-loop")),
+      { ...definition("own", "local-loop"), localPath: "/own.ogg" },
+    ];
+    expect(orderedBuiltInSounds(parseMusicSoundscapes(definitions)).map((entry) => entry.id))
+      .toEqual(["rain-distant", "rain-dripping", "waves", "fire", "cafe", "reading-room", "ventilation", "brown", "pink", "white", "harbor"]);
   });
 
   it("parses preset mixes in stored order, keeps emptied presets, keeps layers merged past the cap, and rejects repeats and out-of-range levels", () => {

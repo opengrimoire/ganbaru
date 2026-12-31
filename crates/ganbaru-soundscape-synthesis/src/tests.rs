@@ -513,18 +513,12 @@ fn a_shorter_pause_also_shortens_the_rest_that_is_under_way() {
 }
 
 #[test]
-fn layers_that_come_now_and_then_follow_their_usual_pause() {
+fn an_owl_calls_as_often_as_its_usual_pause_says() {
     const QUARTER_HOUR: usize = 900;
-    for kind in [LayerKind::Owl, LayerKind::Espresso, LayerKind::Pages] {
-        let usual = starts(kind, SEED, QUARTER_HOUR, |_| 30.0).len();
-        let rare = starts(kind, SEED, QUARTER_HOUR, |_| 300.0);
-        assert!(rare[0] < 120.0, "{}: {rare:?}", kind.as_str());
-        assert!(
-            usual > 3 * rare.len(),
-            "{}: {usual} {rare:?}",
-            kind.as_str()
-        );
-    }
+    let usual = starts(LayerKind::Owl, SEED, QUARTER_HOUR, |_| 30.0).len();
+    let rare = starts(LayerKind::Owl, SEED, QUARTER_HOUR, |_| 300.0);
+    assert!(rare[0] < 120.0, "{rare:?}");
+    assert!(usual > 3 * rare.len(), "{usual} {rare:?}");
 }
 
 #[test]
@@ -532,7 +526,6 @@ fn places_and_machines_never_fall_silent() {
     for kind in [
         LayerKind::Crickets,
         LayerKind::Fire,
-        LayerKind::Voices,
         LayerKind::Ventilation,
         LayerKind::Train,
     ] {
@@ -579,13 +572,4 @@ fn a_fire_has_a_body_under_its_crackle() {
     let crackle = band(&frames, 0, 5_000.0);
     assert!(body > decibels(power(&crackle)) + 3.0);
     assert!(kurtosis(&crackle) > 20.0, "separate snaps, not a hiss");
-}
-
-#[test]
-fn voices_are_a_murmur_with_soft_consonants() {
-    // Clear consonants draw attention, and they live in the highs.
-    let frames = listen(LayerKind::Voices, SEED, 30, 1.0);
-    let murmur = decibels(power(&band(&frames, 0, 400.0)));
-    let consonants = decibels(power(&band(&frames, 0, 5_000.0)));
-    assert!(murmur > consonants + 10.0, "{murmur} {consonants}");
 }

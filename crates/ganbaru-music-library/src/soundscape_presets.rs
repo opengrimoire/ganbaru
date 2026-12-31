@@ -543,7 +543,8 @@ mod tests {
             assert_eq!(seeded.len(), 15);
             for preset in &seeded {
                 assert!(preset.id.starts_with("preset-generated-"));
-                assert!(preset.sounds.len() > 1, "{}", preset.name);
+                let recorded = preset.sounds[0].soundscape_id.starts_with("bundled-");
+                assert!(preset.sounds.len() > 1 || recorded, "{}", preset.name);
                 assert!(
                     preset.sounds.iter().all(|sound| sound.variation_milli > 0),
                     "{}",

@@ -1,6 +1,6 @@
 //! The open air or the large room around sounds that carry far.
 //!
-//! Whistles, calls, and voices ring in single narrow bands, which would show the few resonances of a
+//! Whistles and calls ring in single narrow bands, which would show the few resonances of a
 //! small [`Room`](crate::room::Room). This one is longer and dense enough to hide its own.
 
 use crate::dsp::{Block, Frame, OnePole, RATE, pan_gains};

@@ -2,7 +2,7 @@ import { fromThousandths, toThousandths } from "$lib/music/thousandths";
 import { parseProjectIcon, serializeProjectIcon } from "$lib/projects/icons/values";
 
 export type MusicSoundscapeSourceKind = "generated-noise" | "local-loop" | "bundled-loop";
-/** Sounds the app generates, in the order lists show them: rain from light to near, weather and water, animals, fire, rooms with people, a train, then plain noise from low to high. */
+/** Sounds the app generates, in the order lists show them: rain from light to near, weather and water, animals, fire, a room, a train, then plain noise from low to high. */
 export const GENERATED_SOUND_KINDS = [
   "rain-distant",
   "rain-steady",
@@ -18,11 +18,6 @@ export const GENERATED_SOUND_KINDS = [
   "crickets",
   "owl",
   "fire",
-  "voices",
-  "cups",
-  "espresso",
-  "pages",
-  "pencil",
   "ventilation",
   "train",
   "brown",
@@ -30,6 +25,9 @@ export const GENERATED_SOUND_KINDS = [
   "white",
 ] as const;
 export type MusicGeneratedNoiseKind = (typeof GENERATED_SOUND_KINDS)[number];
+/** Recordings of real places that ship with the app, for sounds that generation cannot make real. */
+export const BUNDLED_RECORDINGS = ["cafe", "reading-room"] as const;
+export type MusicBundledRecording = (typeof BUNDLED_RECORDINGS)[number];
 export type MusicSoundscapeAvailability = "available" | "missing" | "unsupported";
 export type MusicSoundscapeStatus = "idle" | "playing" | "paused" | "error";
 export const MAX_SOUNDSCAPE_LAYERS = 16;
@@ -174,6 +172,7 @@ export interface MusicSoundscapeLayerLevel {
 export interface MusicSoundscapeStartLayer extends MusicSoundscapeLayerLevel {
   sourceId: string;
   generatedKind: MusicGeneratedNoiseKind | null;
+  bundledIdentity: string | null;
   localPath: string | null;
 }
 

@@ -65,7 +65,7 @@ describe("soundscape preset drafts", () => {
 
   it("gives a pause only to layers that rest between one sound and the next", () => {
     const resting = GENERATED_SOUND_KINDS.filter((generatedKind) => soundComesNowAndThen({ generatedKind }));
-    expect(resting).toEqual(["thunder", "owl", "espresso", "pages"]);
+    expect(resting).toEqual(["thunder", "owl"]);
     expect(soundComesNowAndThen({ generatedKind: null })).toBe(false);
   });
 
@@ -121,8 +121,11 @@ describe("soundscape preset names", () => {
 describe("soundscape layer names", () => {
   const t = ((key: string) => `translated:${key}`) as Translate;
 
-  it("names generated layers by their localized noise and local layers by their stored name", () => {
+  it("names the sounds that come with the app in the current language and other layers by their stored name", () => {
     expect(soundDisplayName({ ...sound("generated-brown-noise", "Brown noise"), sourceKind: "generated-noise", generatedKind: "brown", localPath: null }, t)).toBe("translated:music.soundscape.generatedName.brown");
+    const recording = { ...sound("bundled-cafe", "People in a café"), sourceKind: "bundled-loop" as const, localPath: null };
+    expect(soundDisplayName({ ...recording, bundledIdentity: "cafe" }, t)).toBe("translated:music.soundscape.bundledName.cafe");
+    expect(soundDisplayName({ ...recording, name: "Harbor", bundledIdentity: "harbor" }, t)).toBe("Harbor");
     expect(soundDisplayName(sound("thunder", "Thunder"), t)).toBe("Thunder");
   });
 

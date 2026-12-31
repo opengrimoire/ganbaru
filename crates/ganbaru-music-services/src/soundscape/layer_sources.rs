@@ -1,9 +1,9 @@
-//! The sounds of single layers: generated ones and loops of local files, both with levels that can
-//! vary on their own while they play.
+//! The sounds of single layers: generated ones and loops of recordings or local files, all with
+//! levels that can vary on their own while they play.
 
 use std::{
     fs::File,
-    io::BufReader,
+    io::{BufReader, Read, Seek},
     path::Path,
     sync::{
         Arc,
@@ -131,41 +131,76 @@ impl Source for GeneratedSource {
     }
 }
 
-/// A local file that starts again whenever it ends.
-pub(super) struct StreamingLoopSource {
-    path: String,
-    decoder: Decoder<BufReader<File>>,
+/// Audio that a loop opens from its beginning every time it starts over.
+pub(super) trait LoopMedia {
+    type Reader: Read + Seek + Send + Sync + 'static;
+
+    fn open(&self) -> Result<Decoder<Self::Reader>, SoundscapeError>;
+}
+
+/// A sound file of the user, by its absolute path.
+pub(super) struct LocalFile(String);
+
+impl LocalFile {
+    pub(super) fn new(path: &str) -> Self {
+        Self(path.to_string())
+    }
+}
+
+impl LoopMedia for LocalFile {
+    type Reader = BufReader<File>;
+
+    fn open(&self) -> Result<Decoder<Self::Reader>, SoundscapeError> {
+        let path = Path::new(&self.0);
+        require_regular_file(path)?;
+        let file = File::open(path).map_err(|_| SoundscapeError::local_file())?;
+        Decoder::try_from(file).map_err(|_| SoundscapeError::local_file())
+    }
+}
+
+/// Audio that starts again whenever it ends.
+pub(super) struct StreamingLoopSource<M: LoopMedia> {
+    media: M,
+    decoder: Decoder<M::Reader>,
     channels: ChannelCount,
     sample_rate: SampleRate,
 }
 
-impl StreamingLoopSource {
-    pub(super) fn open(path: &str) -> Result<Self, SoundscapeError> {
-        let decoder = open_decoder(path)?;
+impl<M: LoopMedia> StreamingLoopSource<M> {
+    pub(super) fn open(media: M) -> Result<Self, SoundscapeError> {
+        let decoder = media.open()?;
         let channels = decoder.channels();
         let sample_rate = decoder.sample_rate();
         Ok(Self {
-            path: path.to_string(),
+            media,
             decoder,
             channels,
             sample_rate,
         })
     }
+
+    /// Moves to a share of the length, from 0 to 1. Audio that cannot seek keeps its position.
+    pub(super) fn starting_at(mut self, share: f32) -> Self {
+        if let Some(length) = self.decoder.total_duration() {
+            let _ = self.decoder.try_seek(length.mul_f32(share));
+        }
+        self
+    }
 }
 
-impl Iterator for StreamingLoopSource {
+impl<M: LoopMedia> Iterator for StreamingLoopSource<M> {
     type Item = f32;
 
     fn next(&mut self) -> Option<Self::Item> {
         if let Some(sample) = self.decoder.next() {
             return Some(sample);
         }
-        self.decoder = open_decoder(&self.path).ok()?;
+        self.decoder = self.media.open().ok()?;
         self.decoder.next()
     }
 }
 
-impl Source for StreamingLoopSource {
+impl<M: LoopMedia> Source for StreamingLoopSource<M> {
     fn current_span_len(&self) -> Option<usize> {
         None
     }
@@ -307,13 +342,6 @@ impl<S: Source> Source for VariedSource<S> {
     }
 }
 
-fn open_decoder(path: &str) -> Result<Decoder<BufReader<File>>, SoundscapeError> {
-    let path = Path::new(path);
-    require_regular_file(path)?;
-    let file = File::open(path).map_err(|_| SoundscapeError::local_file())?;
-    Decoder::try_from(file).map_err(|_| SoundscapeError::local_file())
-}
-
 /// Refuses anything but a regular file. `stat` comes first so a FIFO or device never blocks the
 /// worker in `open`.
 #[cfg(desktop)]
@@ -389,7 +417,7 @@ mod tests {
             Path::new("relative/rain.ogg"),
         ] {
             assert_eq!(
-                open_decoder(path.to_str().unwrap()).err(),
+                LocalFile::new(path.to_str().unwrap()).open().err(),
                 Some(SoundscapeError::local_file())
             );
         }

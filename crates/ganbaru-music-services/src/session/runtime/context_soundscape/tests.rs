@@ -357,3 +357,43 @@ async fn native_music_every_seeded_generated_sound_has_a_voice() {
         assert!(kinds.contains(&Some(kind)), "{}", kind.as_str());
     }
 }
+
+#[tokio::test]
+async fn native_music_recorded_places_play_their_bundled_recording() {
+    let pool = super::super::context::test_pool().await;
+    let seeded = ganbaru_music_library::soundscapes::definitions(&pool, &BTreeMap::new())
+        .await
+        .unwrap();
+    let recordings = seeded
+        .iter()
+        .filter_map(|definition| definition.bundled_identity.as_deref())
+        .count();
+    assert_eq!(recordings, 2);
+
+    let mut transaction = pool.begin().await.unwrap();
+    for (preset, recording, layers) in [
+        (
+            "preset-generated-coffee-shop",
+            MusicBundledRecording::Cafe,
+            1,
+        ),
+        (
+            "preset-generated-library",
+            MusicBundledRecording::ReadingRoom,
+            2,
+        ),
+    ] {
+        let prepared = prepare(
+            &mut transaction,
+            &BTreeMap::new(),
+            "play-selected",
+            Some(preset),
+        )
+        .await
+        .unwrap();
+        let request = prepared.action.unwrap().unwrap();
+        assert_eq!(request.bundled_identity, Some(recording), "{preset}");
+        assert_eq!(request.generated_kind, None, "{preset}");
+        assert_eq!(1 + request.extra_sources.len(), layers, "{preset}");
+    }
+}

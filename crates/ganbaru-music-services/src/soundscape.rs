@@ -6,16 +6,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use ganbaru_music_library::soundscapes::MAX_SOUNDSCAPE_LAYERS;
+use ganbaru_music_library::{MusicBundledRecording, soundscapes::MAX_SOUNDSCAPE_LAYERS};
 pub use ganbaru_soundscape_synthesis::LayerKind;
 use ganbaru_soundscape_synthesis::{DEFAULT_PAUSE_SECONDS, PAUSE_SECONDS};
 use layer_sources::{
-    Dial, GeneratedSource, StreamingLoopSource, VariedSource, generated_sample_rate,
+    Dial, GeneratedSource, LocalFile, LoopMedia, StreamingLoopSource, VariedSource,
+    generated_sample_rate,
 };
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player, Source, mixer::Mixer};
 use serde::{Deserialize, Serialize};
 
 mod layer_sources;
+mod recordings;
 
 const RAMP_MILLIS: u64 = 40;
 const RAMP_STEPS: u64 = 8;
@@ -36,6 +38,9 @@ const OUTPUT_REOPEN_DELAY: Duration = Duration::from_millis(500);
 pub struct SoundscapeStartRequest {
     pub source_id: String,
     pub generated_kind: Option<LayerKind>,
+    /// Recording that ships inside the app.
+    #[serde(default)]
+    pub bundled_identity: Option<MusicBundledRecording>,
     pub local_path: Option<String>,
     /// Share of the preset level this sound plays at, from 0 to 1.
     pub level: f64,
@@ -60,6 +65,9 @@ pub struct SoundscapeStartRequest {
 pub struct SoundscapeLayer {
     pub source_id: String,
     pub generated_kind: Option<LayerKind>,
+    /// Recording that ships inside the app.
+    #[serde(default)]
+    pub bundled_identity: Option<MusicBundledRecording>,
     pub local_path: Option<String>,
     /// Share of the preset level this sound plays at, from 0 to 1.
     pub level: f64,
@@ -69,6 +77,32 @@ pub struct SoundscapeLayer {
     /// Seconds that a sound which comes now and then rests on average.
     #[serde(default = "default_pause_seconds")]
     pub pause_seconds: f64,
+}
+
+/// Where the audio of one layer comes from.
+#[derive(Debug, Eq, PartialEq)]
+enum LayerSound<'a> {
+    Generated(LayerKind),
+    Recording(MusicBundledRecording),
+    File(&'a str),
+}
+
+impl SoundscapeLayer {
+    /// The one source that the layer names.
+    fn sound(&self) -> Result<LayerSound<'_>, SoundscapeError> {
+        match (
+            self.generated_kind,
+            self.bundled_identity,
+            self.local_path.as_deref(),
+        ) {
+            (Some(kind), None, None) => Ok(LayerSound::Generated(kind)),
+            (None, Some(recording), None) => Ok(LayerSound::Recording(recording)),
+            (None, None, Some(path)) => Ok(LayerSound::File(path)),
+            _ => Err(SoundscapeError::validation(
+                "Choose one generated sound, recording, or local sound.",
+            )),
+        }
+    }
 }
 
 fn default_pause_seconds() -> f64 {
@@ -224,7 +258,7 @@ impl ActiveOutput {
     ) -> Result<Self, SoundscapeError> {
         check_output_guard(guard)?;
         let sample_rate = if let Some(path) = request.local_path.as_deref() {
-            StreamingLoopSource::open(path)?.sample_rate()
+            StreamingLoopSource::open(LocalFile::new(path))?.sample_rate()
         } else {
             generated_sample_rate()
         };
@@ -395,7 +429,7 @@ impl EngineCore {
             )
             .flatten()
         {
-            StreamingLoopSource::open(path)?;
+            StreamingLoopSource::open(LocalFile::new(path))?;
         }
         check_output_guard(guard)?;
         if request.keep_playing_layers
@@ -1074,7 +1108,7 @@ fn validate_request(request: &SoundscapeStartRequest) -> Result<(), SoundscapeEr
     }
     let mut ids = std::collections::HashSet::new();
     for layer in request_layers(request) {
-        if layer.source_id.trim().is_empty() || !ids.insert(layer.source_id) {
+        if layer.source_id.trim().is_empty() || !ids.insert(layer.source_id.clone()) {
             return Err(SoundscapeError::validation(
                 "Soundscape sounds need distinct source ids.",
             ));
@@ -1089,14 +1123,12 @@ fn validate_request(request: &SoundscapeStartRequest) -> Result<(), SoundscapeEr
                 "Sound pauses must be between 15 seconds and 30 minutes.",
             ));
         }
-        match (layer.generated_kind, layer.local_path.as_deref()) {
-            (Some(_), None) => {}
-            (None, Some(path)) if Path::new(path).is_absolute() => {}
-            _ => {
-                return Err(SoundscapeError::validation(
-                    "Choose a generated noise or local loop source.",
-                ));
-            }
+        if let LayerSound::File(path) = layer.sound()?
+            && !Path::new(path).is_absolute()
+        {
+            return Err(SoundscapeError::validation(
+                "A local sound needs an absolute path.",
+            ));
         }
     }
     Ok(())
@@ -1135,6 +1167,7 @@ fn request_layers(request: &SoundscapeStartRequest) -> Vec<SoundscapeLayer> {
     std::iter::once(SoundscapeLayer {
         source_id: request.source_id.clone(),
         generated_kind: request.generated_kind,
+        bundled_identity: request.bundled_identity,
         local_path: request.local_path.clone(),
         level: request.level,
         variation: request.variation,
@@ -1145,29 +1178,25 @@ fn request_layers(request: &SoundscapeStartRequest) -> Vec<SoundscapeLayer> {
 }
 
 /// A silent layer on the mixer whose source rises from silence over the start fade. Every start has
-/// its own seed, so the same rain never falls twice.
+/// its own seed, so the same rain never falls twice and a recording begins at another moment.
 fn playing_layer(mixer: &Mixer, layer: SoundscapeLayer) -> Result<PlayingLayer, SoundscapeError> {
     let dials = LayerDials::new(layer.variation, layer.pause_seconds);
     let seed = RandomState::new().hash_one(&layer.source_id);
     let player = Player::connect_new(mixer);
     player.set_volume(0.0);
-    match (layer.generated_kind, layer.local_path.as_deref()) {
-        (Some(kind), None) => {
+    match layer.sound()? {
+        LayerSound::Generated(kind) => {
             let LayerDials { variation, pause } = dials.clone();
-            player.append(GeneratedSource::new(kind, seed, variation, pause).fade_in(START_FADE))
+            player.append(GeneratedSource::new(kind, seed, variation, pause).fade_in(START_FADE));
         }
-        (None, Some(path)) => player.append(
-            VariedSource::new(
-                StreamingLoopSource::open(path)?,
-                seed,
-                dials.variation.clone(),
-            )
-            .fade_in(START_FADE),
-        ),
-        _ => {
-            return Err(SoundscapeError::validation(
-                "Choose a generated noise or local loop source.",
-            ));
+        LayerSound::Recording(recording) => {
+            let moment = (seed >> 40) as f32 / (1_u32 << 24) as f32;
+            let source = StreamingLoopSource::open(recording)?.starting_at(moment);
+            append_loop(&player, source, seed, &dials);
+        }
+        LayerSound::File(path) => {
+            let source = StreamingLoopSource::open(LocalFile::new(path))?;
+            append_loop(&player, source, seed, &dials);
         }
     }
     Ok(PlayingLayer {
@@ -1175,6 +1204,15 @@ fn playing_layer(mixer: &Mixer, layer: SoundscapeLayer) -> Result<PlayingLayer, 
         player,
         dials,
     })
+}
+
+fn append_loop<M: LoopMedia + Send + 'static>(
+    player: &Player,
+    source: StreamingLoopSource<M>,
+    seed: u64,
+    dials: &LayerDials,
+) {
+    player.append(VariedSource::new(source, seed, dials.variation.clone()).fade_in(START_FADE));
 }
 
 /// For each next layer, the index of the playing layer that continues as it, or `None` when it starts fresh.
@@ -1231,6 +1269,7 @@ mod tests {
         let request = SoundscapeStartRequest {
             source_id: "generated-white".into(),
             generated_kind: Some(LayerKind::White),
+            bundled_identity: None,
             local_path: None,
             level: 1.0,
             variation: 0.0,
@@ -1259,6 +1298,7 @@ mod tests {
         SoundscapeStartRequest {
             source_id: source_id.into(),
             generated_kind: Some(kind),
+            bundled_identity: None,
             local_path: None,
             level: 1.0,
             variation: 0.0,
@@ -1446,6 +1486,7 @@ mod tests {
         let request = SoundscapeStartRequest {
             source_id: "rain".into(),
             generated_kind: Some(LayerKind::White),
+            bundled_identity: None,
             local_path: Some("/tmp/rain.wav".into()),
             level: 1.0,
             variation: 0.0,
@@ -1462,6 +1503,7 @@ mod tests {
         let request = SoundscapeStartRequest {
             source_id: "brown".into(),
             generated_kind: Some(LayerKind::Brown),
+            bundled_identity: None,
             local_path: None,
             level: 1.0,
             variation: 0.0,
@@ -1469,6 +1511,7 @@ mod tests {
             extra_sources: vec![SoundscapeLayer {
                 source_id: "pink".into(),
                 generated_kind: Some(LayerKind::Pink),
+                bundled_identity: None,
                 local_path: None,
                 level: 0.5,
                 variation: 0.0,
@@ -1499,6 +1542,7 @@ mod tests {
             extra_sources: vec![SoundscapeLayer {
                 source_id: "brown".into(),
                 generated_kind: Some(LayerKind::Pink),
+                bundled_identity: None,
                 local_path: None,
                 level: 1.0,
                 variation: 0.0,

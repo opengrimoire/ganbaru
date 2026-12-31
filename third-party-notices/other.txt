@@ -106,6 +106,7 @@ org.jetbrains.kotlinx:kotlinx-serialization-core-jvm (Apache-2.0)
 org.jspecify:jspecify (Apache-2.0)
 Rust standard library ((MIT OR Apache-2.0) AND Unicode-3.0)
 Silero VAD in dictation (MIT)
+Soundscape recordings (public domain)
 System libraries in the AppImage (LGPL and others)
 TinyASR speech models (Apache-2.0)
 
@@ -547,6 +548,15 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+================================================================================
+Soundscape recordings
+--------------------------------------------------------------------------------
+The soundscape layer "People in a café" is an edited part of "Restaurant Bella Paulista - Restaurant Atmosphere (crowded)", recorded by Felix Blume in São Paulo: https://archive.org/details/aporee_39392_45021
+
+The soundscape layer "Reading room" is an edited part of a recording of the National Art Library in the Victoria and Albert Museum, London, by yankrticka: https://archive.org/details/aporee_15093_17609
+
+Both recordings are published through radio aporee with the Public Domain Mark (https://creativecommons.org/publicdomain/mark/1.0/).
 
 ================================================================================
 TinyASR speech models

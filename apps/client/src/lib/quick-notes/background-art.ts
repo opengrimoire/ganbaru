@@ -842,7 +842,7 @@ const bagRim = smoothLine(Array.from({ length: VESSEL_RING_STEPS + 1 }, (_, step
 const STALL_CURTAINS = [151, 191, 231, 271, 311] as const;
 /** The middles of the paper lanterns at both ends of the stall's roof. */
 const STALL_LANTERNS = [125, 377] as const;
-/** The middles of the stools in front of the stall. The cat waits on the first one. */
+/** The middles of the stools in front of the stall. A cat waits for its food on the first one. */
 const STALL_STOOLS = [192, 298] as const;
 
 /** The legs of a stool, spread toward the ground. */
@@ -917,26 +917,34 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
     focus: { x: 118, y: 32, size: 262 },
     shapes: [
       { d: surface(276), tone: 0.065 },
-      { d: rect(144, 84, 214, 122), tone: 0.05 },
-      { d: smoothLine([[300, 164], [294, 152], [302, 140], [295, 128], [300, 116]]) + smoothLine([[322, 164], [316, 152], [324, 140], [317, 128], [322, 116]]), tone: 0.015, stroke: 7 },
-      // The cook.
-      { d: "M214 206C214 181 226 172 242 169H258C274 172 284 180 288 188L298 176L304 182C298 196 292 201 286 201V206Z", tone: 0.13 },
-      { d: "M233 170L250 188L267 170L272 172L250 196L228 172Z", tone: 0.19 },
-      { d: roundRect(243, 154, 14, 20, 6), tone: 0.095 },
-      { d: ellipse(250, 143, 17.5, 20), tone: 0.095 },
-      { d: "M232 141C230 126 238 119 250 119S270 126 268 141C260 136 240 136 232 141Z", tone: 0.22 },
-      { d: "M232 142C240 136 260 136 268 142V136C260 130 240 130 232 136Z", tone: 0.03 },
-      // The pot, with a ladle in it.
-      { d: "M300 178L310 150", tone: 0.2, stroke: 3.4 },
-      { d: roundRect(284, 172, 54, 34, 6), tone: 0.19 },
-      { d: roundRect(279, 168, 64, 7, 3), tone: 0.24 },
+      { d: rect(144, 84, 214, 122), tone: 0.09 },
+      { d: smoothLine([[308, 168], [303, 154], [310, 140], [304, 126], [308, 112]]) + smoothLine([[334, 168], [329, 154], [336, 140], [330, 126], [334, 112]]), tone: 0.04, stroke: 7 },
+      // The cat chef, with a round belly under its scarf.
+      { d: "M190 206C186 182 206 164 249 164S312 182 308 206Z", tone: 0.155 },
+      { d: "M218 206C216 188 228 178 249 178S282 188 280 206Z", tone: 0.09 },
+      { d: "M219 170Q249 188 279 170L280 177Q266 186 254 187L260 198H238L244 187Q232 186 218 177Z", tone: 0.24 },
+      { d: "M210 158C208 150 213 143 216 138C215 133 216 128 218 123Q220 120 223 122L235 131Q249 127 263 131L275 122Q278 120 280 123C282 128 283 133 282 138C285 143 290 150 288 158C286 173 268 179 249 179S212 173 210 158Z", tone: 0.14 },
+      { d: "M221 135L221 128L229 133ZM277 135L277 128L269 133Z", tone: 0.21 },
+      { d: "M241 153Q235.5 146.5 230 153M268 153Q262.5 146.5 257 153", tone: 0.3, stroke: 2.6 },
+      { d: "M245.5 158H252.5L249 162Z", tone: 0.3 },
+      { d: "M241.5 164Q245.5 169 249 164Q252.5 169 256.5 164", tone: 0.26, stroke: 2 },
+      { d: "M219 159L207 157M219 164L208 167M279 159L291 157M279 164L290 167", tone: 0.21, stroke: 1.6 },
+      { d: ellipse(227, 161, 5, 3) + ellipse(271, 161, 5, 3), tone: 0.195 },
+      { d: "M236 128C225 125 225 111 237 111C240 101 258 101 261 111C273 111 273 125 262 128Z", tone: 0.01 },
+      { d: "M236 126Q249 122 262 126V133Q249 129 236 133Z", tone: 0.2 },
+      // The pot, with the chef's paw on its ladle.
+      { d: "M314 178L320 146", tone: 0.21, stroke: 3.6 },
+      { d: roundRect(300, 178, 44, 28, 6), tone: 0.19 },
+      { d: roundRect(296, 173, 52, 7, 3), tone: 0.24 },
+      { d: "M286 186C294 184 303 174 309 163", tone: 0.155, stroke: 13 },
+      { d: ellipse(315, 160, 9, 8), tone: 0.13 },
       // The stall.
       { d: rect(144, 84, 7, 192) + rect(351, 84, 7, 192), tone: 0.2 },
       { d: rect(144, 214, 214, 62), tone: 0.12 },
       { d: [180, 216, 251, 286, 322].map((x) => `M${x} 215V276`).join(""), tone: 0.155, stroke: 2 },
       { d: roundRect(132, 204, 238, 11, 4), tone: 0.21 },
-      { d: STALL_CURTAINS.map((x) => `M${x + 1} 86H${x + 39}V120Q${x + 20} 125 ${x + 1} 120Z`).join(""), tone: 0.15 },
-      { d: STALL_CURTAINS.map((x) => circle(x + 20, 104, 8)).join(""), tone: 0.06 },
+      { d: STALL_CURTAINS.map((x) => `M${x + 1} 86H${x + 39}V105Q${x + 20} 110 ${x + 1} 105Z`).join(""), tone: 0.15 },
+      { d: STALL_CURTAINS.map((x) => circle(x + 20, 96, 5.5)).join(""), tone: 0.06 },
       { d: "M144 40H358C366 58 376 72 388 80V86H114V80C126 72 136 58 144 40Z", tone: 0.18 },
       { d: roofSlats, tone: 0.14, stroke: 2 },
       { d: roundRect(136, 35, 230, 8, 4) + roundRect(108, 80, 286, 8, 3), tone: 0.24 },
@@ -944,7 +952,7 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
       { d: STALL_LANTERNS.map((x) => ellipse(x, 122, 14, 18)).join(""), tone: 0.1 },
       { d: STALL_LANTERNS.flatMap((x) => [114, 122, 130].map((y) => `M${x - 12} ${y}Q${x} ${y + 3} ${x + 12} ${y}`)).join(""), tone: 0.16, stroke: 1.8 },
       { d: STALL_LANTERNS.map((x) => roundRect(x - 7, 102, 14, 5, 2) + roundRect(x - 7, 137, 14, 5, 2)).join(""), tone: 0.24 },
-      // The stools and the cat.
+      // The stools and the waiting cat.
       { d: STALL_STOOLS.map((x) => `M${x - 15} 270H${x + 15}`).join(""), tone: 0.24, stroke: 4 },
       { d: STALL_STOOLS.map(stoolLegs).join(""), tone: 0.24 },
       { d: STALL_STOOLS.map((x) => roundRect(x - 24, 240, 48, 8, 4)).join(""), tone: 0.24 },

@@ -32,7 +32,7 @@ One volume control and soundscape-only playback are deliberate. Listeners never 
 The app generates its own layers while they play, so they need no audio files and never repeat like a recorded loop:
 
 - Distant rain, Nearby rain, and Downpour are the rain itself. Distant rain is a dark hush, Nearby rain has clear drops, and Downpour is full and heavy.
-- Drops on leaves, Drops on glass, Drops on roof tiles, Drops in puddles, and Drips on pavement are only the drops that hit that surface.
+- Drops on leaves, Drops on glass, Drops in puddles, and Drips on pavement are only the drops that hit that surface.
 - Thunder, Wind, Running water, and Breaking waves are other weather and water.
 - Noise (brown), Noise (pink), and Noise (white) are plain noise, named for what they are.
 
@@ -40,14 +40,13 @@ A layer is one thing that the listener can point at, and a soundscape is a scene
 
 - A layer never has the name of a soundscape, because the same name for both is confusing.
 - No two layers sound alike. A surface layer never contains the rain around it, because the mix adds that rain.
-- In the window and roof soundscapes, the surface is in the foreground and the rain behind it is quieter. In the forest, the rain leads and the leaves are a quiet detail, as in real life.
+- In the window soundscape, the glass is in the foreground and the rain behind it is quieter. In the forest, the rain leads and the leaves are a quiet detail, as in real life.
 
 Rain is never only noise. Plain noise sounds like frying, because real rain is thousands of separate impacts over a low, steady body. Each rain layer therefore combines a rolled-off body with random drops of different size, pitch, distance, and direction.
 
 A drop must sound like the material that it hits. Only a drop that falls into water has a note, because a drop with a note on any other surface sounds like plastic or metal.
 
 - Pavement gives a flat, bright smack with fine spatter.
-- Roof tiles are fired clay, so they give a dull, dry knock.
 - Glass moves as a whole pane, with hundreds of small resonances and no single note.
 - Leaves give a soft tick that stays under the rain.
 - Many small drops always fall between the clear ones, because drops out of silence sound artificial.
@@ -80,12 +79,14 @@ Variation makes a layer drift, swell, and calm down by itself at random moments 
 - A layer from a file changes only in volume, and never beyond full scale.
 - A layer that plays on its own from the builder has no variation, so the user hears the plain layer.
 
-New vaults start with nine soundscapes, each a mix of two to four layers with some variation: Rain (soft), Rain (moderate), Rain (heavy), Rain (window), Rain (roof), Rain (forest), Thunderstorm, Stream, and Ocean waves.
+Thunder also has a usual pause, from 15 seconds to 30 minutes, because it is the only layer that comes now and then. The pause is an average, and each rest is random around it, so the next strike is never predictable. A layer that the user adds starts at 30 seconds.
+
+New vaults start with eight soundscapes, each a mix of two to four layers with some variation: Rain (soft), Rain (moderate), Rain (heavy), Rain (window), Rain (forest), Thunderstorm, Stream, and Ocean waves. Thunder in the forest is quiet and very rare, with a usual pause of ten minutes, and thunder in the thunderstorm rests about half a minute.
 
 The builder creates and edits soundscapes in a modal editor, which asks before it discards unsaved changes.
 
 - While the editor is open, Music and the soundscape pause and the draft plays as an isolated preview. The user can turn the preview off.
-- Adding or removing a layer in the draft never restarts the layers it keeps, and level and variation changes are heard at once.
+- Adding or removing a layer in the draft never restarts the layers it keeps, and level, variation, and pause changes are heard at once.
 - The preview never changes what is playing. Saving or leaving brings back exactly what was playing.
 - While the preview plays, nothing behind the editor shows as playing.
 
@@ -93,10 +94,10 @@ Projects and events choose a soundscape for any phase.
 
 ## Storage
 
-The vault stores layer definitions, soundscapes with their level and ordered layers with levels and variations, and the active soundscape with whether it should play. Internal names call soundscapes presets and layers soundscape definitions.
+The vault stores layer definitions, soundscapes with their level and ordered layers with levels, variations, and pauses, and the active soundscape with whether it should play. Internal names call soundscapes presets and layers soundscape definitions.
 
 - Local file locations stay in device-local app state, never in the vault. A copied vault, or another device in sync, shows another device's local layers as missing until a file is chosen here.
-- Soundscapes, their layers, levels, and variations replicate between devices. A level and a variation changed on two devices both survive.
+- Soundscapes, their layers, levels, variations, and pauses replicate between devices. A level, a variation, and a pause changed on different devices all survive.
 - Concurrent edits to one soundscape can merge to more than 16 layers. All of them stay and remain editable, and the first 16 available in order play. No edit adds a layer past 16.
 - Deleting a layer removes it from every soundscape on every device. It never deletes the layer's file.
 - A soundscape left without layers stays, so phases that use it report it as unavailable instead of silently changing meaning.

@@ -87,6 +87,12 @@ pub const MAX_SOUND_LEVEL_MILLI: i64 = 1000;
 /// Widest natural variation of a sound in a soundscape preset, in thousandths.
 pub const MAX_SOUND_VARIATION_MILLI: i64 = 1000;
 
+/// Shortest average rest of a sound that comes now and then in a soundscape preset, in seconds.
+pub const MIN_SOUND_PAUSE_SECONDS: i64 = 15;
+
+/// Longest average rest of a sound that comes now and then in a soundscape preset, in seconds.
+pub const MAX_SOUND_PAUSE_SECONDS: i64 = 1_800;
+
 /// Overall level of a soundscape preset, in thousandths.
 pub const MAX_PRESET_LEVEL_MILLI: i64 = 2000;
 
@@ -235,6 +241,8 @@ mod allowed {
         "much-more-often",
     ];
     pub const SOUNDSCAPE_SOURCE_KINDS: &[&str] = &["generated-noise", "local-loop", "bundled-loop"];
+    /// `rain-roof` is retired: no device makes that sound, and stored rows and operations that
+    /// carry it stay valid.
     pub const GENERATED_KINDS: &[&str] = &[
         "rain-distant",
         "rain-steady",

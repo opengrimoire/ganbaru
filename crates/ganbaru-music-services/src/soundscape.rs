@@ -8,8 +8,9 @@ use std::{
 
 use ganbaru_music_library::soundscapes::MAX_SOUNDSCAPE_LAYERS;
 pub use ganbaru_soundscape_synthesis::LayerKind;
+use ganbaru_soundscape_synthesis::{DEFAULT_PAUSE_SECONDS, PAUSE_SECONDS};
 use layer_sources::{
-    GeneratedSource, StreamingLoopSource, VariationDial, VariedSource, generated_sample_rate,
+    Dial, GeneratedSource, StreamingLoopSource, VariedSource, generated_sample_rate,
 };
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player, Source, mixer::Mixer};
 use serde::{Deserialize, Serialize};
@@ -41,6 +42,9 @@ pub struct SoundscapeStartRequest {
     /// How much the level varies on its own while it plays, from 0 to 1.
     #[serde(default)]
     pub variation: f64,
+    /// Seconds that a sound which comes now and then rests on average.
+    #[serde(default = "default_pause_seconds")]
+    pub pause_seconds: f64,
     #[serde(default)]
     pub extra_sources: Vec<SoundscapeLayer>,
     /// Multiplier of the Music volume setting, from 0 to 2.
@@ -62,6 +66,13 @@ pub struct SoundscapeLayer {
     /// How much the level varies on its own while it plays, from 0 to 1.
     #[serde(default)]
     pub variation: f64,
+    /// Seconds that a sound which comes now and then rests on average.
+    #[serde(default = "default_pause_seconds")]
+    pub pause_seconds: f64,
+}
+
+fn default_pause_seconds() -> f64 {
+    f64::from(DEFAULT_PAUSE_SECONDS)
 }
 
 /// The adjustable part of a playing layer.
@@ -72,6 +83,8 @@ pub struct SoundscapeLayerLevel {
     pub level: f64,
     /// How much the level varies on its own while it plays, from 0 to 1.
     pub variation: f64,
+    /// Seconds that a sound which comes now and then rests on average.
+    pub pause_seconds: f64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -165,7 +178,28 @@ impl OutputLossNotice {
 struct PlayingLayer {
     source_id: String,
     player: Player,
-    variation: VariationDial,
+    dials: LayerDials,
+}
+
+/// The settings that a playing layer follows without a restart.
+#[derive(Clone)]
+struct LayerDials {
+    variation: Dial,
+    pause: Dial,
+}
+
+impl LayerDials {
+    fn new(variation: f64, pause_seconds: f64) -> Self {
+        Self {
+            variation: Dial::new(variation),
+            pause: Dial::new(pause_seconds),
+        }
+    }
+
+    fn set(&self, variation: f64, pause_seconds: f64) {
+        self.variation.set(variation);
+        self.pause.set(pause_seconds);
+    }
 }
 
 struct ActiveOutput {
@@ -216,7 +250,7 @@ impl ActiveOutput {
         })
     }
 
-    /// Moves to the request's layers in place. Layers that keep playing only take their new variation, new
+    /// Moves to the request's layers in place. Layers that keep playing only take their new settings, new
     /// layers start at their target and rise through their source fade, and the players of dropped layers are
     /// returned so they can fade out. Nothing changes when a new layer cannot open.
     fn change_layers(
@@ -230,9 +264,9 @@ impl ActiveOutput {
             let next = layers.iter().map(|layer| layer.source_id.as_str());
             reuse_plan(&playing.collect::<Vec<_>>(), next)
         };
-        let amounts = layers
+        let settings = layers
             .iter()
-            .map(|layer| layer.variation)
+            .map(|layer| (layer.variation, layer.pause_seconds))
             .collect::<Vec<_>>();
         let mut fresh = Vec::new();
         for ((layer, reuse), target) in layers.into_iter().zip(&plan).zip(targets) {
@@ -247,13 +281,13 @@ impl ActiveOutput {
             .into_iter()
             .map(Some)
             .collect::<Vec<_>>();
-        for (reuse, amount) in plan.iter().zip(amounts) {
+        for (reuse, (variation, pause_seconds)) in plan.iter().zip(settings) {
             let layer = match reuse {
                 Some(index) => previous[*index].take(),
                 None => fresh.next(),
             };
             if let Some(layer) = layer {
-                layer.variation.set(amount);
+                layer.dials.set(variation, pause_seconds);
                 self.layers.push(layer);
             }
         }
@@ -636,9 +670,11 @@ impl EngineCore {
     ) -> Result<SoundscapeSnapshot, SoundscapeError> {
         if levels.is_empty()
             || levels.len() > MAX_SOUNDSCAPE_LAYERS
-            || levels
-                .iter()
-                .any(|layer| !valid_share(layer.level) || !valid_share(layer.variation))
+            || levels.iter().any(|layer| {
+                !valid_share(layer.level)
+                    || !valid_share(layer.variation)
+                    || !valid_pause(layer.pause_seconds)
+            })
         {
             return Err(SoundscapeError::validation("Invalid soundscape levels."));
         }
@@ -648,13 +684,15 @@ impl EngineCore {
             }
             request.level = levels[0].level;
             request.variation = levels[0].variation;
+            request.pause_seconds = levels[0].pause_seconds;
             for (layer, chosen) in request.extra_sources.iter_mut().zip(&levels[1..]) {
                 layer.level = chosen.level;
                 layer.variation = chosen.variation;
+                layer.pause_seconds = chosen.pause_seconds;
             }
             if let Some(output) = self.output.as_ref() {
                 for (layer, chosen) in output.layers.iter().zip(levels) {
-                    layer.variation.set(chosen.variation);
+                    layer.dials.set(chosen.variation, chosen.pause_seconds);
                 }
             }
         }
@@ -981,7 +1019,7 @@ impl Soundscape {
         self.dispatch(EngineCommand::SetPresetLevel(level))
     }
 
-    /// Sets the level and variation of each sound, in play order.
+    /// Sets the level, variation, and pause of each sound, in play order.
     pub fn set_levels(
         &self,
         levels: Vec<SoundscapeLayerLevel>,
@@ -1046,6 +1084,11 @@ fn validate_request(request: &SoundscapeStartRequest) -> Result<(), SoundscapeEr
                 "Sound levels and variations must be between zero and one.",
             ));
         }
+        if !valid_pause(layer.pause_seconds) {
+            return Err(SoundscapeError::validation(
+                "Sound pauses must be between 15 seconds and 30 minutes.",
+            ));
+        }
         match (layer.generated_kind, layer.local_path.as_deref()) {
             (Some(_), None) => {}
             (None, Some(path)) if Path::new(path).is_absolute() => {}
@@ -1065,6 +1108,10 @@ fn valid_preset_level(level: f64) -> bool {
 
 fn valid_share(share: f64) -> bool {
     share.is_finite() && (0.0..=1.0).contains(&share)
+}
+
+fn valid_pause(seconds: f64) -> bool {
+    seconds.is_finite() && PAUSE_SECONDS.contains(&(seconds as f32))
 }
 
 /// The volume of each layer: the preset output, Music volume times preset level clamped to full scale, shared in
@@ -1091,6 +1138,7 @@ fn request_layers(request: &SoundscapeStartRequest) -> Vec<SoundscapeLayer> {
         local_path: request.local_path.clone(),
         level: request.level,
         variation: request.variation,
+        pause_seconds: request.pause_seconds,
     })
     .chain(request.extra_sources.iter().cloned())
     .collect()
@@ -1099,17 +1147,22 @@ fn request_layers(request: &SoundscapeStartRequest) -> Vec<SoundscapeLayer> {
 /// A silent layer on the mixer whose source rises from silence over the start fade. Every start has
 /// its own seed, so the same rain never falls twice.
 fn playing_layer(mixer: &Mixer, layer: SoundscapeLayer) -> Result<PlayingLayer, SoundscapeError> {
-    let variation = VariationDial::new(layer.variation);
+    let dials = LayerDials::new(layer.variation, layer.pause_seconds);
     let seed = RandomState::new().hash_one(&layer.source_id);
     let player = Player::connect_new(mixer);
     player.set_volume(0.0);
     match (layer.generated_kind, layer.local_path.as_deref()) {
         (Some(kind), None) => {
-            player.append(GeneratedSource::new(kind, seed, variation.clone()).fade_in(START_FADE))
+            let LayerDials { variation, pause } = dials.clone();
+            player.append(GeneratedSource::new(kind, seed, variation, pause).fade_in(START_FADE))
         }
         (None, Some(path)) => player.append(
-            VariedSource::new(StreamingLoopSource::open(path)?, seed, variation.clone())
-                .fade_in(START_FADE),
+            VariedSource::new(
+                StreamingLoopSource::open(path)?,
+                seed,
+                dials.variation.clone(),
+            )
+            .fade_in(START_FADE),
         ),
         _ => {
             return Err(SoundscapeError::validation(
@@ -1120,7 +1173,7 @@ fn playing_layer(mixer: &Mixer, layer: SoundscapeLayer) -> Result<PlayingLayer, 
     Ok(PlayingLayer {
         source_id: layer.source_id,
         player,
-        variation,
+        dials,
     })
 }
 
@@ -1181,6 +1234,7 @@ mod tests {
             local_path: None,
             level: 1.0,
             variation: 0.0,
+            pause_seconds: 30.0,
             extra_sources: Vec::new(),
             preset_level: 0.5,
             keep_playing_layers: false,
@@ -1194,7 +1248,11 @@ mod tests {
     }
 
     fn levels(level: f64, variation: f64) -> SoundscapeLayerLevel {
-        SoundscapeLayerLevel { level, variation }
+        SoundscapeLayerLevel {
+            level,
+            variation,
+            pause_seconds: 30.0,
+        }
     }
 
     fn generated_request(source_id: &str, kind: LayerKind) -> SoundscapeStartRequest {
@@ -1204,6 +1262,7 @@ mod tests {
             local_path: None,
             level: 1.0,
             variation: 0.0,
+            pause_seconds: 30.0,
             extra_sources: Vec::new(),
             preset_level: 0.5,
             keep_playing_layers: false,
@@ -1390,6 +1449,7 @@ mod tests {
             local_path: Some("/tmp/rain.wav".into()),
             level: 1.0,
             variation: 0.0,
+            pause_seconds: 30.0,
             extra_sources: Vec::new(),
             preset_level: 0.5,
             keep_playing_layers: false,
@@ -1405,12 +1465,14 @@ mod tests {
             local_path: None,
             level: 1.0,
             variation: 0.0,
+            pause_seconds: 30.0,
             extra_sources: vec![SoundscapeLayer {
                 source_id: "pink".into(),
                 generated_kind: Some(LayerKind::Pink),
                 local_path: None,
                 level: 0.5,
                 variation: 0.0,
+                pause_seconds: 30.0,
             }],
             preset_level: 0.5,
             keep_playing_layers: false,
@@ -1440,6 +1502,7 @@ mod tests {
                 local_path: None,
                 level: 1.0,
                 variation: 0.0,
+                pause_seconds: 30.0,
             }],
             ..request
         };
@@ -1515,17 +1578,46 @@ mod tests {
     }
 
     #[test]
-    fn requests_name_every_generated_kind_and_may_leave_out_the_variation() {
+    fn a_layer_rests_only_as_long_as_the_limits_allow() {
+        let request = SoundscapeStartRequest {
+            pause_seconds: 600.0,
+            ..generated_request("storm", LayerKind::Thunder)
+        };
+        assert!(validate_request(&request).is_ok());
+        for pause_seconds in [0.0, 14.0, 1_801.0, f64::NAN, f64::INFINITY] {
+            let invalid = SoundscapeStartRequest {
+                pause_seconds,
+                ..request.clone()
+            };
+            assert!(validate_request(&invalid).is_err(), "{pause_seconds}");
+        }
+        let mut core = EngineCore {
+            last_request: Some(request),
+            ..EngineCore::default()
+        };
+        let resting = |pause_seconds| SoundscapeLayerLevel {
+            pause_seconds,
+            ..levels(1.0, 0.0)
+        };
+        assert!(core.set_levels(&[resting(5.0)]).is_err());
+        core.set_levels(&[resting(900.0)]).unwrap();
+        assert_eq!(core.last_request.unwrap().pause_seconds, 900.0);
+    }
+
+    #[test]
+    fn requests_name_every_generated_kind_and_may_leave_out_variation_and_pause() {
         let request: SoundscapeStartRequest = serde_json::from_str(
             r#"{"sourceId":"rain","generatedKind":"rain-steady","localPath":null,"level":1,
                 "extraSources":[{"sourceId":"storm","generatedKind":"thunder","localPath":null,
-                    "level":0.4,"variation":0.25}],
+                    "level":0.4,"variation":0.25,"pauseSeconds":600}],
                 "presetLevel":1}"#,
         )
         .unwrap();
         assert_eq!(request.generated_kind, Some(LayerKind::RainSteady));
         assert_eq!(request.variation, 0.0);
+        assert_eq!(request.pause_seconds, default_pause_seconds());
         assert_eq!(request.extra_sources[0].variation, 0.25);
+        assert_eq!(request.extra_sources[0].pause_seconds, 600.0);
     }
 
     #[test]

@@ -10,10 +10,9 @@ const RAIN: [LayerKind; 3] = [
     LayerKind::RainHeavy,
 ];
 /// Drops on something near the listener, without the rain around it.
-const SURFACES: [LayerKind; 5] = [
+const SURFACES: [LayerKind; 4] = [
     LayerKind::RainLeaves,
     LayerKind::RainWindow,
-    LayerKind::RainRoof,
     LayerKind::RainPuddles,
     LayerKind::RainDripping,
 ];
@@ -214,16 +213,15 @@ fn drops_on_a_surface_are_over_at_once() {
 }
 
 #[test]
-fn heavy_materials_sound_duller_than_pavement_and_leaves() {
+fn a_window_sounds_duller_than_pavement_and_leaves() {
     let dullness = |kind| {
         let frames = listen(kind, SEED, 20, 1.0);
         decibels(power(&band(&frames, 0, 500.0))) - decibels(power(&band(&frames, 0, 5_000.0)))
     };
-    for heavy in [LayerKind::RainRoof, LayerKind::RainWindow] {
-        for light in [LayerKind::RainDripping, LayerKind::RainLeaves] {
-            let (heavy, light) = (dullness(heavy), dullness(light));
-            assert!(heavy > light + 6.0, "{heavy} {light}");
-        }
+    let window = dullness(LayerKind::RainWindow);
+    for light in [LayerKind::RainDripping, LayerKind::RainLeaves] {
+        let light = dullness(light);
+        assert!(window > light + 6.0, "{window} {light}");
     }
 }
 
@@ -430,7 +428,7 @@ fn thunder_gets_duller_as_it_rolls_away() {
     // Every strike has its own shape, so the rule shows in the mean of several.
     let dulling: Vec<f64> = (0..8)
         .map(|seed| {
-            let frames = listen(LayerKind::Thunder, seed, 18, 1.0);
+            let frames = listen(LayerKind::Thunder, seed, 24, 1.0);
             let (lows, highs) = (envelope(&frames, 125.0), envelope(&frames, 1_000.0));
             let start = lows.iter().position(|power| *power > 1e-8).unwrap();
             let brightness = |seconds: usize| {
@@ -468,4 +466,58 @@ fn thunder_approaches_before_it_is_loud_and_rests_after_it() {
             .map(<[f64]>::len);
         assert!(quiet.max().unwrap() > 300, "seed {seed}");
     }
+}
+
+/// The seconds at which thunder starts after a rest, within `seconds`.
+fn strikes(seed: u64, seconds: usize, pause: impl Fn(usize) -> f32) -> Vec<f64> {
+    const SILENCE: f32 = 1e-5;
+    let mut thunder = Generator::new(LayerKind::Thunder, seed);
+    let mut block = [[0.0; 2]; BLOCK_FRAMES];
+    let mut starts = Vec::new();
+    let mut quiet_blocks = usize::MAX;
+    let blocks_per_second = SAMPLE_RATE as usize / BLOCK_FRAMES;
+    for index in 0..seconds * blocks_per_second {
+        thunder.set_pause(pause(index / blocks_per_second));
+        thunder.render(&mut block, 1.0);
+        if block.iter().flatten().all(|sample| sample.abs() < SILENCE) {
+            quiet_blocks = quiet_blocks.saturating_add(1);
+        } else {
+            if quiet_blocks > blocks_per_second {
+                starts.push(index as f64 / blocks_per_second as f64);
+            }
+            quiet_blocks = 0;
+        }
+    }
+    starts
+}
+
+#[test]
+fn a_long_pause_makes_thunder_rare_but_not_absent() {
+    const HOUR: usize = 3_600;
+    for seed in 0..3 {
+        let rare = strikes(seed, HOUR, |_| 600.0);
+        assert!((3..=12).contains(&rare.len()), "seed {seed}: {rare:?}");
+        assert!(rare[0] < 200.0, "seed {seed}: {rare:?}");
+        let shortest = rare.windows(2).map(|pair| pair[1] - pair[0]);
+        assert!(shortest.fold(f64::MAX, f64::min) > 200.0, "{rare:?}");
+    }
+}
+
+#[test]
+fn a_shorter_pause_also_shortens_the_rest_that_is_under_way() {
+    let changed_at = 120;
+    let rare = strikes(SEED, 240, |_| 1_800.0);
+    let hastened = strikes(
+        SEED,
+        240,
+        |second| {
+            if second < changed_at { 1_800.0 } else { 15.0 }
+        },
+    );
+    let after = |starts: &[f64]| {
+        let changed_at = changed_at as f64;
+        starts.iter().filter(|start| **start > changed_at).count()
+    };
+    assert!(after(&hastened) >= 2, "{hastened:?}");
+    assert!(after(&hastened) > after(&rare), "{rare:?} {hastened:?}");
 }

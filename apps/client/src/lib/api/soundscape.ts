@@ -36,7 +36,7 @@ export const stopSoundscape = async (): Promise<MusicSoundscapeSnapshot> => pars
 export const setSoundscapePresetLevel = async (level: number): Promise<MusicSoundscapeSnapshot> => parseMusicSoundscapeSnapshot(await invoke<unknown>("music_soundscape_set_preset_level", { level }));
 /** Saves a preset level multiplier as thousandths; the latest write wins instead of conflicting, because it follows a slider. */
 export const saveMusicSoundscapePresetLevel = async (presetId: string, level: number, updatedAtMs: number): Promise<MusicSoundscapePreset> => parseMusicSoundscapePreset(await invoke<unknown>("music_library_set_soundscape_preset_level", { dbUrl: dbUrl(), presetId, levelMilli: toThousandths(level), updatedAtMs }));
-/** Applies the level and variation of each layer to the output that is playing, in start order. */
+/** Applies the level, variation, and pause of each layer to the output that is playing, in start order. */
 export const setSoundscapeLevels = async (levels: MusicSoundscapeLayerLevel[]): Promise<MusicSoundscapeSnapshot> => parseMusicSoundscapeSnapshot(await invoke<unknown>("music_soundscape_set_levels", { levels }));
 export const recoverSoundscape = async (): Promise<MusicSoundscapeSnapshot> => parseMusicSoundscapeSnapshot(await invoke<unknown>("music_soundscape_recover"));
 export const getSoundscapeSnapshot = async (): Promise<MusicSoundscapeSnapshot> => parseMusicSoundscapeSnapshot(await invoke<unknown>("music_soundscape_snapshot"));

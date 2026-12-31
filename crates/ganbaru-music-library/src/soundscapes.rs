@@ -8,6 +8,16 @@ use std::path::Path;
 /// Maximum number of soundscape layers that can play at once.
 pub const MAX_SOUNDSCAPE_LAYERS: usize = 16;
 
+/// Kinds of generated sounds that the app does not make.
+///
+/// A device with an older version can still sync such a sound, which then stays out of every list.
+const RETIRED_GENERATED_KINDS: [&str; 1] = ["rain-roof"];
+
+/// Whether a stored sound is one that the app does not make.
+pub fn is_retired_generated_kind(kind: Option<&str>) -> bool {
+    kind.is_some_and(|kind| RETIRED_GENERATED_KINDS.contains(&kind))
+}
+
 type DefinitionRow = (
     String,
     String,
@@ -37,17 +47,17 @@ pub async fn definitions(
          ORDER BY CASE generated_kind
                     WHEN 'rain-distant' THEN 0 WHEN 'rain-steady' THEN 1
                     WHEN 'rain-heavy' THEN 2 WHEN 'rain-leaves' THEN 3
-                    WHEN 'rain-window' THEN 4 WHEN 'rain-roof' THEN 5
-                    WHEN 'rain-puddles' THEN 6 WHEN 'rain-dripping' THEN 7
-                    WHEN 'thunder' THEN 8 WHEN 'wind' THEN 9 WHEN 'stream' THEN 10
-                    WHEN 'waves' THEN 11 WHEN 'brown' THEN 12 WHEN 'pink' THEN 13
-                    WHEN 'white' THEN 14 ELSE 15 END,
+                    WHEN 'rain-window' THEN 4 WHEN 'rain-puddles' THEN 5
+                    WHEN 'rain-dripping' THEN 6 WHEN 'thunder' THEN 7 WHEN 'wind' THEN 8
+                    WHEN 'stream' THEN 9 WHEN 'waves' THEN 10 WHEN 'brown' THEN 11
+                    WHEN 'pink' THEN 12 WHEN 'white' THEN 13 ELSE 14 END,
                   lower(name), id",
     )
     .fetch_all(pool)
     .await
     .map_err(|error| MusicLibraryError::database("load soundscapes", error))?;
     rows.into_iter()
+        .filter(|row| !is_retired_generated_kind(row.2.as_deref()))
         .map(|row| {
             let mut definition = decode_definition(row)?;
             if definition.source_kind == MusicSoundscapeSourceKind::LocalLoop {
@@ -517,7 +527,6 @@ mod tests {
                     "Downpour",
                     "Drops on leaves",
                     "Drops on glass",
-                    "Drops on roof tiles",
                     "Drops in puddles",
                     "Drips on pavement",
                     "Thunder",
@@ -619,6 +628,7 @@ mod tests {
                         soundscape_id: saved.id.clone(),
                         level_milli: 1000,
                         variation_milli: 0,
+                        pause_seconds: 30,
                     }],
                     expected_version: None,
                     updated_at_ms: 1_700_000_000_001,

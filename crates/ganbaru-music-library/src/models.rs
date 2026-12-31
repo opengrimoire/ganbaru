@@ -160,7 +160,6 @@ string_enum!(MusicGeneratedNoiseKind {
     RainHeavy => "rain-heavy",
     RainLeaves => "rain-leaves",
     RainWindow => "rain-window",
-    RainRoof => "rain-roof",
     RainPuddles => "rain-puddles",
     RainDripping => "rain-dripping",
     Thunder => "thunder",
@@ -795,6 +794,8 @@ pub struct MusicSoundscapePresetSound {
     pub level_milli: i64,
     /// Thousandths of the widest natural variation, from 0 (steady) to 1000.
     pub variation_milli: i64,
+    /// Seconds that a sound which comes now and then rests on average. Other sounds ignore it.
+    pub pause_seconds: i64,
 }
 
 /// A named, ordered mix of soundscape sounds, the only thing a soundscape plays.

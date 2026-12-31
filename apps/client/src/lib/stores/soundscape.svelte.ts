@@ -34,7 +34,7 @@ import {
   MAX_SOUNDSCAPE_LAYERS,
   MAX_SOUNDSCAPE_PRESET_LEVEL,
 } from "$lib/music/soundscape/contracts";
-import { DEFAULT_PRESET_SOUND_LEVEL, DEFAULT_PRESET_SOUND_VARIATION } from "$lib/music/soundscape/presets";
+import { DEFAULT_PRESET_SOUND_LEVEL, DEFAULT_PRESET_SOUND_PAUSE_SECONDS, DEFAULT_PRESET_SOUND_VARIATION } from "$lib/music/soundscape/presets";
 import { soundscapeErrorMessage } from "$lib/music/user-errors";
 import { translate } from "$lib/i18n/translator.svelte";
 
@@ -257,7 +257,7 @@ class SoundscapeStore {
     return sounds
       .flatMap((sound) => {
         const definition = this.definitions.find((entry) => entry.id === sound.soundscapeId && entry.availability === "available");
-        return definition ? [{ definition, level: sound.level, variation: sound.variation }] : [];
+        return definition ? [{ definition, level: sound.level, variation: sound.variation, pauseSeconds: sound.pauseSeconds }] : [];
       })
       .slice(0, MAX_SOUNDSCAPE_LAYERS);
   }
@@ -349,7 +349,7 @@ class SoundscapeStore {
     const target = this.previewTarget;
     const layers = target ? this.layers(target.sounds) : [];
     const ids = layers.map((layer) => layer.definition.id);
-    const levels = layers.map(({ level, variation }) => ({ level, variation }));
+    const levels = layers.map(({ level, variation, pauseSeconds }) => ({ level, variation, pauseSeconds }));
     const current = preview.playing;
     if (target && current && sameOrder(ids, current.ids)) {
       if (!sameLevels(levels, current.levels)) await setSoundscapeLevels(levels);
@@ -524,7 +524,7 @@ class SoundscapeStore {
       this.error = translate("music.errors.soundscapeLayerNeedsRepair");
       return;
     }
-    const mix = { sounds: [{ soundscapeId: definition.id, level: DEFAULT_PRESET_SOUND_LEVEL, variation: DEFAULT_PRESET_SOUND_VARIATION }], level: DEFAULT_SOUNDSCAPE_PRESET_LEVEL };
+    const mix = { sounds: [{ soundscapeId: definition.id, level: DEFAULT_PRESET_SOUND_LEVEL, variation: DEFAULT_PRESET_SOUND_VARIATION, pauseSeconds: DEFAULT_PRESET_SOUND_PAUSE_SECONDS }], level: DEFAULT_SOUNDSCAPE_PRESET_LEVEL };
     await this.startMix(mix, { kind: "layer", layerId: definition.id });
   }
 
@@ -579,8 +579,8 @@ class SoundscapeStore {
   }
 }
 
-function startLayer({ definition, level, variation }: MixLayer): MusicSoundscapeStartLayer {
-  return { sourceId: definition.id, generatedKind: definition.generatedKind, localPath: definition.localPath, level, variation };
+function startLayer({ definition, level, variation, pauseSeconds }: MixLayer): MusicSoundscapeStartLayer {
+  return { sourceId: definition.id, generatedKind: definition.generatedKind, localPath: definition.localPath, level, variation, pauseSeconds };
 }
 
 function presetSource(presetId: string | null): OutputSource | null {
@@ -597,7 +597,7 @@ function sameOrder(left: readonly string[], right: readonly string[]): boolean {
 
 /** Whether two mixes of the same layers are set the same way. */
 function sameLevels(left: readonly MusicSoundscapeLayerLevel[], right: readonly MusicSoundscapeLayerLevel[]): boolean {
-  return left.every((entry, index) => entry.level === right[index]?.level && entry.variation === right[index]?.variation);
+  return left.every((entry, index) => entry.level === right[index]?.level && entry.variation === right[index]?.variation && entry.pauseSeconds === right[index]?.pauseSeconds);
 }
 
 let instance: SoundscapeStore | null = null;

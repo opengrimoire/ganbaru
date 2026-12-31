@@ -811,7 +811,7 @@ fn music_soundscape_deleted_while_a_preset_sound_level_is_edited_cascades_everyw
 }
 
 #[test]
-fn music_layer_level_and_variation_edited_on_two_devices_both_survive() {
+fn music_layer_settings_edited_on_three_devices_all_survive() {
     block_on(async {
         let layer = "music-soundscape-rain";
         let preset = "music-preset-shared";
@@ -829,10 +829,14 @@ fn music_layer_level_and_variation_edited_on_two_devices_both_survive() {
             order = quoted(&rank(0)),
             key = quoted(&key(&PRESET_SOUNDS, &[preset, layer])),
         );
-        let mut replicas = shared(2, &setup).await;
-        for (index, edit) in ["level_milli = 300", "variation_milli = 450"]
-            .into_iter()
-            .enumerate()
+        let mut replicas = shared(3, &setup).await;
+        for (index, edit) in [
+            "level_milli = 300",
+            "variation_milli = 450",
+            "pause_seconds = 600",
+        ]
+        .into_iter()
+        .enumerate()
         {
             replicas[index]
                 .exec(&format!(
@@ -848,13 +852,13 @@ fn music_layer_level_and_variation_edited_on_two_devices_both_survive() {
                 texts(
                     replica,
                     &format!(
-                        "SELECT level_milli || ':' || variation_milli
+                        "SELECT level_milli || ':' || variation_milli || ':' || pause_seconds
                          FROM music_soundscape_preset_sounds WHERE preset_id = {}",
                         quoted(preset)
                     )
                 )
                 .await,
-                ["300:450"]
+                ["300:450:600"]
             );
         }
     });

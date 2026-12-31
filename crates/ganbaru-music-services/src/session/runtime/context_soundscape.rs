@@ -3,7 +3,7 @@
 use super::context::ContextActivation;
 use super::*;
 use crate::soundscape::{LayerKind, SoundscapeLayer, SoundscapeStartRequest};
-use ganbaru_music_library::soundscapes::MAX_SOUNDSCAPE_LAYERS;
+use ganbaru_music_library::soundscapes::{MAX_SOUNDSCAPE_LAYERS, is_retired_generated_kind};
 use std::sync::{Arc, LazyLock, atomic::AtomicBool};
 use std::time::Instant;
 
@@ -18,6 +18,7 @@ struct AcceptedPresetSound {
     soundscape_id: String,
     level_milli: i64,
     variation_milli: i64,
+    pause_seconds: i64,
     generated_kind: Option<String>,
     source_kind: String,
 }
@@ -164,8 +165,8 @@ async fn read_preset(
     };
     // A preset holds at most MAX_SOUNDSCAPE_LAYERS sounds, so the limit never hides a playable one.
     let sounds: Vec<AcceptedPresetSound> = sqlx::query_as(
-        "SELECT ps.soundscape_id, ps.level_milli, ps.variation_milli, s.generated_kind,
-                s.source_kind
+        "SELECT ps.soundscape_id, ps.level_milli, ps.variation_milli, ps.pause_seconds,
+                s.generated_kind, s.source_kind
          FROM music_soundscape_preset_sounds ps
          JOIN music_soundscapes s ON s.id = ps.soundscape_id
          WHERE ps.preset_id = ? AND length(CAST(s.id AS BLOB)) <= ?
@@ -180,6 +181,7 @@ async fn read_preset(
     .map_err(|error| MusicLibraryError::database("read accepted soundscape sounds", error))?;
     let mut layers = sounds
         .into_iter()
+        .filter(|sound| !is_retired_generated_kind(sound.generated_kind.as_deref()))
         .filter_map(|sound| with_local_path(sound, local_paths))
         .map(layer)
         .collect::<MusicLibraryResult<Vec<_>>>()?
@@ -193,6 +195,7 @@ async fn read_preset(
         local_path: first.local_path,
         level: first.level,
         variation: first.variation,
+        pause_seconds: first.pause_seconds,
         extra_sources: layers.collect(),
         preset_level: ganbaru_music_library::from_thousandths(preset_level_milli),
         keep_playing_layers: false,
@@ -231,6 +234,7 @@ fn layer(
         local_path,
         level: ganbaru_music_library::from_thousandths(sound.level_milli),
         variation: ganbaru_music_library::from_thousandths(sound.variation_milli),
+        pause_seconds: sound.pause_seconds as f64,
     })
 }
 

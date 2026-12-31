@@ -9,7 +9,6 @@ export const GENERATED_SOUND_KINDS = [
   "rain-heavy",
   "rain-leaves",
   "rain-window",
-  "rain-roof",
   "rain-puddles",
   "rain-dripping",
   "thunder",
@@ -70,6 +69,8 @@ const MAX_SOUNDSCAPE_PRESET_SOUND_LEVEL = 1;
 
 /** Strongest natural variation of a sound in a preset. */
 const MAX_SOUNDSCAPE_PRESET_SOUND_VARIATION = 1;
+/** Shortest and longest average pause of a sound that comes now and then, in seconds. */
+export const SOUNDSCAPE_PAUSE_SECONDS = { min: 15, max: 1800 } as const;
 
 /** One sound in a preset mix. */
 export interface MusicSoundscapePresetSound {
@@ -78,6 +79,8 @@ export interface MusicSoundscapePresetSound {
   level: number;
   /** How far the sound drifts and swells on its own while it plays, from 0 (steady) to 1. */
   variation: number;
+  /** Seconds that a sound which comes now and then rests on average; other sounds ignore it. */
+  pauseSeconds: number;
 }
 
 /**
@@ -111,6 +114,7 @@ export interface MusicSoundscapePresetSoundWire {
   soundscapeId: string;
   levelMilli: number;
   variationMilli: number;
+  pauseSeconds: number;
 }
 
 /** A preset save as the command takes it, with levels in thousandths. */
@@ -129,6 +133,7 @@ export function presetWriteWire(write: MusicSoundscapePresetWrite): MusicSoundsc
       soundscapeId: sound.soundscapeId,
       levelMilli: toThousandths(sound.level),
       variationMilli: toThousandths(sound.variation),
+      pauseSeconds: sound.pauseSeconds,
     })),
   };
 }
@@ -152,6 +157,8 @@ export interface MusicSoundscapeLayerLevel {
   level: number;
   /** How much the level varies on its own while the layer plays, from 0 to 1. */
   variation: number;
+  /** Seconds that a sound which comes now and then rests on average; other sounds ignore it. */
+  pauseSeconds: number;
 }
 
 export interface MusicSoundscapeStartLayer extends MusicSoundscapeLayerLevel {
@@ -232,6 +239,12 @@ function levelFromMilli(value: unknown, max: number, label: string): number {
   if (milli < 0 || milli > toThousandths(max)) throw new Error(`${label} is out of range`);
   return fromThousandths(milli);
 }
+/** A stored average pause, checked against its range. */
+function pauseSeconds(value: unknown, label: string): number {
+  const seconds = integer(value, label);
+  if (seconds < SOUNDSCAPE_PAUSE_SECONDS.min || seconds > SOUNDSCAPE_PAUSE_SECONDS.max) throw new Error(`${label} is out of range`);
+  return seconds;
+}
 function presetSounds(value: unknown, label: string): MusicSoundscapePresetSound[] {
   if (!Array.isArray(value)) throw new Error(`${label} is invalid`);
   const sounds = value.map((entry, index) => {
@@ -240,6 +253,7 @@ function presetSounds(value: unknown, label: string): MusicSoundscapePresetSound
       soundscapeId: text(sound.soundscapeId, `${label}[${index}].soundscapeId`),
       level: levelFromMilli(sound.levelMilli, MAX_SOUNDSCAPE_PRESET_SOUND_LEVEL, `${label}[${index}].levelMilli`),
       variation: levelFromMilli(sound.variationMilli, MAX_SOUNDSCAPE_PRESET_SOUND_VARIATION, `${label}[${index}].variationMilli`),
+      pauseSeconds: pauseSeconds(sound.pauseSeconds, `${label}[${index}].pauseSeconds`),
     };
   });
   if (new Set(sounds.map((sound) => sound.soundscapeId)).size !== sounds.length) throw new Error(`${label} repeats a sound`);

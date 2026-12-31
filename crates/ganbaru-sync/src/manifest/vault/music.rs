@@ -16,8 +16,8 @@ use crate::domains::music::{
     MAX_DESCRIPTION_CHARS, MAX_ENUM_CHARS, MAX_FINGERPRINT_CHARS, MAX_ICON_CHARS, MAX_ID_CHARS,
     MAX_IDENTITY_KEY_CHARS, MAX_NAME_CHARS, MAX_OVERRIDE_CHARS, MAX_PRESET_LEVEL_MILLI,
     MAX_PRESET_NAME_CHARS, MAX_RATE_MILLI, MAX_REASON_CHARS, MAX_RELATIVE_PATH_CHARS,
-    MAX_SKIP_RANGES, MAX_SOUND_LEVEL_MILLI, MAX_SOUND_VARIATION_MILLI, MAX_TRACK_BYTES,
-    MAX_VOLUME_MILLI, MIN_RATE_MILLI,
+    MAX_SKIP_RANGES, MAX_SOUND_LEVEL_MILLI, MAX_SOUND_PAUSE_SECONDS, MAX_SOUND_VARIATION_MILLI,
+    MAX_TRACK_BYTES, MAX_VOLUME_MILLI, MIN_RATE_MILLI, MIN_SOUND_PAUSE_SECONDS,
 };
 use crate::manifest::{
     Collation, ColumnSpec, ColumnType, Deletion, DerivedKey, DeviceTable, DomainManifest,
@@ -315,6 +315,8 @@ pub mod preset_sound_group {
     pub const EXISTS: GroupId = group_id(3);
     /// `variation_milli`.
     pub const VARIATION: GroupId = group_id(4);
+    /// `pause_seconds`.
+    pub const PAUSE: GroupId = group_id(5);
 }
 
 /// Focus phase assignment field groups.
@@ -1332,6 +1334,16 @@ pub const PRESET_SOUNDS: TableSpec = TableSpec {
             "variation",
             MergeKind::Register,
             &[integer("variation_milli", 0, MAX_SOUND_VARIATION_MILLI)],
+        ),
+        group(
+            preset_sound_group::PAUSE,
+            "pause",
+            MergeKind::Register,
+            &[integer(
+                "pause_seconds",
+                MIN_SOUND_PAUSE_SECONDS,
+                MAX_SOUND_PAUSE_SECONDS,
+            )],
         ),
     ],
     derived_key: Some(DerivedKey {

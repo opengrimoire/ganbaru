@@ -27,17 +27,28 @@ use nature::{Stream, Waves, Wind};
 use noise::{Noise, NoiseColor};
 use rain::{DistantRain, OpenRain};
 use serde::{Deserialize, Serialize};
-use surfaces::{GlassDrops, LeafDrops, PavementDrips, PuddleDrops, RoofDrops};
+use surfaces::{GlassDrops, LeafDrops, PavementDrips, PuddleDrops};
 use thunder::Thunder;
 
 pub use dsp::{BLOCK_FRAMES, Block, Frame, SAMPLE_RATE};
 pub use variation::{HIGHEST_DECIBELS, LOWEST_DECIBELS, Variation, gain};
+
+/// Seconds that a sound which comes now and then rests on average, unless told otherwise.
+pub const DEFAULT_PAUSE_SECONDS: f32 = 30.0;
+/// The shortest and longest average rest, in seconds.
+pub const PAUSE_SECONDS: std::ops::RangeInclusive<f32> = 15.0..=1_800.0;
 
 /// A sound that adds itself to a block.
 trait Voice: Send {
     /// `strength` is the amplitude relative to the usual one. Weather gets denser and brighter
     /// with it, not only louder.
     fn render(&mut self, block: &mut Block, strength: f32);
+
+    /// Sets how long the voice rests on average between two of its sounds, in seconds.
+    ///
+    /// It holds from the next block, also for the rest that is under way. Sounds without rests
+    /// ignore it.
+    fn set_pause(&mut self, _seconds: f32) {}
 }
 
 /// Every sound the app can generate.
@@ -52,7 +63,6 @@ pub enum LayerKind {
     RainHeavy,
     RainLeaves,
     RainWindow,
-    RainRoof,
     RainPuddles,
     RainDripping,
     Thunder,
@@ -62,7 +72,7 @@ pub enum LayerKind {
 }
 
 impl LayerKind {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 14] = [
         Self::White,
         Self::Pink,
         Self::Brown,
@@ -71,7 +81,6 @@ impl LayerKind {
         Self::RainHeavy,
         Self::RainLeaves,
         Self::RainWindow,
-        Self::RainRoof,
         Self::RainPuddles,
         Self::RainDripping,
         Self::Thunder,
@@ -91,7 +100,6 @@ impl LayerKind {
             Self::RainHeavy => "rain-heavy",
             Self::RainLeaves => "rain-leaves",
             Self::RainWindow => "rain-window",
-            Self::RainRoof => "rain-roof",
             Self::RainPuddles => "rain-puddles",
             Self::RainDripping => "rain-dripping",
             Self::Thunder => "thunder",
@@ -119,7 +127,6 @@ impl LayerKind {
             Self::RainPuddles => 2.0,
             Self::RainWindow => 5.0,
             Self::RainDripping => 6.0,
-            Self::RainRoof => 4.5,
             Self::Stream => 4.0,
             Self::RainLeaves => 8.0,
             Self::RainDistant => -2.5,
@@ -137,7 +144,6 @@ impl LayerKind {
             Self::RainHeavy => Box::new(OpenRain::heavy(random)),
             Self::RainLeaves => Box::new(LeafDrops::new(random)),
             Self::RainWindow => Box::new(GlassDrops::new(random)),
-            Self::RainRoof => Box::new(RoofDrops::new(random)),
             Self::RainPuddles => Box::new(PuddleDrops::new(random)),
             Self::RainDripping => Box::new(PavementDrips::new(random)),
             Self::Thunder => Box::new(Thunder::new(random)),
@@ -161,6 +167,13 @@ impl Generator {
             voice: kind.voice(Random::new(seed)),
             trim: from_decibels(kind.trim()),
         }
+    }
+
+    /// Sets how long a sound that comes now and then rests on average, within [`PAUSE_SECONDS`].
+    /// Sounds that never rest ignore it.
+    pub fn set_pause(&mut self, seconds: f32) {
+        self.voice
+            .set_pause(seconds.clamp(*PAUSE_SECONDS.start(), *PAUSE_SECONDS.end()));
     }
 
     /// Fills `block` with the next frames at `strength` times the usual amplitude. No sample

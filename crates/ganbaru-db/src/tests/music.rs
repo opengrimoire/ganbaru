@@ -211,6 +211,8 @@ const SOUNDSCAPE_LAYERS_VERSION: i64 = 20_261_230_200_000;
 const DISTINCT_LAYERS_VERSION: i64 = 20_261_230_235_500;
 /// Version of the migration that quiets the leaves of the seeded forest and tiles the roof.
 const QUIET_LEAVES_VERSION: i64 = 20_261_231_024_000;
+/// Version of the migration that adds rare thunder to the seeded forest and removes the roof.
+const RARE_THUNDER_VERSION: i64 = 20_261_231_043_000;
 
 /// The layers of a seeded soundscape as `(soundscape, level, variation)`, in order.
 async fn layers_of(pool: &sqlx::SqlitePool, preset: &str) -> Vec<(String, i64, i64)> {
@@ -241,10 +243,9 @@ fn fresh_vaults_seed_layered_soundscapes_over_every_generated_layer() {
             presets,
             [
                 ("Ocean waves", 700, 2),
-                ("Rain (forest)", 1250, 4),
+                ("Rain (forest)", 1576, 5),
                 ("Rain (heavy)", 1000, 2),
                 ("Rain (moderate)", 1000, 3),
-                ("Rain (roof)", 800, 2),
                 ("Rain (soft)", 1000, 2),
                 ("Rain (window)", 1250, 3),
                 ("Stream", 650, 2),
@@ -279,7 +280,7 @@ fn fresh_vaults_seed_layered_soundscapes_over_every_generated_layer() {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(layers, 15);
+        assert_eq!(layers, 14);
         let shared_names: Vec<String> = sqlx::query_scalar(
             "SELECT s.name FROM music_soundscapes s JOIN music_soundscape_presets p ON p.name = s.name",
         )
@@ -302,6 +303,8 @@ fn fresh_vaults_seed_layered_soundscapes_over_every_generated_layer() {
             "UPDATE music_soundscape_preset_sounds SET level_milli = -1",
             "UPDATE music_soundscape_preset_sounds SET variation_milli = 1001",
             "UPDATE music_soundscape_preset_sounds SET variation_milli = -1",
+            "UPDATE music_soundscape_preset_sounds SET pause_seconds = 14",
+            "UPDATE music_soundscape_preset_sounds SET pause_seconds = 1801",
             "UPDATE music_soundscape_preset_sounds SET order_key = ''",
         ] {
             assert!(sqlx::query(sql).execute(&pool).await.is_err(), "{sql}");
@@ -610,6 +613,155 @@ fn the_roof_is_named_for_its_tiles_unless_somebody_renamed_it() {
             .await
             .unwrap();
             assert_eq!(renamed, expected);
+        }
+    });
+}
+
+/// A vault that already publishes its Music rows, right before the forest gets its thunder.
+async fn publishing_pool_before_rare_thunder(changes: &str) -> sqlx::SqlitePool {
+    let pool = empty_memory_pool().await;
+    up_to(RARE_THUNDER_VERSION - 1).run(&pool).await.unwrap();
+    for sql in [
+        "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms) VALUES (zeroblob(16), 'vault', 0);
+         INSERT INTO sync_seeded_tables (table_id) VALUES (59), (60), (61)",
+        changes,
+        "DELETE FROM sync_capture",
+    ] {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap();
+    }
+    pool
+}
+
+#[test]
+fn the_seeded_forest_gets_rare_thunder_unless_somebody_changed_it() {
+    super::block_on(async {
+        let forest = "preset-generated-rain-forest";
+        for (change, level) in [
+            ("", Some(1576)),
+            (
+                "UPDATE music_soundscape_presets SET level_milli = 1800, name = 'My forest'",
+                Some(2000),
+            ),
+            (
+                "UPDATE music_soundscape_preset_sounds SET level_milli = 400
+                 WHERE soundscape_id = 'generated-wind-noise'",
+                None,
+            ),
+            (
+                "DELETE FROM music_soundscape_preset_sounds
+                 WHERE soundscape_id = 'generated-wind-noise'",
+                None,
+            ),
+            ("DELETE FROM music_soundscape_presets", None),
+        ] {
+            let pool = publishing_pool_before_rare_thunder(change).await;
+            let before = layers_of(&pool, forest).await;
+            up_to(RARE_THUNDER_VERSION).run(&pool).await.unwrap();
+
+            let after = layers_of(&pool, forest).await;
+            let thunder: Option<(i64, i64)> = sqlx::query_as(
+                "SELECT s.pause_seconds, p.level_milli
+                 FROM music_soundscape_preset_sounds s
+                 JOIN music_soundscape_presets p ON p.id = s.preset_id
+                 WHERE p.id = ? AND s.soundscape_id = 'generated-thunder-noise'",
+            )
+            .bind(forest)
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
+            assert_eq!(thunder, level.map(|level| (600, level)), "{change}");
+            let kept = before.len();
+            assert_eq!(after[..kept], before, "{change}");
+            assert_eq!(after.len(), kept + usize::from(level.is_some()), "{change}");
+            let captured: Vec<i64> = sqlx::query_scalar(
+                "SELECT c.mask FROM sync_capture c
+                 JOIN music_soundscape_preset_sounds s ON s.sync_key = c.row_key
+                 WHERE c.table_id = 61",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert_eq!(captured, level.map(|_| 63).into_iter().collect::<Vec<_>>());
+        }
+    });
+}
+
+#[test]
+fn the_roof_goes_away_but_a_soundscape_rebuilt_around_other_sounds_stays() {
+    super::block_on(async {
+        let roof = "preset-generated-rain-roof";
+        let add = |preset: &str, sound: &str, key: &str| {
+            format!(
+                "INSERT INTO music_soundscape_preset_sounds
+                    (preset_id, soundscape_id, order_key, level_milli, variation_milli, sync_key)
+                 VALUES ('{preset}', '{sound}', 'c008', 700, 100, '{key}');"
+            )
+        };
+        let play = |preset: &str| {
+            format!(
+                "UPDATE music_soundscape_state SET active_preset_id = '{preset}', desired_playing = 1;"
+            )
+        };
+        let own =
+            "INSERT INTO music_soundscape_presets (id, name, icon, created_at_ms, updated_at_ms)
+                   VALUES ('own', 'Attic', 'lucide:house', 1, 1);";
+        let tiles = "generated-rain-roof-noise";
+        let removed = Vec::<(String, i64, i64)>::new();
+        for (changes, preset, layers, playing) in [
+            (play(roof), roof, removed.clone(), (None, 0)),
+            (
+                add(roof, "generated-wind-noise", "k1") + &play(roof),
+                roof,
+                vec![
+                    ("generated-rain-distant-noise".into(), 250, 250),
+                    ("generated-wind-noise".into(), 700, 100),
+                ],
+                (Some(roof.to_owned()), 1),
+            ),
+            (
+                own.to_owned() + &add("own", tiles, "k1") + &play("own"),
+                "own",
+                removed,
+                (Some("own".to_owned()), 0),
+            ),
+            (
+                own.to_owned()
+                    + &add("own", tiles, "k1")
+                    + &add("own", "generated-wind-noise", "k2")
+                    + &play("own"),
+                "own",
+                vec![("generated-wind-noise".into(), 700, 100)],
+                (Some("own".to_owned()), 1),
+            ),
+        ] {
+            let pool = publishing_pool_before_rare_thunder(&changes).await;
+            up_to(RARE_THUNDER_VERSION).run(&pool).await.unwrap();
+            assert_eq!(layers_of(&pool, preset).await, layers, "{changes}");
+            let state: (Option<String>, i64) = sqlx::query_as(
+                "SELECT active_preset_id, desired_playing FROM music_soundscape_state",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(state, playing, "{changes}");
+            let roof_left: i64 = sqlx::query_scalar(
+                "SELECT (SELECT COUNT(*) FROM music_soundscapes WHERE generated_kind = 'rain-roof')
+                      + (SELECT COUNT(*) FROM music_soundscape_presets p WHERE id = ?1
+                         AND NOT EXISTS (SELECT 1 FROM music_soundscape_preset_sounds
+                                         WHERE preset_id = p.id))",
+            )
+            .bind(roof)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(roof_left, 0, "{changes}");
+            let deletions: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM sync_capture WHERE table_id = 59 AND deleted = 1",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(deletions, 1, "other devices lose the roof too");
         }
     });
 }

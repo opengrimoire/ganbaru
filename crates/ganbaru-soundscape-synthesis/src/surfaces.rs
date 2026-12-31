@@ -3,10 +3,10 @@
 //! A surface voice is only the water that lands on that surface. The rain around it is a layer of
 //! its own, so a mix never holds the same rain twice.
 //!
-//! The shape of the impacts follows field recordings of single drops on stone, tiles, windows, and
-//! leaves. Three things in them tell a real surface from a plastic one:
+//! The shape of the impacts follows field recordings of single drops on stone, windows, and leaves.
+//! Three things in them tell a real surface from a plastic one:
 //!
-//! - Stone, tiles, and leaves have no pitch. The water that breaks on them is a burst of noise whose
+//! - Stone and leaves have no pitch. The water that breaks on them is a burst of noise whose
 //!   highs die first, and a tuned note in it sounds like a hollow box.
 //! - Glass does ring, but in hundreds of damped modes at once (see `pane`).
 //! - The drops one can tell apart stand 10 to 17 dB above a bed of smaller and farther ones, and
@@ -50,17 +50,6 @@ const PAVEMENT: Splat = Splat {
         burst(2_600.0, 5_600.0, 0.60, 0.001_8),
     ],
     variety: 4.0,
-};
-
-/// Fired clay on mortar: heavy and dry, so the blow is dull and over at once.
-const TILES: Splat = Splat {
-    attack: 0.000_5,
-    bursts: [
-        burst(120.0, 480.0, 1.30, 0.005),
-        burst(420.0, 1_300.0, 1.00, 0.003),
-        burst(1_300.0, 3_200.0, 0.30, 0.001_6),
-    ],
-    variety: 3.5,
 };
 
 /// A limp leaf: hardly any weight, only the soft tick of water that spreads on it.
@@ -190,37 +179,6 @@ impl Voice for GlassDrops {
                 let contact = random.between_ratio(1_100.0, 3_200.0) * heard.powf(-0.15);
                 let level = 0.5 * heard * loudness.min(1.6);
                 drops.strike(offset, place, contact, pane.struck(random, level));
-            });
-        self.room.process(block);
-    }
-}
-
-/// Drops on a roof of clay tiles, heard from the room below: a dense, dull, dry patter.
-pub(crate) struct RoofDrops {
-    patter: Shower,
-    gusts: Gusts,
-    room: Room,
-}
-
-impl RoofDrops {
-    pub(crate) fn new(mut random: Random) -> Self {
-        Self {
-            patter: Shower::new(random.fork(), 320.0),
-            gusts: Gusts::new(random.fork(), 3.5, 2.4),
-            room: Room::new(0.36, 1_800.0, 0.26),
-        }
-    }
-}
-
-impl Voice for RoofDrops {
-    fn render(&mut self, block: &mut Block, strength: f32) {
-        let strength = strength * self.gusts.advance();
-        self.patter
-            .render(block, strength, |drops, random, offset, loudness| {
-                let heard = random.distance_loudness(5.0);
-                let place = Place::random(random, 1.0, heard / 5.0);
-                let pitch = random.between_ratio(0.75, 1.4);
-                TILES.land(drops, random, offset, place, 0.3 * heard * loudness, pitch);
             });
         self.room.process(block);
     }

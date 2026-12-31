@@ -27,23 +27,23 @@ const DIAL_SECONDS: f32 = 0.15;
 /// Time a varied loop takes to come close to a higher level, also after a loud moment held it down.
 const LOOP_RISE_SECONDS: f32 = 0.12;
 
-/// How much the level of one playing layer varies, from 0 to 1. The engine turns it while the audio
-/// thread reads it, so a change never restarts the layer.
+/// A setting of one playing layer. The engine turns it while the audio thread reads it, so a change
+/// never restarts the layer.
 #[derive(Clone)]
-pub(super) struct VariationDial(Arc<AtomicU32>);
+pub(super) struct Dial(Arc<AtomicU32>);
 
-impl VariationDial {
-    pub(super) fn new(amount: f64) -> Self {
+impl Dial {
+    pub(super) fn new(value: f64) -> Self {
         let dial = Self(Arc::new(AtomicU32::new(0)));
-        dial.set(amount);
+        dial.set(value);
         dial
     }
 
-    pub(super) fn set(&self, amount: f64) {
-        self.0.store((amount as f32).to_bits(), Ordering::Relaxed);
+    pub(super) fn set(&self, value: f64) {
+        self.0.store((value as f32).to_bits(), Ordering::Relaxed);
     }
 
-    fn amount(&self) -> f32 {
+    fn value(&self) -> f32 {
         f32::from_bits(self.0.load(Ordering::Relaxed))
     }
 }
@@ -51,23 +51,24 @@ impl VariationDial {
 /// The level of one layer as it varies over time.
 struct VaryingLevel {
     variation: Variation,
-    dial: VariationDial,
+    /// How much the level varies, from 0 to 1.
+    dial: Dial,
     /// Amount in use, which follows the dial without a jump.
     amount: f32,
 }
 
 impl VaryingLevel {
-    fn new(seed: u64, dial: VariationDial) -> Self {
+    fn new(seed: u64, dial: Dial) -> Self {
         Self {
             variation: Variation::new(seed),
-            amount: dial.amount(),
+            amount: dial.value(),
             dial,
         }
     }
 
     /// Advances by a short time and returns the amplitude relative to the usual one.
     fn advance(&mut self, seconds: f32) -> f32 {
-        let wanted = self.dial.amount();
+        let wanted = self.dial.value();
         self.amount += (wanted - self.amount) * (seconds / DIAL_SECONDS).min(1.0);
         gain(self.variation.advance(seconds, self.amount))
     }
@@ -77,16 +78,19 @@ impl VaryingLevel {
 pub(super) struct GeneratedSource {
     generator: Generator,
     level: VaryingLevel,
+    /// Seconds that a sound which comes now and then rests on average.
+    pause: Dial,
     block: Block,
     /// Next sample of the block, counted over both ears.
     position: usize,
 }
 
 impl GeneratedSource {
-    pub(super) fn new(kind: LayerKind, seed: u64, dial: VariationDial) -> Self {
+    pub(super) fn new(kind: LayerKind, seed: u64, variation: Dial, pause: Dial) -> Self {
         Self {
             generator: Generator::new(kind, seed),
-            level: VaryingLevel::new(seed, dial),
+            level: VaryingLevel::new(seed, variation),
+            pause,
             block: [[0.0; 2]; BLOCK_FRAMES],
             position: BLOCK_FRAMES * usize::from(GENERATED_CHANNELS.get()),
         }
@@ -105,6 +109,7 @@ impl Iterator for GeneratedSource {
         }
         let seconds = BLOCK_FRAMES as f32 / SAMPLE_RATE as f32;
         let strength = self.level.advance(seconds);
+        self.generator.set_pause(self.pause.value());
         self.generator.render(&mut self.block, strength);
         self.position = 1;
         Some(self.block[0][0])
@@ -234,7 +239,7 @@ pub(super) struct VariedSource<S> {
 }
 
 impl<S: Source> VariedSource<S> {
-    pub(super) fn new(mut inner: S, seed: u64, dial: VariationDial) -> Self {
+    pub(super) fn new(mut inner: S, seed: u64, dial: Dial) -> Self {
         let (channels, sample_rate) = (inner.channels(), inner.sample_rate());
         let mut upcoming = Stretch::default();
         upcoming.read(&mut inner, stretch_frames(sample_rate), channels);
@@ -354,7 +359,7 @@ mod tests {
             .collect()
     }
 
-    fn varied(samples: Vec<f32>, dial: &VariationDial) -> VariedSource<SamplesBuffer> {
+    fn varied(samples: Vec<f32>, dial: &Dial) -> VariedSource<SamplesBuffer> {
         let buffer = SamplesBuffer::new(
             ChannelCount::new(2).unwrap(),
             SampleRate::new(FILE_RATE).unwrap(),
@@ -394,14 +399,14 @@ mod tests {
     #[test]
     fn a_file_without_variation_plays_exactly_as_it_is() {
         let samples = tone(6, 0.4, 1.0);
-        let played: Vec<f32> = varied(samples.clone(), &VariationDial::new(0.0)).collect();
+        let played: Vec<f32> = varied(samples.clone(), &Dial::new(0.0)).collect();
         assert_eq!(played, samples);
     }
 
     #[test]
     fn a_varied_file_gets_louder_and_quieter_but_never_clips_or_jumps() {
         let samples = tone(120, 0.5, 1.0);
-        let played: Vec<f32> = varied(samples.clone(), &VariationDial::new(1.0)).collect();
+        let played: Vec<f32> = varied(samples.clone(), &Dial::new(1.0)).collect();
         assert_eq!(played.len(), samples.len());
         assert!(played.iter().all(|sample| sample.abs() <= 1.0 + 1e-5));
         let gains: Vec<Option<f32>> = samples
@@ -421,7 +426,7 @@ mod tests {
 
     #[test]
     fn turning_the_dial_changes_a_layer_that_already_plays() {
-        let dial = VariationDial::new(0.0);
+        let dial = Dial::new(0.0);
         let samples = tone(40, 0.5, 0.5);
         let mut source = varied(samples.clone(), &dial);
         let half = samples.len() / 2;
@@ -434,10 +439,11 @@ mod tests {
 
     #[test]
     fn a_generated_layer_plays_without_end_in_both_ears() {
-        let dial = VariationDial::new(1.0);
-        let samples: Vec<f32> = GeneratedSource::new(LayerKind::RainSteady, 7, dial)
-            .take(2 * SAMPLE_RATE as usize)
-            .collect();
+        let dial = Dial::new(1.0);
+        let samples: Vec<f32> =
+            GeneratedSource::new(LayerKind::RainSteady, 7, dial, Dial::new(30.0))
+                .take(2 * SAMPLE_RATE as usize)
+                .collect();
         assert_eq!(samples.len(), 2 * SAMPLE_RATE as usize);
         assert!(samples.iter().all(|sample| sample.abs() <= 1.0));
         for ear in 0..2 {

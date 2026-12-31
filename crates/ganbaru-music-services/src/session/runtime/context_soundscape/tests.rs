@@ -27,6 +27,7 @@ async fn native_music_background_assignment_and_selection_roll_back_with_the_sou
     assert_eq!(request.source_id, "generated-rain-distant-noise");
     assert_eq!(request.generated_kind, Some(LayerKind::RainDistant));
     assert_eq!((request.level, request.variation), (0.7, 0.25));
+    assert_eq!(request.pause_seconds, 30.0);
     assert_eq!(request.extra_sources.len(), 1);
     assert_eq!(request.preset_level, 1.0);
     assert!(
@@ -237,16 +238,16 @@ async fn native_music_background_preset_layers_available_sounds_in_order_with_th
         .execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO music_soundscape_presets (id, name, icon, level_milli, created_at_ms, updated_at_ms) VALUES ('preset', 'Desk', 'lucide:cloud', 1500, 1, 1), ('empty', 'Empty', 'lucide:cloud', 500, 1, 1)")
         .execute(&pool).await.unwrap();
-    for (position, (id, level, variation)) in [
-        (&ids[1], 800, 0),
-        (&"local-storm".to_string(), 1_000, 0),
-        (&ids[0], 300, 450),
+    for (position, (id, level, variation, pause)) in [
+        (&ids[1], 800, 0, 30),
+        (&"local-storm".to_string(), 1_000, 0, 30),
+        (&ids[0], 300, 450, 600),
     ]
     .into_iter()
     .enumerate()
     {
-        sqlx::query("INSERT INTO music_soundscape_preset_sounds (preset_id, order_key, soundscape_id, level_milli, variation_milli, sync_key) VALUES ('preset', ?, ?, ?, ?, lower(hex(randomblob(16))))")
-            .bind(format!("a{position}")).bind(id).bind(level).bind(variation).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO music_soundscape_preset_sounds (preset_id, order_key, soundscape_id, level_milli, variation_milli, pause_seconds, sync_key) VALUES ('preset', ?, ?, ?, ?, ?, lower(hex(randomblob(16))))")
+            .bind(format!("a{position}")).bind(id).bind(level).bind(variation).bind(pause).execute(&pool).await.unwrap();
     }
     let mut transaction = pool.begin().await.unwrap();
     for preset in ["empty", "deleted"] {
@@ -272,14 +273,20 @@ async fn native_music_background_preset_layers_available_sounds_in_order_with_th
     let request = prepared.action.unwrap().unwrap();
     assert_eq!(request.source_id, ids[1]);
     assert_eq!((request.level, request.variation), (0.8, 0.0));
+    assert_eq!(request.pause_seconds, 30.0);
     assert_eq!(request.preset_level, 1.5);
     assert_eq!(
         request
             .extra_sources
             .iter()
-            .map(|layer| (layer.source_id.as_str(), layer.level, layer.variation))
+            .map(|layer| (
+                layer.source_id.as_str(),
+                layer.level,
+                layer.variation,
+                layer.pause_seconds
+            ))
             .collect::<Vec<_>>(),
-        vec![(ids[0].as_str(), 0.3, 0.45)]
+        vec![(ids[0].as_str(), 0.3, 0.45, 600.0)]
     );
     transaction.commit().await.unwrap();
     let state = ganbaru_music_library::soundscapes::state(&pool)

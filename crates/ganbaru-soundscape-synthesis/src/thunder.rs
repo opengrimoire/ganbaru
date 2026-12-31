@@ -10,10 +10,10 @@
 //! Thunder has little sound above a few kilohertz, so all of it is rendered at a quarter of the
 //! output rate.
 
-use crate::Voice;
 use crate::dsp::{
     BLOCK_FRAMES, Block, Frame, OnePole, RATE, Random, decay_per_frame, from_decibels, pan_gains,
 };
+use crate::{DEFAULT_PAUSE_SECONDS, Voice};
 
 /// Output frames for each rendered frame.
 const DIVISION: usize = 4;
@@ -129,8 +129,10 @@ impl Echo {
 /// Thunder from strikes that are far enough away never to startle.
 pub(crate) struct Thunder {
     random: Random,
-    /// Seconds until the next strike, once the last one is over.
-    pause: f32,
+    /// Seconds between the last wave of a strike and the next strike, on average.
+    pause_seconds: f32,
+    /// Share of a pause that is left until the next strike, once the last one is over.
+    pause_left: f32,
     /// Waves of the current strike that have not arrived yet, latest first.
     waves: Vec<Wave>,
     /// Seconds since the first wave of the current strike.
@@ -153,9 +155,12 @@ pub(crate) struct Thunder {
 
 impl Thunder {
     const STROKES: usize = 3;
-    /// Seconds between the last wave of a strike and the next strike: always, on average on top of
-    /// that, and at most on top of that.
-    const PAUSE: [f32; 3] = [10.0, 20.0, 60.0];
+    /// Length of a pause as a share of the usual one: always, on average on top of that, and at most
+    /// on top of that.
+    const PAUSE: [f32; 3] = [1.0 / 3.0, 2.0 / 3.0, 2.0];
+    /// Shares of a pause within which the first strike comes, so that thunder is heard soon after
+    /// it is turned on.
+    const FIRST_PAUSE: [f32; 2] = [0.03, 0.3];
     /// Waves of the longest channel.
     const MOST_WAVES: usize = 2_200;
     /// Meters between two bends of the channel.
@@ -173,8 +178,10 @@ impl Thunder {
 
     pub(crate) fn new(mut random: Random) -> Self {
         let floor = || [slow_low_pass(38.0), slow_low_pass(38.0)];
+        let [soonest, latest] = Self::FIRST_PAUSE;
         Self {
-            pause: random.between(1.0, 4.0),
+            pause_seconds: DEFAULT_PAUSE_SECONDS,
+            pause_left: random.between(soonest, latest),
             waves: Vec::with_capacity(Self::MOST_WAVES),
             age: 0.0,
             nearest: 0.0,
@@ -394,13 +401,17 @@ fn loudest_moment(waves: &mut [Wave], each: impl Fn(&mut Wave, f32)) -> f32 {
 }
 
 impl Voice for Thunder {
+    fn set_pause(&mut self, seconds: f32) {
+        self.pause_seconds = seconds;
+    }
+
     fn render(&mut self, block: &mut Block, strength: f32) {
         if self.waves.is_empty() {
-            self.pause -= BLOCK_SECONDS * strength;
-            if self.pause <= 0.0 {
+            self.pause_left -= BLOCK_SECONDS * strength / self.pause_seconds;
+            if self.pause_left <= 0.0 {
                 self.start_strike();
                 let [always, mean, most] = Self::PAUSE;
-                self.pause = always + self.random.wait(mean).min(most);
+                self.pause_left = always + self.random.wait(mean).min(most);
             }
         }
         if self.is_silent() {

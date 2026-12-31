@@ -43,7 +43,7 @@ function definition(id: string, overrides: Partial<MusicSoundscapeDefinition> = 
 
 function preset(id: string, sounds: [id: string, level: number, variation?: number][], level = 0.5): MusicSoundscapePreset {
   return {
-    id, name: id, icon: "lucide:layers", level, sounds: sounds.map(([soundscapeId, soundLevel, variation = 0]) => ({ soundscapeId, level: soundLevel, variation })),
+    id, name: id, icon: "lucide:layers", level, sounds: sounds.map(([soundscapeId, soundLevel, variation = 0]) => ({ soundscapeId, level: soundLevel, variation, pauseSeconds: 30 })),
     createdAtMs: 1, updatedAtMs: 1, version: 1,
   };
 }
@@ -131,7 +131,7 @@ describe("native soundscape playback projection", () => {
     const store = await loadedStore();
     await store.playPreset(calm);
     expect(api.startSoundscape).toHaveBeenCalledWith(expect.objectContaining({
-      sourceId: "noise", level: 1, variation: 0, presetLevel: 0.8, extraSources: [expect.objectContaining({ sourceId: "rain", level: 0.4, variation: 0.35 })],
+      sourceId: "noise", level: 1, variation: 0, presetLevel: 0.8, extraSources: [expect.objectContaining({ sourceId: "rain", level: 0.4, variation: 0.35, pauseSeconds: 30 })],
     }));
     expect(api.updateMusicSoundscapeState).toHaveBeenCalledWith(expect.objectContaining({ activePresetId: "calm", desiredPlaying: true }));
     expect(store.activePreset?.id).toBe("calm");
@@ -191,7 +191,7 @@ describe("layers on their own", () => {
   it("plays a layer at the default levels without creating or choosing a soundscape, and stops it on the next press", async () => {
     const store = await storeWithSoundscapePlaying();
     await store.playLayer(rain);
-    expect(api.startSoundscape).toHaveBeenCalledWith(expect.objectContaining({ sourceId: "rain", level: 1, variation: 0, extraSources: [], presetLevel: 1 }));
+    expect(api.startSoundscape).toHaveBeenCalledWith(expect.objectContaining({ sourceId: "rain", level: 1, variation: 0, pauseSeconds: 30, extraSources: [], presetLevel: 1 }));
     expect(api.upsertMusicSoundscapePreset).not.toHaveBeenCalled();
     expect(api.updateMusicSoundscapeState).toHaveBeenCalledWith(expect.objectContaining({ activePresetId: "calm", desiredPlaying: false }));
     expect(store.playingLayerId).toBe("rain");
@@ -263,7 +263,7 @@ describe("isolated preset preview", () => {
     return loadedStore();
   }
 
-  const rainOnly = { sounds: [{ soundscapeId: "rain", level: 1, variation: 0 }], level: 0.5 };
+  const rainOnly = { sounds: [{ soundscapeId: "rain", level: 1, variation: 0, pauseSeconds: 30 }], level: 0.5 };
 
   it("plays the draft and then restores the saved preset without writing it", async () => {
     const store = await playingStore();
@@ -307,11 +307,11 @@ describe("isolated preset preview", () => {
   it("adjusts levels of the same sounds without restarting the preview", async () => {
     const store = await playingStore();
     await store.beginPreview();
-    await store.previewMix({ sounds: [{ soundscapeId: "noise", level: 1, variation: 0 }, { soundscapeId: "rain", level: 1, variation: 0 }], level: 0.5 });
-    await store.previewMix({ sounds: [{ soundscapeId: "noise", level: 1, variation: 0 }, { soundscapeId: "rain", level: 0.2, variation: 0 }], level: 0.5 });
-    await store.previewMix({ sounds: [{ soundscapeId: "noise", level: 1, variation: 0 }, { soundscapeId: "rain", level: 0.2, variation: 0 }], level: 1.1 });
+    await store.previewMix({ sounds: [{ soundscapeId: "noise", level: 1, variation: 0, pauseSeconds: 30 }, { soundscapeId: "rain", level: 1, variation: 0, pauseSeconds: 30 }], level: 0.5 });
+    await store.previewMix({ sounds: [{ soundscapeId: "noise", level: 1, variation: 0, pauseSeconds: 30 }, { soundscapeId: "rain", level: 0.2, variation: 0, pauseSeconds: 30 }], level: 0.5 });
+    await store.previewMix({ sounds: [{ soundscapeId: "noise", level: 1, variation: 0, pauseSeconds: 30 }, { soundscapeId: "rain", level: 0.2, variation: 0, pauseSeconds: 30 }], level: 1.1 });
     expect(api.startSoundscape).toHaveBeenCalledOnce();
-    expect(api.setSoundscapeLevels).toHaveBeenCalledExactlyOnceWith([{ level: 1, variation: 0 }, { level: 0.2, variation: 0 }]);
+    expect(api.setSoundscapeLevels).toHaveBeenCalledExactlyOnceWith([{ level: 1, variation: 0, pauseSeconds: 30 }, { level: 0.2, variation: 0, pauseSeconds: 30 }]);
     expect(api.setSoundscapePresetLevel).toHaveBeenCalledExactlyOnceWith(1.1);
   });
 
@@ -319,9 +319,19 @@ describe("isolated preset preview", () => {
     const store = await playingStore();
     await store.beginPreview();
     await store.previewMix(rainOnly);
-    await store.previewMix({ sounds: [{ soundscapeId: "rain", level: 1, variation: 0.45 }], level: 0.5 });
+    await store.previewMix({ sounds: [{ soundscapeId: "rain", level: 1, variation: 0.45, pauseSeconds: 30 }], level: 0.5 });
     expect(api.startSoundscape).toHaveBeenCalledOnce();
-    expect(api.setSoundscapeLevels).toHaveBeenCalledExactlyOnceWith([{ level: 1, variation: 0.45 }]);
+    expect(api.setSoundscapeLevels).toHaveBeenCalledExactlyOnceWith([{ level: 1, variation: 0.45, pauseSeconds: 30 }]);
+  });
+
+  it("changes the pause of a playing sound without restarting the preview", async () => {
+    const store = await playingStore();
+    await store.beginPreview();
+    await store.previewMix(rainOnly);
+    const [rain] = rainOnly.sounds;
+    await store.previewMix({ ...rainOnly, sounds: [{ ...rain, pauseSeconds: 600 }] });
+    expect(api.startSoundscape).toHaveBeenCalledOnce();
+    expect(api.setSoundscapeLevels).toHaveBeenCalledExactlyOnceWith([{ level: rain.level, variation: rain.variation, pauseSeconds: 600 }]);
   });
 
   it("changes the playing preview in place when the layers change", async () => {
@@ -329,7 +339,7 @@ describe("isolated preset preview", () => {
     await store.beginPreview();
     await store.previewMix(rainOnly);
     expect(api.startSoundscape).toHaveBeenLastCalledWith(expect.not.objectContaining({ keepPlayingLayers: true }));
-    await store.previewMix({ sounds: [{ soundscapeId: "rain", level: 1, variation: 0 }, { soundscapeId: "noise", level: 1, variation: 0 }], level: 0.5 });
+    await store.previewMix({ sounds: [{ soundscapeId: "rain", level: 1, variation: 0, pauseSeconds: 30 }, { soundscapeId: "noise", level: 1, variation: 0, pauseSeconds: 30 }], level: 0.5 });
     expect(api.startSoundscape).toHaveBeenCalledTimes(2);
     expect(api.startSoundscape).toHaveBeenLastCalledWith(expect.objectContaining({ sourceId: "rain", keepPlayingLayers: true }));
   });
@@ -347,7 +357,7 @@ describe("isolated preset preview", () => {
     const store = await playingStore(idle);
     await store.beginPreview();
     expect(api.pauseSoundscape).not.toHaveBeenCalled();
-    await store.previewMix({ sounds: [{ soundscapeId: "noise", level: 1, variation: 0 }, { soundscapeId: "rain", level: 1, variation: 0 }], level: 0.5 });
+    await store.previewMix({ sounds: [{ soundscapeId: "noise", level: 1, variation: 0, pauseSeconds: 30 }, { soundscapeId: "rain", level: 1, variation: 0, pauseSeconds: 30 }], level: 0.5 });
     await store.endPreview();
     expect(api.startSoundscape).toHaveBeenCalledOnce();
     expect(api.stopSoundscape).toHaveBeenCalledOnce();
@@ -356,9 +366,9 @@ describe("isolated preset preview", () => {
 
   it("plays a request made before the preview began and coalesces rapid changes to the latest", async () => {
     const store = await playingStore();
-    void store.previewMix({ sounds: [{ soundscapeId: "noise", level: 1, variation: 0 }], level: 0.5 });
+    void store.previewMix({ sounds: [{ soundscapeId: "noise", level: 1, variation: 0, pauseSeconds: 30 }], level: 0.5 });
     const begun = store.beginPreview();
-    void store.previewMix({ sounds: [{ soundscapeId: "noise", level: 1, variation: 0 }, { soundscapeId: "rain", level: 1, variation: 0 }], level: 0.5 });
+    void store.previewMix({ sounds: [{ soundscapeId: "noise", level: 1, variation: 0, pauseSeconds: 30 }, { soundscapeId: "rain", level: 1, variation: 0, pauseSeconds: 30 }], level: 0.5 });
     void store.previewMix(rainOnly);
     await store.previewMix(rainOnly);
     await begun;

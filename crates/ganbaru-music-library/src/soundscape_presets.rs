@@ -1,4 +1,4 @@
-use super::soundscapes::MAX_SOUNDSCAPE_LAYERS;
+use super::soundscapes::{MAX_SOUNDSCAPE_LAYERS, is_retired_generated_kind};
 use super::*;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
@@ -10,6 +10,8 @@ const PRESET_LEVEL_MILLI: std::ops::RangeInclusive<i64> = 0..=2_000;
 const PRESET_SOUND_LEVEL_MILLI: std::ops::RangeInclusive<i64> = 0..=1_000;
 /// Natural variation of a sound in thousandths of the widest one.
 const PRESET_SOUND_VARIATION_MILLI: std::ops::RangeInclusive<i64> = 0..=1_000;
+/// Average rest of a sound that comes now and then, in seconds.
+const PRESET_SOUND_PAUSE_SECONDS: std::ops::RangeInclusive<i64> = 15..=1_800;
 
 /// Every preset with its sounds in playback order, sorted by name.
 pub async fn presets(pool: &SqlitePool) -> MusicLibraryResult<Vec<MusicSoundscapePreset>> {
@@ -21,16 +23,21 @@ pub async fn presets(pool: &SqlitePool) -> MusicLibraryResult<Vec<MusicSoundscap
     .await
     .map_err(|error| MusicLibraryError::database("load soundscape presets", error))?;
     let mut sounds = HashMap::<String, Vec<MusicSoundscapePresetSound>>::new();
-    for (preset_id, soundscape_id, level_milli, variation_milli) in
-        sqlx::query_as::<_, (String, String, i64, i64)>(
-            "SELECT preset_id, soundscape_id, level_milli, variation_milli
-         FROM music_soundscape_preset_sounds
-         ORDER BY preset_id, order_key, soundscape_id",
+    for (preset_id, soundscape_id, level_milli, variation_milli, pause_seconds, generated_kind) in
+        sqlx::query_as::<_, (String, String, i64, i64, i64, Option<String>)>(
+            "SELECT ps.preset_id, ps.soundscape_id, ps.level_milli, ps.variation_milli,
+                ps.pause_seconds, s.generated_kind
+         FROM music_soundscape_preset_sounds ps
+         JOIN music_soundscapes s ON s.id = ps.soundscape_id
+         ORDER BY ps.preset_id, ps.order_key, ps.soundscape_id",
         )
         .fetch_all(pool)
         .await
         .map_err(|error| MusicLibraryError::database("load soundscape preset sounds", error))?
     {
+        if is_retired_generated_kind(generated_kind.as_deref()) {
+            continue;
+        }
         sounds
             .entry(preset_id)
             .or_default()
@@ -38,6 +45,7 @@ pub async fn presets(pool: &SqlitePool) -> MusicLibraryResult<Vec<MusicSoundscap
                 soundscape_id,
                 level_milli,
                 variation_milli,
+                pause_seconds,
             });
     }
     Ok(rows
@@ -178,8 +186,8 @@ async fn replace_preset_sounds(
     preset_id: &str,
     sounds: &[MusicSoundscapePresetSound],
 ) -> MusicLibraryResult<bool> {
-    let stored = sqlx::query_as::<_, (String, String, i64, i64)>(
-        "SELECT soundscape_id, order_key, level_milli, variation_milli
+    let stored = sqlx::query_as::<_, (String, String, i64, i64, i64)>(
+        "SELECT soundscape_id, order_key, level_milli, variation_milli, pause_seconds
          FROM music_soundscape_preset_sounds
          WHERE preset_id = ? ORDER BY order_key, soundscape_id",
     )
@@ -191,11 +199,16 @@ async fn replace_preset_sounds(
         .iter()
         .map(|sound| sound.soundscape_id.as_str())
         .collect::<HashSet<_>>();
-    let stored_levels = stored
+    let stored_settings = stored
         .iter()
-        .map(|(soundscape_id, _, level_milli, variation_milli)| {
-            (soundscape_id.as_str(), (*level_milli, *variation_milli))
-        })
+        .map(
+            |(soundscape_id, _, level_milli, variation_milli, pause_seconds)| {
+                (
+                    soundscape_id.as_str(),
+                    (*level_milli, *variation_milli, *pause_seconds),
+                )
+            },
+        )
         .collect::<HashMap<_, _>>();
     let mut changed = false;
     for (soundscape_id, ..) in stored
@@ -219,7 +232,7 @@ async fn replace_preset_sounds(
         .collect::<Vec<_>>();
     let added = sounds
         .iter()
-        .filter(|sound| !stored_levels.contains_key(sound.soundscape_id.as_str()))
+        .filter(|sound| !stored_settings.contains_key(sound.soundscape_id.as_str()))
         .collect::<Vec<_>>();
     let tail = stored.last().map(|(_, order_key, ..)| order_key.as_str());
     for (sound, key) in added
@@ -228,14 +241,16 @@ async fn replace_preset_sounds(
     {
         sqlx::query(
             "INSERT INTO music_soundscape_preset_sounds
-                (preset_id, soundscape_id, order_key, level_milli, variation_milli, sync_key)
-             VALUES (?, ?, ?, ?, ?, ?)",
+                (preset_id, soundscape_id, order_key, level_milli, variation_milli,
+                 pause_seconds, sync_key)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(preset_id)
         .bind(&sound.soundscape_id)
         .bind(key.as_str())
         .bind(sound.level_milli)
         .bind(sound.variation_milli)
+        .bind(sound.pause_seconds)
         .bind(ganbaru_music::sync_keys::preset_sound_key(
             preset_id,
             &sound.soundscape_id,
@@ -264,18 +279,27 @@ async fn replace_preset_sounds(
         changed = true;
     }
     for sound in sounds {
-        if stored_levels
+        if stored_settings
             .get(sound.soundscape_id.as_str())
-            .is_none_or(|levels| *levels == (sound.level_milli, sound.variation_milli))
+            .is_none_or(|settings| {
+                *settings
+                    == (
+                        sound.level_milli,
+                        sound.variation_milli,
+                        sound.pause_seconds,
+                    )
+            })
         {
             continue;
         }
         sqlx::query(
-            "UPDATE music_soundscape_preset_sounds SET level_milli = ?, variation_milli = ?
+            "UPDATE music_soundscape_preset_sounds
+             SET level_milli = ?, variation_milli = ?, pause_seconds = ?
              WHERE preset_id = ? AND soundscape_id = ?",
         )
         .bind(sound.level_milli)
         .bind(sound.variation_milli)
+        .bind(sound.pause_seconds)
         .bind(preset_id)
         .bind(&sound.soundscape_id)
         .execute(&mut **transaction)
@@ -454,6 +478,16 @@ fn validate_write(request: &MusicSoundscapePresetWrite) -> MusicLibraryResult<()
                 ),
             ));
         }
+        if !PRESET_SOUND_PAUSE_SECONDS.contains(&sound.pause_seconds) {
+            return Err(MusicLibraryError::validation(
+                "sounds",
+                format!(
+                    "pauses must be between {} and {} seconds",
+                    PRESET_SOUND_PAUSE_SECONDS.start(),
+                    PRESET_SOUND_PAUSE_SECONDS.end()
+                ),
+            ));
+        }
     }
     Ok(())
 }
@@ -470,6 +504,7 @@ mod tests {
                 soundscape_id: (*id).to_owned(),
                 level_milli: *level,
                 variation_milli: 0,
+                pause_seconds: 30,
             })
             .collect()
     }
@@ -505,7 +540,7 @@ mod tests {
         crate::test_support::block_on(async {
             let pool = pool().await;
             let seeded = presets(&pool).await.unwrap();
-            assert_eq!(seeded.len(), 9);
+            assert_eq!(seeded.len(), 8);
             for preset in &seeded {
                 assert!(preset.id.starts_with("preset-generated-"));
                 assert!(preset.sounds.len() > 1, "{}", preset.name);
@@ -553,6 +588,79 @@ mod tests {
             for variation in [-1, 1_001] {
                 assert!(upsert(&pool, varied(variation, Some(2))).await.is_err());
             }
+        });
+    }
+
+    #[test]
+    fn pauses_are_stored_per_sound_and_stay_in_range() {
+        crate::test_support::block_on(async {
+            let pool = pool().await;
+            let paused = |pause_seconds: i64, expected_version: Option<i64>| {
+                let mut request = write(
+                    "desk",
+                    &[
+                        ("generated-thunder-noise", 400),
+                        ("generated-pink-noise", 800),
+                    ],
+                    expected_version,
+                );
+                request.sounds[0].pause_seconds = pause_seconds;
+                request
+            };
+            let created = upsert(&pool, paused(600, None)).await.unwrap();
+            assert_eq!(
+                created
+                    .sounds
+                    .iter()
+                    .map(|sound| sound.pause_seconds)
+                    .collect::<Vec<_>>(),
+                [600, 30]
+            );
+            let changed = upsert(&pool, paused(900, Some(1))).await.unwrap();
+            assert_eq!((changed.version, changed.sounds[0].pause_seconds), (2, 900));
+            assert_eq!(upsert(&pool, paused(900, Some(2))).await.unwrap(), changed);
+            for pause_seconds in [14, 1_801] {
+                assert!(upsert(&pool, paused(pause_seconds, Some(2))).await.is_err());
+            }
+        });
+    }
+
+    #[test]
+    fn a_retired_sound_from_an_older_device_stays_out_of_every_list() {
+        crate::test_support::block_on(async {
+            let pool = pool().await;
+            upsert(&pool, write("desk", &[("generated-pink-noise", 800)], None))
+                .await
+                .unwrap();
+            for sql in [
+                "INSERT INTO music_soundscapes
+                    (id, source_kind, generated_kind, name, availability, created_at_ms, updated_at_ms)
+                 VALUES ('generated-rain-roof-noise', 'generated-noise', 'rain-roof', 'Roof', 'available', 1, 1)",
+                "INSERT INTO music_soundscape_preset_sounds
+                    (preset_id, soundscape_id, order_key, level_milli, sync_key)
+                 SELECT preset_id, 'generated-rain-roof-noise', order_key || '5', 1000, 'roof'
+                 FROM music_soundscape_preset_sounds WHERE preset_id = 'desk'",
+            ] {
+                sqlx::query(sql).execute(&pool).await.unwrap();
+            }
+            let listed =
+                super::super::soundscapes::definitions(&pool, &std::collections::BTreeMap::new())
+                    .await
+                    .unwrap();
+            assert!(listed.iter().all(|sound| sound.name != "Roof"));
+            let desk = presets(&pool)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|preset| preset.id == "desk")
+                .unwrap();
+            assert_eq!(
+                desk.sounds
+                    .iter()
+                    .map(|sound| sound.soundscape_id.as_str())
+                    .collect::<Vec<_>>(),
+                ["generated-pink-noise"]
+            );
         });
     }
 

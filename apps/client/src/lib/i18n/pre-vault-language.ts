@@ -147,16 +147,27 @@ export function preferredPlannedLanguage(candidates: readonly string[]): Preferr
 function matchPlannedLocale(candidate: string): PlannedLocale | null {
   const wanted = maximizedLocale(candidate);
   if (!wanted) return null;
+  const language = individualLanguage(wanted);
   let sameLanguage: PlannedLocale | null = null;
   for (const planned of PLANNED_LOCALES) {
     const offered = new Intl.Locale(planned.id);
-    if (offered.language !== wanted.language) continue;
+    if (offered.language !== language) continue;
     sameLanguage ??= planned;
     const scriptMatches = !offered.script || offered.script === wanted.script;
     const regionMatches = !offered.region || offered.region === wanted.region;
     if (scriptMatches && regionMatches) return planned;
   }
   return sameLanguage;
+}
+
+/**
+ * Systems can report Norwegian and Kurdish by the code of the whole group, while the plan names its languages.
+ * `Intl.Locale` reads Kurmanji (`kmr`) as `ku`, so only Sorani needs another code.
+ */
+function individualLanguage(locale: Intl.Locale): string {
+  if (locale.language === "no") return "nb";
+  if (locale.language === "ku" && locale.script === "Arab") return "ckb";
+  return locale.language;
 }
 
 function maximizedLocale(candidate: string): Intl.Locale | null {

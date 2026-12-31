@@ -30,6 +30,7 @@ ganbaru-soundscape-synthesis = { workspace = true }
 ganbaru-sync = { workspace = true }
 ganbaru-sync-replica = { workspace = true }
 ganbaru-vault = { workspace = true }
+ganbaru-web-client = { workspace = true }
 reqwest = { workspace = true }
 rodio = { workspace = true }
 serde = { workspace = true }

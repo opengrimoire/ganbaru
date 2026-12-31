@@ -127,7 +127,7 @@ crates/
   ganbaru-music/: Tauri-free Music context assignments per Focus phase and the Music library error shape
   ganbaru-music-library/: Tauri-free Music library persistence, queries, playlists, review, transfer, soundscapes, local media refresh and artwork, and session policy
   ganbaru-music-player/: Tauri-free desktop local media inspection and decoding worker that executes committed Music session effects, and the app sounds
-  ganbaru-soundscape-synthesis/: Tauri-free procedural soundscape layers (rain, water, wind, thunder, waves, and noise) rendered in stereo blocks, and the natural level variation of any layer
+  ganbaru-soundscape-synthesis/: Tauri-free procedural soundscape layers (rain, water, wind, thunder, waves, fire, animals, rooms, a train, and noise) rendered in stereo blocks, and the natural level variation of any layer
   ganbaru-youtube-tab/: Tauri-free protocol, private endpoint file, and player state machine of the browser tabs that play YouTube and Spotify for Music
   ganbaru-navigation/: Tauri-free place search for the search tab: Unicode folding, fuzzy matching, the place index with frecency ranking, and bounded search sessions
   ganbaru-projects/: Tauri-free Projects persistence, structure, tasks, history, custom fields, dependency cascades, reordering, Calendar scheduling rows, icon files and their download, the agent roster, authorized writes, and validation
@@ -140,6 +140,7 @@ crates/
   ganbaru-chat-services/: Tauri-free Chat services of a host: provider settings and secrets, workspaces and terminals, agent runs, internal MCP tools, channels and organization, and background work
   ganbaru-chat/: Chat persistence, runtime, Git workspaces, checkpoints, review, and application services
   ganbaru-voice-capture/: Tauri-free Linux microphone listing, Ogg Opus voice capture, and speech samples for dictation through GStreamer with low-cut filtering and RNNoise noise suppression, used because WebKitGTK cannot record audio reliably; on Windows only speech samples from the system microphone, for dictation into other apps
+  ganbaru-web-client/: Tauri-free start of the HTTP clients that contact public websites, which trusts the system certificates on every platform, Android included
   ganbaru-dictation/: Tauri-free offline speech to text with the vendored TinyASR recognizer: the helper binary that runs one dictation, installed under /usr/lib/ganbaru/, its protocol, and the handle the app holds; builds download the included models into models/, and the crate downloads the models of other languages on the device
   ganbaru-system-typing/: Tauri-free text entry at the caret of any app for dictation: a temporary IBus input method on Linux, UI Automation and typed characters on Windows
   ganbaru-working-folders/: Tauri-free working-folder IDs, bindings, and device-state operations

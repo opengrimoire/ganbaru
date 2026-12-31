@@ -2018,8 +2018,8 @@ dependencies = [
  "flate2",
  "ganbaru-atomic-files",
  "ganbaru-sandbox",
+ "ganbaru-web-client",
  "reqwest",
- "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2261,6 +2261,7 @@ dependencies = [
  "ganbaru-sync",
  "ganbaru-sync-replica",
  "ganbaru-vault",
+ "ganbaru-web-client",
  "ganbaru-youtube-tab",
  "reqwest",
  "rodio",
@@ -2311,8 +2312,8 @@ dependencies = [
  "ganbaru-projects",
  "ganbaru-sync",
  "ganbaru-sync-contracts",
+ "ganbaru-web-client",
  "reqwest",
- "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2742,6 +2743,17 @@ dependencies = [
  "rodio",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "ganbaru-web-client"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "rcgen",
+ "reqwest",
+ "rustls",
+ "tokio",
 ]
 
 [[package]]

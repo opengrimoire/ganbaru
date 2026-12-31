@@ -339,8 +339,7 @@ enum Outcome {
 }
 
 async fn download(inner: &Inner, model: &'static SpeechModel) -> Result<Outcome, String> {
-    let mut response = client()
-        .await?
+    let mut response = client()?
         .get(model.url())
         .send()
         .await
@@ -372,51 +371,15 @@ fn explained(error: &reqwest::Error) -> String {
     text
 }
 
-async fn client() -> Result<reqwest::Client, String> {
-    // Another part of the app may have installed the same provider.
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let builder = reqwest::Client::builder()
+fn client() -> Result<reqwest::Client, String> {
+    ganbaru_web_client::builder()?
         .https_only(true)
         .redirect(reqwest::redirect::Policy::limited(MOST_REDIRECTS))
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(READ_TIMEOUT)
-        .user_agent("Ganbaru");
-    #[cfg(target_os = "android")]
-    let builder = {
-        let folders = SYSTEM_CERTIFICATES.map(PathBuf::from);
-        let certificates = tokio::task::spawn_blocking(move || system_certificates(&folders))
-            .await
-            .map_err(|error| error.to_string())??;
-        builder.tls_certs_only(certificates)
-    };
-    builder.build().map_err(|error| explained(&error))
-}
-
-/// Where Android keeps the certificates it trusts, the updatable ones first.
-#[cfg(target_os = "android")]
-const SYSTEM_CERTIFICATES: [&str; 2] = [
-    "/apex/com.android.conscrypt/cacerts",
-    "/system/etc/security/cacerts",
-];
-
-/// The certificates in the first of `folders` that has any. The TLS library reaches the Android
-/// trust store only through Java, and these files hold the same certificates.
-#[cfg(any(target_os = "android", test))]
-fn system_certificates(folders: &[PathBuf]) -> Result<Vec<reqwest::Certificate>, String> {
-    for folder in folders {
-        let Ok(entries) = std::fs::read_dir(folder) else {
-            continue;
-        };
-        let certificates: Vec<reqwest::Certificate> = entries
-            .filter_map(|entry| std::fs::read(entry.ok()?.path()).ok())
-            .filter_map(|file| reqwest::Certificate::from_pem_bundle(&file).ok())
-            .flatten()
-            .collect();
-        if !certificates.is_empty() {
-            return Ok(certificates);
-        }
-    }
-    Err("the system has no readable certificates".into())
+        .user_agent("Ganbaru")
+        .build()
+        .map_err(|error| explained(&error))
 }
 
 /// A compressed model on its way to the disk.

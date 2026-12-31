@@ -102,8 +102,7 @@ impl NotionApiClient {
         page_size: i64,
         cancellation: NotionImportCancellation,
     ) -> Result<Self, String> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let http = reqwest::Client::builder()
+        let http = ganbaru_web_client::builder()?
             .timeout(Duration::from_secs(30))
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -136,8 +135,8 @@ impl NotionApiClient {
         cancellation: NotionImportCancellation,
         max_requests: i64,
     ) -> Self {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let http = reqwest::Client::builder()
+        let http = ganbaru_web_client::builder()
+            .unwrap()
             .timeout(Duration::from_secs(3))
             .redirect(reqwest::redirect::Policy::none())
             .build()

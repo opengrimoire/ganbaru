@@ -1,0 +1,23 @@
+[package]
+name = "ganbaru-web-client"
+version = "0.1.0"
+description = "Ganbaru HTTPS client setup that trusts the certificates of the system on every platform"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+reqwest = { workspace = true }
+rustls = { workspace = true }
+
+[dev-dependencies]
+base64 = { workspace = true }
+rcgen = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }

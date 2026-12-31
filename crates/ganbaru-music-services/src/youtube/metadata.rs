@@ -88,7 +88,7 @@ fn percent_encode_query_value(value: &str) -> String {
 fn metadata_client() -> Result<&'static Client, String> {
     CLIENT
         .get_or_init(|| {
-            Client::builder()
+            ganbaru_web_client::builder()?
                 .redirect(Policy::none())
                 .timeout(REQUEST_TIMEOUT)
                 .user_agent("Ganbaru/0.1 YouTube metadata preview")

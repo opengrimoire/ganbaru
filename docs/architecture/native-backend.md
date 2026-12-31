@@ -95,6 +95,7 @@ Other boundary rules for crates:
 - `ganbaru-sandbox` confines Chat agent processes on Linux with Landlock and seccomp. Its helper binary confines itself before it executes the program, so no restriction applies to the app process.
 - `ganbaru-dictation` turns speech into text with the bundled models. On desktop its helper binary runs one dictation and confines itself on Linux. On Android the app runs the recognizer on a thread. It knows nothing about microphones, vaults, or features.
 - `ganbaru-system-typing` writes text at the caret of any app: on Linux as a temporary IBus input method, on Windows through UI Automation and typed characters. It knows nothing about speech or shortcuts.
+- `ganbaru-web-client` starts every HTTP client that contacts a public website from code that Android also runs. The default client of `reqwest` panics on Android at its first secure connection. Desktop-only code can use `reqwest` directly.
 - `ganbaru-mobile-*` crates expose narrow Android plugins.
 
 ### Sync composition

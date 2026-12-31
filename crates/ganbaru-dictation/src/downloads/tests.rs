@@ -156,23 +156,16 @@ fn a_language_without_its_model_is_left_out() {
     std::fs::remove_dir_all(folder).expect("cleans up");
 }
 
-/// Downloads one published model. With `GANBARU_CERTIFICATES`, a folder of certificates such as the
-/// one of an Android device, it trusts only those.
+/// Downloads one published model.
 #[tokio::test]
 #[ignore = "downloads a model from the Internet"]
 async fn a_published_model_downloads() {
     let model = SpeechModel::all()
         .min_by_key(|model| model.download_bytes)
         .expect("there are models");
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let mut client = reqwest::Client::builder().https_only(true);
-    if let Some(certificates) = std::env::var_os("GANBARU_CERTIFICATES") {
-        let trusted = system_certificates(&[certificates.into()]).expect("reads certificates");
-        client = client.tls_certs_only(trusted);
-    }
     let folder = folder("ganbaru-speech-download");
     let path = folder.join(model.file());
-    let response = client.build().expect("builds").get(model.url()).send();
+    let response = client().expect("starts").get(model.url()).send();
     let download = response.await.expect("answers").bytes().await;
     unpack(model, &path, &download.expect("downloads")).expect("is the published model");
     std::fs::remove_dir_all(folder).expect("cleans up");

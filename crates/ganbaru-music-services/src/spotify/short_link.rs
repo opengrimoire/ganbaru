@@ -80,7 +80,7 @@ async fn request_target(client: &Client, request_url: String) -> Result<Option<S
 fn short_link_client() -> Result<&'static Client, String> {
     CLIENT
         .get_or_init(|| {
-            Client::builder()
+            ganbaru_web_client::builder()?
                 .redirect(Policy::none())
                 .timeout(REQUEST_TIMEOUT)
                 .build()

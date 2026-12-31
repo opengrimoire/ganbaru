@@ -57,7 +57,7 @@
     <Select
       inline
       appearance="quiet"
-      class="w-auto [&>button]:gap-0.5 [&>button]:rounded-full [&>button]:hover:bg-primary/15 [&>button]:focus-visible:bg-primary/15 [&>button]:active:bg-primary/20 [&>button]:aria-expanded:bg-primary/15"
+      class="w-auto [&>button]:gap-0.5 [&>button>svg]:-mr-0.75 [&>button]:rounded-full [&>button]:hover:bg-primary/15 [&>button]:focus-visible:bg-primary/15 [&>button]:active:bg-primary/20 [&>button]:aria-expanded:bg-primary/15"
       value={dictation.language ?? AUTOMATIC}
       options={languageOptions}
       triggerLabel={dictation.language?.split("-", 1)[0]?.toUpperCase() ?? t("dictation.automaticLanguageShort")}

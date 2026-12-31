@@ -887,136 +887,324 @@ function bookShelf(): QuickNoteBackgroundShape[] {
   return [...covers.map((d, index) => ({ d, tone: BOOK_TONES[index] })), { d: marks, tone: 0.09 }];
 }
 
-/** The side of a tile in the science scene, and how much of it is left once the gap around the tile is cut. */
-const TILE_SIDE = 19;
-const TILE_FILL = 0.93;
-/** Where the middle of the tiling is, and the highest level that a loose tile can come from. */
-const TILING_MIDDLE: Point = [330, 262];
-const TILING_TOP = 60;
-/** The five directions that the sides of the tiles follow. */
-const TILE_DIRECTIONS = Array.from({ length: 5 }, (_, index): Point => [Math.cos(radians(90 + 72 * index)), Math.sin(radians(90 + 72 * index))]);
-/** How far each family of grid lines is from the middle. The tiling is a Penrose tiling because they add up to zero. */
-const GRID_SHIFTS = [0.21, 0.37, -0.13, 0.08, -0.53] as const;
-/** How far above the laid tiles the loose ones reach, and the share of tiles that are loose just above the edge. */
-const LOOSE_REACH = 85;
-const LOOSE_SHARE = 0.17;
-const LOOSE_SEED = 11;
-
-/** A rhombus of the tiling. `star` is the middle of the five-pointed star that it is part of. */
-interface Tile {
-  middle: Point;
-  sides: readonly [Point, Point];
-  thin: boolean;
-  star: Point | null;
+/** One movement of the chalk, along a smooth line or from corner to corner. */
+interface ChalkStroke {
+  points: readonly Point[];
+  curved: boolean;
 }
 
-/** The corners of a rhombus where its sides meet at the smaller angle. */
-function sharpCorners(middle: Point, [first, second]: Tile["sides"]): Point[] {
-  const way = first[0] * second[0] + first[1] * second[1] > 0 ? 1 : -1;
-  const x = (first[0] + way * second[0]) * TILE_SIDE / 2;
-  const y = (first[1] + way * second[1]) * TILE_SIDE / 2;
-  return [[middle[0] - x, middle[1] - y], [middle[0] + x, middle[1] + y]];
+/** Something written in chalk from x = 0 on a baseline at y = 0, and how far it reaches over and under that line. */
+interface ChalkWriting {
+  width: number;
+  rise: number;
+  drop: number;
+  strokes: readonly ChalkStroke[];
 }
 
 /**
- * The tiles of a Penrose tiling, which covers the plane without ever repeating, from the bottom of the
- * view up to `TILING_TOP` and across the whole width. It is built with the method of de Bruijn: each
- * crossing of two lines in a grid of five line families gives one tile.
+ * The handwriting of the science scene: the width of each sign and its strokes, separated by bars, with
+ * capitals 20 units high. A tilde marks a curved stroke.
  */
-function penroseTiles(): Tile[] {
-  // A step in the grid moves a tile by two and a half sides. The margin covers what the rounding adds to it.
-  const scale = 2.5 * TILE_SIDE;
-  const margin = 2;
-  const left = (FAR_LEFT - TILING_MIDDLE[0]) / scale - margin;
-  const right = (RIGHT + TILE_SIDE - TILING_MIDDLE[0]) / scale + margin;
-  const top = (TILING_TOP - TILING_MIDDLE[1]) / scale - margin;
-  const bottom = (BOTTOM + TILE_SIDE - TILING_MIDDLE[1]) / scale + margin;
-  const tiles: Omit<Tile, "star">[] = [];
-  for (let first = 0; first < 5; first++) {
-    for (let second = first + 1; second < 5; second++) {
-      const [ax, ay] = TILE_DIRECTIONS[first];
-      const [bx, by] = TILE_DIRECTIONS[second];
-      const turn = ax * by - ay * bx;
-      const dot = ax * bx + ay * by;
-      const levels = [ax * left + ay * top, ax * left + ay * bottom, ax * right + ay * top, ax * right + ay * bottom];
-      for (let line = Math.ceil(Math.min(...levels) + GRID_SHIFTS[first]); line <= Math.max(...levels) + GRID_SHIFTS[first]; line++) {
-        const off = line - GRID_SHIFTS[first];
-        // The part of the line inside the view, as distances along it, and the lines of the other family that cross it there.
-        const sides = [(off * ax - left) / ay, (off * ax - right) / ay].sort((a, b) => a - b);
-        const ends = [(top - off * ay) / ax, (bottom - off * ay) / ax].sort((a, b) => a - b);
-        const crossed = [Math.max(sides[0], ends[0]), Math.min(sides[1], ends[1])];
-        if (crossed[0] > crossed[1]) continue;
-        const others = crossed.map((way) => off * dot + way * turn + GRID_SHIFTS[second]).sort((a, b) => a - b);
-        for (let other = Math.ceil(others[0]); other <= others[1]; other++) {
-          const way = (other - GRID_SHIFTS[second] - off * dot) / turn;
-          const x = off * ax - way * ay;
-          const y = off * ay + way * ax;
-          let across = (ax + bx) / 2;
-          let down = (ay + by) / 2;
-          TILE_DIRECTIONS.forEach(([dx, dy], index) => {
-            const steps = index === first ? line : index === second ? other : Math.ceil(x * dx + y * dy + GRID_SHIFTS[index]);
-            across += steps * dx;
-            down += steps * dy;
-          });
-          const middle: Point = [TILING_MIDDLE[0] + across * TILE_SIDE, TILING_MIDDLE[1] + down * TILE_SIDE];
-          if (middle[0] < FAR_LEFT || middle[0] > RIGHT + TILE_SIDE || middle[1] < TILING_TOP || middle[1] > BOTTOM + TILE_SIDE) continue;
-          tiles.push({ middle, sides: [TILE_DIRECTIONS[first], TILE_DIRECTIONS[second]], thin: Math.abs(turn) < 0.7 });
-        }
+const CHALK_SIGNS: Readonly<Record<string, readonly [width: number, strokes: string]>> = {
+  "0": [9, "~5,-20 0,-12 1,-3 5,0 9,-5 9.5,-14 5,-20"],
+  "1": [5, "0,-16 4,-20 4,0"],
+  "2": [10, "~0,-16 4,-20 9,-17 7,-10 0,0 5,-0.5 10,0"],
+  "=": [11, "0,-9.5 11,-10|0,-4.5 11,-5"],
+  "+": [10, "0,-7 10,-7|5,-12 5,-2"],
+  "-": [9, "0,-7 9,-7.5"],
+  "·": [2, "1,-8 1.4,-7.6"],
+  "≥": [10, "0,-15 10,-10.5 0,-6|0,-1.5 10,-1.5"],
+  "(": [5, "~5,-22 0,-10 5,3"],
+  ")": [5, "~0,-22 5,-10 0,3"],
+  "∫": [11, "~11,-25 7.5,-27 5.5,-20 4.5,0 3,7 -1,6"],
+  "∂": [9, "~1,-17 5,-20 9,-14 8,-4 4,0 0,-4 3,-10 9,-8"],
+  "∇": [14, "0,-19 14,-19 7,0 0,-19"],
+  "Δ": [14, "0,0 7,-20 14,0 0,0"],
+  "Σ": [13, "13,-20 0,-20 7,-10 0,0 13,0"],
+  "ħ": [8, "1,-20 0,0|~0,-7 4,-12 7.5,-10 8,0|-2,-14.5 7,-17"],
+  "Ĥ": [12, "0,-20 0,0|12,-20 12,0|0,-10 12,-10|2,-23 6,-27 10,-23"],
+  "ε": [8, "~8,-11 3,-12 1,-9 5,-6.5|~5,-6.5 0,-4 2,0 8,-1"],
+  "θ": [9, "~4.5,-20 0,-11 1,-2 4.5,0 9,-8 8.5,-17 4.5,-20|0,-10 9,-10"],
+  "λ": [10, "~0,-19 3,-18 6,-8 10,0|5,-11 0,0"],
+  "π": [11, "~-1,-10 2,-12 11,-12|~3,-12 3,-5 1,0|~8,-12 8,-3 10.5,0"],
+  "ρ": [9, "~0,6 0,-4 2,-11 6,-12 9,-7 6,-1 0,-2"],
+  "σ": [12, "~12,-12 5,-12 0,-6 3,0 8,-3 8,-9 5,-12"],
+  "ψ": [12, "~0,-12 1,-5 6,-2 11,-5 12,-12|6.5,-18 5.5,6"],
+  "ω": [13, "~2,-12 0,-5 2,0 5,-1 6,-8 7,-1 10,0 12.5,-5 10,-12"],
+  A: [12, "0,0 6,-20 12,0|2.5,-8 10,-8"],
+  E: [11, "11,-20 1,-20 0,0 11,0|0.5,-10 9,-10"],
+  F: [11, "11,-20 1,-20 0,0|0.5,-10 9,-10"],
+  G: [13, "~11,-17 6,-20 0,-12 2,-2 7,0 12,-4|7,-8 12.5,-8 12.5,0"],
+  L: [10, "1,-20 0,0 10,0"],
+  S: [10, "~10,-17 5,-20 1,-16 5,-11 9,-6 5,0 0,-3"],
+  W: [18, "0,-20 4,0 9,-14 13,0 18,-20"],
+  c: [9, "~9,-10 5,-12 0.5,-7 2,-1 5,0 9,-2"],
+  d: [9, "~8,-10 4,-12 0,-6 3,0 8,-5|9,-20 8.5,0"],
+  e: [9, "~0.5,-6 8,-7 5,-12 1,-9 0.5,-3 4,0 9,-2"],
+  f: [7, "~8,-19 5,-20 3,-16 2,5|-1,-11 7,-11"],
+  g: [9, "~8,-10 4,-12 0,-7 3,-1 8,-5|~8.5,-12 8.5,2 5,7 0,5"],
+  i: [3, "~0,-12 0,-3 2.5,0|0.2,-17 0.5,-16.6"],
+  k: [8, "0,-20 0,0|8,-12 0,-5 8,0"],
+  l: [3, "~1,-20 0.5,-4 3,0"],
+  m: [14, "0,-12 0,0|~0,-7 3,-12 6,-11 6.5,0|~6.5,-7 10,-12 13,-11 13.5,0"],
+  n: [8, "0,-12 0,0|~0,-7 4,-12 7.5,-10 8,0"],
+  o: [8, "~4,-12 0,-7 1,-1 5,0 8,-6 4,-12"],
+  p: [8, "0,-12 0,6|~0,-8 4,-12 8.5,-8 6,-1 0,-2"],
+  r: [7, "0,-12 0,0|~0,-7 3,-11.5 7,-11.5"],
+  s: [7, "~7,-10 3,-12 0.5,-9 4,-6 6.5,-3 3,0 0,-2"],
+  t: [7, "~3,-18 2.5,-4 4,0 7,-1|-1,-12 7,-12.5"],
+  v: [9, "0,-12 4,0 9,-12"],
+  x: [9, "~0,-12 3,-9 6,-2 9,0|9,-12 0,0"],
+};
+const CHALK_GAP = 4;
+/** How far the handwriting leans, and how far a sign strays from the baseline. */
+const CHALK_LEAN = 0.1;
+const CHALK_STRAY = 0.6;
+
+function chalkLine(...points: Point[]): ChalkStroke {
+  return { points, curved: false };
+}
+
+function chalkCurve(steps: number, at: (way: number) => Point): ChalkStroke {
+  return { points: Array.from({ length: steps + 1 }, (_, step) => at(step / steps)), curved: true };
+}
+
+/** The open head of an arrow that arrives at `tip` from the direction of `from`. */
+function chalkArrowHead(from: Point, tip: Point): ChalkStroke {
+  const angle = Math.atan2(tip[1] - from[1], tip[0] - from[0]);
+  const barb = (turn: number): Point => [tip[0] - 5 * Math.cos(angle + turn), tip[1] - 5 * Math.sin(angle + turn)];
+  return chalkLine(barb(-0.5), tip, barb(0.5));
+}
+
+function chalkArrow(from: Point, tip: Point): ChalkStroke[] {
+  return [chalkLine(from, tip), chalkArrowHead(from, tip)];
+}
+
+function movedStrokes(strokes: readonly ChalkStroke[], x: number, y: number, scale = 1): ChalkStroke[] {
+  return strokes.map(({ points, curved }) => ({ curved, points: points.map(([across, down]): Point => [x + across * scale, y + down * scale]) }));
+}
+
+/** Signs one after the other. */
+function chalkSigns(text: string): ChalkWriting {
+  const strokes: ChalkStroke[] = [];
+  let width = -CHALK_GAP;
+  let drop = 0;
+  for (const sign of text) {
+    const [signWidth, drawn] = CHALK_SIGNS[sign];
+    const left = width + CHALK_GAP;
+    const stray = Math.sin(left * 1.7 + sign.charCodeAt(0)) * CHALK_STRAY;
+    for (const stroke of drawn.split("|")) {
+      const curved = stroke.startsWith("~");
+      const points = stroke.slice(curved ? 1 : 0).split(" ").map((point): Point => {
+        const [x, y] = point.split(",").map(Number);
+        drop = Math.max(drop, y);
+        return [left + x - y * CHALK_LEAN, y + stray];
+      });
+      strokes.push({ points, curved });
+    }
+    width = left + signWidth;
+  }
+  return { width, rise: 20, drop, strokes };
+}
+
+function written(part: string | ChalkWriting): ChalkWriting {
+  return typeof part === "string" ? chalkSigns(part) : part;
+}
+
+/** The parts of a formula on one line. */
+function formula(...parts: (string | ChalkWriting)[]): ChalkWriting {
+  return parts.map(written).reduce((line, part) => ({
+    width: line.width + CHALK_GAP + part.width,
+    rise: Math.max(line.rise, part.rise),
+    drop: Math.max(line.drop, part.drop),
+    strokes: [...line.strokes, ...movedStrokes(part.strokes, line.width + CHALK_GAP, 0)],
+  }), { width: -CHALK_GAP, rise: 0, drop: 0, strokes: [] });
+}
+
+function raised(part: string | ChalkWriting): ChalkWriting {
+  const { width, strokes } = written(part);
+  return { width: width * 0.6 - 1, rise: 27, drop: 0, strokes: movedStrokes(strokes, 0, -14, 0.6) };
+}
+
+function lowered(part: string): ChalkWriting {
+  const { width, strokes } = written(part);
+  return { width: width * 0.55 - 1, rise: 0, drop: 5, strokes: movedStrokes(strokes, -1, 5, 0.55) };
+}
+
+function fraction(over: string | ChalkWriting, under: string | ChalkWriting): ChalkWriting {
+  const scale = 0.85;
+  const top = written(over);
+  const bottom = written(under);
+  const width = Math.max(top.width, bottom.width) * scale + 6;
+  const base = bottom.rise * scale - 3;
+  return {
+    width,
+    rise: 12 + (top.rise + top.drop) * scale,
+    drop: base + bottom.drop * scale,
+    strokes: [
+      ...movedStrokes(top.strokes, (width - top.width * scale) / 2, -12 - top.drop * scale, scale),
+      ...movedStrokes(bottom.strokes, (width - bottom.width * scale) / 2, base, scale),
+      chalkLine([0, -7], [width, -8]),
+    ],
+  };
+}
+
+function squareRoot(part: string): ChalkWriting {
+  const { width, rise, drop, strokes } = written(part);
+  const top = rise + 4;
+  return {
+    width: width + 13,
+    rise: top,
+    drop,
+    strokes: [...movedStrokes(strokes, 11, 0), chalkLine([0, -8], [3, -10], [6, 1], [10, -top], [width + 14, -top - 0.5])],
+  };
+}
+
+/** The angle of the pendulum with a dot for each time derivative. */
+function angleRate(dots: readonly number[]): ChalkWriting {
+  const angle = chalkSigns("θ");
+  return { ...angle, rise: 26, strokes: [...angle.strokes, ...dots.map((x) => chalkLine([x, -26], [x + 0.4, -25.6]))] };
+}
+
+/** A label beside a sketch. */
+function chalkLabel(text: string, x: number, y: number): ChalkStroke[] {
+  return movedStrokes(chalkSigns(text).strokes, x, y, 0.58);
+}
+
+function chalkCircle([x, y]: Point, radius: number): ChalkStroke {
+  return chalkCurve(10, (way) => [x + radius * Math.cos(2 * Math.PI * way), y + radius * Math.sin(2 * Math.PI * way)]);
+}
+
+/** A pendulum with its angle, its length, and its weight. */
+const pendulumSketch: readonly ChalkStroke[] = [
+  chalkLine([-26, 0], [26, 0]),
+  ...[-22, -12, -2, 8, 18].map((x) => chalkLine([x, 0], [x + 6, -7])),
+  chalkLine([0, 0], [38, 72]),
+  chalkLine([0, 0], [0, 30]),
+  chalkLine([0, 38], [0, 46]),
+  chalkLine([0, 54], [0, 62]),
+  chalkCircle([42.5, 79], 8),
+  chalkCurve(4, (way) => [26 * Math.sin(way * 0.49), 26 * Math.cos(way * 0.49)]),
+  ...chalkArrow([42.5, 89], [42.5, 112]),
+  ...chalkLabel("θ", 4, 45),
+  ...chalkLabel("L", 27, 34),
+  ...chalkLabel("mg", 21, 112),
+];
+
+/** How far the pendulum still swings after a part of the plotted time. */
+function swingReach(way: number): number {
+  return 34 * Math.exp(-2.1 * way);
+}
+
+/** The plot of the swing of the pendulum as it dies out. */
+const swingPlot: readonly ChalkStroke[] = [
+  ...chalkArrow([0, 4], [0, -74]),
+  ...chalkArrow([-6, -32], [146, -32]),
+  chalkCurve(34, (way) => [136 * way, -32 - swingReach(way) * Math.cos(26 * way)]),
+  ...Array.from({ length: 9 }, (_, index) => chalkLine(...[index / 9, index / 9 + 0.05].map((way): Point => [136 * way, -34 - swingReach(way)]))),
+  ...chalkLabel("θ", 9, -70),
+  ...chalkLabel("t", 140, -18),
+];
+
+/** A truss bridge on its supports, with the loads that it carries. */
+const trussSketch: readonly ChalkStroke[] = [
+  chalkLine([0, 0], [180, 0]),
+  chalkLine([30, -34], [150, -34]),
+  chalkLine([0, 0], [30, -34], [60, 0], [90, -34], [120, 0], [150, -34], [180, 0]),
+  ...[0, 180].flatMap((x) => [
+    chalkLine([x - 7, 10], [x, 0], [x + 7, 10], [x - 7, 10]),
+    ...[-9, -3, 3, 9].map((foot) => chalkLine([x + foot, 10], [x + foot - 4, 15])),
+  ]),
+  ...chalkArrow([90, -64], [90, -37]),
+  ...chalkArrow([60, 4], [60, 24]),
+  ...chalkArrow([120, 4], [120, 24]),
+  ...chalkLabel("F", 96, -52),
+];
+
+/** Parallel rays that a lens brings together at its focal point. */
+const lensSketch: readonly ChalkStroke[] = [
+  chalkLine([-70, 0], [84, 0]),
+  ...[8, -8].map((bulge) => chalkCurve(8, (way) => [bulge * Math.sin(Math.PI * way), -34 + 68 * way])),
+  ...[-22, -10, 10, 22].map((height) => chalkLine([-66, height], [0, height], [78, -height * 0.7])),
+  ...chalkLabel("f", 42, 26),
+];
+
+/** An orbit around a focus of its ellipse, with the equal areas that it sweeps in equal times. */
+const orbitSketch: readonly ChalkStroke[] = ((): ChalkStroke[] => {
+  const orbit = (angle: number): Point => [58 * Math.cos(angle), 34 * Math.sin(angle)];
+  const sun: Point = [-40, 0];
+  const planet = orbit(-0.35);
+  return [
+    chalkCurve(20, (way) => orbit(2 * Math.PI * way)),
+    chalkCircle(sun, 3.5),
+    ...[-0.35, 0.05, 2.35, 3.5].map((angle) => chalkLine(sun, orbit(angle))),
+    ...chalkArrow(planet, [planet[0] - 12, planet[1] - 26]),
+    ...chalkLabel("v", 48, -42),
+    ...chalkLabel("r", 0, -12),
+  ];
+})();
+
+/** The width of the working on the board, which repeats to the far left. */
+const BOARD_WIDTH = 820;
+
+/** Writing on the board: where its baseline starts, its size, and its tilt in radians. */
+interface BoardPlace {
+  strokes: readonly ChalkStroke[];
+  x: number;
+  y: number;
+  size?: number;
+  tilt?: number;
+}
+
+/** The chalk of some places on the board as one path, repeated across the whole width. */
+function chalkPath(places: readonly BoardPlace[]): string {
+  let d = "";
+  for (const { strokes, x, y, size = 1, tilt = 0 } of places) {
+    const cos = Math.cos(tilt) * size;
+    const sin = Math.sin(tilt) * size;
+    for (let left = x; left > FAR_LEFT; left -= BOARD_WIDTH) {
+      for (const { points, curved } of strokes) {
+        const placed = points.map(([across, down]): Point => [left + across * cos - down * sin, y + across * sin + down * cos]);
+        d += curved ? smoothLine(placed) : polyline(placed);
       }
     }
   }
-  const key = ([x, y]: Point): string => `${Math.round(x)} ${Math.round(y)}`;
-  const meeting = new Map<string, number>();
-  for (const { middle, sides, thin } of tiles) {
-    if (!thin) for (const corner of sharpCorners(middle, sides)) meeting.set(key(corner), (meeting.get(key(corner)) ?? 0) + 1);
-  }
-  return tiles.map((tile) => ({
-    ...tile,
-    star: tile.thin ? null : sharpCorners(tile.middle, tile.sides).find((corner) => meeting.get(key(corner)) === 5) ?? null,
-  }));
+  return d;
 }
 
-/** A tile as a path, resized and turned around its middle. */
-function tilePath({ middle: [x, y], sides: [first, second] }: Tile, size: number, turn: number): string {
-  const turned = ([across, down]: Point): Point => [
-    fixed((across * Math.cos(turn) - down * Math.sin(turn)) * size),
-    fixed((across * Math.sin(turn) + down * Math.cos(turn)) * size),
+/**
+ * The working of theory and engineering on a blackboard, fainter toward the top. On the right, a pendulum
+ * leads to its equation of motion, the solution, and its plot, so these four must agree.
+ */
+function blackboard(): QuickNoteBackgroundShape[] {
+  const fresh: BoardPlace[] = [
+    { strokes: pendulumSketch, x: 172, y: 158, size: 0.98 },
+    { strokes: [chalkCurve(2, (way) => [43 * way, way === 0.5 ? -16 : 0]), chalkArrowHead([21, -16], [43, 0])], x: 205, y: 176 },
+    { strokes: formula(angleRate([3.5, 9.5]), "+2λ", angleRate([6.5]), "+", fraction("g", "L"), "θ=0").strokes, x: 255, y: 189, size: 0.88, tilt: -0.03 },
+    { strokes: swingPlot, x: 244, y: 282, size: 1.02 },
+    { strokes: formula("iħ", fraction("∂ψ", "∂t"), "=Ĥψ").strokes, x: 4, y: 268, size: 1.12, tilt: -0.03 },
+    { strokes: trussSketch, x: -214, y: 262, size: 1.04 },
+    { strokes: orbitSketch, x: -330, y: 248, size: 1.05, tilt: -0.12 },
   ];
-  const [ax, ay] = turned(first);
-  const [bx, by] = turned(second);
-  return `M${fixed(x - (ax + bx) / 2)} ${fixed(y - (ay + by) / 2)}l${ax} ${ay} ${bx} ${by} ${-ax} ${-ay}Z`;
-}
-
-/** How high the laid tiles reach over the bottom of the view. */
-function laidHeight(x: number): number {
-  return 104 + 20 * Math.sin(x / 83 + 3.6) + 11 * Math.sin(x / 37 + 1) + 12 * Math.sin(x / 191);
-}
-
-/** A Penrose tiling that is still being laid: whole stars at its edge, and loose tiles on their way to it. */
-function growingTiling(): QuickNoteBackgroundShape[] {
-  const random = seededRandom(LOOSE_SEED);
-  const paths = { thick: "", thin: "", star: "", loose: "" };
-  const loose: Point[] = [];
-  for (const tile of penroseTiles()) {
-    const [x, y] = tile.middle;
-    const chance = random();
-    const lean = random() - 0.5;
-    const starLaid = tile.star !== null && BOTTOM - tile.star[1] <= laidHeight(tile.star[0]);
-    const over = BOTTOM - y - laidHeight(x);
-    if (starLaid || over <= 0) {
-      paths[starLaid ? "star" : tile.thin ? "thin" : "thick"] += tilePath(tile, TILE_SIDE * TILE_FILL, 0);
-    } else if (over > 12 && chance < LOOSE_SHARE * (1 - over / LOOSE_REACH)) {
-      const drifted: Tile = { ...tile, middle: [x, y - over * 0.35] };
-      if (loose.some(([otherX, otherY]) => Math.hypot(otherX - x, otherY - drifted.middle[1]) < TILE_SIDE * 1.6)) continue;
-      loose.push(drifted.middle);
-      paths.loose += tilePath(drifted, TILE_SIDE * (0.86 - over / 300), lean * (0.5 + over / 60));
-    }
-  }
+  const older: BoardPlace[] = [
+    { strokes: [{ points: [[0, 0], [14, -22], [-2, -44]], curved: true }, chalkArrowHead([14, -22], [-2, -44])], x: 384, y: 178 },
+    { strokes: formula("θ=Ae", raised("-λt"), "cosωt").strokes, x: 246, y: 130, size: 0.85, tilt: -0.03 },
+    { strokes: formula("∇·E=", fraction("ρ", formula("ε", lowered("0")))).strokes, x: 8, y: 198, tilt: 0.02 },
+    { strokes: formula("∫e", raised(formula("-x", raised("2"))), "dx=", squareRoot("π")).strokes, x: 10, y: 138, size: 0.95, tilt: -0.03 },
+    { strokes: formula("σ=", fraction("F", "A")).strokes, x: -66, y: 190, tilt: -0.02 },
+    { strokes: lensSketch, x: -152, y: 156, size: 0.8, tilt: -0.02 },
+    { strokes: formula("F=G", fraction(formula("m", lowered("1"), "m", lowered("2")), formula("r", raised("2")))).strokes, x: -392, y: 182, size: 0.95, tilt: -0.02 },
+  ];
+  const fading: BoardPlace[] = [
+    { strokes: formula("E=mc", raised("2")).strokes, x: 282, y: 82, tilt: -0.02 },
+    { strokes: formula("ΔxΔp≥", fraction("ħ", "2")).strokes, x: 144, y: 100, size: 0.85, tilt: 0.02 },
+    { strokes: formula("f(x)=Σc", lowered("n"), "e", raised("inx")).strokes, x: -108, y: 96, size: 0.9, tilt: -0.02 },
+    { strokes: formula("S=k", "log", "W").strokes, x: -330, y: 118, size: 0.95, tilt: -0.03 },
+  ];
   return [
-    { d: paths.thick, tone: 0.1 },
-    { d: paths.thin, tone: 0.14 },
-    { d: paths.star, tone: 0.185 },
-    { d: paths.loose, tone: 0.13 },
+    { d: chalkPath(fading), tone: 0.12, stroke: 1.8 },
+    { d: chalkPath(older), tone: 0.17, stroke: 1.9 },
+    { d: chalkPath(fresh), tone: 0.22, stroke: 2 },
   ];
 }
 
@@ -1176,8 +1364,8 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
     ],
   },
   science: {
-    focus: { x: 170, y: 128, size: 172 },
-    shapes: growingTiling(),
+    focus: { x: 222, y: 134, size: 166 },
+    shapes: blackboard(),
   },
   art: {
     focus: { x: 122, y: 14, size: 272 },

@@ -215,14 +215,20 @@ A private channel can open to its whole project, and close again. The entry is s
 - The project's people get no authority over the opened channel through the project. The channel's admins keep it.
 - An agent grant that covers everyone in the channel also covers the people who arrive with the project. The confirmation says so.
 - Only the channel's owner closes it, on the desktop that anchors it. That desktop first grants the people who stay access of their own, and ends the direct grants of the others. The closing entry comes last, so an interrupted change leaves the channel open and never keeps a person nobody chose.
-- A device purges the channel when its person does not stay. It enrolls again when the channel lists the person again, with a fresh writer. Its operations from before the removal keep their cutoff.
-- That return needs a removal that ended the person's membership. A device that its own person removed never returns, and a project never lets a removed device return.
+- A device purges the channel when its person does not stay. It enrolls again when the channel lists the person again, as after a new invitation.
 
 ### Invitations, devices, and stopping
 
 Only the device that polls the person mailbox and anchors the space issues an invitation. It sends the invitation to the invitee's mailbox when their card names one, and otherwise returns it for a code or QR.
 
 A person's other devices, including later ones, join the person's shared spaces through personal device enrollments ([Synchronization](../sync.md)).
+
+A person who lost their access can be invited again, and comes back on the devices they used before:
+
+- Each device enrolls again under the same keys, with a fresh writer. Its operations from before the removal keep their cutoff.
+- Only a device that left together with its person returns. A device that was removed by itself never does.
+- A device that was offline for the removal still holds its earlier copy. The new join takes that copy over only when the log enrolls the device again, and only against a head that the anchor reports directly.
+- A new invitation never deletes a copy by itself. Only a log that no longer lists the device does.
 
 Stopping sharing needs the owner on the anchoring device. Transferring ownership refuses a space that parents other spaces. Withdrawing an invitation queues the removal before it saves the revoked record, so a restart never leaves the invitation revoked with the invitee still admitted. A command that reports a failure cancels its queued entry, so the failure never takes effect later.
 

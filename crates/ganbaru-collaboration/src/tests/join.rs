@@ -1,7 +1,7 @@
 //! The join state machine: enrollment, import, the confirming exchange, and its ends.
 
 use super::fixtures::{DAY, NOW, World};
-use crate::join::{Join, JoinEnd, JoinError, JoinPhase, LogAnchor};
+use crate::join::{Join, JoinEnd, JoinError, JoinPhase, JoinStatus, LogAnchor};
 use ganbaru_sync_contracts::SpaceId;
 
 fn anchor(id: &str, fingerprint: u8) -> LogAnchor {
@@ -214,6 +214,58 @@ fn a_restart_after_the_import_committed_resumes_confirming_with_the_held_logs_an
     removed.removed();
     assert_eq!(*removed.phase(), JoinPhase::Ended(JoinEnd::Removed));
     assert!(removed.needs_purge());
+}
+
+#[test]
+fn a_join_over_an_earlier_copy_lapses_only_where_the_caller_saw_no_enrollment() {
+    let held = anchor("owner-desktop", 1);
+    let record = accepted().record();
+    let mut join = Join::resume(&record, "guest-desktop", Some(&held)).unwrap();
+    assert!(!join.lapse_unenrolled(NOW + DAY), "the invitation is open");
+    assert!(
+        !join.lapse(NOW + 8 * DAY),
+        "the expiry alone never takes a held copy away"
+    );
+    assert!(join.lapse_unenrolled(NOW + 8 * DAY));
+    assert_eq!(*join.phase(), JoinPhase::Ended(JoinEnd::Lapsed));
+    assert!(join.needs_purge());
+
+    let (mut joined, attempt) = confirming(&held);
+    joined.exchanged(attempt, &held).unwrap();
+    assert!(!joined.lapse_unenrolled(NOW + 8 * DAY));
+    assert!(joined.is_usable());
+    let mut waiting = accepted();
+    assert!(!waiting.lapse_unenrolled(NOW + 8 * DAY));
+    assert_eq!(*waiting.phase(), JoinPhase::AwaitingEnrollment);
+}
+
+#[test]
+fn a_joined_space_whose_person_was_admitted_again_waits_to_import_again() {
+    let first_anchor = anchor("owner-desktop", 1);
+    let (mut join, attempt) = confirming(&first_anchor);
+    assert_eq!(join.readmitted(), Err(JoinError::OutOfOrder));
+    join.exchanged(attempt, &first_anchor).unwrap();
+    join.readmitted().unwrap();
+    assert_eq!(*join.phase(), JoinPhase::AwaitingEnrollment);
+    assert!(!join.is_usable() && join.anchor().is_none());
+    assert_eq!(join.record().status, JoinStatus::Waiting);
+    let mut lapsed = join.clone();
+    assert!(lapsed.lapse(NOW + 8 * DAY));
+    assert!(!lapsed.needs_purge(), "the copy left before the wait");
+
+    let next = join.enrollment_seen().unwrap();
+    assert!(next > attempt, "a late result of the first join is stale");
+    let second_anchor = anchor("owner-laptop", 2);
+    join.imported(next, join.space(), join.charter(), second_anchor.clone())
+        .unwrap();
+    let JoinPhase::Confirming { attempt, .. } = *join.phase() else {
+        panic!("not confirming");
+    };
+    join.exchanged(attempt, &second_anchor).unwrap();
+    assert!(join.is_usable());
+
+    join.removed();
+    assert_eq!(join.readmitted(), Err(JoinError::OutOfOrder));
 }
 
 #[test]

@@ -461,7 +461,7 @@ fn a_selection_without_the_entry_restores_the_membership_of_the_bind() {
 }
 
 #[test]
-fn only_a_device_that_left_a_channel_with_its_person_comes_back() {
+fn only_a_device_that_left_with_its_person_comes_back() {
     block_on(async {
         let mut anchor = Replica::anchor(0, 705).await;
         let owner = anchor_device_key(&person());
@@ -543,7 +543,8 @@ fn only_a_device_that_left_a_channel_with_its_person_comes_back() {
             admits(&mut anchor, &mut channel, &dave, member()).await;
         }
 
-        // A project lets no device return, and one it removed enters none of its channels.
+        // A project lets the device back in the same way. Until it is back there, it enters
+        // none of the project's channels.
         erin.enrolls(&mut anchor, &mut project).await.unwrap();
         propose_in_child(
             &mut anchor,
@@ -553,15 +554,21 @@ fn only_a_device_that_left_a_channel_with_its_person_comes_back() {
         )
         .await
         .unwrap();
-        admits(&mut anchor, &mut project, &erin, member()).await;
         assert_eq!(
             erin.enrolls(&mut anchor, &mut project).await,
-            Err(ProposalRejection::AlreadyEnrolled)
+            Err(ProposalRejection::UnknownPerson)
         );
+        admits(&mut anchor, &mut project, &erin, member()).await;
         assert_eq!(
             erin.enrolls(&mut anchor, &mut channel).await,
             Err(ProposalRejection::DeviceRemoved)
         );
+        erin.enrolls(&mut anchor, &mut project).await.unwrap();
+        assert_eq!(
+            erin.enrolls(&mut anchor, &mut project).await,
+            Err(ProposalRejection::AlreadyEnrolled)
+        );
+        erin.enrolls(&mut anchor, &mut channel).await.unwrap();
     });
 }
 

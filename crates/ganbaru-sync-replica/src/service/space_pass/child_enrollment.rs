@@ -35,9 +35,9 @@
 //! that the device still holds from when the whole parent had the child are removed at that answer.
 //! Any other refusal waits longer. Each wait doubles with every attempt in a row that does not
 //! succeed, up to a bound. A child whose log removes this device is deleted here and then asked for
-//! as one that leaves the person out. Its anchor lets the device back only into a chat channel that
-//! admits the person again, so any other child the person was removed from stays refused. A refused
-//! or lapsed invitation to a child changes nothing here, since the parent's log gives the access.
+//! as one that leaves the person out. Its anchor lets the device back once the child admits the
+//! person again, unless the device itself was removed from it. A refused or lapsed invitation to a
+//! child changes nothing here, since the parent's log gives the access.
 
 use super::{SpaceLink, shared_session};
 use crate::client::{PeerIds, SyncTransport, adopted_children, child_enroll};

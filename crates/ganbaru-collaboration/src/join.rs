@@ -8,6 +8,12 @@
 //! that the imported log names, since the device that built the checkpoint may hold a log
 //! prefix that a later removal ends. Every in-flight phase carries an attempt number, so a
 //! result that arrives after a retry cannot move the newer attempt.
+//!
+//! A person who was removed from a space and invited again joins it again, on the same device
+//! too. A device that was offline for the removal still holds the copy of its earlier join when
+//! it accepts, so the new join starts out confirming over that copy. The removal in the held log
+//! then belongs to the earlier join: only the caller, which knows which join brought the copy,
+//! reports it through [`Join::removed`].
 
 use crate::invitation::{InvitationId, SignedInvitation};
 use ganbaru_sync_contracts::bounds::TLS_FINGERPRINT_BYTES;
@@ -171,8 +177,9 @@ impl Join {
     /// checkpoint server. It stays `Some` while a removal of this device or its person is
     /// pending, since that removal reaches the join through [`Self::removed`] and must leave a
     /// purge behind. The in-flight phases record as waiting, so
-    /// a waiting record of a held space means the import committed before a restart: the join
-    /// resumes confirming with that anchor instead of importing again over the held space. A
+    /// a waiting record of a held space means the import committed before a restart, or that an
+    /// earlier join brought the copy: the join resumes confirming with that anchor instead of
+    /// importing again over the held space. A
     /// waiting record of a space not held waits for its enrollment again, which the next log
     /// exchange shows if the anchor already sequenced it. The record alone never makes a space
     /// usable: a joined record resumes joined only while the space is held, and otherwise waits
@@ -295,6 +302,31 @@ impl Join {
             return true;
         }
         false
+    }
+
+    /// Ends a confirming join over the copy of an earlier join once `now_ms` passes the
+    /// invitation's expiry. Returns whether it ended. The caller asks for this only while the
+    /// held log does not name this device live, since the end purges the copy: an invitation
+    /// alone never takes away a copy the device still has access to.
+    pub fn lapse_unenrolled(&mut self, now_ms: i64) -> bool {
+        if matches!(self.phase, JoinPhase::Confirming { .. }) && now_ms > self.enroll_by_ms {
+            self.phase = JoinPhase::Ended(JoinEnd::Lapsed);
+            return true;
+        }
+        false
+    }
+
+    /// The person was removed and holds access again through another device's join, and the
+    /// caller purged the copy this device held: the joined space waits to import again. The
+    /// record goes back to waiting, which never outranks the stored joined one.
+    pub fn readmitted(&mut self) -> Result<(), JoinError> {
+        if self.phase != JoinPhase::Joined {
+            return Err(JoinError::OutOfOrder);
+        }
+        self.anchor = None;
+        self.holds_space = false;
+        self.phase = JoinPhase::AwaitingEnrollment;
+        Ok(())
     }
 
     /// The import of `attempt` committed `space` with `charter`, whose log names `anchor`.

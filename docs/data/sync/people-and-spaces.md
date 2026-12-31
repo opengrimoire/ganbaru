@@ -58,7 +58,7 @@ A private Chat channel moves its anchor between its admins instead. A channel ca
 
 The device key of a device signs its person device entry. The entry carries the device's TLS certificate and a proof made with that certificate's key, and every replica verifies it. So a TLS fingerprint enters the log only together with proof of its key.
 
-- The log refuses, for its whole life, a device id, device key, or TLS fingerprint that it ever held.
+- The log refuses, for its whole life, a device id, device key, or TLS fingerprint that it ever held. The one exception is a device that left together with its person: it enrolls again under the same keys [once the person is back](../security/collaboration.md#invitations-devices-and-stopping).
 - Every replica refuses a charter, an enrollment, or a person device entry whose device id does not derive from its TLS fingerprint.
 - A charter and an enrollment carry no key proof. So a space's owner can still name another installation's id there. See the [known limits](../security/collaboration.md#anchor-and-authority).
 - Pairing and member admission hold a peer's claimed id to the certificate it presents in the same way.

@@ -50,8 +50,12 @@ struct Scripted {
     log_anchor: RefCell<Option<LogAnchor>>,
     /// The anchor the log names after the next exchange, as records of a handover bring it.
     anchor_after_exchange: RefCell<Option<LogAnchor>>,
-    removed: RefCell<bool>,
-    removed_after_exchange: RefCell<bool>,
+    /// What the held log says about the device, `None` while it removes nothing.
+    access: RefCell<Option<HeldAccess>>,
+    /// What the log says after the next exchange.
+    access_after_exchange: RefCell<Option<HeldAccess>>,
+    /// Whether the held copy is the one an earlier join of the space brought.
+    over_earlier_copy: bool,
     exchanges: RefCell<VecDeque<Result<ReportedHead, StepFailure>>>,
     /// The confirmation the engine gives a reported head.
     confirms: RefCell<VecDeque<JoinConfirmation>>,
@@ -87,8 +91,12 @@ impl JoinSteps for Scripted {
         Ok(self.log_anchor.borrow().clone())
     }
 
-    async fn person_removed(&self, _space: SpaceId) -> Result<bool, String> {
-        Ok(*self.removed.borrow())
+    async fn access(&self, _space: SpaceId) -> Result<HeldAccess, String> {
+        Ok(self.access.borrow().unwrap_or(HeldAccess::Live))
+    }
+
+    async fn sole_import(&self, _join: &Join) -> Result<bool, String> {
+        Ok(!self.over_earlier_copy)
     }
 
     async fn exchange(
@@ -100,8 +108,8 @@ impl JoinSteps for Scripted {
         if let Some(moved) = self.anchor_after_exchange.borrow_mut().take() {
             *self.log_anchor.borrow_mut() = Some(moved);
         }
-        if *self.removed_after_exchange.borrow() {
-            *self.removed.borrow_mut() = true;
+        if let Some(access) = self.access_after_exchange.borrow_mut().take() {
+            *self.access.borrow_mut() = Some(access);
         }
         self.exchanges
             .borrow_mut()
@@ -139,6 +147,8 @@ impl JoinSteps for Scripted {
 
     async fn purge(&self, space: SpaceId) -> Result<(), String> {
         self.purged.borrow_mut().push(space);
+        *self.log_anchor.borrow_mut() = None;
+        *self.access.borrow_mut() = None;
         Ok(())
     }
 }
@@ -316,10 +326,76 @@ fn a_removal_the_confirming_exchange_brings_ends_the_join_and_purges_the_space()
         .fetches
         .borrow_mut()
         .push_back(Ok(b"checkpoint".to_vec()));
-    *steps.removed_after_exchange.borrow_mut() = true;
+    *steps.access_after_exchange.borrow_mut() = Some(HeldAccess::Removed);
     assert_eq!(run(&mut join, &steps), JoinProgress::Ended);
     assert_eq!(join.phase(), &JoinPhase::Ended(JoinEnd::Removed));
     assert!(steps.confirmed.borrow().is_empty());
+    assert_eq!(*steps.purged.borrow(), vec![space()]);
+}
+
+#[test]
+fn a_removal_that_ended_an_earlier_join_leaves_the_next_one_waiting_for_its_enrollment() {
+    let held = anchor("anchor", 1);
+    let mut join = Join::resume(&waiting(), DEVICE, Some(&held)).unwrap();
+    let steps = Scripted {
+        now_ms: ENROLL_BY_MS,
+        over_earlier_copy: true,
+        ..Scripted::default()
+    };
+    *steps.log_anchor.borrow_mut() = Some(held.clone());
+    *steps.access_after_exchange.borrow_mut() = Some(HeldAccess::Removed);
+    assert_eq!(run(&mut join, &steps), JoinProgress::Confirming);
+    assert_eq!(run(&mut join, &steps), JoinProgress::Confirming);
+    // A head of a log that does not enroll the device confirms nothing.
+    assert!(steps.confirmed.borrow().is_empty());
+    assert!(steps.purged.borrow().is_empty());
+    *steps.access_after_exchange.borrow_mut() = Some(HeldAccess::Live);
+    assert_eq!(run(&mut join, &steps), JoinProgress::Joined);
+    assert!(steps.purged.borrow().is_empty());
+}
+
+#[test]
+fn a_join_over_an_earlier_copy_lapses_only_while_the_log_leaves_the_device_out() {
+    let expired = |access: HeldAccess| {
+        let held = anchor("anchor", 1);
+        let mut join = Join::resume(&waiting(), DEVICE, Some(&held)).unwrap();
+        let steps = Scripted {
+            now_ms: ENROLL_BY_MS + 1,
+            over_earlier_copy: true,
+            ..Scripted::default()
+        };
+        *steps.log_anchor.borrow_mut() = Some(held);
+        *steps.access.borrow_mut() = Some(access);
+        steps
+            .exchanges
+            .borrow_mut()
+            .push_back(Err(StepFailure::Transient("timed out".to_string())));
+        run(&mut join, &steps);
+        join.phase().clone()
+    };
+    assert_eq!(
+        expired(HeldAccess::Removed),
+        JoinPhase::Ended(JoinEnd::Lapsed)
+    );
+    assert!(matches!(
+        expired(HeldAccess::Live),
+        JoinPhase::Confirming { .. }
+    ));
+}
+
+#[test]
+fn a_device_whose_person_joined_again_elsewhere_drops_its_copy_and_imports_again() {
+    let mut join = fresh();
+    let steps = Scripted::default();
+    let checkpoint = || Ok(b"checkpoint".to_vec());
+    steps.fetches.borrow_mut().push_back(checkpoint());
+    assert_eq!(run(&mut join, &steps), JoinProgress::Joined);
+    *steps.access.borrow_mut() = Some(HeldAccess::Returning);
+    // The anchor has not sequenced the new enrollment of this device yet.
+    assert_eq!(run(&mut join, &steps), JoinProgress::Waiting);
+    assert_eq!(*steps.purged.borrow(), vec![space()]);
+    steps.fetches.borrow_mut().push_back(checkpoint());
+    assert_eq!(run(&mut join, &steps), JoinProgress::Joined);
     assert_eq!(*steps.purged.borrow(), vec![space()]);
 }
 
@@ -535,7 +611,7 @@ fn leaving_or_a_removal_purges_a_space_held_through_its_parent() {
     let mut left = join.clone();
     block_on(leave(&mut left, &steps)).unwrap();
     assert_eq!(*steps.purged.borrow(), vec![space()]);
-    *steps.removed.borrow_mut() = true;
+    *steps.access.borrow_mut() = Some(HeldAccess::Removed);
     assert_eq!(run(&mut join, &steps), JoinProgress::Ended);
     assert_eq!(*steps.purged.borrow(), vec![space(), space()]);
 }

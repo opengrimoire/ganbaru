@@ -93,8 +93,8 @@ pub struct EnrolledDevice {
     pub enrolled_revision: u64,
     /// Revision that removed it.
     pub removed_revision: Option<u64>,
-    /// Whether the device left a Chat channel with its person's last grant, so a person device
-    /// entry may enroll it again once the person holds one. Any other removal is final.
+    /// Whether the device left with its person's last grant, so a person device entry may
+    /// enroll it again once the person holds one. Any other removal is final.
     pub may_return: bool,
     /// Whether a frozen contest holds the device: a stored branch that is not effective removes
     /// it, so it stays enrolled and is served authorization records only.
@@ -231,8 +231,8 @@ struct DeviceState {
     role: DeviceRole,
     enrolled: u64,
     removed: Option<u64>,
-    /// Whether the removal took the device out of a Chat channel with its person's last grant,
-    /// see [`AuthState::returns`].
+    /// Whether the removal took the device out with its person's last grant, see
+    /// [`AuthState::returns`].
     may_return: bool,
     /// Cutoffs of the removal, by writer.
     cutoffs: BTreeMap<WriterId, Seq>,
@@ -745,7 +745,7 @@ impl AuthState {
         for device_id in &removal.device_ids {
             if let Some(device) = self.devices.get_mut(device_id) {
                 device.removed = Some(removal.revision);
-                device.may_return = self.channel && removal.with_person;
+                device.may_return = removal.with_person;
                 device.cutoffs = removal.cutoffs.clone();
             }
         }
@@ -1167,10 +1167,10 @@ impl AuthState {
         })
     }
 
-    /// Whether `certificate` brings back a device of a Chat channel that left it with its
-    /// person's last grant: the same person, device key, and TLS certificate under the same id.
-    /// A channel's people change as it turns private or open, so leaving one is not the end of a
-    /// device as it is elsewhere.
+    /// Whether `certificate` brings back a device that left with its person's last grant: the
+    /// same person, device key, and TLS certificate under the same id. The removal ended the
+    /// person's access and says nothing against the device, so a person who is admitted again
+    /// returns on it. The writers the removal cut stay cut, and the device takes a fresh one.
     fn returns(&self, certificate: &DeviceCertificate) -> bool {
         self.devices
             .get(&certificate.device_id)

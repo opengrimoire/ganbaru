@@ -19,6 +19,14 @@
 //!   imported one; the gate is cleared in the transaction that records the join as joined. When
 //!   the anchor is unreachable and the log names a relay, the records and a head the anchor
 //!   signed for this device come through the relay instead, see [`crate::relay::head`].
+//! - A person who was removed and invited again may accept on a device that was offline for the
+//!   removal and still holds the copy of the earlier join. The new join then confirms over that
+//!   copy. The removal in its log ends the earlier join, never the new one: when the earlier
+//!   join sees it, its purge makes way for a fresh import, and when the log already enrolls the
+//!   device again, the new join is confirmed in place against a head the anchor itself reported.
+//!   Another device of the person whose copy the removal reached drops it and imports again, see
+//!   [`HeldAccess::Returning`]. A new join never takes a copy away on the word of its invitation
+//!   alone: only a log that no longer names the device live does.
 //! - A join that ended after its import began purges the space and drops its keys. A refused or
 //!   lapsed join leaves a space alone that this device holds through its parent, see
 //!   [`EndedSpaces`].
@@ -66,6 +74,20 @@ pub enum StepFailure {
     Final(String),
 }
 
+/// What the selected log this device holds of a space says about this device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeldAccess {
+    /// The log removes nothing here: it names the device live or not at all, or this device
+    /// holds no log of the space.
+    Live,
+    /// The device left with its person, who was admitted again and enrolled another device since.
+    /// The device returns once its own enrollment is sequenced again.
+    Returning,
+    /// The log removes the device, for good or with a person who has not joined again on
+    /// another device.
+    Removed,
+}
+
 /// The steps a join runs. Each one does its work and reports what it found; none changes the
 /// phase of the join.
 #[allow(async_fn_in_trait)]
@@ -83,9 +105,12 @@ pub trait JoinSteps {
     /// no log of the space.
     async fn log_anchor(&self, space: SpaceId) -> Result<Option<LogAnchor>, String>;
 
-    /// Whether the selected log of `space` this device holds removes this device, which a
-    /// removal of its person also does.
-    async fn person_removed(&self, space: SpaceId) -> Result<bool, String>;
+    /// What the selected log of `space` this device holds says about this device.
+    async fn access(&self, space: SpaceId) -> Result<HeldAccess, String>;
+
+    /// Whether the held copy of the space is the unconfirmed import of `join` alone, so a
+    /// removal in its log ends `join` and not an earlier join of the same space.
+    async fn sole_import(&self, join: &Join) -> Result<bool, String>;
 
     /// Exchanges authorization records with `anchor`, or with the space's relay when the anchor
     /// is unreachable, and returns the head of the log the anchor reported that way.
@@ -96,7 +121,10 @@ pub trait JoinSteps {
     ) -> Result<ReportedHead, StepFailure>;
 
     /// Confirms the join of `space` against `reported` and, when that holds, saves `record` in
-    /// the same transaction.
+    /// the same transaction and ends every other open join of the space with it. The confirmed
+    /// copy of an earlier join has no gate left, so it confirms the new join only while the held
+    /// log of the invited charter names this device live and holds a head the anchor reported
+    /// directly.
     async fn confirm(
         &self,
         space: SpaceId,
@@ -135,12 +163,20 @@ pub enum JoinProgress {
 /// and saves the record whenever the phase changes. A step that fails leaves the join in its
 /// phase for the next pass.
 pub async fn advance<S: JoinSteps>(join: &mut Join, steps: &S) -> Result<JoinProgress, String> {
-    if matches!(
-        join.phase(),
-        JoinPhase::Importing { .. } | JoinPhase::Confirming { .. } | JoinPhase::Joined
-    ) && steps.person_removed(join.space()).await?
-    {
-        join.removed();
+    match join.phase() {
+        JoinPhase::Joined => match steps.access(join.space()).await? {
+            HeldAccess::Live => {}
+            HeldAccess::Returning => {
+                steps.purge(join.space()).await?;
+                join.readmitted()
+                    .map_err(|error| format!("join step out of order: {error:?}"))?;
+            }
+            HeldAccess::Removed => join.removed(),
+        },
+        JoinPhase::Importing { .. } | JoinPhase::Confirming { .. } => {
+            end_if_removed(join, steps).await?;
+        }
+        JoinPhase::AwaitingEnrollment | JoinPhase::Ended(_) => {}
     }
     if matches!(
         join.phase(),
@@ -150,6 +186,11 @@ pub async fn advance<S: JoinSteps>(join: &mut Join, steps: &S) -> Result<JoinPro
     }
     if matches!(join.phase(), JoinPhase::Confirming { .. }) {
         confirm(join, steps).await?;
+        if matches!(join.phase(), JoinPhase::Confirming { .. })
+            && steps.access(join.space()).await? != HeldAccess::Live
+        {
+            join.lapse_unenrolled(steps.now_ms());
+        }
     }
     Ok(match join.phase() {
         JoinPhase::AwaitingEnrollment | JoinPhase::Importing { .. } => JoinProgress::Waiting,
@@ -164,6 +205,17 @@ pub async fn advance<S: JoinSteps>(join: &mut Join, steps: &S) -> Result<JoinPro
             JoinProgress::Ended
         }
     })
+}
+
+/// Ends a join in flight when the held log removes this device and the copy is its own import.
+/// Over the copy of an earlier join the join goes on, since the removal ended that one. Returns
+/// what the held log says.
+async fn end_if_removed<S: JoinSteps>(join: &mut Join, steps: &S) -> Result<HeldAccess, String> {
+    let access = steps.access(join.space()).await?;
+    if access != HeldAccess::Live && steps.sole_import(join).await? {
+        join.removed();
+    }
+    Ok(access)
 }
 
 /// The person leaves the space: the join ends as left, its record is saved, and the space and
@@ -246,9 +298,9 @@ async fn confirm<S: JoinSteps>(join: &mut Join, steps: &S) -> Result<(), String>
         }
     };
     // The records just exchanged may remove the person or hand the log to another anchor;
-    // the head the old anchor reported then confirms nothing.
-    if steps.person_removed(space).await? {
-        join.removed();
+    // the head the old anchor reported then confirms nothing. A join over the copy of an earlier
+    // one waits until the log enrolls this device again.
+    if end_if_removed(join, steps).await? != HeldAccess::Live {
         return Ok(());
     }
     if follow_anchor(join, steps).await? {
@@ -414,6 +466,42 @@ impl AnchorJoinSteps<'_> {
             .map_err(|error| format!("read sync authorization: {error}"))
     }
 
+    /// Whether `reported` confirms the join `record` over the copy an earlier join of the space
+    /// left here, which has no gate that [`Engine::confirm_join`] could lift. The copy counts
+    /// only while it is a log of the invited charter that names this device live, and only
+    /// against a head the anchor reported on its own connection: a relay may replay a signed
+    /// head, and no nonce guards a space that is not joining.
+    async fn confirms_in_place(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+        reported: &ReportedHead,
+        record: &JoinRecord,
+    ) -> Result<bool, String> {
+        let ReportedHead::Direct(head) = reported else {
+            return Ok(false);
+        };
+        let unread = |error| format!("read sync authorization: {error}");
+        let invited = self
+            .engine
+            .charter(conn, ctx)
+            .await
+            .map_err(unread)?
+            .is_some_and(|charter| charter.hash() == record.charter);
+        Ok(invited
+            && self
+                .engine
+                .device_person(conn, ctx, self.device_id)
+                .await
+                .map_err(unread)?
+                .is_some()
+            && self
+                .engine
+                .selects_head(conn, ctx.space, head)
+                .await
+                .map_err(unread)?)
+    }
+
     /// Exchanges records with `anchor` over its listener and asks it for the head of its log.
     async fn direct_head(
         &self,
@@ -536,15 +624,60 @@ impl JoinSteps for AnchorJoinSteps<'_> {
         Ok(self.view(space).await?.as_ref().and_then(anchor_of))
     }
 
-    async fn person_removed(&self, space: SpaceId) -> Result<bool, String> {
-        let Some(view) = self.view(space).await? else {
-            return Ok(false);
+    async fn access(&self, space: SpaceId) -> Result<HeldAccess, String> {
+        let Some(ctx) = self.context(space).await? else {
+            return Ok(HeldAccess::Live);
         };
-        Ok(view
-            .devices
-            .iter()
-            .find(|device| device.device_id == self.device_id)
-            .is_some_and(|device| device.removed_revision.is_some()))
+        let unread = |error| format!("read sync authorization: {error}");
+        let mut conn = self.conn().await?;
+        let removed = self
+            .engine
+            .authorization(&mut conn, &ctx)
+            .await
+            .map_err(unread)?
+            .and_then(|view| {
+                view.devices.into_iter().find(|device| {
+                    device.device_id == self.device_id && device.removed_revision.is_some()
+                })
+            });
+        let Some(removed) = removed else {
+            return Ok(HeldAccess::Live);
+        };
+        if !removed.may_return {
+            return Ok(HeldAccess::Removed);
+        }
+        // The log no longer says whose a removed device was, and it is this person's here.
+        let own = ganbaru_sync::local::space_context(&mut conn, self.vault_id)
+            .await
+            .map_err(|error| format!("read the personal space: {error}"))?;
+        let Some(own) = own else {
+            return Ok(HeldAccess::Removed);
+        };
+        let joined_again = self
+            .engine
+            .person_access(&mut conn, &ctx, &own.person_key)
+            .await
+            .map_err(unread)?
+            .is_some_and(|access| access.member && !access.devices.is_empty());
+        Ok(if joined_again {
+            HeldAccess::Returning
+        } else {
+            HeldAccess::Removed
+        })
+    }
+
+    async fn sole_import(&self, join: &Join) -> Result<bool, String> {
+        let mut conn = self.conn().await?;
+        let imported = self
+            .engine
+            .joining_head(&mut conn, join.space())
+            .await
+            .map_err(|error| format!("read the join of a space: {error}"))?
+            .is_some();
+        Ok(imported
+            && other_open_joins(&mut conn, &join.record())
+                .await?
+                .is_empty())
     }
 
     async fn exchange(
@@ -586,9 +719,19 @@ impl JoinSteps for AnchorJoinSteps<'_> {
             own_device_id: self.device_id,
             quarantined: &quarantined,
         };
-        let confirmation = confirm_reported(by, &mut tx, reported, self.now_ms()).await?;
-        if confirmation == JoinConfirmation::Confirmed {
-            upsert(&mut tx, &join_row(record)).await?;
+        let mut confirmation = confirm_reported(by, &mut tx, reported, self.now_ms()).await?;
+        if confirmation == JoinConfirmation::NotJoining
+            && self
+                .confirms_in_place(&mut tx, &ctx, reported, record)
+                .await?
+        {
+            confirmation = JoinConfirmation::Confirmed;
+        }
+        // A join another device of the person already recorded writes nothing, and that device
+        // ended the others.
+        if confirmation == JoinConfirmation::Confirmed && upsert(&mut tx, &join_row(record)).await?
+        {
+            end_other_joins(&mut tx, record).await?;
         }
         tx.commit()
             .await
@@ -1060,9 +1203,17 @@ struct Row {
 /// Loads and decodes every collaboration record in `collaboration_records`. Rows that do not
 /// decode are listed in [`CollaborationRecords::undecodable`] and left untouched.
 pub async fn load_records(pool: &SqlitePool) -> Result<CollaborationRecords, String> {
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| format!("acquire a collaboration connection: {error}"))?;
+    read_records(&mut conn).await
+}
+
+async fn read_records(conn: &mut SqliteConnection) -> Result<CollaborationRecords, String> {
     let rows: Vec<Row> =
         sqlx::query_as("SELECT key, kind, record, state FROM collaboration_records ORDER BY key")
-            .fetch_all(pool)
+            .fetch_all(conn)
             .await
             .map_err(|error| format!("failed to read collaboration records: {error}"))?;
     let mut unknown_kinds = Vec::new();
@@ -1084,6 +1235,37 @@ pub async fn load_records(pool: &SqlitePool) -> Result<CollaborationRecords, Str
     let mut records = CollaborationRecords::from_rows(stored);
     records.undecodable.extend(unknown_kinds);
     Ok(records)
+}
+
+/// The open joins of the space of `record` other than `record` itself.
+async fn other_open_joins(
+    conn: &mut SqliteConnection,
+    record: &JoinRecord,
+) -> Result<Vec<JoinRecord>, String> {
+    Ok(read_records(conn)
+        .await?
+        .joins
+        .into_values()
+        .filter(|other| {
+            other.space == record.space
+                && other.invitation != record.invitation
+                && !matches!(other.status, JoinStatus::Ended(_))
+        })
+        .collect())
+}
+
+/// Ends every other open join of the space the confirmed join `record` names. The anchor
+/// invites a person again only once their earlier access ended, so a joined record is one the
+/// person was removed from and a waiting one is of an invitation that can enroll no device.
+async fn end_other_joins(conn: &mut SqliteConnection, record: &JoinRecord) -> Result<(), String> {
+    for mut other in other_open_joins(conn, record).await? {
+        other.status = JoinStatus::Ended(match other.status {
+            JoinStatus::Joined { .. } => JoinEnd::Removed,
+            JoinStatus::Waiting | JoinStatus::Ended(_) => JoinEnd::Lapsed,
+        });
+        upsert(conn, &join_row(&other)).await?;
+    }
+    Ok(())
 }
 
 /// Writes every record of `records` whose row is new or whose state outranks the stored one,

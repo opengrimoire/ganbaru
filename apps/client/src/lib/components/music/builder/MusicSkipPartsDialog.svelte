@@ -1,6 +1,6 @@
 <!--
   @component
-  Edits the skipped parts of one track outside Review. The track plays here through the Review player, and the
+  Chooses the parts of one track that play, outside Review. The track plays here through the Review player, and the
   playback it interrupts comes back when the dialog closes.
 -->
 <script lang="ts">
@@ -13,7 +13,6 @@
   import type { LocalRootBinding, MusicInspectorDetail, MusicItemListEntry } from "$lib/music/library/contracts";
   import { musicReviewArtworkDataUrl, musicReviewDurationMs, musicReviewVideoPath } from "$lib/music/review";
   import type { MusicReviewAuditionController } from "$lib/music/review/audition.svelte";
-  import { followMusicSkipParts } from "$lib/music/review/skip-parts-playback.svelte";
   import { musicErrorMessage } from "$lib/music/user-errors";
   import MusicBuilderDialog from "./MusicBuilderDialog.svelte";
   import MusicReviewArtwork from "./MusicReviewArtwork.svelte";
@@ -53,12 +52,6 @@
   const ready = $derived(audition.ownsPlayback && audition.reviewItemId === item.id);
   const durationMs = $derived(musicReviewDurationMs(ready ? player.snapshot.durationMs : null, item.durationMs));
   const playbackError = $derived(audition.errorFor(item.id));
-
-  followMusicSkipParts(() => player, () => ({
-    active: ready && editor !== null && editor.markedMs === null,
-    parts: editor?.parts ?? [],
-    editing: true,
-  }));
 
   onMount(() => { void open(); });
   onDestroy(() => {

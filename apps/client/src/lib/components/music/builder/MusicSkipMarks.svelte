@@ -4,19 +4,19 @@
 -->
 <script lang="ts">
   import type { MusicSkipRange } from "$lib/music/library/contracts";
-  import { musicSkipEdgeMs } from "$lib/music/builder/skip-parts";
+  import { musicPartEdgeMs } from "$lib/music/builder/skip-parts";
 
   let { parts, durationMs, height }: { parts: readonly MusicSkipRange[]; durationMs: number; height: string } = $props();
 </script>
 
 {#if durationMs > 0}
   {#each parts as part, index (index)}
-    {@const startMs = musicSkipEdgeMs(part, "start", durationMs)}
+    {@const startMs = musicPartEdgeMs(part, "start", durationMs)}
     <span
       class="skip-mark"
       data-skip-mark
       style:left={`${startMs / durationMs * 100}%`}
-      style:width={`max(2px, ${(musicSkipEdgeMs(part, "end", durationMs) - startMs) / durationMs * 100}%)`}
+      style:width={`max(2px, ${(musicPartEdgeMs(part, "end", durationMs) - startMs) / durationMs * 100}%)`}
       style:height
     ></span>
   {/each}

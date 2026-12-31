@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MusicSkipRange } from "$lib/music/library/contracts";
+import { MUSIC_SKIP_TO_END_MS } from "./skip-parts";
 import { MusicSkipPartsEditor } from "./skip-parts-editor.svelte";
 
 const DURATION_MS = 200_000;
@@ -16,10 +17,9 @@ describe("MusicSkipPartsEditor", () => {
   it("saves a run of changes once", async () => {
     const save = vi.fn(async () => undefined);
     const editor = createEditor(save);
-    editor.mark(60_000);
-    expect(editor.add(60_000, 90_000, DURATION_MS)).toBe(0);
-    expect(editor.markedMs).toBeNull();
-    editor.move(0, "end", 91_000, DURATION_MS);
+    editor.endAt(60_000, DURATION_MS);
+    editor.beginAt(90_000, DURATION_MS);
+    editor.move(1, "start", 91_000, DURATION_MS);
     await vi.runAllTimersAsync();
     expect(save.mock.calls).toEqual([["song", [{ startMs: 60_000, endMs: 91_000 }]]]);
   });
@@ -32,26 +32,36 @@ describe("MusicSkipPartsEditor", () => {
       return saved.length === 1 ? new Promise<void>((resolve) => { release = resolve; }) : Promise.resolve();
     });
     const editor = createEditor(save, [middle]);
-    editor.move(0, "end", 91_000, DURATION_MS);
+    editor.beginAt(91_000, DURATION_MS);
     const flushed = editor.flush();
-    editor.remove(0);
+    editor.remove(1, DURATION_MS);
     release();
     await expect(flushed).resolves.toBe(true);
-    expect(saved).toEqual([[{ startMs: 60_000, endMs: 91_000 }], []]);
+    expect(saved).toEqual([[{ startMs: 60_000, endMs: 91_000 }], [{ startMs: 60_000, endMs: MUSIC_SKIP_TO_END_MS }]]);
   });
 
-  it("keeps the mark when a part would leave nothing to play", () => {
-    const editor = createEditor(async () => undefined);
-    editor.mark(0);
-    expect(editor.add(0, DURATION_MS, DURATION_MS)).toBeNull();
-    expect(editor.leftNothing).toBe(true);
-    expect(editor.markedMs).toBe(0);
+  it("plays the whole track again after the last kept part is removed", () => {
+    const editor = createEditor(async () => undefined, [middle]);
+    editor.remove(0, DURATION_MS);
+    editor.remove(0, DURATION_MS);
+    expect(editor.parts).toEqual([]);
+  });
+
+  it("says that the track is full until the next change", () => {
+    const editor = createEditor(async () => undefined, [
+      { startMs: 20_000, endMs: 40_000 }, middle, { startMs: 120_000, endMs: MUSIC_SKIP_TO_END_MS },
+    ]);
+    editor.beginAt(150_000, DURATION_MS);
+    expect(editor.full).toBe(true);
     expect(editor.changed).toBe(false);
+    editor.endAt(150_000, DURATION_MS);
+    expect(editor.full).toBe(false);
+    expect(editor.changed).toBe(true);
   });
 
   it("stays open once after a failed save, and closes when it fails again", async () => {
     const editor = createEditor(() => Promise.reject(new Error("offline")), [middle]);
-    editor.remove(0);
+    editor.remove(0, DURATION_MS);
     await expect(editor.finish()).resolves.toBe(false);
     expect(editor.saveError).toContain("offline");
     await expect(editor.finish()).resolves.toBe(true);
@@ -60,7 +70,7 @@ describe("MusicSkipPartsEditor", () => {
   it("reports a failed save of an editor that is gone", async () => {
     const report = vi.fn();
     const editor = createEditor(() => Promise.reject(new Error("offline")), [middle]);
-    editor.remove(0);
+    editor.remove(0, DURATION_MS);
     await editor.saveDetached(report);
     expect(report).toHaveBeenCalledWith("Error: offline");
   });

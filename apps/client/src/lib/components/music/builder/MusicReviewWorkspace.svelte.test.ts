@@ -268,11 +268,16 @@ describe("MusicReviewWorkspace preparing the next item", () => {
       await settle();
       expect(target?.querySelectorAll("[data-skip-mark]")).toHaveLength(1);
 
-      target?.querySelector<HTMLButtonElement>("button[aria-label='Skip parts']")?.click();
+      const skipParts = [...target!.querySelectorAll<HTMLButtonElement>(".review-toolbar-action")]
+        .find((button) => button.textContent?.trim() === "Skip parts")!;
+      skipParts.click();
       await settle();
-      target?.querySelector<HTMLButtonElement>("button[aria-label='Remove part 1']")?.click();
-      await settle();
-      expect(target?.querySelector("[data-skip-part]")).toBeNull();
+      expect(skipParts.textContent?.trim()).toBe("Done");
+      expect(target?.querySelectorAll("[data-kept-part]")).toHaveLength(2);
+      for (let remaining = 2; remaining > 0; remaining -= 1) {
+        target?.querySelector<HTMLButtonElement>("button[aria-label='Remove part 1']")?.click();
+        await settle();
+      }
 
       selectPreviousWithKeyboard();
       await settle();

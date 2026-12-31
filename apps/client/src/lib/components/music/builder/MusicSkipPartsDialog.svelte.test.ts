@@ -89,21 +89,22 @@ describe("MusicSkipPartsDialog", () => {
   const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("button")]
     .find((entry) => (entry.getAttribute("aria-label") ?? entry.textContent?.trim()) === name)!;
   const playAt = async (setup: Awaited<ReturnType<typeof open>>, positionMs: number) => {
-    setup.player.isPlaying = false;
     setup.player.snapshot = { ...setup.player.snapshot, positionMs };
     await tick();
   };
 
-  it("plays the track, marks a part by ear, and saves it on closing", async () => {
+  it("keeps the parts between the pointers without stopping the player, and saves on closing", async () => {
     loadDetail.mockResolvedValue(detailWith([]));
     const setup = await open(50_000);
     await vi.waitFor(() => expect(setup.actions.seekToMs).toHaveBeenCalledWith(50_000));
     await playAt(setup, 60_000);
-    button("Skip from here").click();
+    button("End the part to keep here").click();
     await playAt(setup, 90_000);
-    button("Skip to here").click();
-    await vi.waitFor(() => expect(setup.actions.seekToMs).toHaveBeenLastCalledWith(58_000));
-    await vi.waitFor(() => expect(setup.player.isPlaying).toBe(true));
+    button("Start the part to keep here").click();
+    await tick();
+    expect(document.querySelectorAll("[data-kept-part]")).toHaveLength(2);
+    expect(setup.actions.seekToMs).toHaveBeenCalledOnce();
+    expect(setup.player.isPlaying).toBe(true);
     button("Close").click();
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledWith(true));
     expect(api.saveMusicItemSkipRanges.mock.calls).toEqual([["song", [{ startMs: 60_000, endMs: 90_000 }]]]);
@@ -112,18 +113,17 @@ describe("MusicSkipPartsDialog", () => {
     expect(setup.controller.restore).toHaveBeenCalled();
   });
 
-  it("skips everything before the moment that plays, and an ending from it", async () => {
+  it("skips the beginning and the ending around one kept part", async () => {
     loadDetail.mockResolvedValue(detailWith([]));
     const setup = await open();
-    await vi.waitFor(() => expect(button("Skip from here").disabled).toBe(false));
+    await vi.waitFor(() => expect(button("Start the part to keep here").disabled).toBe(false));
+    expect(button("Remove part 1")).toBeUndefined();
     await playAt(setup, 12_000);
-    button("Skip all before").click();
+    button("Start the part to keep here").click();
     await playAt(setup, 180_000);
-    button("Skip from here").click();
+    button("End the part to keep here").click();
     await tick();
-    button("To the end").click();
-    await tick();
-    expect(document.querySelectorAll("[data-skip-part]")).toHaveLength(2);
+    expect(button("0:12.0 – 3:00.0")).toBeTruthy();
     button("Close").click();
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledWith(true));
     expect(api.saveMusicItemSkipRanges).toHaveBeenLastCalledWith("song", [
@@ -137,7 +137,7 @@ describe("MusicSkipPartsDialog", () => {
     await vi.waitFor(() => expect(button("End of part 1")).toBeTruthy());
     button("End of part 1").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true }));
     await tick();
-    expect(button("End of part 1").getAttribute("aria-valuetext")).toBe("1:35.0");
+    expect(button("End of part 1").getAttribute("aria-valuetext")).toBe("1:05.0");
     setup.actions.togglePlay.mockClear();
     button("Remove part 1").dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true, cancelable: true }));
     expect(setup.actions.togglePlay).toHaveBeenCalledOnce();

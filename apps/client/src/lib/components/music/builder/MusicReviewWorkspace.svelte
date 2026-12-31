@@ -218,9 +218,8 @@
   const skipParts = $derived(skipPartsEditor?.parts ?? detail?.skipRanges ?? []);
 
   followMusicSkipParts(() => player, () => ({
-    active: active && reviewPlayerReady && (skipPartsEditor === null || skipPartsEditor.markedMs === null),
+    active: active && reviewPlayerReady && skipPartsEditor === null,
     parts: skipParts,
-    editing: skipPartsEditor !== null,
   }));
 
   $effect(() => {
@@ -679,7 +678,10 @@
             {/if}
             {autoplay ? t("music.builder.reviewAutoplayOn") : t("music.builder.reviewAutoplayOff")}
           </button>
-          <button type="button" onclick={toggleIgnore} aria-pressed={ignoreActive} disabled={!detail || review.actionBusy || preparingNext} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-foreground hover:bg-secondary">{#if ignoreActive}<EyeOff size={13} />{:else}<Eye size={13} />{/if}{ignoreActionLabel}</button>
+          {#if item && musicItemPlaysHere(item)}
+            <button type="button" onclick={() => { if (skipPartsEditor) void finishSkipParts(); else openSkipParts(); }} aria-expanded={skipPartsEditor !== null} disabled={!detail} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-foreground transition-colors hover:bg-secondary">{#if skipPartsEditor}<Check size={13} />{t("common.done")}{:else}<Scissors size={13} />{t("music.skipParts.title")}{/if}</button>
+          {/if}
+          <button type="button" onclick={toggleIgnore} aria-pressed={ignoreActive} disabled={!detail|| review.actionBusy || preparingNext} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-foreground hover:bg-secondary">{#if ignoreActive}<EyeOff size={13} />{:else}<Eye size={13} />{/if}{ignoreActionLabel}</button>
         {/if}
       </div>
     </div>
@@ -720,12 +722,7 @@
             {/if}
           </div>
 
-          {#if skipPartsEditor}
-            <div class="mt-3 flex items-center justify-between gap-3">
-              <h3 class="min-w-0 truncate text-xs font-semibold">{t("music.skipParts.title")}</h3>
-              <button type="button" onclick={() => { void finishSkipParts(); }} class="h-8 shrink-0 rounded-md bg-secondary px-3 text-xs font-medium text-secondary-foreground hover:bg-accent pointer-coarse:h-10">{t("common.done")}</button>
-            </div>
-          {:else}
+          {#if !skipPartsEditor}
             <div class="mt-4 flex items-center gap-3">
               <div class="min-w-0 flex-1 text-xs tabular-nums text-muted-foreground">
                 <div class="relative">
@@ -737,9 +734,6 @@
                   <span>{formatPlaybackTime(previewDurationMs)}</span>
                 </div>
               </div>
-              {#if musicItemPlaysHere(item)}
-                <button type="button" onclick={openSkipParts} disabled={!detail} class="-mr-2 grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-40 pointer-coarse:size-10" aria-label={t("music.skipParts.title")} title={t("music.skipParts.title")}><Scissors size={15} /></button>
-              {/if}
               <button type="button" onclick={() => { void toggleReviewPlayback(); }} disabled={!detail || item.availability !== "available" || reviewPlaybackStarting} class="review-play shrink-0" aria-label={reviewPlaybackStarting ? t("music.builder.loading") : reviewPlayerReady && player.isPlaying ? t("music.pause") : t("music.play")} title={t("music.builder.reviewPlayTitle", formatShortcut("Space"))}>
                 {#if reviewPlaybackStarting}<LoaderCircle size={20} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />{:else if reviewPlayerReady && player.isPlaying}<Pause size={18} fill="currentColor" />{:else}<Play size={18} fill="currentColor" />{/if}
               </button>
@@ -836,8 +830,10 @@
   .review-controls-locked :global(input),
   .review-controls-locked :global([role="button"]) { cursor: not-allowed !important; opacity: 0.38; }
   @container (width < 620px) {
-    .review-toolbar { gap: 0.375rem; }
-    .review-toolbar-actions { flex-wrap: nowrap; column-gap: 0.125rem; }
+    /* The actions take a line of their own when they leave too little room for the progress. */
+    .review-toolbar { flex-wrap: wrap; gap: 0 0.375rem; }
+    .review-toolbar > p { flex-basis: 7rem; }
+    .review-toolbar-actions { column-gap: 0.125rem; justify-content: flex-start; }
     .review-toolbar-action { gap: 0.25rem; padding-inline: 0.375rem; }
     .review-audition { padding: 0.625rem; }
   }

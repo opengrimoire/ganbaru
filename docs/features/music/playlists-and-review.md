@@ -51,7 +51,11 @@ The player of Review shows the thumbnail of a video. A local video without artwo
 
 A person finds a skipped part by ear, because nobody knows the exact times of a cut. Review therefore edits skipped parts next to its player, and the track menus of a playlist and of Sources open the same editor with the same player in a dialog.
 
-- The person marks a part while the track plays, drags its edges on the timeline, or moves them in small steps. The editor then plays the cut, so the person hears the result at once.
+- The person chooses the parts to keep, at most three, and playback skips the rest. The track stores only what it skips.
+- One button beside play starts a kept part at the exact moment of the player, and one ends it there. To press a button again moves that edge, earlier or later.
+- To start a part after the last one adds a part that runs to the end of the track.
+- The person can also drag the edges on the timeline.
+- The editor plays the whole track, so the person can listen past an end and move it. The skips apply after the editor closes.
 - A person can seek into a skipped part of the Review player and hear it. Playback jumps over the part only when it runs into it.
 - Changes save on their own. A failed save shows its error in the editor.
 - The option is hidden for a track that the device cannot play, such as a YouTube track on Android.

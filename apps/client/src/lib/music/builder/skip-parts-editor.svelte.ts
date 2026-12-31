@@ -3,9 +3,13 @@ import { translate } from "$lib/i18n/translator.svelte";
 import type { MusicBuilderInspectorController } from "$lib/music/builder/inspector.svelte";
 import type { MusicInspectorDetail, MusicSkipRange } from "$lib/music/library/contracts";
 import {
-  addMusicSkipPart,
-  moveMusicSkipEdge,
-  type MusicSkipEdge,
+  beginMusicPartAt,
+  endMusicPartAt,
+  keptMusicParts,
+  moveMusicPartEdge,
+  skippedMusicParts,
+  type MusicKeptPart,
+  type MusicPartEdge,
 } from "$lib/music/builder/skip-parts";
 import { musicErrorMessage } from "$lib/music/user-errors";
 
@@ -15,20 +19,18 @@ const SAVE_DELAY_MS = 500;
 export interface MusicSkipPartsEditorOptions {
   itemId: string;
   parts: readonly MusicSkipRange[];
-  /** Stores the parts of the item. */
+  /** Stores the skipped parts of the item. */
   save: (itemId: string, parts: readonly MusicSkipRange[]) => Promise<void>;
   /** Turns a failed save into the message a person sees. */
   errorMessage: (cause: unknown) => string;
 }
 
-/** The skipped parts of one track while a person edits them, saved as they change. */
+/** Edits which parts of one track play. The track stores what it skips, which saves as it changes. */
 export class MusicSkipPartsEditor {
-  /** The parts in the order they are reached. */
+  /** The skipped parts in the order they are reached. */
   parts = $state.raw<readonly MusicSkipRange[]>([]);
-  /** Where the part that is being marked begins, or null while none is. */
-  markedMs = $state<number | null>(null);
-  /** Whether the last mark was refused because it left nothing to play. */
-  leftNothing = $state(false);
+  /** Whether the last change was refused because the track already keeps the most parts. */
+  full = $state(false);
   /** The message of the last save when it failed. */
   saveError = $state<string | null>(null);
 
@@ -48,42 +50,35 @@ export class MusicSkipPartsEditor {
     this.savedParts = options.parts;
   }
 
-  /** Begins a part at a position. */
-  mark(positionMs: number): void {
-    this.leftNothing = false;
-    this.markedMs = positionMs;
+  /** The parts that play, in order. */
+  kept(durationMs: number): readonly MusicKeptPart[] {
+    return keptMusicParts(this.parts, durationMs);
   }
 
-  cancelMark(): void {
-    this.markedMs = null;
+  /** Begins a kept part at a position. */
+  beginAt(positionMs: number, durationMs: number): void {
+    const kept = this.kept(durationMs);
+    const next = beginMusicPartAt(kept, positionMs, durationMs);
+    this.full = next === null;
+    if (next) this.keep(kept, next);
   }
 
-  /**
-   * Skips the sound between two positions.
-   *
-   * @returns The index of the part, or null when it was refused.
-   */
-  add(fromMs: number, toMs: number, durationMs: number): number | null {
-    const result = addMusicSkipPart(this.parts, fromMs, toMs, durationMs);
-    this.leftNothing = result.kind === "whole-track";
-    if (result.kind !== "added") return null;
-    this.markedMs = null;
-    this.change(result.parts);
-    return result.index;
+  /** Ends a kept part at a position. */
+  endAt(positionMs: number, durationMs: number): void {
+    const kept = this.kept(durationMs);
+    this.keep(kept, endMusicPartAt(kept, positionMs, durationMs));
   }
 
-  /** Moves an edge and returns whether it moved. */
-  move(index: number, edge: MusicSkipEdge, targetMs: number, durationMs: number): boolean {
-    const next = moveMusicSkipEdge(this.parts, index, edge, targetMs, durationMs);
-    if (next === this.parts) return false;
-    this.leftNothing = false;
-    this.change(next);
-    return true;
+  /** Moves an edge of a kept part. */
+  move(index: number, edge: MusicPartEdge, targetMs: number, durationMs: number): void {
+    const kept = this.kept(durationMs);
+    this.keep(kept, moveMusicPartEdge(kept, index, edge, targetMs, durationMs));
   }
 
-  remove(index: number): void {
-    this.leftNothing = false;
-    this.change(this.parts.filter((_, position) => position !== index));
+  /** Skips a kept part. Without any part left, the whole track plays. */
+  remove(index: number, durationMs: number): void {
+    const kept = this.kept(durationMs);
+    this.keep(kept, kept.filter((_, position) => position !== index));
   }
 
   /** Saves the changes that wait, and resolves whether everything is stored. */
@@ -114,8 +109,10 @@ export class MusicSkipPartsEditor {
     if (!await this.flush() && this.saveError) report(this.saveError);
   }
 
-  private change(parts: readonly MusicSkipRange[]): void {
-    this.parts = parts;
+  private keep(before: readonly MusicKeptPart[], after: readonly MusicKeptPart[]): void {
+    if (after === before) return;
+    this.full = false;
+    this.parts = skippedMusicParts(after);
     if (this.saveTimer !== null) clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => { void this.flush(); }, SAVE_DELAY_MS);
   }

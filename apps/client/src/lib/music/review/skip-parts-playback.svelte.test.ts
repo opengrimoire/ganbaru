@@ -18,13 +18,13 @@ describe("followMusicSkipParts", () => {
     vi.useRealTimers();
   });
 
-  function follow(editing: boolean, startMs: number, rate = 1) {
+  function follow(startMs: number, rate = 1) {
     const player = $state({ isPlaying: true, snapshot: { positionMs: startMs, durationMs: 200_000, rate } });
     const seekToMs = vi.fn(async (positionMs: number) => { player.snapshot = { ...player.snapshot, positionMs }; });
     const pausePlayback = vi.fn(async () => { player.isPlaying = false; });
     const fake = Object.assign(player, { seekToMs, pausePlayback }) as unknown as ReturnType<typeof getMusicPlayer>;
     stop = $effect.root(() => {
-      followMusicSkipParts(() => fake, () => ({ active: true, parts: [middle, ending], editing }));
+      followMusicSkipParts(() => fake, () => ({ active: true, parts: [middle, ending] }));
     });
     flushSync();
     const moveTo = (positionMs: number): void => {
@@ -35,7 +35,7 @@ describe("followMusicSkipParts", () => {
   }
 
   it("jumps over a part the moment playback reaches it", async () => {
-    const { seekToMs } = follow(false, 59_000);
+    const { seekToMs } = follow(59_000);
     await vi.advanceTimersByTimeAsync(990);
     expect(seekToMs).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(20);
@@ -43,26 +43,22 @@ describe("followMusicSkipParts", () => {
   });
 
   it("reaches a part sooner at a higher speed", async () => {
-    const { seekToMs } = follow(false, 59_000, 2);
+    const { seekToMs } = follow(59_000, 2);
     await vi.advanceTimersByTimeAsync(510);
     expect(seekToMs).toHaveBeenCalledWith(90_000);
   });
 
   it("plays a part after a seek into it, also from right before it", async () => {
-    const { seekToMs, moveTo } = follow(false, 59_000);
+    const { seekToMs, moveTo } = follow(59_000);
     moveTo(70_000);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(seekToMs).not.toHaveBeenCalled();
   });
 
-  it("stops where a cut ending begins while it is edited, and rewinds otherwise", async () => {
-    const edited = follow(true, 179_500);
+  it("stops where a skipped ending begins and rewinds", async () => {
+    const { player, pausePlayback } = follow(179_500);
     await vi.advanceTimersByTimeAsync(600);
-    expect(edited.pausePlayback).toHaveBeenCalledOnce();
-    expect(edited.player.snapshot.positionMs).toBe(180_000);
-    stop();
-    const reviewed = follow(false, 179_500);
-    await vi.advanceTimersByTimeAsync(600);
-    expect(reviewed.player.snapshot.positionMs).toBe(0);
+    expect(pausePlayback).toHaveBeenCalledOnce();
+    expect(player.snapshot.positionMs).toBe(0);
   });
 });

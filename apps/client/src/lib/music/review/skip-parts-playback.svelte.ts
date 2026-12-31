@@ -11,16 +11,14 @@ import type { getMusicPlayer } from "$lib/stores/music-player.svelte";
 type MusicPlayer = ReturnType<typeof getMusicPlayer>;
 
 export interface MusicSkipPlayback {
-  /** Whether the player holds the track of these parts and no part is being marked. */
+  /** Whether the player holds the track of these parts and nobody edits them, since an edited track plays whole. */
   active: boolean;
   parts: readonly MusicSkipRange[];
-  /** Whether the parts are being edited, so the opening part can be heard and a cut at the end stays in place. */
-  editing: boolean;
 }
 
 /**
  * Jumps over the skipped parts of the track that Review plays. The native session plays Review tracks whole, so a
- * person can seek into a skipped part and hear it while choosing where it begins and ends.
+ * person can seek into a skipped part and hear it, and can hear all of the track while choosing what to skip.
  *
  * Call it while a component initializes.
  */
@@ -29,7 +27,7 @@ export function followMusicSkipParts(player: () => MusicPlayer, playback: () => 
   /** Whether a jump is on its way, so positions from before it do not jump again. */
   let jumping = false;
 
-  async function jumpOver(part: MusicSkipRange, durationMs: number, editing: boolean): Promise<void> {
+  async function jumpOver(part: MusicSkipRange, durationMs: number): Promise<void> {
     last = null;
     jumping = true;
     try {
@@ -38,14 +36,14 @@ export function followMusicSkipParts(player: () => MusicPlayer, playback: () => 
         return;
       }
       await player().pausePlayback();
-      await player().seekToMs(editing ? part.startMs : 0);
+      await player().seekToMs(0);
     } finally {
       jumping = false;
     }
   }
 
   $effect(() => {
-    const { active, parts, editing } = playback();
+    const { active, parts } = playback();
     if (!active || parts.length === 0 || !player().isPlaying) {
       last = null;
       return;
@@ -56,9 +54,9 @@ export function followMusicSkipParts(player: () => MusicPlayer, playback: () => 
     const seen: MusicSkipObservation = last?.positionMs === positionMs ? last : { positionMs, atMs: nowMs };
     const ranFromMs = last && musicPlaybackRanOn(last, seen, speed) ? last.positionMs : null;
     last = seen;
-    const jump = nextMusicSkipJump(parts, ranFromMs, positionMs, !editing);
+    const jump = nextMusicSkipJump(parts, ranFromMs, positionMs);
     if (!jump || jumping) return;
-    const run = (): void => { void jumpOver(jump.part, durationMs ?? 0, editing); };
+    const run = (): void => { void jumpOver(jump.part, durationMs ?? 0); };
     if (jump.aheadMs === 0) {
       untrack(run);
       return;

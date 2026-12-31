@@ -917,7 +917,8 @@ const CHALK_SIGNS: Readonly<Record<string, readonly [width: number, strokes: str
   "(": [5, "~5,-22 0,-10 5,3"],
   ")": [5, "~0,-22 5,-10 0,3"],
   "∫": [11, "~11,-25 7.5,-27 5.5,-20 4.5,0 3,7 -1,6"],
-  "∂": [9, "~1,-17 5,-20 9,-14 8,-4 4,0 0,-4 3,-10 9,-8"],
+  "∞": [16, "~8,-7 12,-12 16,-7 12,-2 8,-7 4,-12 0,-7 4,-2 8,-7"],
+  "∂": [9,"~1,-17 5,-20 9,-14 8,-4 4,0 0,-4 3,-10 9,-8"],
   "∇": [14, "0,-19 14,-19 7,0 0,-19"],
   "Δ": [14, "0,0 7,-20 14,0 0,0"],
   "Σ": [13, "13,-20 0,-20 7,-10 0,0 13,0"],
@@ -1060,6 +1061,17 @@ function squareRoot(part: string): ChalkWriting {
   };
 }
 
+/** An integral sign with its limits, over the whole number line. */
+function wholeLineIntegral(): ChalkWriting {
+  const sign = chalkSigns("∫");
+  return {
+    width: sign.width + 9,
+    rise: 30,
+    drop: 10,
+    strokes: [...sign.strokes, ...movedStrokes(chalkSigns("∞").strokes, 13, -21, 0.5), ...movedStrokes(chalkSigns("-∞").strokes, 5, 10, 0.5)],
+  };
+}
+
 /** The angle of the pendulum with a dot for each time derivative. */
 function angleRate(dots: readonly number[]): ChalkWriting {
   const angle = chalkSigns("θ");
@@ -1106,15 +1118,15 @@ const swingPlot: readonly ChalkStroke[] = [
   ...chalkLabel("t", 140, -18),
 ];
 
-/** A truss bridge on its supports, with the loads that it carries. */
+/** A truss bridge on a fixed support and a rolling one, with the loads that it carries at its joints. */
 const trussSketch: readonly ChalkStroke[] = [
   chalkLine([0, 0], [180, 0]),
   chalkLine([30, -34], [150, -34]),
   chalkLine([0, 0], [30, -34], [60, 0], [90, -34], [120, 0], [150, -34], [180, 0]),
-  ...[0, 180].flatMap((x) => [
-    chalkLine([x - 7, 10], [x, 0], [x + 7, 10], [x - 7, 10]),
-    ...[-9, -3, 3, 9].map((foot) => chalkLine([x + foot, 10], [x + foot - 4, 15])),
-  ]),
+  chalkLine([-7, 10], [0, 0], [7, 10], [-7, 10]),
+  chalkCircle([180, 5], 4.5),
+  chalkLine([171, 10], [189, 10]),
+  ...[0, 180].flatMap((x) => [-9, -3, 3, 9].map((foot) => chalkLine([x + foot, 10], [x + foot - 4, 15]))),
   ...chalkArrow([90, -64], [90, -37]),
   ...chalkArrow([60, 4], [60, 24]),
   ...chalkArrow([120, 4], [120, 24]),
@@ -1129,17 +1141,26 @@ const lensSketch: readonly ChalkStroke[] = [
   ...chalkLabel("f", 42, 26),
 ];
 
-/** An orbit around a focus of its ellipse, with the equal areas that it sweeps in equal times. */
+/**
+ * An orbit around a focus of its ellipse, with the equal areas that it sweeps in equal times. The sector
+ * near the sun spans `2 * nearHalf`, which gives it the same area as the narrow sector far from the sun.
+ */
 const orbitSketch: readonly ChalkStroke[] = ((): ChalkStroke[] => {
-  const orbit = (angle: number): Point => [58 * Math.cos(angle), 34 * Math.sin(angle)];
-  const sun: Point = [-40, 0];
-  const planet = orbit(-0.35);
+  const reach = 58;
+  const height = 34;
+  const nearHalf = 1.07;
+  const orbit = (angle: number): Point => [reach * Math.cos(angle), height * Math.sin(angle)];
+  const sun: Point = [-Math.sqrt(reach ** 2 - height ** 2), 0];
+  const planetAngle = -0.35;
+  const planet = orbit(planetAngle);
+  // The velocity is tangent to the orbit.
+  const ahead: Point = [planet[0] + 0.85 * reach * Math.sin(planetAngle), planet[1] - 0.85 * height * Math.cos(planetAngle)];
   return [
     chalkCurve(20, (way) => orbit(2 * Math.PI * way)),
     chalkCircle(sun, 3.5),
-    ...[-0.35, 0.05, 2.35, 3.5].map((angle) => chalkLine(sun, orbit(angle))),
-    ...chalkArrow(planet, [planet[0] - 12, planet[1] - 26]),
-    ...chalkLabel("v", 48, -42),
+    ...[planetAngle, 0.05, Math.PI - nearHalf, Math.PI + nearHalf].map((angle) => chalkLine(sun, orbit(angle))),
+    ...chalkArrow(planet, ahead),
+    ...chalkLabel("v", 46, -40),
     ...chalkLabel("r", 0, -12),
   ];
 })();
@@ -1190,7 +1211,7 @@ function blackboard(): QuickNoteBackgroundShape[] {
     { strokes: [{ points: [[0, 0], [14, -22], [-2, -44]], curved: true }, chalkArrowHead([14, -22], [-2, -44])], x: 384, y: 178 },
     { strokes: formula("θ=Ae", raised("-λt"), "cosωt").strokes, x: 246, y: 130, size: 0.85, tilt: -0.03 },
     { strokes: formula("∇·E=", fraction("ρ", formula("ε", lowered("0")))).strokes, x: 8, y: 198, tilt: 0.02 },
-    { strokes: formula("∫e", raised(formula("-x", raised("2"))), "dx=", squareRoot("π")).strokes, x: 10, y: 138, size: 0.95, tilt: -0.03 },
+    { strokes: formula(wholeLineIntegral(), "e", raised(formula("-x", raised("2"))), "dx=", squareRoot("π")).strokes, x: 10, y: 138, size: 0.95, tilt: -0.03 },
     { strokes: formula("σ=", fraction("F", "A")).strokes, x: -66, y: 190, tilt: -0.02 },
     { strokes: lensSketch, x: -152, y: 156, size: 0.8, tilt: -0.02 },
     { strokes: formula("F=G", fraction(formula("m", lowered("1"), "m", lowered("2")), formula("r", raised("2")))).strokes, x: -392, y: 182, size: 0.95, tilt: -0.02 },

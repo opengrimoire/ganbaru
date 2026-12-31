@@ -39,6 +39,7 @@
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import ChevronsLeft from "@lucide/svelte/icons/chevrons-left";
   import ChevronsRight from "@lucide/svelte/icons/chevrons-right";
+  import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
   import Plus from "@lucide/svelte/icons/plus";
   import Search from "@lucide/svelte/icons/search";
   import { WELCOME_EXPLORER_COLLAPSE_TARGET, WELCOME_EXPLORER_EXPAND_TARGET } from "$lib/vault/welcome-sidebar";
@@ -52,6 +53,7 @@
     items,
     searchLabel,
     heading,
+    emptySections = [],
     tools = [],
     canvasWidth,
     expanded = 0,
@@ -62,7 +64,9 @@
     searchLabel: string;
     /** The section the rows are under, when the sidebar has sections. */
     heading?: string;
-    /** The desktop toolbar's buttons, which take the place of its search field. */
+    /** The sections without rows, whose headings follow the rows. */
+    emptySections?: readonly { key: string; label: string }[];
+    /** The toolbar's buttons, which take the place of the desktop search field and sit under the phone's. */
     tools?: readonly WelcomeExplorerIcon[];
     /** The desktop canvas's width in pixels; left out on a phone. */
     canvasWidth?: number;
@@ -75,20 +79,27 @@
   } = $props();
 
   const ICON_STROKE_WIDTH = 1.5;
+  const phone = $derived(canvasWidth === undefined);
+  /** A section heading's buttons are as large as a desktop action, or as tall as a phone row. */
+  const headingActionSize = $derived(phone ? "size-(--explorer-row-height)" : "size-(--explorer-action-size)");
   /** The part of the way from the rail over which the rail's button fades. */
   const RAIL_FADE = 0.4;
   const railShown = $derived(Math.max(0, 1 - expanded / RAIL_FADE));
 </script>
 
+{#snippet sectionHeading(label: string)}
+  <div class="section-heading flex items-center pl-2 text-muted-foreground">
+    <span class="flex min-w-0 flex-1 items-center gap-[0.2rem] pr-2">
+      <span class="min-w-0 truncate">{label}</span>
+      <ChevronDown />
+    </span>
+    <span class={cn("flex shrink-0 items-center justify-center", headingActionSize)}><Plus /></span>
+    <span class={cn("flex shrink-0 items-center justify-center", headingActionSize, phone && "mr-(--explorer-row-action-end-inset)")}><EllipsisVertical /></span>
+  </div>
+{/snippet}
+
 {#snippet rows()}
-  {#if heading}
-    <div class="flex min-h-(--explorer-row-height) items-center gap-1 px-2 text-muted-foreground">
-      <span class="explorer-row-label min-w-0 truncate">{heading}</span>
-      <ChevronDown size={13} class="shrink-0" />
-      <span class="flex-1"></span>
-      <Plus size={13} class="shrink-0" />
-    </div>
-  {/if}
+  {#if heading}{@render sectionHeading(heading)}{/if}
   {#each items as item (item.key)}
     <div
       data-cursor={item.cursor}
@@ -104,7 +115,22 @@
         <item.icon class="explorer-row-icon" strokeWidth={ICON_STROKE_WIDTH} />
         <span class="min-w-0 flex-1 truncate">{item.label}</span>
       </span>
+      {#if !phone}
+        <!-- The actions button keeps its room while it is hidden, as the sidebar's does. A phone opens the actions with a long press. -->
+        <span class="explorer-row-trailing">
+          <span class="explorer-icon explorer-row-action" style:opacity={hovered(`explorer:${item.key}`) ? 1 : 0}><EllipsisVertical /></span>
+        </span>
+      {/if}
     </div>
+  {/each}
+  {#each emptySections as section (section.key)}
+    <div class="mt-2">{@render sectionHeading(section.label)}</div>
+  {/each}
+{/snippet}
+
+{#snippet toolbarTools()}
+  {#each tools as Tool, index (index)}
+    <span class="explorer-icon"><Tool class="size-4" strokeWidth={ICON_STROKE_WIDTH} /></span>
   {/each}
 {/snippet}
 
@@ -116,7 +142,10 @@
         <span class="min-w-0 truncate font-medium text-muted-foreground">{searchLabel}</span>
       </span>
     </div>
-    <div class="explorer-sidebar explorer-touch explorer-panel explorer-panel-rows-first flex min-h-0 flex-1 flex-col">
+    <div class={cn("explorer-sidebar explorer-touch explorer-panel flex min-h-0 flex-1 flex-col", tools.length === 0 && "explorer-panel-rows-first")}>
+      {#if tools.length > 0}
+        <div class="explorer-toolbar">{@render toolbarTools()}</div>
+      {/if}
       <div class="min-h-0 flex-1 overflow-hidden px-2 pb-2">{@render rows()}</div>
     </div>
   </div>
@@ -130,9 +159,7 @@
             <span class="explorer-row-label min-w-0 truncate">{searchLabel}</span>
           </span>
         {/if}
-        {#each tools as Tool, index (index)}
-          <span class="explorer-icon"><Tool class="size-4" strokeWidth={ICON_STROKE_WIDTH} /></span>
-        {/each}
+        {@render toolbarTools()}
         <span
           data-cursor={WELCOME_EXPLORER_COLLAPSE_TARGET}
           data-scene-hover={WELCOME_EXPLORER_COLLAPSE_TARGET}
@@ -141,7 +168,7 @@
           <ChevronsLeft class="size-4" strokeWidth={ICON_STROKE_WIDTH} />
         </span>
       </div>
-      <div class="min-h-0 flex-1 overflow-hidden px-2">{@render rows()}</div>
+      <div class="min-h-0 flex-1 overflow-hidden px-2 pb-2">{@render rows()}</div>
     </div>
     {#if railShown > 0}
       <div class="explorer-sidebar absolute inset-y-0 left-0" style:width={`${WELCOME_EXPLORER_RAIL_PX}px`} style:opacity={railShown}>

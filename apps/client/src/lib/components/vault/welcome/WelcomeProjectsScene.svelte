@@ -28,6 +28,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import ArrowUpDown from "@lucide/svelte/icons/arrow-up-down";
+  import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
   import Check from "@lucide/svelte/icons/check";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
@@ -39,6 +40,7 @@
   import Layers from "@lucide/svelte/icons/layers";
   import List from "@lucide/svelte/icons/list";
   import ListFilter from "@lucide/svelte/icons/list-filter";
+  import PanelLeft from "@lucide/svelte/icons/panel-left";
   import PanelRight from "@lucide/svelte/icons/panel-right";
   import Plus from "@lucide/svelte/icons/plus";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
@@ -165,6 +167,8 @@
     projectsEventPanelFrame,
     projectsEventPicked,
     projectsEventRail,
+    projectsGroupMusicFollowed,
+    projectsGroupMusicThumb,
     projectsOptionsOpen,
     projectsPanelOpen,
     projectsOptionHovered,
@@ -174,7 +178,7 @@
     projectsSettingsPicker,
     projectsSettingsScroll,
     type ProjectsScenePhase,
-    type ProjectsScenePicker,
+    type ProjectsSettingsControl,
     type ProjectsScenePriority,
     type ProjectsSceneStatus,
     type ProjectsSceneTaskEntry,
@@ -220,8 +224,8 @@
   /**
    * One frame of a welcome scene on the Novel project, drawn with the app's own surfaces. With `part` on `defaults`,
    * the Calendar's options list every project, and Novel's settings button opens its event defaults, where the event name
-   * is typed, a duration and a Pomodoro are picked, a playlist is picked for each phase, and the defaults are saved and
-   * closed, each control scrolled into view before its tap. An event is then dragged out, and picking Novel in its panel
+   * is typed, a duration and a Pomodoro are picked, the group's music is turned off, a playlist is picked for each phase, and
+   * the defaults are saved and closed, each control scrolled into view before its tap. An event is then dragged out, and picking Novel in its panel
    * gives it every default just saved. With `part` on `tasks`, a task is typed into the list's add row and added,
    * expanded, and given two subtasks from its add-subtask row, then its status and priority are changed from their cells'
    * menus. Every style is a function of `elapsed`, with no CSS transitions. `timeline` is how this layout plays the part:
@@ -291,6 +295,8 @@
   /** The settings panel's header buttons, as the panel shell draws them. */
   const HEADER_ICON_SIZE = 16;
   const HEADER_ICON_STROKE_WIDTH = 1.75;
+  /** The width of the list's scrollbar tracks, their inset from the list's corners, and the padding they overlay. */
+  const LIST_SCROLLBAR_PX = 8;
   /** The avatar size of the list's assignee and reviewer cells, as the people picker draws them there. */
   const PEOPLE_CELL_AVATAR_SIZE = 20;
   /** A phone header icon button, as the project header draws it. */
@@ -426,6 +432,7 @@
   const picker = $derived(projectsSettingsPicker(defaultsElapsed));
   const defaultMinutes = $derived(projectsDefaultMinutes(defaultsElapsed));
   const defaultPreset = $derived(projectsDefaultPreset(defaultsElapsed));
+  const groupMusicFollowed = $derived(projectsGroupMusicFollowed(defaultsElapsed));
   const dirty = $derived(projectsSettingsDirty(defaultsElapsed));
   const eventName = $derived(projectsEventName(defaultsElapsed, t("vaultSetup.projects.eventName")));
   const openPhase = $derived(picker === "focus" || picker === "short-break" || picker === "long-break" ? picker : null);
@@ -524,6 +531,7 @@
   let settingsSave = $state<HTMLSpanElement>();
   let durationTrigger = $state<HTMLDivElement>();
   let pomodoroTrigger = $state<HTMLDivElement>();
+  let groupMusicRow = $state<HTMLDivElement>();
   let playlistTriggers = $state<Record<ProjectsScenePhase, HTMLDivElement | undefined>>({
     focus: undefined,
     "short-break": undefined,
@@ -631,7 +639,7 @@
     }
     const { focus, "short-break": shortBreak, "long-break": longBreak } = playlistTriggers;
     if (
-      settingsPanel && settingsViewport && settingsContent && durationTrigger && pomodoroTrigger
+      settingsPanel && settingsViewport && settingsContent && durationTrigger && pomodoroTrigger && groupMusicRow
       && focus && shortBreak && longBreak && durationMenu && pomodoroMenu && playlistMenu
     ) {
       const content = settingsContent;
@@ -642,6 +650,7 @@
         controls: {
           duration: relBox(durationTrigger, content),
           pomodoro: relBox(pomodoroTrigger, content),
+          "group-music": relBox(groupMusicRow, content),
           focus: relBox(focus, content),
           "short-break": relBox(shortBreak, content),
           "long-break": relBox(longBreak, content),
@@ -664,6 +673,21 @@
    * added, as the list keeps a focused add field in view.
    */
   const listScrollYPx = $derived(part === "tasks" && listHeights ? Math.max(0, listHeights.content - listHeights.viewport) : 0);
+
+  /** The list's scrollbar thumbs, which the desktop list overlays on its edges and sizes with the Calendar scrollbar's rule. */
+  const listScrollThumbs = $derived.by(() => {
+    if (mobileShell || !listLayout || !listHeights) return null;
+    return {
+      vertical: calendarScrollbarThumb(
+        { scrollTop: listScrollYPx, scrollHeight: listHeights.content + LIST_SCROLLBAR_PX, clientHeight: listHeights.viewport },
+        listHeights.viewport - 2 * LIST_SCROLLBAR_PX,
+      ),
+      horizontal: calendarScrollbarThumb(
+        { scrollTop: listScrollPx, scrollHeight: listLayout.contentWidth, clientHeight: listLayout.viewportWidth },
+        listLayout.viewportWidth - 2 * LIST_SCROLLBAR_PX,
+      ),
+    };
+  });
 
   /** The list content's scroll, sideways and down, as a transform. */
   const listTransform = $derived(
@@ -752,7 +776,7 @@
   });
 
   /** Where the settings rest for each control, once the settings have laid themselves out. */
-  const settingsOffsets = $derived<Record<ProjectsScenePicker, number> | null>(
+  const settingsOffsets = $derived<Record<ProjectsSettingsControl, number> | null>(
     settingsLayout ? projectsSettingsOffsets(settingsLayout, mobileShell) : null,
   );
 
@@ -1158,6 +1182,7 @@
       class={cn(
         "relative flex h-8 min-h-(--control-height) shrink-0 items-center gap-1.5 rounded-md px-2 text-[0.8rem] font-medium",
         dirty ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground",
+        dirty && cursorHovered === "projects-save" && "bg-primary/90",
       )}
     >
       <Save size={14} strokeWidth={1.75} />
@@ -1175,8 +1200,8 @@
   </div>
 {/snippet}
 
-{#snippet selectTrigger(label: string, open: boolean)}
-  <span class="flex h-(--control-height) w-full items-center justify-between gap-2 rounded-md border border-border px-2.5 font-medium text-foreground">
+{#snippet selectTrigger(label: string, open: boolean, hovered: boolean)}
+  <span class={cn("flex h-(--control-height) w-full items-center justify-between gap-2 rounded-md border border-border px-2.5 font-medium text-foreground", hovered && "bg-accent")}>
     <span class="flex min-w-0 flex-1 items-center gap-1.5"><span class="truncate">{label}</span></span>
     {@render chevron(open)}
   </span>
@@ -1258,8 +1283,29 @@
   </span>
 {/snippet}
 
-<!-- A settings switch at rest. -->
-{#snippet switchControl(checked: boolean)}
+<!-- The project's event color, which starts as the project's own. -->
+{#snippet eventColorControl()}
+  <div class={cn("flex min-w-0 items-center gap-1.5", stackedRows ? "w-full" : "w-44")}>
+    <span class="flex h-(--control-height) w-full max-w-full items-center justify-between gap-2 rounded-md border border-border bg-card px-2.5 text-left text-[0.8rem] font-medium text-foreground dark:bg-transparent">
+      <span class="flex min-w-0 items-center gap-2">
+        <span class="h-3.5 w-3.5 shrink-0 rounded-[3px] border border-transparent" style:background-color={getEventColor(PROJECTS_COLOR, theme.current).bg}></span>
+        <span class="truncate">{t("calendar.color.eventColorNumber", PROJECTS_COLOR + 1)}</span>
+      </span>
+      {@render chevron(false)}
+    </span>
+  </div>
+{/snippet}
+
+<!-- A switch row's label, with the shortcut to the settings it follows. -->
+{#snippet switchLabelWithShortcut(label: string)}
+  <span class="flex min-w-0 flex-1 items-center gap-1 text-[0.866667rem] text-foreground">
+    <span class="min-w-0">{label}</span>
+    <span class="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground"><ArrowUpRight size={14} strokeWidth={1.75} /></span>
+  </span>
+{/snippet}
+
+<!-- A settings switch, whose thumb is `thumb` of the way across, from 0 while off to 1 while on. -->
+{#snippet switchControl(checked: boolean, thumb: number = checked ? 1 : 0)}
   <span
     class={cn(
       "inline-flex shrink-0 items-center rounded-full border p-0.5",
@@ -1271,27 +1317,27 @@
       class={cn(
         "block rounded-full bg-background",
         mobileShell ? "size-5.5" : "size-4.5",
-        checked && (mobileShell ? "translate-x-5" : "translate-x-4"),
       )}
+      style:transform={thumb > 0 ? `translateX(${(mobileShell ? 1.25 : 1) * thumb}rem)` : undefined}
     ></span>
   </span>
 {/snippet}
 
 {#snippet idleThresholdControl()}
   <span class={cn("min-w-0", stackedRows ? "w-full" : "w-44")}>
-    {@render selectTrigger(t("settings.focus.minutesShort", DEFAULT_FOCUS_IDLE_THRESHOLD_MINUTES), false)}
+    {@render selectTrigger(t("settings.focus.minutesShort", DEFAULT_FOCUS_IDLE_THRESHOLD_MINUTES), false, false)}
   </span>
 {/snippet}
 
 {#snippet durationControl()}
   <div bind:this={durationTrigger} data-cursor="projects-duration" class={cn("relative min-w-0", stackedRows ? "w-full" : "w-44")}>
-    {@render selectTrigger(durationLabel, picker === "duration")}
+    {@render selectTrigger(durationLabel, picker === "duration", cursorHovered === "projects-duration")}
   </div>
 {/snippet}
 
 {#snippet pomodoroControl()}
   <div bind:this={pomodoroTrigger} data-cursor="projects-pomodoro" class={cn("relative min-w-0", stackedRows ? "w-full" : "w-44")}>
-    {@render selectTrigger(pomodoroLabel, picker === "pomodoro")}
+    {@render selectTrigger(pomodoroLabel, picker === "pomodoro", cursorHovered === "projects-pomodoro")}
   </div>
 {/snippet}
 
@@ -1316,6 +1362,7 @@
         {#if mobileShell}
           <div class="flex shrink-0 items-center gap-0 px-(--mobile-chrome-inset)" style:height={`${HEADER_H}px`}>
             <div class="flex h-12 min-w-0 flex-1 items-center">
+              <span class={MOBILE_CHROME_BUTTON_CLASS}><PanelLeft size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} /></span>
               <span class={MOBILE_CHROME_BUTTON_CLASS}><List size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} /></span>
             </div>
             <span class={MOBILE_CHROME_BUTTON_CLASS}><SlidersHorizontal size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} /></span>
@@ -1443,6 +1490,21 @@
               </div>
             </div>
           </div>
+
+          {#if listScrollThumbs}
+            {@const { vertical, horizontal } = listScrollThumbs}
+            <div class="pointer-events-none absolute top-2 right-0 bottom-2 w-2">
+              {#if vertical.height > 0}
+                <div class="absolute inset-x-0.5 rounded-full" style:top={`${vertical.top}px`} style:height={`${vertical.height}px`} style:background-color="var(--cal-scrollbar-thumb, var(--muted))"></div>
+              {/if}
+            </div>
+            <div class="pointer-events-none absolute right-2 bottom-0 left-2 h-2">
+              {#if horizontal.height > 0}
+                <div class="absolute inset-y-px rounded-full" style:left={`${horizontal.top}px`} style:width={`${horizontal.height}px`} style:background-color="var(--cal-scrollbar-thumb, var(--muted))"></div>
+              {/if}
+            </div>
+            <div class="pointer-events-none absolute right-0 bottom-0 size-2 bg-(--cal-bg)"></div>
+          {/if}
         </div>
       </div>
     {:else}
@@ -1650,10 +1712,16 @@
         <div class={cn("flex h-full min-h-0 flex-col overflow-hidden", panelFull ? "bg-card text-card-foreground" : "surface-dialog")}>
           <div class="flex shrink-0 items-center gap-2 pr-3 pl-4 pt-2 pb-1">
             <span class="min-w-0 flex-1 truncate text-[0.866667rem] font-semibold">{t("projects.settings.defaultsTitle", t("vaultSetup.projects.project"))}</span>
-            <span class="flex size-8 min-h-(--control-height) min-w-(--control-height) shrink-0 items-center justify-center rounded-md text-muted-foreground">
+            <span class={cn("flex size-8 min-h-(--control-height) min-w-(--control-height) shrink-0 items-center justify-center rounded-md text-muted-foreground", !dirty && "opacity-50")}>
               <RotateCcw size={HEADER_ICON_SIZE} strokeWidth={HEADER_ICON_STROKE_WIDTH} />
             </span>
-            <span data-cursor="projects-close" class="relative flex size-8 min-h-(--control-height) min-w-(--control-height) shrink-0 items-center justify-center rounded-md text-muted-foreground">
+            <span
+              data-cursor="projects-close"
+              class={cn(
+                "relative flex size-8 min-h-(--control-height) min-w-(--control-height) shrink-0 items-center justify-center rounded-md",
+                cursorHovered === "projects-close" ? "bg-accent text-foreground" : "text-muted-foreground",
+              )}
+            >
               <X size={HEADER_ICON_SIZE} strokeWidth={HEADER_ICON_STROKE_WIDTH} />
             </span>
           </div>
@@ -1668,11 +1736,12 @@
               <section class="flex flex-col gap-1.5">
                 <div class="flex flex-col gap-1.5">
                   {@render settingsRow(t("projects.settings.defaultEventName"), eventNameControl)}
+                  {@render settingsRow(t("projects.settings.defaultEventColor"), eventColorControl)}
                   {@render settingsRow(t("projects.settings.defaultDuration"), durationControl)}
                   {@render settingsRow(t("projects.settings.defaultPomodoro"), pomodoroControl)}
                   {#if idleDetectionAvailable}
                     <div class="flex min-h-[calc(var(--control-height)+0.5rem)] items-center justify-between gap-4 px-1 py-1">
-                      <span class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.useGlobalIdleSettings")}</span>
+                      {@render switchLabelWithShortcut(t("projects.settings.useGlobalIdleSettings"))}
                       {@render switchControl(true)}
                     </div>
                     <!-- The global idle settings the project follows, visible but off. -->
@@ -1684,13 +1753,25 @@
                       {@render settingsRow(t("projects.settings.idleThreshold"), idleThresholdControl)}
                     </div>
                   {/if}
-                  <div class="phase-music">
+                  <div bind:this={groupMusicRow} class="flex min-h-[calc(var(--control-height)+0.5rem)] items-center justify-between gap-4 px-1 py-1">
+                    {@render switchLabelWithShortcut(t("projects.settings.useGroupMusic"))}
+                    <span data-cursor="projects-group-music" class="flex shrink-0">
+                      {@render switchControl(groupMusicFollowed, projectsGroupMusicThumb(defaultsElapsed))}
+                    </span>
+                  </div>
+                  <!-- The project's own playlists, dimmed while its group's music is followed. -->
+                  <div class={cn("phase-music", groupMusicFollowed && "opacity-50")}>
                     <div class={cn("phase-music-grid", showSoundscapes && "with-sounds")}>
                       {#each PROJECTS_PHASES as phase (phase)}
                         {@const playlist = projectsPlaylist(defaultsElapsed, phase)}
                         <span class="phase-music-label min-w-0 truncate text-[0.866667rem] text-foreground">{phaseLabel(phase)}</span>
                         <div bind:this={playlistTriggers[phase]} data-cursor={`projects-${phase}`} class="relative min-w-0">
-                          <span class="flex h-(--control-height) w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2.5 text-left text-[0.8rem] font-medium text-foreground dark:bg-transparent">
+                          <span
+                            class={cn(
+                              "flex h-(--control-height) w-full min-w-0 items-center gap-2 rounded-md border border-border px-2.5 text-left text-[0.8rem] font-medium text-foreground",
+                              cursorHovered === `projects-${phase}` ? "bg-accent/60" : "bg-card dark:bg-transparent",
+                            )}
+                          >
                             {#if playlist === null}
                               <VolumeX size={14} strokeWidth={1.5} class="shrink-0 text-muted-foreground" />
                             {:else}
@@ -1874,8 +1955,8 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) 11rem;
     align-items: center;
-    gap: 0.5rem 1rem;
-    padding-inline: 0.25rem;
+    gap: 0.875rem 1rem;
+    padding: 0.25rem;
   }
 
   .phase-music-grid.with-sounds {
@@ -1886,6 +1967,7 @@
   @container (width < 32rem) {
     .phase-music-grid.with-sounds {
       grid-template-columns: repeat(2, minmax(0, 1fr));
+      row-gap: 0.5rem;
     }
 
     .with-sounds .phase-music-label {

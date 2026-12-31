@@ -26,7 +26,6 @@ export const pomodoroOverlay = {
   dayCompletedTitle: "Día completado",
   workweekCompletedTitle: "Semana laboral completada",
   pressAnyKey: "pulsa cualquier tecla para continuar",
-  tapToContinue: "toca para continuar",
   extendBreakMinute: "Extender el descanso 1 minuto",
   endBreak: "Terminar el descanso",
   endBreakTaps: (count: number, required: number) => `${count} de ${required}`,

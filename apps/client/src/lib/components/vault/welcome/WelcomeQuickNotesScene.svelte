@@ -28,10 +28,13 @@
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import CircleDashed from "@lucide/svelte/icons/circle-dashed";
   import CirclePlay from "@lucide/svelte/icons/circle-play";
+  import ClosedCaption from "@lucide/svelte/icons/closed-caption";
+  import Copy from "@lucide/svelte/icons/copy";
   import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
+  import FileVolume from "@lucide/svelte/icons/file-volume";
   import ImagePlus from "@lucide/svelte/icons/image-plus";
   import ListChecks from "@lucide/svelte/icons/list-checks";
-  import AudioLines from "@lucide/svelte/icons/audio-lines";
+  import Mic from "@lucide/svelte/icons/mic";
   import Palette from "@lucide/svelte/icons/palette";
   import Pin from "@lucide/svelte/icons/pin";
   import PinOff from "@lucide/svelte/icons/pin-off";
@@ -41,6 +44,7 @@
   import Square from "@lucide/svelte/icons/square";
   import Tag from "@lucide/svelte/icons/tag";
   import TagPlus from "@lucide/svelte/icons/tag-plus";
+  import Trash from "@lucide/svelte/icons/trash";
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import Undo2 from "@lucide/svelte/icons/undo-2";
   import X from "@lucide/svelte/icons/x";
@@ -84,9 +88,11 @@
   import { WELCOME_NO_HOVER, welcomeHoverAt, welcomeHoverSame } from "$lib/vault/welcome-hover";
   import {
     QUICK_NOTES_CALENDAR_TARGET,
+    QUICK_NOTES_CARD_ACTIONS,
     QUICK_NOTES_CAST,
     QUICK_NOTES_CLOSE_TARGET,
     QUICK_NOTES_CURSOR,
+    QUICK_NOTES_EDITOR_TOOLS,
     QUICK_NOTES_FILTER_TAG,
     QUICK_NOTES_FILTER_TARGET,
     QUICK_NOTES_FILTERED_NOTES,
@@ -96,6 +102,7 @@
     QUICK_NOTES_OTHER_NOTES,
     QUICK_NOTES_PHONE_BUTTON_TARGET,
     QUICK_NOTES_PHONE_CALENDAR_TARGET,
+    QUICK_NOTES_PHONE_EDITOR_TOOLS,
     QUICK_NOTES_PINNED_NOTE,
     QUICK_NOTES_RECORDED_MS,
     QUICK_NOTES_REFERENCE_PHOTOS,
@@ -171,13 +178,46 @@
   /** A card's action button, as the card draws them. */
   const ACTION_CLASS = "flex size-7 items-center justify-center rounded-md";
   const ACTION_ACTIVE_CLASS = "bg-black/10 dark:bg-white/10";
+  /** The icon and icon size of each card action besides Pin, which turns into Unpin. */
+  const ACTION_ICONS = {
+    color: { icon: Palette, size: "size-4" },
+    tag: { icon: Tag, size: "size-4" },
+    reminder: { icon: BellPlus, size: "size-4" },
+    archive: { icon: Archive, size: "size-3.5" },
+    trash: { icon: Trash, size: "size-3.5" },
+    copy: { icon: Copy, size: "size-3.5" },
+  } as const;
   /** A pinned and an other heading, as the panel draws them above their masonry. */
   const HEADING_CLASS = "px-1 text-[0.7rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground";
   /** A phone's selection bar button, and how far the bar rises into place, as the panel draws and moves it. */
-  const SELECTION_BUTTON_CLASS = "flex size-12 shrink-0 items-center justify-center rounded-xl text-foreground";
+  const SELECTION_BUTTON_CLASS = "flex h-12 w-12 min-w-9 shrink items-center justify-center rounded-xl text-foreground";
   const SELECTION_BAR_RISE_PX = 12;
   /** A desktop editor toolbar button, as the editor draws them. */
   const EDITOR_BUTTON_CLASS = "flex size-8 shrink-0 items-center justify-center rounded-md";
+  const EDITOR_ACTIVE_CLASS = "bg-current/10";
+  /** The icon of each tool of the editor's toolbars, and the name of those the pointer or finger goes to. */
+  const EDITOR_TOOL_ICONS = {
+    add: Plus,
+    formatting: Baseline,
+    color: Palette,
+    tag: Tag,
+    reminder: BellPlus,
+    images: ImagePlus,
+    drawing: Brush,
+    dictation: Mic,
+    recording: FileVolume,
+    checklist: ListChecks,
+    archive: Archive,
+    more: EllipsisVertical,
+  } as const;
+  const EDITOR_TOOL_CURSORS: Partial<Record<keyof typeof EDITOR_TOOL_ICONS, string>> = {
+    add: "quick-notes-editor-add",
+    tag: "quick-notes-editor-tag",
+    drawing: "quick-notes-editor-draw",
+    recording: "quick-notes-editor-record",
+  };
+  /** A recording's round buttons, as its player draws them on each shell. */
+  const RECORDING_BUTTON_CLASS = cn("flex shrink-0 items-center justify-center rounded-full", mobileShell ? "size-11" : "size-8");
   /** The phone editor's buttons, as it draws them: tonal squares at the top, tonal circles in the bottom toolbar, and the plain back arrow. */
   const MOBILE_TONAL_BUTTON_CLASS = "flex size-11 shrink-0 items-center justify-center bg-current/10 *:size-5";
   const MOBILE_TOP_BUTTON_CLASS = `${MOBILE_TONAL_BUTTON_CLASS} rounded-2xl`;
@@ -547,10 +587,10 @@
     return hover.includes(name);
   }
 
-  /** A tag bar chip's colors: a faint tint, stronger under the pointer, or the full color while selected, as All is. */
+  /** A tag bar chip's colors: a faint tint, stronger under the pointer, or while selected the full color, a little darker under the pointer. */
   function chipStyle(color: EventColor, selected: boolean, chipHovered: boolean): string {
     const colors = getQuickNoteColor(color, theme.current);
-    if (selected) return `background-color: ${colors.bg}; color: ${colors.text};`;
+    if (selected) return `background-color: ${colors.bg}; color: ${colors.text};${chipHovered ? " filter: brightness(0.95);" : ""}`;
     return `background-color: color-mix(in srgb, ${colors.bg} ${chipHovered ? 50 : 30}%, transparent); color: var(--foreground);`;
   }
 
@@ -666,22 +706,48 @@
       {/if}
     </span>
     {#if !mobileShell}
-      <span class="flex min-h-9 items-center gap-0.5 px-2 pb-1.5" style:opacity={live && !shown ? 0 : undefined}>
-        <span
-          data-cursor={live ? `quick-notes-pin-${card.key}` : undefined}
-          data-scene-hover={live ? `pin:${card.key}` : undefined}
-          class={cn(ACTION_CLASS, shown && hovered(`pin:${card.key}`) && ACTION_ACTIVE_CLASS)}
-        >
-          {#if live && isPinned}<PinOff class="size-3.5" strokeWidth={1.5} />{:else}<Pin class="size-3.5" strokeWidth={1.5} />{/if}
-        </span>
-        <span class={ACTION_CLASS}><Palette class="size-4" strokeWidth={1.5} /></span>
-        <span class={ACTION_CLASS}><Tag class="size-4" strokeWidth={1.5} /></span>
-        <span class={ACTION_CLASS}><BellPlus class="size-4" strokeWidth={1.5} /></span>
-        <span class={ACTION_CLASS}><Archive class="size-3.5" strokeWidth={1.5} /></span>
-        <span class={ACTION_CLASS}><Trash2 class="size-3.5" strokeWidth={1.5} /></span>
+      <span class="flex min-h-9 items-center px-1 pb-1.5" style:opacity={live && !shown ? 0 : undefined}>
+        {#each QUICK_NOTES_CARD_ACTIONS as action (action)}
+          <!-- Copy copies the body and the checklist, so it is off in a note that has neither. -->
+          {@const disabled = action === "copy" && !card.body && !card.checklist}
+          <span
+            data-cursor={live && action === "pin" ? `quick-notes-pin-${card.key}` : undefined}
+            data-scene-hover={live && !disabled ? `${action}:${card.key}` : undefined}
+            class={cn(ACTION_CLASS, disabled && "opacity-40", shown && hovered(`${action}:${card.key}`) && ACTION_ACTIVE_CLASS)}
+          >
+            {#if action !== "pin"}
+              {@const { icon: ActionIcon, size } = ACTION_ICONS[action]}
+              <ActionIcon class={size} strokeWidth={1.5} />
+            {:else if live && isPinned}
+              <PinOff class="size-3.5" strokeWidth={1.5} />
+            {:else}
+              <Pin class="size-3.5" strokeWidth={1.5} />
+            {/if}
+          </span>
+        {/each}
       </span>
     {/if}
   </div>
+{/snippet}
+
+<!-- The selection circle a pointer finds on the card it points at, as the masonry draws it. -->
+{#snippet selectionCircle(key: string)}
+  {#if !mobileShell && overlay === null && hovered(`card:${key}`)}
+    <span class="absolute -top-1.5 -left-1.5 z-10 flex size-6 items-center justify-center rounded-full bg-background text-foreground shadow-sm">
+      <CircleDashed class="size-4" strokeWidth={1.75} />
+    </span>
+  {/if}
+{/snippet}
+
+<!-- A desktop editor button, filled under the pointer or while its picker is open, and dimmed while it is off, as the editor draws it. -->
+{#snippet editorButton(name: string, Icon: typeof Pin, disabled = false, className = "", cursor: string | undefined = undefined, open = false)}
+  <span
+    data-cursor={cursor}
+    data-scene-hover={`editor:${name}`}
+    class={cn(EDITOR_BUTTON_CLASS, className, disabled && "opacity-35", (open || hovered(`editor:${name}`)) && EDITOR_ACTIVE_CLASS)}
+  >
+    <Icon class="size-4" strokeWidth={1.5} />
+  </span>
 {/snippet}
 
 <!-- A tag picker's options and footer, as the picker draws them, with no tag checked as the new note has none yet. -->
@@ -724,7 +790,7 @@
     <span class="menu-item"><Camera strokeWidth={1.5} /><span class="min-w-0 flex-1 truncate">{t("quickNotes.images.takePhoto")}</span></span>
     <span class="menu-item"><ImagePlus strokeWidth={1.5} /><span class="min-w-0 flex-1 truncate">{t("quickNotes.images.add")}</span></span>
     <span class="menu-item" data-cursor="quick-notes-add-drawing"><Brush strokeWidth={1.5} /><span class="min-w-0 flex-1 truncate">{t("quickNotes.drawing.add")}</span></span>
-    <span class="menu-item" data-cursor="quick-notes-add-recording"><AudioLines strokeWidth={1.5} /><span class="min-w-0 flex-1 truncate">{t("quickNotes.recordings.add")}</span></span>
+    <span class="menu-item" data-cursor="quick-notes-add-recording"><FileVolume strokeWidth={1.5} /><span class="min-w-0 flex-1 truncate">{t("quickNotes.recordings.add")}</span></span>
     <span class="menu-item"><ListChecks strokeWidth={1.5} /><span class="min-w-0 flex-1 truncate">{t("quickNotes.checklist.show")}</span></span>
   </div>
 {/snippet}
@@ -764,9 +830,11 @@
     <!--
       The Quick notes panel, open over the Calendar: a centered modal over the dimmed app, or on a phone a page above the
       bottom bar that shows at once, as the phone's pages do. It stays laid out while closed, so its notes are measured ahead.
+      The panel covers the backdrop, which hides hover from everything outside itself, so the panel's own parts hover.
     -->
     {#if !mobileShell && panelShown}<div data-scene-cover class="surface-backdrop absolute inset-0"></div>{/if}
     <div
+      data-scene-cover
       class={mobileShell ? "absolute inset-x-0 top-0 flex flex-col overflow-hidden text-foreground" : "surface-dialog absolute inset-0 m-auto flex flex-col overflow-hidden text-foreground"}
       style:width={mobileShell ? undefined : `${Math.min(PANEL_MAX_W, canvasW - PANEL_SIDE_GAP_PX)}px`}
       style:height={mobileShell ? undefined : `${Math.min(PANEL_MAX_H, canvasH - TOP_BAR_H - PANEL_BLOCK_GAP_PX)}px`}
@@ -775,7 +843,7 @@
       style:visibility={panelShown ? undefined : "hidden"}
     >
       <div class={mobileShell ? "shrink-0 px-3 py-2" : "shrink-0 px-3 pt-3 pb-1.5"} style:padding-inline={!mobileShell && canvasW >= 640 ? "1rem" : undefined}>
-        <!-- The tag bar: All, the tags, and on desktop the count of those that do not fit. -->
+        <!-- The tag bar: All, the tags, and on desktop the count of those that do not fit and the button that adds one. -->
         {#snippet tagBar()}
           <div
             bind:this={tagRow}
@@ -811,7 +879,8 @@
                 <span class="tabular-nums">{moreLabel(hiddenTagCount)}</span>
                 <ChevronDown class="size-3.5 shrink-0" strokeWidth={1.5} />
               </span>
-            {:else if !mobileShell}
+            {/if}
+            {#if !mobileShell}
               <span class={cn(HEADER_BUTTON_CLASS, "shrink-0", hovered("header:new-tag") && "bg-accent/60")} data-scene-hover="header:new-tag">
                 <Plus class={HEADER_ICON_CLASS} strokeWidth={1.5} />
               </span>
@@ -836,7 +905,7 @@
           <!-- Search, a new tag on a phone, Archive, and Trash, after the page's name above the tags on a phone, and before the close button on a desktop. -->
           <div class={mobileShell ? "-mr-2 flex min-h-12 min-w-0 items-center justify-end gap-1" : "ml-auto flex shrink-0 items-center gap-1"}>
             {#if mobileShell}<h2 class="min-w-0 flex-1 truncate px-1 font-semibold">{t("quickNotes.title")}</h2>{/if}
-            {#each [{ name: "search", icon: Search }, ...(mobileShell ? [{ name: "new-tag", icon: TagPlus }] : []), { name: "archive", icon: Archive }, { name: "trash", icon: Trash2 }] as action (action.name)}
+            {#each [{ name: "search", icon: Search }, ...(mobileShell ? [{ name: "new-tag", icon: TagPlus }] : []), { name: "archive", icon: Archive }, { name: "trash", icon: Trash }] as action (action.name)}
               <span class={cn(HEADER_BUTTON_CLASS, hovered(`header:${action.name}`) && "bg-accent/60")} data-scene-hover={`header:${action.name}`}>
                 <action.icon class={HEADER_ICON_CLASS} strokeWidth={1.5} />
               </span>
@@ -887,12 +956,7 @@
                 style:opacity={place.opacity < 1 ? place.opacity : undefined}
               >
                 {@render noteCard(card, true)}
-                {#if !mobileShell && overlay === null && hovered(`card:${card.key}`)}
-                  <!-- The selection circle a pointer finds on the card it points at, as the masonry draws it. -->
-                  <span class="absolute -top-1.5 -left-1.5 z-10 flex size-6 items-center justify-center rounded-full bg-background text-foreground shadow-sm">
-                    <CircleDashed class="size-4" strokeWidth={1.75} />
-                  </span>
-                {/if}
+                {@render selectionCircle(card.key)}
               </div>
             {/if}
           {/each}
@@ -906,6 +970,7 @@
                 style:opacity={created.place.opacity < 1 ? created.place.opacity : undefined}
               >
                 {@render noteCard(created.view, true)}
+                {@render selectionCircle(created.view.key)}
               </div>
             {/if}
           {/each}
@@ -950,7 +1015,8 @@
             <span class={SELECTION_BUTTON_CLASS}><Palette class="size-4" strokeWidth={1.5} /></span>
             <span class={SELECTION_BUTTON_CLASS}><Tag class="size-4" strokeWidth={1.5} /></span>
             <span class={SELECTION_BUTTON_CLASS}><Archive class="size-4" strokeWidth={1.5} /></span>
-            <span class={SELECTION_BUTTON_CLASS}><Trash2 class="size-4" strokeWidth={1.5} /></span>
+            <span class={SELECTION_BUTTON_CLASS}><Trash class="size-4" strokeWidth={1.5} /></span>
+            <span class={SELECTION_BUTTON_CLASS}><Copy class="size-4" strokeWidth={1.5} /></span>
           </div>
         </div>
       {/if}
@@ -985,8 +1051,13 @@
           {/if}
           <div class={cn("flex min-h-0 flex-1 flex-col overflow-hidden", mobileShell ? "px-5 pt-2" : canvasW >= 640 ? "px-5 pt-5" : "px-4 pt-4")}>
             {#if editor.drawn}
-              <!-- The sketch brought into the note, above its title as the editor shows images. -->
-              <div class="mb-3 w-full shrink-0" style:max-width={EDITOR_SKETCH_MAX_W}><WelcomeQuickNotesSketch class="rounded-lg" /></div>
+              <!-- The sketch brought into the note, above its title as the editor shows images, with their remove button under the pointer. -->
+              <div data-scene-hover="sketch" class={cn("relative w-full shrink-0", mobileShell ? "mb-2" : canvasW >= 640 ? "mb-5" : "mb-4")} style:max-width={EDITOR_SKETCH_MAX_W}>
+                <WelcomeQuickNotesSketch class="rounded-lg" />
+                {#if !mobileShell && hovered("sketch")}
+                  <span class="absolute top-1.5 right-1.5 flex size-7 items-center justify-center rounded-full bg-black/55 text-white"><X class="size-4" strokeWidth={2} /></span>
+                {/if}
+              </div>
             {/if}
             <div class="flex items-center gap-2">
               <span class={cn("min-w-0 flex-1 truncate font-semibold", mobileShell ? "flex min-h-12 items-center text-xl" : "block text-lg")}>
@@ -995,64 +1066,54 @@
                 </span>
               </span>
               <!-- The pin centers on the title line without growing the row, its glyph on the right margin, as the editor places it. -->
-              {#if !mobileShell}<span class={cn(EDITOR_BUTTON_CLASS, "-my-2 -mr-2 -translate-y-0.75")}><Pin class="size-4" strokeWidth={1.5} /></span>{/if}
+              {#if !mobileShell}{@render editorButton("pin", Pin, false, "-my-2 -mr-2 -translate-y-0.75")}{/if}
             </div>
-            <!-- A new note starts in its body, where the caret waits until the title is tapped. -->
-            <span class={cn("my-3 block shrink-0 rounded-md py-1 leading-relaxed", mobileShell ? "text-base" : "text-[0.92rem]")}>
+            <!-- A new note starts in its body, where the caret waits until the title is tapped. The body fills the note. -->
+            <span class={cn("my-3 block shrink-0 grow rounded-md py-1 leading-relaxed", mobileShell ? "text-base" : "text-[0.92rem]")}>
               {@render typedField(editor.body, t("quickNotes.editor.bodyPlaceholder"), "opacity-50", editor.bodyCaret)}
             </span>
             {#if editor.recorded}
-              <!-- The voice recording, below the body as the editor lists them. -->
-              <div class={cn("flex shrink-0 items-center rounded-2xl bg-current/10", mobileShell ? "gap-1 p-1" : "gap-1.5 px-1.5 py-1")}>
-                <span class="flex size-9 shrink-0 items-center justify-center"><CirclePlay class="size-6" strokeWidth={1.5} /></span>
+              <!-- The voice recording at the end of the note, with its transcript closed, as its player draws it. -->
+              <div class={cn("mb-4 flex shrink-0 items-center rounded-2xl bg-current/10", mobileShell ? "gap-1 p-1" : "gap-1.5 px-1.5 py-1")}>
+                <span class={cn(RECORDING_BUTTON_CLASS, hovered("recording:play") && EDITOR_ACTIVE_CLASS)} data-scene-hover="recording:play"><CirclePlay class="size-6" strokeWidth={1.5} /></span>
                 <span class="h-1 min-w-0 flex-1 rounded-full bg-current/25"></span>
                 <span class="w-10 shrink-0 text-right text-xs tabular-nums">{formatPlaybackTime(QUICK_NOTES_RECORDED_MS)}</span>
+                <span class={cn(RECORDING_BUTTON_CLASS, hovered("recording:transcript") && EDITOR_ACTIVE_CLASS)} data-scene-hover="recording:transcript"><ClosedCaption class="size-5" strokeWidth={1.5} /></span>
+                <span class={cn(RECORDING_BUTTON_CLASS, hovered("recording:remove") && EDITOR_ACTIVE_CLASS)} data-scene-hover="recording:remove"><Trash2 class="size-5" strokeWidth={1.5} /></span>
               </div>
             {/if}
+            <!-- The empty space the editor keeps at the end of a note. -->
+            <div class="h-8 shrink-0"></div>
           </div>
           {#if mobileShell}
-            <!-- Undo turns on once something is typed, and Redo stays off. -->
-            <div class="flex shrink-0 items-center gap-2 overflow-hidden px-3 pt-1 pb-2">
-              <span data-cursor="quick-notes-editor-add" class={MOBILE_TOOLBAR_BUTTON_CLASS}><Plus strokeWidth={1.5} /></span>
-              <span class={MOBILE_TOOLBAR_BUTTON_CLASS}><Palette strokeWidth={1.5} /></span>
-              <span class={MOBILE_TOOLBAR_BUTTON_CLASS}><Baseline strokeWidth={1.5} /></span>
-              <span class="ml-auto flex items-center gap-2">
-                <span class={cn(MOBILE_TOOLBAR_BUTTON_CLASS, !editor.body && !editor.title && "*:opacity-35")}><Undo2 strokeWidth={1.5} /></span>
-                <span class={cn(MOBILE_TOOLBAR_BUTTON_CLASS, "*:opacity-35")}><Redo2 strokeWidth={1.5} /></span>
-                <span class={MOBILE_TOOLBAR_BUTTON_CLASS}><EllipsisVertical strokeWidth={1.5} /></span>
-              </span>
+            <!-- Text formatting is on while the body has the focus, Undo turns on once something is typed, and Redo stays off. -->
+            <div class="@container shrink-0">
+              <div class="flex items-center gap-1 px-3 pt-1 pb-2 @sm:gap-2">
+                {#each QUICK_NOTES_PHONE_EDITOR_TOOLS as tool (tool)}
+                  {@const ToolIcon = EDITOR_TOOL_ICONS[tool]}
+                  <span data-cursor={EDITOR_TOOL_CURSORS[tool]} class={cn(MOBILE_TOOLBAR_BUTTON_CLASS, tool === "formatting" && !editor.bodyFocused && "*:opacity-35")}><ToolIcon strokeWidth={1.5} /></span>
+                {/each}
+                <span class="ml-auto flex items-center gap-1 @sm:gap-2">
+                  <span class={cn(MOBILE_TOOLBAR_BUTTON_CLASS, !editor.body && !editor.title && "*:opacity-35")}><Undo2 strokeWidth={1.5} /></span>
+                  <span class={cn(MOBILE_TOOLBAR_BUTTON_CLASS, "*:opacity-35")}><Redo2 strokeWidth={1.5} /></span>
+                  <span class={MOBILE_TOOLBAR_BUTTON_CLASS}><EllipsisVertical strokeWidth={1.5} /></span>
+                </span>
+              </div>
             </div>
           {:else}
             <div class="flex min-h-12 shrink-0 flex-wrap items-center gap-0.5 border-t border-current/10 px-2.5 py-2" style:padding-inline={canvasW >= 640 ? "1rem" : undefined}>
-              <span class={EDITOR_BUTTON_CLASS}><Baseline class="size-4" strokeWidth={1.5} /></span>
-              <span class={EDITOR_BUTTON_CLASS}><Palette class="size-4" strokeWidth={1.5} /></span>
-              <span
-                data-cursor="quick-notes-editor-tag"
-                data-scene-hover="editor-tag"
-                class={cn(EDITOR_BUTTON_CLASS, (overlay === "tags" || hovered("editor-tag")) && ACTION_ACTIVE_CLASS)}
-              >
-                <Tag class="size-4" strokeWidth={1.5} />
-              </span>
-              <span class={EDITOR_BUTTON_CLASS}><BellPlus class="size-4" strokeWidth={1.5} /></span>
-              <span class={EDITOR_BUTTON_CLASS}><ImagePlus class="size-4" strokeWidth={1.5} /></span>
-              <span data-cursor="quick-notes-editor-draw" data-scene-hover="editor-draw" class={cn(EDITOR_BUTTON_CLASS, hovered("editor-draw") && ACTION_ACTIVE_CLASS)}>
-                <Brush class="size-4" strokeWidth={1.5} />
-              </span>
-              <span data-cursor="quick-notes-editor-record" data-scene-hover="editor-record" class={cn(EDITOR_BUTTON_CLASS, hovered("editor-record") && ACTION_ACTIVE_CLASS)}>
-                <AudioLines class="size-4" strokeWidth={1.5} />
-              </span>
-              <span class={EDITOR_BUTTON_CLASS}><ListChecks class="size-4" strokeWidth={1.5} /></span>
-              <span class={EDITOR_BUTTON_CLASS}><Archive class="size-4" strokeWidth={1.5} /></span>
-              <span class={EDITOR_BUTTON_CLASS}><EllipsisVertical class="size-4" strokeWidth={1.5} /></span>
+              {#each QUICK_NOTES_EDITOR_TOOLS as tool (tool)}
+                {@render editorButton(tool, EDITOR_TOOL_ICONS[tool], false, "", EDITOR_TOOL_CURSORS[tool], tool === "tag" && overlay === "tags")}
+              {/each}
               <!-- Undo turns on once something is typed; nothing is undone, so Redo stays off. -->
               <span class="ml-auto flex items-center gap-0.5">
-                <span class={cn(EDITOR_BUTTON_CLASS, !editor.body && !editor.title && "opacity-35")}><Undo2 class="size-4" strokeWidth={1.5} /></span>
-                <span class={cn(EDITOR_BUTTON_CLASS, "opacity-35")}><Redo2 class="size-4" strokeWidth={1.5} /></span>
+                {@render editorButton("undo", Undo2, !editor.body && !editor.title)}
+                {@render editorButton("redo", Redo2, true)}
               </span>
               <span
                 data-cursor="quick-notes-editor-close"
-                data-scene-hover="editor-close"
-                class={cn("ml-1 rounded-md px-3 py-1.5 text-sm font-medium", hovered("editor-close") && ACTION_ACTIVE_CLASS)}
+                data-scene-hover="editor:close"
+                class={cn("ml-1 rounded-md px-3 py-1.5 text-sm font-medium", hovered("editor:close") && EDITOR_ACTIVE_CLASS)}
               >
                 {t("quickNotes.editor.close")}
               </span>
@@ -1083,10 +1144,10 @@
     {/if}
 
     {#if drawing}
-      <WelcomeQuickNotesDrawing opacity={drawing.opacity} progress={drawing.progress} mobile={mobileShell} doneHovered={hovered("drawing-done")} />
+      <WelcomeQuickNotesDrawing opacity={drawing.opacity} progress={drawing.progress} mobile={mobileShell} {hovered} />
     {/if}
     {#if recorder}
-      <WelcomeQuickNotesRecorder opacity={recorder.opacity} recordedMs={recorder.recordedMs} level={recorder.level} mobile={mobileShell} />
+      <WelcomeQuickNotesRecorder opacity={recorder.opacity} recordedMs={recorder.recordedMs} level={recorder.level} mobile={mobileShell} {hovered} />
     {/if}
 
     <WelcomeCursor

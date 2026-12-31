@@ -22,6 +22,8 @@
   import AudioLines from "@lucide/svelte/icons/audio-lines";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Clock3 from "@lucide/svelte/icons/clock-3";
+  import Copy from "@lucide/svelte/icons/copy";
+  import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
   import FileText from "@lucide/svelte/icons/file-text";
   import Folder from "@lucide/svelte/icons/folder";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
@@ -39,6 +41,7 @@
   import Settings from "@lucide/svelte/icons/settings";
   import Settings2 from "@lucide/svelte/icons/settings-2";
   import Smile from "@lucide/svelte/icons/smile";
+  import SmilePlus from "@lucide/svelte/icons/smile-plus";
   import UserRound from "@lucide/svelte/icons/user-round";
   import Square from "@lucide/svelte/icons/square";
   import SquareArrowOutUpRight from "@lucide/svelte/icons/square-arrow-out-up-right";
@@ -63,7 +66,7 @@
   import WelcomeTabMenus from "$lib/components/vault/welcome/WelcomeTabMenus.svelte";
   import WelcomeTitleBar, { WELCOME_TITLE_BAR_PX, type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
   import { getEventColor } from "$lib/calendar/utils";
-  import { formatDateTime, formatNumber } from "$lib/i18n/formatters";
+  import { formatDateTime, formatList, formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
@@ -74,6 +77,7 @@
     CHAT_PICK_TARGET,
     CHAT_TOUCH,
     CHAT_SCENE_AGENTS,
+    CHAT_SCENE_COMPOSER_TOOLS,
     CHAT_SCENE_MENTIONED,
     CHAT_SCENE_WORKED_SECONDS,
     CHAT_SIDEBAR_CHANNEL_TARGET,
@@ -90,13 +94,12 @@
     chatSent,
     chatShimmerPosition,
     chatSidebarShown,
-    chatStepState,
-    chatStepsFolded,
     chatStreamedReply,
     chatThinkingShown,
     chatThreadShown,
+    chatTurnLine,
     chatWorking,
-    type ChatSceneAgent,
+    type ChatSceneComposerTool,
   } from "$lib/vault/welcome-chat-scene";
   import {
     CHAT_CHANNEL_TAB_TARGET,
@@ -112,7 +115,7 @@
     chatTabsShown,
   } from "$lib/vault/welcome-chat-tabs";
   import { welcomeCursorFrame, welcomeCursorHovered, type WelcomeCursorPoint } from "$lib/vault/welcome-cursor";
-  import { filmCaretOn, filmPressTransform, filmSpan, filmTap } from "$lib/vault/welcome-film";
+  import { filmCaretOn, filmPressTransform, filmTap } from "$lib/vault/welcome-film";
   import { WELCOME_NO_HOVER, welcomeHoverAt, welcomeHoverSame } from "$lib/vault/welcome-hover";
   import { WORKSPACE_TAB_GROUP_COLORS } from "$lib/workspace-tabs/model";
 
@@ -120,8 +123,8 @@
    * One frame of the welcome scene on Chat, drawn with the workspace's own surfaces: the sidebar opens over the Novel
    * project's channels and closes, then in the #general channel Opus is mentioned through the reference picker in a
    * question that is then sent, and the message's reply thread opens beside the channel, over it where both do not fit,
-   * or on a phone in a sheet that rises over it, where Opus thinks, reads the chapter, searches the manuscript, folds
-   * that work into one line, and streams its reply. The channel's tab and the Characters tab then become a tab group.
+   * or on a phone in a sheet that rises over it, where Opus thinks, reads the chapter, searches the manuscript, and
+   * streams its reply under the line that tells its work. The channel's tab and the Characters tab then become a tab group.
    * Every style is a function of `elapsed`, with no CSS transitions.
    */
   let { elapsed, width, height }: { elapsed: number; width: number; height: number } = $props();
@@ -159,7 +162,7 @@
   const HEADER_ACTION_ICON_SIZE = 14;
   const HEADER_ACTION_STROKE_WIDTH = 1.75;
   const HEADER_END_REM = 0.75;
-  /** The conversation gutter, and the width at or below which it narrows, as the channel feed sets them. */
+  /** The conversation gutter, and the workspace width at or below which it narrows, as the channel and the thread set them. */
   const GUTTER_REM = 1;
   const GUTTER_NARROW_REM = 0.5;
   const GUTTER_NARROW_MAX_PX = 440;
@@ -219,10 +222,16 @@
   const chapterPath = $derived(t("vaultSetup.chat.chapterPath"));
   const searchQuery = $derived(t("vaultSetup.chat.searchQuery"));
   const mention = `@${CHAT_SCENE_MENTIONED.name}`;
-  const agentRoles = $derived<Readonly<Record<ChatSceneAgent["key"], string>>>({
-    opus: t("vaultSetup.chat.roles.claude"),
-    sol: t("vaultSetup.chat.roles.codex"),
-  });
+  /** What the turn's steps did, as the timeline summarizes them once none is active. */
+  const workSummary = $derived(formatList(localization.locale, [t("chat.timeline.readFile"), lowercaseInitial(t("chat.timeline.searchedFiles"))]));
+  /** The composer's tools, as it draws them. */
+  const composerTools: Readonly<Record<ChatSceneComposerTool, { icon: typeof Plus; size: number }>> = {
+    attach: { icon: Plus, size: 16 },
+    emoji: { icon: Smile, size: 15 },
+    schedule: { icon: Clock3, size: 15 },
+    dictation: { icon: Mic, size: 15 },
+    share: { icon: MessageSquareShare, size: 15 },
+  };
 
   const draft = $derived(chatComposerDraft(elapsed, question));
   const draftEmpty = $derived(draft.query.length === 0 && !draft.mention && draft.text.length === 0);
@@ -238,9 +247,20 @@
   const replyIn = $derived(chatReplyIn(elapsed));
   const stripShown = $derived(chatReplyStripShown(elapsed));
   const thinking = $derived(chatThinkingShown(elapsed));
-  const readState = $derived(chatStepState("read", elapsed));
-  const searchState = $derived(chatStepState("search", elapsed));
-  const folded = $derived(chatStepsFolded(elapsed));
+  /** The line that tells the turn's work, with the icon of its current step, or of its first once none is active. */
+  const turnLine = $derived.by(() => {
+    switch (chatTurnLine(elapsed)) {
+      case null: return null;
+      case "read": return { icon: FileText, text: t("chat.timeline.readingPath", chapterPath), active: true };
+      case "search": return { icon: Search, text: t("chat.timeline.searchingFor", searchQuery), active: true };
+      case "summary": return { icon: FileText, text: workSummary, active: false };
+      case "worked": return {
+        icon: FileText,
+        text: t("chat.timeline.workedFor", t("chat.timeline.seconds", formatNumber(localization.locale, CHAT_SCENE_WORKED_SECONDS))),
+        active: false,
+      };
+    }
+  });
   const streamed = $derived(chatStreamedReply(elapsed, reply));
   const shimmer = $derived(chatShimmerPosition(elapsed, chatActiveSince(elapsed)));
   const sendPress = $derived(filmTap(elapsed, CHAT_BEATS.sendTap));
@@ -275,9 +295,9 @@
    * header keeps its folder and members clear of them, and the members slide left as the thread column takes the room.
    */
   const globalActionsRem = $derived(GLOBAL_ACTIONS_REM + (HEADER_ACTION_REM + HEADER_ACTION_GAP_REM) * threadShown);
-  const gutterRem = $derived(mainW <= GUTTER_NARROW_MAX_PX ? GUTTER_NARROW_REM : GUTTER_REM);
+  const gutterRem = $derived(canvasW <= GUTTER_NARROW_MAX_PX ? GUTTER_NARROW_REM : GUTTER_REM);
 
-  /** The picker's rows: the channel's agents, then the project's working folder, narrowed by the typed query. */
+  /** The picker's agents, narrowed by the typed query, which leaves out the person and the working folder that follow them. */
   const pickerAgents = $derived(narrowed ? [CHAT_SCENE_MENTIONED] : CHAT_SCENE_AGENTS);
 
   /** Whether the desktop pointer has left the canvas, where it hovers the named parts under it. A phone's touch hovers nothing. */
@@ -322,7 +342,15 @@
   }
 
   /** The picker row that is highlighted: the one under the pointer, or the first, as the picker starts. */
-  const highlightedAgent = $derived(pickerAgents.find((agent) => hovered(`pick:${agent.key}`))?.key ?? (hovered("pick:folder") ? null : pickerAgents[0].key));
+  const highlightedPick = $derived(
+    [...pickerAgents.map((agent) => agent.key), ...(narrowed ? [] : ["self", "folder"])].find((key) => hovered(`pick:${key}`)) ?? pickerAgents[0].key,
+  );
+
+  /** `value` with its first letter in lowercase, as a label that continues a list reads. */
+  function lowercaseInitial(value: string): string {
+    const [first = "", ...rest] = [...value];
+    return `${first.toLocaleLowerCase(localization.locale)}${rest.join("")}`;
+  }
 
   /** Something rising into its place as far as `progress` says. */
   function riseStyle(progress: number, rise = MESSAGE_RISE_REM): string | undefined {
@@ -338,12 +366,9 @@
 
   /** The shimmer an active line sweeps across its text. */
   const shimmerStyle = $derived(`background-position: ${shimmer}% 0;`);
-
-  /** How far the folded summary's chevron and the work it folds away show. */
-  const foldShown = $derived(filmSpan(folded, 0, 1));
 </script>
 
-<!-- An activity line of the turn: its icon, then its text, which shimmers while the step runs. -->
+<!-- The channel's members: a person with how many are in it. -->
 {#snippet membersIcon()}
   <span class="members-icon">
     <UserRound size={MEMBERS_ICON_SIZE} strokeWidth={1.5} />
@@ -351,19 +376,22 @@
   </span>
 {/snippet}
 
-{#snippet step(icon: typeof FileText, text: string, active: boolean)}
-  {@const Icon = icon}
-  <span class={cn("process-step", active && "active")}>
-    <Icon size={15} />
-    <span class="process-text" style={active ? shimmerStyle : undefined}>{text}</span>
+<!-- The actions a desktop message shows while the pointer is over it. -->
+{#snippet messageActions(name: string)}
+  <span class="message-actions surface-floating">
+    <span class={cn("message-action", hovered(`${name}:react`) && "hovered")} data-scene-hover={`${name}:react`}><SmilePlus size={14} /></span>
+    <span class={cn("message-action", hovered(`${name}:copy`) && "hovered")} data-scene-hover={`${name}:copy`}><Copy size={13} /></span>
+    <span class={cn("message-action", hovered(`${name}:more`) && "hovered")} data-scene-hover={`${name}:more`}><EllipsisVertical size={14} /></span>
   </span>
 {/snippet}
 
 <!-- The sent message, with its mention of Opus, and in the channel its reply strip once Opus replies. -->
 {#snippet message(inChannel: boolean)}
-  <div class={cn("message-row", !inChannel && "px-4")} style={inChannel ? riseStyle(messageIn) : undefined}>
+  {@const name = inChannel ? "channel-message" : "thread-message"}
+  <div class="message-row" style={inChannel ? riseStyle(messageIn) : undefined} data-scene-hover={name}>
     <LocalPersonAvatar size={MESSAGE_AVATAR_SIZE} />
     <div class="message-body">
+      {#if hovered(name)}{@render messageActions(name)}{/if}
       <header><strong>{userName}</strong><time>{sentTime}</time></header>
       <div class="message-copy"><span class="mention">{mention}</span> {question}</div>
       {#if inChannel && stripShown}
@@ -377,36 +405,31 @@
   </div>
 {/snippet}
 
-<!-- A composer's footer: its tools, and Send, or dictation while it is empty, or Stop while Opus works on the message's assignment. -->
+<!-- A composer's footer: its tools, and Send, or a voice message while the composer is empty. -->
 {#snippet footer(prefix: string, inThread: boolean, hasContent: boolean, press: number)}
   <div class="composer-footer">
     <div class="composer-tools">
-      <span class={cn("tool-button", hovered(`${prefix}:attach`) && "hovered")} data-scene-hover={`${prefix}:attach`}><Plus size={16} /></span>
-      {#if mobileShell}<span class="tool-button"><Smile size={15} /></span>{/if}
-      <span class={cn("tool-button", hovered(`${prefix}:schedule`) && "hovered")} data-scene-hover={`${prefix}:schedule`}><Clock3 size={15} /></span>
-      <span class="tool-button"><Mic size={15} /></span>
-      {#if inThread}
-        <span class={cn("tool-button", hovered(`${prefix}:share`) && "hovered")} data-scene-hover={`${prefix}:share`}><MessageSquareShare size={15} /></span>
-      {/if}
+      {#each CHAT_SCENE_COMPOSER_TOOLS as tool (tool)}
+        {#if inThread || tool !== "share"}
+          {@const { icon: Icon, size } = composerTools[tool]}
+          <span class={cn("tool-button", hovered(`${prefix}:${tool}`) && "hovered")} data-scene-hover={`${prefix}:${tool}`}><Icon {size} /></span>
+        {/if}
+      {/each}
     </div>
-    {#if inThread && working}
-      <span class="send-button" style={pressStyle(0, hovered(`${prefix}:send`))} data-scene-hover={`${prefix}:send`}><Square size={13} /></span>
-    {:else}
-      <span
-        class="send-button"
-        data-cursor={inThread ? undefined : "chat-send"}
-        data-scene-hover={`${prefix}:send`}
-        style={pressStyle(press, hasContent && hovered(`${prefix}:send`))}
-      >
-        {#if hasContent}<ArrowUp size={16} />{:else}<AudioLines size={16} />{/if}
-      </span>
-    {/if}
+    <span
+      class="send-button"
+      data-cursor={inThread ? undefined : "chat-send"}
+      data-scene-hover={`${prefix}:send`}
+      style={pressStyle(press, hovered(`${prefix}:send`))}
+    >
+      {#if hasContent}<ArrowUp size={16} />{:else}<AudioLines size={16} />{/if}
+    </span>
   </div>
 {/snippet}
 
 <!-- The reply thread: its tab, which a phone leaves out, the message it answers, Opus's turn, and its own composer. -->
 {#snippet thread(reserveGlobalActions: boolean)}
-  <div class="reply-thread-panel" data-cursor="chat-thread">
+  <div class={cn("reply-thread-panel", !mobileShell && "compact-icons")} data-cursor="chat-thread">
     {#if !mobileShell}
     <div class="thread-header" style:height={`${HEADER_H}px`} style:padding-right={reserveGlobalActions ? `${GLOBAL_ACTIONS_REM}rem` : undefined}>
       <span class={cn("thread-tab-shell", hovered("thread-tab") && "show-close")} data-scene-hover="thread-tab">
@@ -420,36 +443,31 @@
         <div class="date-divider"><span>{sentDay}</span></div>
         {@render message(false)}
         {#if replyIn > 0}
-          <div class="turn-row" style={riseStyle(replyIn)}>
+          <div class="turn-row" style={riseStyle(replyIn)} data-scene-hover="turn">
             <ChatModelAvatar familyId={CHAT_SCENE_MENTIONED.familyId} label={CHAT_SCENE_MENTIONED.name} size={MESSAGE_AVATAR_SIZE} />
             <div class="turn-content">
               <div class="turn-header"><strong>{CHAT_SCENE_MENTIONED.name}</strong><span>{sentTime}</span></div>
+              {#if !working && hovered("turn")}{@render messageActions("turn")}{/if}
               {#if thinking}
-                <div class="process-history mt-0.5">
-                  <span class="process-step thinking active"><span class="process-text" style={shimmerStyle}>{t("chat.timeline.thinking")}</span></span>
-                </div>
-              {:else}
-                <!-- The work so far, folding into its summary line as the reply starts to stream. -->
-                <div class="process-fold" style:--fold={folded} style:--lines={searchState === "hidden" ? 1 : 2}>
-                  {#if foldShown > 0}
-                    <span class={cn("process-toggle", hovered("worked") && "text-foreground")} style:opacity={foldShown} data-scene-hover="worked">
-                      <FileText size={15} />
-                      <span class="truncate">{t("chat.timeline.workedFor", t("chat.timeline.seconds", formatNumber(localization.locale, CHAT_SCENE_WORKED_SECONDS)))}</span>
-                      <ChevronRight size={14} />
-                    </span>
-                  {/if}
-                  {#if folded < 1}
-                    <div class="process-history" style:opacity={1 - folded}>
-                      {@render step(FileText, readState === "active" ? t("chat.timeline.readingPath", chapterPath) : t("chat.timeline.readPath", chapterPath), readState === "active")}
-                      {#if searchState !== "hidden"}
-                        {@render step(Search, searchState === "active" ? t("chat.timeline.searchingFor", searchQuery) : t("chat.timeline.searchedFor", searchQuery), searchState === "active")}
-                      {/if}
-                    </div>
-                  {/if}
-                </div>
+                <span class="process-line active"><span class="process-label"><span class="process-text" style={shimmerStyle}>{t("chat.timeline.thinking")}</span></span></span>
+              {:else if turnLine}
+                {@const LineIcon = turnLine.icon}
+                <!-- The work so far, in the one line that unfolds into its steps. -->
+                <span class={cn("process-line", turnLine.active && "active", hovered("work") && "hovered")} data-scene-hover="work">
+                  <LineIcon size={15} />
+                  <span class="process-label">
+                    <span class="process-text" style={turnLine.active ? shimmerStyle : undefined}>{turnLine.text}</span>
+                    <ChevronRight size={14} />
+                  </span>
+                </span>
                 {#if streamed.length > 0}<div class="turn-copy mt-1.5">{streamed}</div>{/if}
               {/if}
             </div>
+          </div>
+        {/if}
+        {#if working}
+          <div class="turn-stop">
+            <span class={cn("stop-work", mobileShell && "touch", hovered("stop") && "hovered")} data-scene-hover="stop"><Square size={12} />{t("chat.runs.stopWorking")}</span>
           </div>
         {/if}
       </div>
@@ -471,6 +489,7 @@
     items={explorerItems.map((item) => ({ ...item, pressed: item.selected && channelPress > 0 }))}
     searchLabel={t("chat.channels.search")}
     heading={t("chat.channels.defaultSection")}
+    emptySections={[{ key: "direct", label: t("collaboration.privateChat.section") }]}
     searchHeight={TOP_BAR_H}
   />
 {/snippet}
@@ -497,6 +516,7 @@
         items={explorerItems}
         searchLabel={t("chat.channels.search")}
         heading={t("chat.channels.defaultSection")}
+        emptySections={[{ key: "direct", label: t("collaboration.privateChat.section") }]}
         canvasWidth={canvasW}
         expanded={explorerExpanded}
         {hovered}
@@ -537,6 +557,7 @@
               <WorkspaceBreadcrumbTerminalIcon kind="chevron" context="chat" class="shrink-0 text-muted-foreground" />
             </span>
           </span>
+          <span class={cn("header-button", hovered("crumb:new") && "hovered")} data-scene-hover="crumb:new"><WorkspaceBreadcrumbTerminalIcon kind="plus" /></span>
           <span class="flex-1"></span>
           <span class={cn("header-button", hovered("folder") && "hovered")} data-scene-hover="folder"><FolderOpen size={HEADER_ACTION_ICON_SIZE} /></span>
           <span class={cn("members h-7 rounded-md", hovered("members") && "hovered")} data-scene-hover="members">
@@ -547,7 +568,7 @@
 
       <div class="relative min-h-0 flex-1">
         <!-- The channel: its feed, and its composer docked under it. -->
-        <div class="absolute inset-0 flex flex-col" style:opacity={threadColumn || mobileShell ? undefined : 1 - threadShown} style:--gutter={`${gutterRem}rem`}>
+        <div class="absolute inset-0 flex flex-col" style:opacity={threadColumn || mobileShell ? undefined : 1 - threadShown}>
           <div class="flex min-h-0 flex-1 flex-col justify-end overflow-hidden">
             <div class="feed-canvas">
               {#if sent}
@@ -575,17 +596,22 @@
                         <span
                           data-cursor={agent.key === CHAT_SCENE_MENTIONED.key ? CHAT_PICK_TARGET : undefined}
                           class="menu-item"
-                          data-highlighted={highlightedAgent === agent.key ? "" : undefined}
+                          data-highlighted={highlightedPick === agent.key ? "" : undefined}
                           data-scene-hover={`pick:${agent.key}`}
                           style={agent.key === CHAT_SCENE_MENTIONED.key && pickPress > 0 ? `transform: ${filmPressTransform(pickPress)};` : undefined}
                         >
                           <span class="candidate-icon"><ChatModelAvatar familyId={agent.familyId} label={agent.name} size={PICKER_AVATAR_SIZE} /></span>
-                          <span class="candidate-copy"><strong>{agent.name}</strong><small>{agentRoles[agent.key]}</small></span>
+                          <span class="candidate-copy"><strong>{agent.name}</strong><small>{t("chat.organization.aiAgent")}</small></span>
                         </span>
                       {/each}
                       {#if !narrowed}
+                        <div class="picker-group menu-label">{t("chat.organization.people")}</div>
+                        <span class="menu-item" data-highlighted={highlightedPick === "self" ? "" : undefined} data-scene-hover="pick:self">
+                          <span class="candidate-icon"><LocalPersonAvatar size={PICKER_AVATAR_SIZE} /></span>
+                          <span class="candidate-copy"><strong>{userName}</strong><small>{t("chat.organization.you")}</small></span>
+                        </span>
                         <div class="picker-group menu-label">{t("chat.organization.projectFolders")}</div>
-                        <span class="menu-item" data-highlighted={hovered("pick:folder") ? "" : undefined} data-scene-hover="pick:folder">
+                        <span class="menu-item" data-highlighted={highlightedPick === "folder" ? "" : undefined} data-scene-hover="pick:folder">
                           <span class="candidate-icon"><Folder size={15} /></span>
                           <span class="candidate-copy"><strong>{projectName}</strong><small>{t("chat.organization.folderReference")}</small></span>
                         </span>
@@ -630,7 +656,7 @@
           ><SquareArrowOutUpRight size={HEADER_ACTION_ICON_SIZE} strokeWidth={HEADER_ACTION_STROKE_WIDTH} /></span>
         {/if}
         <span class={cn("header-button", hovered("action:settings") && "hovered")} data-scene-hover="action:settings"><Settings2 size={HEADER_ACTION_ICON_SIZE} strokeWidth={HEADER_ACTION_STROKE_WIDTH} /></span>
-        <span class="header-button"><Settings size={HEADER_ACTION_ICON_SIZE} strokeWidth={HEADER_ACTION_STROKE_WIDTH} /></span>
+        <span class={cn("header-button", hovered("action:project-content") && "hovered")} data-scene-hover="action:project-content"><Settings size={HEADER_ACTION_ICON_SIZE} strokeWidth={HEADER_ACTION_STROKE_WIDTH} /></span>
       </span>
     {/if}
   </div>
@@ -642,6 +668,7 @@
     class="chat-scene relative flex flex-col overflow-hidden rounded-2xl bg-(--cal-bg) text-foreground"
     style:width={`${canvasW}px`}
     style:height={`${canvasH}px`}
+    style:--gutter={`${gutterRem}rem`}
   >
     {#if mobileShell}
       <!-- The phone's page over its sidebar and its tabs, which swipes uncover, and its bottom bar in the Projects section. -->
@@ -711,11 +738,14 @@
   .divider, .date-divider { display: flex; align-items: center; gap: 0.5rem; color: var(--muted-foreground); font-size: 0.65rem; }
   .divider::before, .divider::after, .date-divider::before, .date-divider::after { height: 1px; flex: 1; background: var(--border); content: ""; }
   .divider.first-date { margin-block: 1.2rem 0.75rem; }
-  .date-divider { margin: 0.75rem; }
+  .date-divider { margin: 0.75rem 0; }
 
   /* A message as an organizational message draws it, with its mention and reply strip. */
   .message-row { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 0.65rem; padding-block: 0.45rem; }
-  .message-body { min-width: 0; transform: translateY(-4px); }
+  .message-body { position: relative; min-width: 0; transform: translateY(-4px); }
+  .message-actions { position: absolute; top: 1.3rem; right: 0; z-index: 2; display: flex; align-items: center; overflow: hidden; transform: translateY(-100%); }
+  .message-action { display: inline-grid; width: 1.75rem; height: 1.75rem; flex: 0 0 auto; place-items: center; color: var(--muted-foreground); }
+  .message-action.hovered { background: var(--accent); color: var(--foreground); }
   .message-body header { display: flex; min-height: 1.3rem; align-items: baseline; gap: 0.4rem; }
   .message-body header strong { font-size: 0.875rem; }
   .message-body header time { color: var(--muted-foreground); font-size: 0.6875rem; }
@@ -732,7 +762,7 @@
   .organizational-editor { position: relative; min-height: 1.3125rem; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--foreground); font-size: 0.875rem; line-height: 1.3125rem; }
   .organizational-editor.empty::before { position: absolute; inset-inline: 0; pointer-events: none; content: attr(data-placeholder); color: color-mix(in srgb, var(--muted-foreground) 52%, transparent); }
   .reference-atom { display: inline-block; border-radius: 0.3rem; background: color-mix(in srgb, var(--primary) 13%, transparent); padding-inline: 0.12rem; color: color-mix(in srgb, var(--primary) 78%, var(--foreground)); }
-  .reference-picker { position: absolute; inset-inline: 0; bottom: calc(100% + 4px); z-index: 45; display: flex; flex-direction: column; overflow: hidden; }
+  .reference-picker { position: absolute; inset-inline: 0; bottom: calc(100% + 4px); z-index: 45; display: flex; max-height: 22rem; flex-direction: column; overflow: hidden; }
   .picker-group { background: var(--popover); }
   .menu-item { position: relative; }
   .candidate-icon { display: grid; width: 2rem; flex: 0 0 auto; place-items: center; color: var(--muted-foreground); }
@@ -762,6 +792,7 @@
 
   /* The reply thread, as its panel draws it. */
   .reply-thread-panel { display: flex; width: 100%; height: 100%; min-height: 0; flex-direction: column; background: var(--cal-bg); }
+  .reply-thread-panel.compact-icons :global(svg.lucide) { stroke-width: var(--icon-stroke-width-compact); }
   .thread-header { display: flex; flex: 0 0 auto; align-items: center; gap: 0.2rem; padding-inline: 0.45rem; }
   .thread-tab-shell { display: flex; width: 9.5rem; min-width: 3.75rem; height: 2rem; flex: 0 1 9.5rem; align-items: stretch; overflow: hidden; border-radius: 0.55rem; background: var(--accent); color: var(--foreground); }
   .thread-tab { display: flex; min-width: 0; flex: 1 1 auto; align-items: center; gap: 0.4rem; overflow: hidden; padding: 0.3rem 0.2rem 0.3rem 0.65rem; }
@@ -769,8 +800,8 @@
   .thread-tab strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.733333rem; font-weight: 500; }
   .tab-close { display: grid; width: 1.5rem; flex: 0 0 auto; place-items: center; border-radius: 0.3rem; opacity: 0; }
   .thread-tab-shell.show-close .tab-close { opacity: 1; }
-  .thread-scroll { min-height: 100%; flex-shrink: 0; padding-block: 0.4rem; }
-  .thread-composer { display: flex; flex: 0 0 auto; justify-content: center; padding: 0.5rem 0.5rem 0.75rem; }
+  .thread-scroll { min-height: 100%; flex-shrink: 0; padding: 0.4rem var(--gutter); }
+  .thread-composer { display: flex; flex: 0 0 auto; justify-content: center; padding: 0.5rem var(--gutter) 0.75rem; }
   .thread-separator { position: absolute; top: 0; bottom: 0; left: 0; z-index: 1; width: 1px; background: var(--border); }
 
   /* The phone thread sheet and its grabber, as the bottom sheet draws them. Its own compositor layer keeps Android WebView
@@ -781,23 +812,22 @@
   .sheet-title { color: var(--foreground); font-size: calc(0.875rem * var(--type-scale)); font-weight: 500; line-height: 1; }
 
   /* Opus's turn in the thread, as the embedded execution timeline draws it. */
-  .turn-row { display: grid; min-width: 0; grid-template-columns: 34px minmax(0, 1fr); align-items: start; gap: 0.65rem; padding: 0.45rem 1rem 0; }
-  .turn-content { min-width: 0; transform: translateY(-4px); }
-  .turn-header { display: flex; min-height: 1.25rem; min-width: 0; align-items: baseline; gap: 0.45rem; margin-bottom: 0.12rem; line-height: 1.25rem; }
-  .turn-header strong { min-width: 0; overflow: hidden; color: var(--foreground); font-size: 0.875rem; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+  .turn-row { display: grid; min-width: 0; grid-template-columns: 34px minmax(0, 1fr); align-items: start; gap: 0.65rem; padding-top: 0.45rem; }
+  .turn-content { position: relative; min-width: 0; transform: translateY(-4px); }
+  .turn-content > .message-actions { top: 1.25rem; }
+  .turn-header { display: flex; min-height: 1.3rem; min-width: 0; align-items: baseline; gap: 0.4rem; }
+  .turn-header strong { min-width: 0; overflow: hidden; color: var(--foreground); font-size: 0.875rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
   .turn-header span { flex: 0 0 auto; color: var(--muted-foreground); font-size: 0.6875rem; font-weight: 400; }
   .turn-copy { min-width: 0; color: var(--foreground); font-size: 0.875rem; line-height: 1.3125rem; overflow-wrap: anywhere; }
 
-  /* The steps fold from their lines into the one summary line, as the disclosure collapses. */
-  .process-fold { position: relative; overflow: hidden; height: calc(1.1875rem + (1.1875rem + 0.125rem) * (var(--lines) - 1) * (1 - var(--fold))); margin-top: 0.125rem; }
-  .process-fold > .process-toggle { position: absolute; inset: 0 0 auto; }
-  .process-history { display: grid; min-width: 0; gap: 0.125rem; color: var(--muted-foreground); }
-  .process-step { display: grid; width: 100%; min-width: 0; grid-template-columns: 1rem minmax(0, 1fr); align-items: start; gap: 0.45rem; color: var(--muted-foreground); font-size: 0.8125rem; line-height: 1.1875rem; }
-  .process-step.thinking { grid-template-columns: minmax(0, 1fr); }
-  .process-step :global(svg) { margin-top: 0.15625rem; }
-  .process-text { width: fit-content; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .process-step.active { color: color-mix(in srgb, var(--muted-foreground) 78%, var(--foreground)); }
-  .process-step.active .process-text {
+  /* The line that tells the turn's work, with the chevron that unfolds its steps at the end of its text. */
+  .process-line { display: flex; min-width: 0; min-height: 1.1875rem; align-items: center; gap: 0.4rem; margin-top: 0.125rem; color: var(--muted-foreground); font-size: 0.8125rem; line-height: 1.1875rem; }
+  .process-line :global(svg) { flex: 0 0 auto; }
+  .process-label { display: inline-flex; width: fit-content; min-width: 0; max-width: 100%; align-items: center; gap: 0.25rem; }
+  .process-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .process-line.active { color: color-mix(in srgb, var(--muted-foreground) 78%, var(--foreground)); }
+  .process-line.hovered { color: var(--foreground); }
+  .process-line.active .process-text {
     background: linear-gradient(100deg, var(--muted-foreground) 0%, var(--muted-foreground) 42%, var(--foreground) 50%, var(--muted-foreground) 58%, var(--muted-foreground) 100%);
     background-repeat: no-repeat;
     background-size: 320% 100%;
@@ -806,6 +836,10 @@
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
   }
-  .process-toggle { display: flex; min-width: 0; min-height: 1.1875rem; align-items: center; gap: 0.4rem; color: var(--muted-foreground); font-size: 0.8125rem; line-height: 1.1875rem; }
-  .process-toggle :global(svg) { flex: 0 0 auto; }
+
+  /* The button that stops the agent's work, under its turn and in line with the turn's text. */
+  .turn-stop { margin: 0.25rem 0.75rem 0.25rem calc(34px + 0.65rem); }
+  .stop-work { display: inline-flex; min-height: 1.75rem; align-items: center; gap: 0.35rem; border-radius: var(--floating-item-radius); background: var(--accent); padding: 0.25rem 0.55rem; color: var(--foreground); font-size: var(--panel-detail-font-size); }
+  .stop-work.hovered { background: color-mix(in srgb, var(--destructive) 14%, var(--accent)); color: var(--destructive); }
+  .stop-work.touch { min-height: 2.75rem; padding-inline: 0.85rem; }
 </style>

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { en } from "$lib/i18n/messages/en";
 import { es } from "$lib/i18n/messages/es";
+import type { MusicItemListEntry } from "$lib/music/library/contracts";
+import { DEFAULT_MUSIC_PLAYLISTS } from "$lib/music/playlists/default-playlists";
+import { reviewTreeOf } from "$lib/music/review/tree.fixtures";
 import { expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
 import {
   MUSIC_ADD_TARGET,
@@ -43,15 +46,21 @@ import {
   musicPlaylistSheet,
   musicRailRecorded,
   musicSectionOpen,
+  musicFolderTracks,
+  musicReviewGroups,
   musicReviewItem,
+  musicReviewOpenHeading,
   musicReviewProgress,
   musicReviewProgressOfTrack,
+  musicReviewTreeScroll,
   musicNotification,
   musicSceneSources,
   musicTracks,
   musicTypedTitle,
+  type MusicReviewFolder,
   type MusicSceneItem,
   type MusicScenePlaylist,
+  type MusicSceneSource,
 } from "./welcome-music-scene";
 import { FILM_SHEET_RISE_MS, FILM_TAP_MS } from "./welcome-film";
 import {
@@ -65,6 +74,20 @@ import {
 /** Every step of a scene that lasts until `end`, for properties that must hold throughout. */
 function momentsUntil(end: number, step = 10): number[] {
   return Array.from({ length: Math.floor(end / step) + 1 }, (_, index) => index * step);
+}
+
+/** One of the scene's tracks as the music library lists it. */
+function libraryItem(title: string, source: MusicSceneSource): MusicItemListEntry {
+  const local = source === "local";
+  return {
+    id: title, identityKey: title, sourceKind: local ? "local-file" : "youtube-video", mediaKind: local ? "audio" : "video", title,
+    artist: "", album: "", localRootId: local ? "root-1" : null, relativePath: local ? `${title}.flac` : null,
+    sourceCollectionIds: [], originalArtworkIdentity: null, artworkOverride: null, youtubeResolutionState: null,
+    spotifyImageId: null, durationMs: null, availability: "available", reviewState: "unreviewed", discoveredAtMs: 1,
+    updatedAtMs: 1, version: 1, playlistCount: 0, activeSnoozeCount: 0, lastPlayedAtMs: null, playCount: 0,
+    membershipId: null, membershipOrderKey: null, membershipWeight: null, membershipEnabled: null, membershipVersion: null,
+    fileReceived: false, skipRangeCount: 0,
+  };
 }
 
 function lookup(key: MusicScenePlaylist): { icon: string; name: string } {
@@ -325,11 +348,63 @@ describe.each([
     expect(musicNowPlaying(musicSceneStill(mobile), mobile)).toMatchObject({ ...calmItem, playlist: "breakCalm" });
   });
 
+  it("lists the headings, folders, and tracks that the review tree builds, in its order", () => {
+    const tree = reviewTreeOf(
+      musicSceneSources(mobile).flatMap((source) =>
+        musicTracks(source, mobile).toReversed().map((track) => libraryItem(track.title, source))),
+      { emptyServices: !mobile },
+    );
+    const folderNames: Record<MusicReviewFolder, string> = { local: "Music", youtube: "YouTube", spotify: "Spotify" };
+    expect(tree.map((heading) => ({
+      heading: heading.name,
+      folders: heading.children.map((folder) => ({ name: folder.name, tracks: folder.directItems.map((item) => item.title) })),
+    }))).toEqual(musicReviewGroups(mobile).map((group) => ({
+      heading: group.heading === "local" ? "Local (this device)" : "Online",
+      folders: group.folders.map((folder) => ({
+        name: folderNames[folder],
+        tracks: musicFolderTracks(folder, mobile).map((track) => track.title),
+      })),
+    })));
+  });
+
+  it("opens the heading that holds the open track", () => {
+    expect(musicReviewOpenHeading(0, mobile)).toBe("local");
+    expect(musicReviewOpenHeading(B.workSaveTap - 1, mobile)).toBe("local");
+    expect(musicReviewOpenHeading(B.workSaveTap, mobile)).toBe(mobile ? "local" : "online");
+    expect(musicReviewOpenHeading(B.end, mobile)).toBe(mobile ? "local" : "online");
+  });
+
+  it("scrolls each track it opens into the view of the tree, and never past the list", () => {
+    const rowHeight = 32;
+    for (const viewport of [48, 80, 100, 130, 400]) {
+      for (const openedAt of [B.workSaveTap, B.calmSaveTap, B.backTap]) {
+        const elapsed = openedAt - 1;
+        const { source, row } = musicReviewItem(elapsed, mobile);
+        const group = musicReviewGroups(mobile).find((entry) => entry.folders.includes(source));
+        const rows = group?.folders.reduce((sum, folder) => sum + 1 + musicFolderTracks(folder, mobile).length, 0) ?? 0;
+        const scroll = musicReviewTreeScroll(elapsed, mobile, viewport, rowHeight);
+        const top = (1 + row) * rowHeight - scroll;
+        expect(top, `viewport ${viewport} at ${elapsed}`).toBeGreaterThanOrEqual(0);
+        expect(top + rowHeight, `viewport ${viewport} at ${elapsed}`).toBeLessThanOrEqual(viewport);
+        expect(scroll).toBeLessThanOrEqual(Math.max(0, rows * rowHeight - viewport));
+      }
+    }
+    expect(musicReviewTreeScroll(B.backTap, mobile, 0, 0)).toBe(0);
+  });
+});
+
+describe("welcome music scene playlists", () => {
+  it("draws the default playlists with their icons, in the library's order", () => {
+    const keys = MUSIC_PLAYLISTS.map(({ key }) => key);
+    expect(MUSIC_PLAYLISTS.map(({ key, icon }) => ({ key, icon }))).toEqual(
+      DEFAULT_MUSIC_PLAYLISTS.filter(({ key }) => keys.some((entry) => entry === key)).map(({ key, icon }) => ({ key, icon })),
+    );
+  });
 });
 
 describe("welcome music scene on a phone", () => {
-  it("shows no YouTube folder and never reviews or plays a video", () => {
-    expect(musicSceneSources(true)).toEqual(["local"]);
+  it("lists no online music and never reviews or plays a video", () => {
+    expect(musicReviewGroups(true).map(({ heading }) => heading)).toEqual(["local"]);
     for (const elapsed of momentsUntil(MUSIC_MOBILE_BEATS.end, 100)) {
       expect(musicReviewItem(elapsed, true).source).toBe("local");
       expect(musicNowPlaying(elapsed, true)?.source ?? "local").toBe("local");
@@ -439,8 +514,7 @@ describe("welcome music scene scripts", () => {
       [MUSIC_BACK_TARGET, B.backTap, 0],
       [MUSIC_PHONE_CALENDAR_TARGET, B.closeTap, 0],
       ["panel-project", B.projectTap, B.panelOpen + FILM_SHEET_RISE_MS],
-      ["panel-group", B.groupTap, B.projectTap],
-      ["panel-project-pick", B.projectPick, B.groupTap],
+      ["panel-project-pick", B.projectPick, B.projectTap],
       ["panel-title", B.titleTap, B.panelOpen + FILM_SHEET_RISE_MS],
       ["panel-music", B.musicTap, B.sheetDragEnd],
       ["panel-playlist-focus", B.focusPickerTap, B.musicTap],

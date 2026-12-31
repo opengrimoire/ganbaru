@@ -141,12 +141,6 @@ export function blockingFocusing(elapsed: number): boolean {
   return elapsed >= B.focusStart && elapsed < B.focusEnd;
 }
 
-/** The event's Focus time left, in seconds; the whole event before it starts, and 0 once it ends. */
-export function blockingFocusRemaining(elapsed: number): number {
-  const minutes = Math.min(BLOCKING_EVENT.end - BLOCKING_EVENT.start, Math.max(0, BLOCKING_EVENT.end - blockingClock(elapsed)));
-  return elapsed >= B.focusEnd ? 0 : minutes * 60;
-}
-
 /**
  * The focus the rail has recorded, in minutes of the day: its focus spans up to the current time, as the Calendar
  * fills its rail while Focus runs, and all of them once the event ends.
@@ -157,15 +151,23 @@ export function blockingRailRecorded(elapsed: number): FilmSpan[] {
 }
 
 /**
- * The Focus phase the current time is in, as the Focus ring drains it: the seconds left in that focus or break and its
- * whole length. Null outside the event's Focus.
+ * The Focus phase the current time is in, as the Focus ring drains it: whether it is a focus or a break, the seconds
+ * left in it, and its whole length. Null outside the event's Focus.
  */
-export function blockingPhase(elapsed: number): { remainingSeconds: number; totalSeconds: number } | null {
+export function blockingPhase(
+  elapsed: number,
+): { kind: "focus" | "break"; remainingSeconds: number; totalSeconds: number } | null {
   if (!blockingFocusing(elapsed)) return null;
   const now = blockingClock(elapsed);
-  const phase = [...BLOCKING_RAIL.focus, ...BLOCKING_RAIL.breaks].find((span) => now >= span.start && now < span.end);
+  const holdsNow = (span: FilmSpan): boolean => now >= span.start && now < span.end;
+  const focus = BLOCKING_RAIL.focus.find(holdsNow);
+  const phase = focus ?? BLOCKING_RAIL.breaks.find(holdsNow);
   if (!phase) return null;
-  return { remainingSeconds: (phase.end - now) * 60, totalSeconds: (phase.end - phase.start) * 60 };
+  return {
+    kind: focus ? "focus" : "break",
+    remainingSeconds: (phase.end - now) * 60,
+    totalSeconds: (phase.end - phase.start) * 60,
+  };
 }
 
 /** How far the event has pulsed as its Focus starts and the open site is blocked, from 0 to 1; 0 when it is not pulsing. */
@@ -179,9 +181,19 @@ export function blockingPan(elapsed: number): number {
   return blockerPan(elapsed, BLOCKING_PAN_MOVES);
 }
 
-/** The extension's block page for `app` during the event, with the minutes of Focus left. */
+/**
+ * The extension's block page for `app` during the event, with the minutes left in the running focus or break, a started
+ * one counted whole. Breaks block too, as they do by default.
+ */
 function focusBlock(elapsed: number, app: BlockerApp): BlockerBrowserPage {
-  return { kind: "block", app, reason: "focus", minutesLeft: Math.ceil(blockingFocusRemaining(elapsed) / 60) };
+  const phase = blockingPhase(elapsed);
+  return {
+    kind: "block",
+    app,
+    reason: "focus",
+    phase: phase?.kind ?? "focus",
+    minutesLeft: Math.ceil((phase?.remainingSeconds ?? 0) / 60),
+  };
 }
 
 /**

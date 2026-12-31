@@ -59,7 +59,7 @@ export type BlockerBrowserPage =
   | { kind: "mail" }
   | { kind: "blank" }
   | { kind: "feed"; app: BlockerApp; scroll: number }
-  | { kind: "block"; app: BlockerApp; reason: "focus"; minutesLeft: number }
+  | { kind: "block"; app: BlockerApp; reason: "focus"; phase: "focus" | "break"; minutesLeft: number }
   | { kind: "block"; app: BlockerApp; reason: "limit" };
 
 /** What a browser tab carries: the mail inbox, an empty new tab, a site, or the extension's block page. */

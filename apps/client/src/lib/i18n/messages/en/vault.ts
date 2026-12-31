@@ -25,6 +25,12 @@ export const vaultSetup = {
     mailTab: "Inbox",
     newTab: "New tab",
     yTab: (name: string) => `Home / ${name}`,
+    blockedAs: (host: string, category: string) => `${host} is blocked as ${category}`,
+    encouragement: "Stay strong and keep moving forward.",
+    focusLeft: (time: string) => `${time} left in focus`,
+    breakLeft: (time: string) => `${time} left in this break`,
+    limitReached: (host: string, limit: string) => `${host} reached today's ${limit} limit`,
+    limitReturn: (time: string) => `The limit is ${time} a day, come back tomorrow.`,
   },
   blocking: {
     headline: "No distractions while you work",
@@ -34,21 +40,20 @@ export const vaultSetup = {
   limits: {
     headline: "Shared limits on every device",
     sceneDescription:
-      "A short animation of a one hour daily limit for social media that holds the Y and Egogram websites and the Egogram app. Time on Y in a laptop's browser fills part of one bar, then the Y tab is closed and Egogram on a phone fills the rest, each in its own color. When the hour is used up, Egogram returns to the home screen with a notification, and each time it is opened again it returns there at once. Back on the laptop, Y typed into a new tab opens Ganbaru's block page instead, and so does Egogram's website.",
-    limitName: "Social media",
+      "A short animation of a social media limit of one hour a day and seven hours a week, with a bar for each. Time on Y in a laptop's browser fills part of both bars, then the Y tab is closed and Egogram on a phone fills the rest of the day, each named under the bars in its own color once it is used. When the hour is used up, Egogram returns to the home screen with a notification, and each time it is opened again it returns there at once. Back on the laptop, Y typed into a new tab opens Ganbaru's block page instead, and so does Bluedit.",
   },
   music: {
     headline: "Your playlists start automatically",
     sceneDescription:
-      "A short animation of the playlist builder: a track from Local music is added to the Work (focus) playlist, then a video from YouTube to Break (calm). In the Calendar, an event gets the Thesis project, which has no music of its own, and its Music section sets Work (focus) for focus and Break (calm) for short breaks. When the event's Pomodoro starts on its own, a notification shows a local track from Work (focus) playing automatically, and when the break starts, another shows the YouTube video from Break (calm).",
+      "A short animation of the playlist builder: a local track is added to the Work (focus) playlist, then a video from YouTube to Break (calm). In the Calendar, an event gets the Thesis project, which has no music of its own, and its Music section sets Work (focus) for focus and Break (calm) for short breaks. When the event's Pomodoro starts on its own, a notification shows a local track from Work (focus) playing automatically, and when the break starts, another shows the YouTube video from Break (calm).",
     phoneSceneDescription:
-      "A short animation of the playlist builder: a track from Local music is added to the Work (focus) playlist, then another to Break (calm). In the Calendar, an event gets the Thesis project, which has no music of its own, and its Music section sets Work (focus) for focus and Break (calm) for short breaks. When the event's Pomodoro starts on its own, a notification shows a track from Work (focus) playing automatically, and when the break starts, another shows the track from Break (calm).",
+      "A short animation of the playlist builder: a local track is added to the Work (focus) playlist, then another to Break (calm). In the Calendar, an event gets the Thesis project, which has no music of its own, and its Music section sets Work (focus) for focus and Break (calm) for short breaks. When the event's Pomodoro starts on its own, a notification shows a track from Work (focus) playing automatically, and when the break starts, another shows the track from Break (calm).",
     playingNotice: (track: string, playlist: string) => `Playing ${track} from ${playlist}`,
   },
   projects: {
     headline: "Set defaults for each project",
     sceneDescription:
-      "A short animation of the Calendar's options, which list every project, and of the Novel project's event defaults, opened from there, where the event name is set to Writing session, the duration to 2 hours, and the Pomodoro to Creative, a playlist is picked for focus, short breaks, and long breaks, and the defaults are saved and closed. An event is then dragged out, and picking Novel for it gives it the project's color, the name Writing session, 2 hours, the Creative Pomodoro, and the three playlists.",
+      "A short animation of the Calendar's options, which list every project, and of the Novel project's event defaults, opened from there, where the event name is set to Writing session, the duration to 2 hours, and the Pomodoro to Creative, the group's music is turned off, a playlist is picked for focus, short breaks, and long breaks, and the defaults are saved and closed. An event is then dragged out, and picking Novel for it gives it the project's color, the name Writing session, 2 hours, the Creative Pomodoro, and the three playlists.",
     project: "Novel",
     eventName: "Writing session",
     task: {
@@ -164,7 +169,6 @@ export const vaultSetup = {
     channel: "general",
     channels: { research: "research", coverArt: "cover-art" },
     tabGroup: "Writing",
-    roles: { claude: "Story feedback", codex: "Ebook builds" },
     prompt: "read chapter 2 and tell me what Llain knows about Unnde.",
     searchQuery: "Llain",
     chapterPath: "chapters/02.md",

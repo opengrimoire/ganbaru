@@ -8,6 +8,7 @@
   import WelcomeCaret from "$lib/components/vault/welcome/WelcomeCaret.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getEventColor } from "$lib/calendar/utils";
+  import { formatShortcut } from "$lib/keyboard-shortcuts";
   import { getTheme } from "$lib/stores/theme.svelte";
   import { CHAT_GROUPS_TARGET, CHAT_JOIN_GROUP_TARGET, CHAT_NEW_GROUP_TARGET } from "$lib/vault/welcome-chat-tabs";
   import { WORKSPACE_TAB_GROUP_COLORS } from "$lib/workspace-tabs/model";
@@ -41,15 +42,17 @@
   const { t } = getLocalization();
   const theme = getTheme();
 
-  /** The menus' widths, the editor's, and the room they keep from the drawing's edge, in pixels. */
-  const MENU_W = 216;
+  /** The least width of the tab's menu, the groups' width, the editor's, and the room they keep from the drawing's edge, in pixels. */
+  const MENU_MIN_W = 196;
   const GROUPS_W = 176;
   const EDITOR_W = 240;
   const EDGE_GAP = 8;
 
-  const menuLeft = $derived(menu ? fitted(menu.left, MENU_W) : 0);
+  /** The tab's menu is as wide as its longest row. */
+  let menuW = $state(MENU_MIN_W);
+  const menuLeft = $derived(menu ? fitted(menu.left, menuW) : 0);
   /** The groups open after the menu, or before it where the drawing has no room after. */
-  const groupsLeft = $derived(menuLeft + MENU_W + GROUPS_W + EDGE_GAP <= canvasWidth ? menuLeft + MENU_W : Math.max(EDGE_GAP, menuLeft - GROUPS_W));
+  const groupsLeft = $derived(menuLeft + menuW + GROUPS_W + EDGE_GAP <= canvasWidth ? menuLeft + menuW : Math.max(EDGE_GAP, menuLeft - GROUPS_W));
   const groupColor = $derived(getEventColor(WORKSPACE_TAB_GROUP_COLORS[0], theme.current));
 
   /** `left` moved back as far as a surface `width` wide needs to stay in the drawing. */
@@ -58,20 +61,21 @@
   }
 </script>
 
-{#snippet row(name: string, label: string, options: { cursor?: string; submenu?: boolean; dot?: boolean; open?: boolean; icon?: typeof Plus } = {})}
-  <span data-cursor={options.cursor} data-scene-hover={`tab-menu:${name}`} class="menu-item" data-highlighted={options.open || hovered(`tab-menu:${name}`) ? "" : undefined}>
+{#snippet row(name: string, label: string, options: { cursor?: string; submenu?: boolean; dot?: boolean; open?: boolean; icon?: typeof Plus; shortcut?: string; disabled?: boolean } = {})}
+  <span data-cursor={options.cursor} data-scene-hover={`tab-menu:${name}`} class="menu-item" aria-disabled={options.disabled || undefined} data-highlighted={options.open || hovered(`tab-menu:${name}`) ? "" : undefined}>
     {#if options.icon}
       {@const Icon = options.icon}
       <Icon size={14} strokeWidth={1.5} class="shrink-0 text-muted-foreground" />
     {/if}
     {#if options.dot}<span class="size-2.5 shrink-0 rounded-full" style:background-color={groupColor.bg}></span>{/if}
     <span class="min-w-0 flex-1 truncate">{label}</span>
+    {#if options.shortcut}<span class="ms-6 shrink-0 text-panel-detail text-muted-foreground">{formatShortcut(options.shortcut)}</span>{/if}
     {#if options.submenu}<ChevronRight class="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />{/if}
   </span>
 {/snippet}
 
 {#if menu}
-  <div data-scene-cover class="surface-floating surface-floating-square absolute z-50" style:left={`${menuLeft}px`} style:top={`${top.menu}px`} style:width={`${MENU_W}px`}>
+  <div data-scene-cover class="surface-floating surface-floating-square absolute z-50" bind:offsetWidth={menuW} style:left={`${menuLeft}px`} style:top={`${top.menu}px`} style:width="max-content" style:min-width={`${MENU_MIN_W}px`}>
     <div class="surface-floating-body">
       {@render row("new-tab", t("titleBar.tab.newTabToRight"))}
       {#if menu.grouping === "new"}
@@ -82,12 +86,15 @@
       {@render row("window", t("titleBar.moveToNewWindow"))}
       {@render row("split", t("titleBar.split.addToNewSplit"))}
       <div class="menu-separator"></div>
-      {@render row("reload", t("titleBar.tab.reload"))}
+      {@render row("reload", t("titleBar.tab.reload"), { shortcut: "Mod + R" })}
       {@render row("duplicate", t("titleBar.tab.duplicate"))}
       {@render row("pin", t("titleBar.tab.pin"))}
       <div class="menu-separator"></div>
-      {@render row("close", t("titleBar.tab.closeTab"))}
+      {@render row("close", t("titleBar.tab.closeTab"), { shortcut: "Mod + W" })}
       {@render row("close-others", t("titleBar.tab.closeOtherTabs"))}
+      <!-- The tab that joins a group is the last one, and no tab was closed yet. -->
+      {@render row("close-right", t("titleBar.tab.closeTabsToRight"), { disabled: menu.grouping === "join" })}
+      {@render row("reopen", t("titleBar.tab.reopenClosedTab"), { shortcut: "Mod + Shift + T", disabled: true })}
     </div>
   </div>
   {#if menu.groups}

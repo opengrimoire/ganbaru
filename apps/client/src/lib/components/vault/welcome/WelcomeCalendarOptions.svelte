@@ -11,8 +11,8 @@
   import { WELCOME_PLACE_COLORS } from "$lib/vault/welcome-places";
 
   /**
-   * The Calendar options of a welcome scene, drawn as the Calendar draws them: every calendar, then every project under its
-   * group with the button that opens its event defaults. A desktop shows them in a panel under the toolbar's options
+   * The Calendar options of a welcome scene, drawn as the Calendar draws them: every calendar, then every group with its
+   * projects, each with the button that opens its event defaults. A desktop shows them in a panel under the toolbar's options
    * button; a phone shows them in a centered dialog over the dimmed Calendar. They cover the nearest positioned parent.
    */
   let {
@@ -88,33 +88,37 @@
   </span>
   <p class="menu-label">{t("calendar.toolbar.projects")}</p>
   {#each lists as { group, projects } (group.id)}
-    <span class="menu-item">
-      {@render checked()}
-      {@render label(group)}
-    </span>
+    {@render placeRow(group, false)}
     {#each projects as project (project.id)}
-      {@const settingsHovered = project.id === NOVEL_ID && hovered === settingsCursor}
-      <span class={cn("menu-item gap-0 p-0 ps-5", settingsHovered && "bg-accent")}>
-        <span class="flex min-w-0 flex-1 items-center gap-(--menu-item-gap) self-stretch px-2">
-          {@render checked()}
-          {@render label(project)}
-        </span>
-        <span
-          data-cursor={project.id === NOVEL_ID ? settingsCursor : undefined}
-          class={cn(
-            "relative flex shrink-0 items-center justify-center self-stretch rounded-floating-item",
-            phone ? "w-12" : "w-8",
-            settingsHovered ? "bg-foreground/10 text-foreground" : "text-muted-foreground",
-          )}
-        >
-          <Settings size={ROW_ICON_SIZE} />
-        </span>
-      </span>
+      {@render placeRow(project, true)}
     {/each}
   {/each}
-  <span class="menu-item">
-    {@render checked()}
-    <span class="min-w-0 truncate">{t("calendar.toolbar.withoutProject")}</span>
+  {@render placeRow(null, false)}
+{/snippet}
+
+<!-- A project, a group, or the events without a project, with the button that opens its event defaults. -->
+{#snippet placeRow(place: Place | null, indented: boolean)}
+  {@const cursor = place?.id === NOVEL_ID ? settingsCursor : undefined}
+  {@const settingsHovered = cursor !== undefined && hovered === cursor}
+  <span class={cn("menu-item gap-0 p-0", indented && "ps-5", settingsHovered && "bg-accent")}>
+    <span class="flex min-w-0 flex-1 items-center gap-(--menu-item-gap) self-stretch px-2">
+      {@render checked()}
+      {#if place}
+        {@render label(place)}
+      {:else}
+        <span class="min-w-0 truncate">{t("calendar.toolbar.withoutProject")}</span>
+      {/if}
+    </span>
+    <span
+      data-cursor={cursor}
+      class={cn(
+        "relative flex shrink-0 items-center justify-center self-stretch rounded-floating-item",
+        phone ? "w-12" : "w-8",
+        settingsHovered ? "bg-foreground/10 text-foreground" : "text-muted-foreground",
+      )}
+    >
+      <Settings size={ROW_ICON_SIZE} />
+    </span>
   </span>
 {/snippet}
 

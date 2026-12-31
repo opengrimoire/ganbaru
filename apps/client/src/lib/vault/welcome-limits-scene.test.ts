@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DISTRACTIONS_SOURCE_COLOR_ORDER, distractionsUsageServiceSlots } from "$lib/distractions";
 import { BLOCKER_CURSOR_TARGETS, blockerAppIconTarget } from "./welcome-blocker";
 import { welcomeCursorFrame, welcomeCursorHovered } from "./welcome-cursor";
 import { expectStillWhileOutOfView } from "./welcome-blocker.test-helpers";
@@ -12,10 +13,12 @@ import {
   LIMITS_CURSOR,
   LIMITS_PHONE_MINUTES,
   LIMITS_TOUCH,
+  LIMITS_WEEK_MINUTES,
   limitsBrowser,
   limitsNotice,
   limitsPan,
   limitsPhoneApp,
+  limitsServices,
   limitsUsage,
 } from "./welcome-limits-scene";
 
@@ -60,6 +63,30 @@ describe("welcome limits scene", () => {
       if (usage.phone > 0 && elapsed < B.limitReached) expect(limitsPhoneApp(elapsed)?.app).toBe("egogram");
       previous = total;
     }
+  });
+
+  it("names a source only once it has usage, the most used first", () => {
+    const labels = (elapsed: number): string[] => limitsServices(elapsed).map((service) => service.label);
+    expect(labels(0)).toEqual([]);
+    expect(labels(B.browserUseStart)).toEqual([]);
+    expect(labels(B.browserUseStart + 100)).toEqual(["y.com"]);
+    expect(labels(B.egogramTap)).toEqual(["y.com"]);
+    expect(labels(B.limitReached)).toEqual(["y.com", "Egogram"]);
+    for (const elapsed of moments()) {
+      const usage = limitsUsage(elapsed);
+      expect(labels(elapsed)).toEqual([...(usage.browser > 0 ? ["y.com"] : []), ...(usage.phone > 0 ? ["Egogram"] : [])]);
+    }
+  });
+
+  it("keeps Y's color when Egogram joins the limit", () => {
+    const palette = DISTRACTIONS_SOURCE_COLOR_ORDER.length;
+    const keys = limitsServices(B.limitReached).map((service) => service.key);
+    expect(keys).toHaveLength(2);
+    expect(distractionsUsageServiceSlots(keys, palette).get(keys[0])).toBe(distractionsUsageServiceSlots([keys[0]], palette).get(keys[0]));
+  });
+
+  it("leaves most of the week when the day runs out", () => {
+    expect(LIMITS_WEEK_MINUTES).toBeGreaterThan(LIMITS_BUDGET_MINUTES);
   });
 
   it("closes Y's tab back to the inbox before Egogram opens on the phone", () => {

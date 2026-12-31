@@ -9,7 +9,7 @@ import {
   type SettingsLayout,
 } from "./welcome-projects-layout";
 import { welcomeSwipeFit } from "./welcome-cursor";
-import { PROJECTS_TIMELINE, projectsTimeline } from "./welcome-projects-scene";
+import { PROJECTS_SETTINGS_CONTROLS, PROJECTS_TIMELINE,projectsTimeline } from "./welcome-projects-scene";
 import { welcomeTimelineSlot } from "./welcome-timeline";
 
 function box(top: number, left: number, width: number, height: number): Box {
@@ -37,6 +37,7 @@ function settingsLayout(overrides: Partial<SettingsLayout> = {}): SettingsLayout
     controls: {
       duration: box(500, 0, 200, 30),
       pomodoro: box(540, 0, 200, 30),
+      "group-music": box(700, 0, 200, 30),
       focus: box(800, 0, 200, 30),
       "short-break": box(840, 0, 200, 30),
       "long-break": box(1100, 0, 200, 30),
@@ -108,7 +109,7 @@ describe("projectsSettingsOffsets", () => {
     const least = projectsSettingsOffsets(layout);
     const swiped = projectsSettingsOffsets(layout, true);
     expect(swiped.pomodoro).toBeGreaterThan(least.pomodoro);
-    for (const target of ["duration", "pomodoro", "focus", "short-break", "long-break"] as const) {
+    for (const target of PROJECTS_SETTINGS_CONTROLS) {
       const control = layout.controls[target];
       expect(swiped[target]).toBeGreaterThanOrEqual(least[target]);
       expect(control.top - swiped[target]).toBeGreaterThanOrEqual(0);
@@ -120,6 +121,7 @@ describe("projectsSettingsOffsets", () => {
     expect(projectsSettingsOffsets(settingsLayout())).toEqual({
       duration: 338,
       pomodoro: 378,
+      "group-music": 538,
       focus: 638,
       "short-break": 678,
       "long-break": 938,
@@ -154,17 +156,18 @@ describe("projectsSettingsOffsets", () => {
     const offsets = projectsSettingsOffsets(settingsLayout({ controls }));
     expect(offsets.duration).toBe(0);
     expect(offsets.pomodoro).toBe(0);
-    expect(offsets.focus).toBe(638);
+    expect(offsets["group-music"]).toBe(538);
   });
 });
 
 describe("projectsSettingsPlays", () => {
-  const offsets = { duration: 338, pomodoro: 338, focus: 638, "short-break": 600, "long-break": 600 };
+  const offsets = { duration: 338, pomodoro: 338, "group-music": 538, focus: 638, "short-break": 600, "long-break": 600 };
 
   it("skips every scroll with nowhere to go and keeps the beats for the rest on desktop", () => {
     expect(projectsSettingsPlays(offsets, 200, 0.75)).toEqual({
       duration: { kind: "beats" },
       pomodoro: { kind: "skip" },
+      "group-music": { kind: "beats" },
       focus: { kind: "beats" },
       "short-break": { kind: "beats" },
       "long-break": { kind: "skip" },

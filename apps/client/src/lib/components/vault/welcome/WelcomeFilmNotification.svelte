@@ -27,7 +27,6 @@
     title,
     body,
     actions = [],
-    progress = null,
   }: {
     kind: FilmNotificationKind;
     /** How far it has slid in, from 0 (past its edge of the canvas) to 1 (at rest). */
@@ -36,8 +35,6 @@
     body: string;
     /** Its actions, in order. */
     actions?: readonly FilmNotificationAction[];
-    /** A phase's progress, from 0 to 1, as Android's ongoing notification draws it; null draws no progress bar. */
-    progress?: number | null;
   } = $props();
 
   const { t } = getLocalization();
@@ -48,7 +45,6 @@
 
   const hidden = $derived(`calc(${1 - shown} * (100% + ${MARGIN_PX}px))`);
   const transform = $derived(kind === "windows" ? `translateX(${hidden})` : `translate(-50%, calc(-1 * ${hidden}))`);
-  const hasExtras = $derived(progress !== null || actions.length > 0);
 </script>
 
 {#snippet close()}
@@ -57,19 +53,14 @@
   </svg>
 {/snippet}
 
-{#snippet androidExtras()}
-  {#if progress !== null}
-    <div class="os-progress"><div class="os-progress-value" style:width={`${progress * 100}%`}></div></div>
-  {/if}
-  {#if actions.length > 0}
-    <div class="flex">
-      {#each actions as action, index (action.label)}
-        <span data-cursor={`notification-action-${index}`} class={cn("os-action relative", action.touch > 0 && "os-action-pressed")}>
-          {action.label}
-        </span>
-      {/each}
-    </div>
-  {/if}
+{#snippet androidActions()}
+  <div class="flex">
+    {#each actions as action, index (action.label)}
+      <span data-cursor={`notification-action-${index}`} class={cn("os-action relative", action.touch > 0 && "os-action-pressed")}>
+        {action.label}
+      </span>
+    {/each}
+  </div>
 {/snippet}
 
 {#if kind === "android"}
@@ -80,7 +71,7 @@
     {title}
     {body}
     class="z-50"
-    children={hasExtras ? androidExtras : undefined}
+    children={actions.length > 0 ? androidActions : undefined}
   />
 {:else}
 <div
@@ -253,27 +244,18 @@
     border-radius: 4px;
   }
 
-  /* Android's progress bar and text action, in the palette the Android notification sets. */
-  .os-progress {
-    height: 4px;
-    margin-top: 8px;
-    overflow: hidden;
-    border-radius: 9999px;
-    background: var(--os-track);
-  }
-
-  .os-progress-value {
-    height: 100%;
-    border-radius: 9999px;
-    background: var(--os-accent);
-  }
-
+  /* Android's text actions, in the palette the Android notification sets. The first one's text starts where the body does. */
   .os-action {
-    margin: 4px 0 0 -8px;
+    margin-top: 4px;
     padding: 6px 8px;
     border-radius: 9999px;
     color: var(--os-accent);
     font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .os-action:first-child {
+    margin-left: -8px;
   }
 
   .os-action-pressed {

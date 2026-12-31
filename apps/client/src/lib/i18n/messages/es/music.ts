@@ -273,7 +273,6 @@ export const music = {
     review: "Revisión",
     playlists: "Playlists",
     sources: "Fuentes",
-    localMusic: "Música local",
     localMusicOnDevice: (device: string) => `Local (${device})`,
     localMusicOnThisNamedDevice: (device: string) => `Local (${device}) (este dispositivo)`,
     localMusicOnThisDevice: "Local (este dispositivo)",

@@ -9,6 +9,7 @@
  * then the break playlist's track once the break starts, and the scene ends as the break does.
  */
 
+import { musicReviewTreeRevealScrollTop } from "$lib/music/review/tree";
 import type {
   WelcomeEventPanelFrame,
   WelcomeEventPanelMusicPhase,
@@ -73,28 +74,28 @@ export interface MusicSceneTrack {
   reviewed: boolean;
 }
 
-/** The tracks in the Local music folder, in the review tree's order. */
+/** The tracks of the local folder, in the review tree's order. */
 export const MUSIC_LOCAL_TRACKS: readonly MusicSceneTrack[] = [
   { title: "Northbound", artist: "The Low Tides", seconds: 198, artwork: [16, 18], reviewed: true },
   { title: "Paper Lanterns", artist: "Kiso", seconds: 245, artwork: [13, 0], reviewed: true },
   { title: "Quiet Hours", artist: "Lumen Drift", seconds: 222, artwork: [18, 22], reviewed: false },
 ];
 
-/** The videos in the YouTube folder, in the review tree's order. */
+/** The videos added from YouTube, in the review tree's order. */
 export const MUSIC_YOUTUBE_VIDEOS: readonly MusicSceneTrack[] = [
   { title: "Rain on a cabin window", artist: "Stillwater Sounds", seconds: 3600, artwork: [16, 9], reviewed: true },
   { title: "Soft guitar for a short break", artist: "Night Owl Radio", seconds: 750, artwork: [22, 13], reviewed: false },
-  { title: "Morning piano", artist: "Aster Keys", seconds: 1450, artwork: [0, 20], reviewed: false },
+  { title: "Sunday morning piano", artist: "Aster Keys", seconds: 1450, artwork: [0, 20], reviewed: false },
 ];
 
-/** The Local music folder on a phone, which holds the scene's break tracks too, since a phone plays no YouTube. */
+/** The local folder on a phone, which holds the scene's break tracks too, since a phone plays no YouTube. */
 export const MUSIC_PHONE_TRACKS: readonly MusicSceneTrack[] = [
   ...MUSIC_LOCAL_TRACKS,
-  { title: "Porch Light", artist: "Juniper Vale", seconds: 187, artwork: [22, 13], reviewed: false },
+  { title: "Sea Glass", artist: "Juniper Vale", seconds: 187, artwork: [22, 13], reviewed: false },
   { title: "Slow Tide", artist: "Aster Keys", seconds: 264, artwork: [0, 20], reviewed: false },
 ];
 
-/** A track in the review: its folder and its row in that folder. */
+/** A track in the review: its source and its row among that source's tracks. */
 export interface MusicSceneItem {
   source: MusicSceneSource;
   row: number;
@@ -136,7 +137,10 @@ export interface MusicSceneBeats {
   createStart: number;
   createEnd: number;
   panelOpen: number;
-  /** The project trigger, then the University group, then Thesis, which gives the event its color and Focus rhythm. */
+  /**
+   * The project trigger, then the University group, which the desktop pointer rests on to open its projects, then Thesis,
+   * which gives the event its color and Focus rhythm.
+   */
   projectTap: number;
   groupTap: number;
   projectPick: number;
@@ -336,12 +340,71 @@ function clockKeyframes(beats: MusicSceneBeats): readonly FilmKeyframe[] {
   ];
 }
 
-/** The folders the review lists: a phone has no YouTube folder. */
+/** The sources whose tracks the review holds: a phone has no online music. */
 export function musicSceneSources(mobile: boolean): readonly MusicSceneSource[] {
   return mobile ? ["local"] : ["local", "youtube"];
 }
 
-/** The tracks of `source`'s folder. */
+/** A heading of the review tree: the music of this device, or the online services. */
+export type MusicReviewHeading = "local" | "online";
+
+/** A folder under a heading: the linked local folder, or an online service, which the tree lists even while empty. */
+export type MusicReviewFolder = MusicSceneSource | "spotify";
+
+/** A heading of the review tree with its folders, in the tree's order. */
+export interface MusicReviewGroup {
+  heading: MusicReviewHeading;
+  folders: readonly MusicReviewFolder[];
+}
+
+const LOCAL_GROUP: MusicReviewGroup = { heading: "local", folders: ["local"] };
+const ONLINE_GROUP: MusicReviewGroup = { heading: "online", folders: ["youtube", "spotify"] };
+
+/** The headings of the review tree. A phone lists only the music of this device. */
+export function musicReviewGroups(mobile: boolean): readonly MusicReviewGroup[] {
+  return mobile ? [LOCAL_GROUP] : [LOCAL_GROUP, ONLINE_GROUP];
+}
+
+/** The tracks in a folder of the review tree. */
+export function musicFolderTracks(folder: MusicReviewFolder, mobile: boolean): readonly MusicSceneTrack[] {
+  return folder === "spotify" ? [] : musicTracks(folder, mobile);
+}
+
+/** The heading that is open. The tree opens one at a time, and it follows the open track. */
+export function musicReviewOpenHeading(elapsed: number, mobile: boolean): MusicReviewHeading {
+  return musicReviewItem(elapsed, mobile).source === "local" ? "local" : "online";
+}
+
+/** How long the tree takes to scroll to a track that opens out of view. */
+const TREE_SCROLL_MS = 300;
+
+/**
+ * How far the open heading's list is scrolled, in the unit of its `viewport` and `rowHeight`. Each track that opens out
+ * of view is centered, as the review tree reveals it, and a heading that opens starts from its top.
+ */
+export function musicReviewTreeScroll(elapsed: number, mobile: boolean, viewport: number, rowHeight: number): number {
+  if (viewport <= 0 || rowHeight <= 0) return 0;
+  let scroll = 0;
+  let source: MusicSceneSource | null = null;
+  const openings = [0, ...reviewSteps(mobile).map((step) => step.saveTap)];
+  for (const openedAt of openings) {
+    if (elapsed < openedAt) break;
+    const item = musicReviewItem(openedAt, mobile);
+    const group = item.source === "local" ? LOCAL_GROUP : ONLINE_GROUP;
+    const rows = group.folders.reduce((sum, folder) => sum + 1 + musicFolderTracks(folder, mobile).length, 0);
+    if (item.source !== source) scroll = 0;
+    source = item.source;
+    // The folder that holds the open track is the first of its heading, so its own row is the only one above the tracks.
+    const revealed = musicReviewTreeRevealScrollTop(scroll, viewport, (1 + item.row) * rowHeight - scroll, rowHeight);
+    if (revealed === null) continue;
+    const target = Math.min(revealed, Math.max(0, rows * rowHeight - viewport));
+    const progress = openedAt === 0 ? 1 : Math.min(1, (elapsed - openedAt) / TREE_SCROLL_MS);
+    scroll += (target - scroll) * easeInOutCubic(progress);
+  }
+  return scroll;
+}
+
+/** The tracks of `source`. */
 export function musicTracks(source: MusicSceneSource, mobile: boolean): readonly MusicSceneTrack[] {
   if (source === "youtube") return MUSIC_YOUTUBE_VIDEOS;
   return mobile ? MUSIC_PHONE_TRACKS : MUSIC_LOCAL_TRACKS;
@@ -372,7 +435,7 @@ export function musicItemReviewed(elapsed: number, source: MusicSceneSource, row
   return reviewSteps(mobile).some((step) => step.source === source && step.row === row && elapsed >= step.saveTap);
 }
 
-/** How many tracks across its folders have been reviewed, and how many there are. */
+/** How many tracks across its sources have been reviewed, and how many there are. */
 export function musicReviewProgress(elapsed: number, mobile: boolean): { reviewed: number; total: number } {
   const rows = musicSceneSources(mobile).flatMap((source) => musicTracks(source, mobile).map((_, row) => musicItemReviewed(elapsed, source, row, mobile)));
   return { reviewed: rows.filter(Boolean).length, total: rows.length };
@@ -507,7 +570,6 @@ export function musicEventPanelFrame(
     caretOn: filmCaretOn(elapsed, beats.typeEnd),
     touches: {
       project: filmTap(elapsed, beats.projectTap),
-      group: filmTap(elapsed, beats.groupTap),
       projectPick: filmTap(elapsed, beats.projectPick),
       title: filmTap(elapsed, beats.titleTap),
       sheetDrag: filmPress(elapsed, beats.sheetDragStart - DRAG_LAND_MS, beats.sheetDragEnd),
@@ -751,7 +813,7 @@ const MUSIC_TITLE_KEYBOARD = cursorKeyboard(M.titleTap, M.typeEnd);
 /**
  * The phone's touch through the scene: the builder with each track's playlist checked in the sheet that Add to playlist
  * opens, then the Calendar in the bottom bar, which closes the Music page, the same drag that draws the event, and in
- * the event sheet once it has risen, the project trigger, the group, the project, and the title, which a phone taps
+ * the event sheet once it has risen, the project trigger, the project in the picker's one list, and the title, which a phone taps
  * before it types, dropping out of view to the keyboard while the title is typed. Once it is, it comes back up to hold
  * the sheet's grabber and drags the sheet to its full height, following the grabber up, before it opens Music, the
  * pickers, and Save.
@@ -761,8 +823,7 @@ export const MUSIC_TOUCH_SCRIPT: WelcomeCursorScript = [
   cursorClick(MUSIC_PHONE_CALENDAR_TARGET, M.closeTap, { after: M.backTap }),
   ...createStops(M),
   cursorClick("panel-project", M.projectTap, { after: M.panelOpen + FILM_SHEET_RISE_MS }),
-  cursorClick("panel-group", M.groupTap, { after: M.projectTap, anchor: [0.4, 0.5] }),
-  cursorClick("panel-project-pick", M.projectPick, { after: M.groupTap, anchor: [0.4, 0.5] }),
+  cursorClick("panel-project-pick", M.projectPick, { after: M.projectTap, anchor: [0.4, 0.5] }),
   cursorClick("panel-title", M.titleTap, { after: M.projectPick, anchor: [0.25, 0.5] }),
   MUSIC_TITLE_KEYBOARD,
   cursorRest("panel-grabber", M.sheetDragStart - DRAG_LAND_MS - WELCOME_CURSOR_MIN_REST_MS, cursorRise(MUSIC_TITLE_KEYBOARD)),

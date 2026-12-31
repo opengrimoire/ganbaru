@@ -55,7 +55,6 @@ export interface WelcomeEventPanelMusic {
 /** The touches on the panel's controls, each from 0 to 1 as it shows. */
 export interface WelcomeEventPanelTouches {
   project: number;
-  group: number;
   projectPick: number;
   /** The tap in the title that starts typing it. */
   title: number;

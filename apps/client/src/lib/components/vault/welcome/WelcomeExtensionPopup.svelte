@@ -76,13 +76,17 @@
   <span class="flex shrink-0 flex-col border-t border-border py-1">
     {#each SERVICES as service (service)}
       <span class="flex h-8 items-center justify-between gap-2 px-3">
-        <span class="truncate font-medium">{t(`music.tabAccess.${service}.switchLabel`)}</span>
+        <span class="truncate">{t(`music.tabAccess.${service}.switchLabel`)}</span>
         <span
-          class="relative block h-4 w-7 shrink-0 overflow-hidden rounded-full bg-foreground/20"
+          class="relative block h-4 w-7 shrink-0 overflow-hidden rounded-full bg-foreground/12"
           data-cursor={service === cursorService ? cursorTarget : undefined}
         >
           <span class="absolute inset-0 bg-primary" style:opacity={enabled[service]}></span>
-          <span class="absolute top-0.5 left-0.5 size-3 rounded-full bg-background" style:transform={`translateX(${enabled[service] * 100}%)`}></span>
+          <span
+            class="absolute top-0.5 left-0.5 size-3 rounded-full"
+            style:background={`color-mix(in srgb, var(--primary-foreground) ${enabled[service] * 100}%, var(--muted-foreground))`}
+            style:transform={`translateX(${enabled[service] * 100}%)`}
+          ></span>
         </span>
       </span>
     {/each}

@@ -9,13 +9,16 @@
   import appIconUrl from "../../../../../src-tauri/icons/64x64.png";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM } from "$lib/platform";
+  import { getTheme } from "$lib/stores/theme.svelte";
   import {
     BLOCKER_APP_HOSTS,
     BLOCKER_APP_NAMES,
     BLOCKER_CURSOR_TARGETS,
     type BlockerApp,
     type BlockerBrowserFrame,
+    type BlockerBrowserPage,
   } from "$lib/vault/welcome-blocker";
+  import { LIMITS_BUDGET_MINUTES } from "$lib/vault/welcome-limits-scene";
   import { WELCOME_CURSOR_BROWSER_SIZE_PX, type WelcomeCursorScript } from "$lib/vault/welcome-cursor";
   import WelcomeCursor from "./WelcomeCursor.svelte";
   import WelcomeParodyFeed from "./WelcomeParodyFeed.svelte";
@@ -24,8 +27,8 @@
   /**
    * A laptop's browser in the distraction blocker's welcome scenes, with its tabs, and the Ganbaru extension and the
    * browser's menu beside the address bar. A tab shows a parody mail inbox, a new tab, a parody app's website, or the
-   * extension's real block page, which is in English only, so its text stays in English in every app language. It fills
-   * the room it is given, and a mouse pointer moves over it by `cursor`, clipped to its screen.
+   * extension's real block page, with the text and the light or dark colors of `extensions/chromium`. It fills the room it
+   * is given, and a mouse pointer moves over it by `cursor`, clipped to its screen.
    */
   let {
     frame,
@@ -41,24 +44,13 @@
   } = $props();
 
   const { t } = getLocalization();
+  const theme = getTheme();
 
   /** The bezel around the screen, in pixels (`p-1.5`). */
   const BEZEL = 6;
 
-  /** The extension's block page text, which it shows in English only. */
-  const PAGE_LOCALE = "en";
-  const PAGE_TEXT = {
-    tabTitle: "Blocked during focus",
-    focusTitle: (host: string) => `${host} is blocked`,
-    focusCopy: "Stay strong and keep moving forward.",
-    focusTime: (minutes: number) => `${minutes} min left in focus`,
-    limitTitle: (host: string) => `${host} reached today's limit`,
-    limitCopy: "Come back after the limit resets.",
-    limitTime: "Daily limit reached",
-    actions: ["Recheck", "Close tab"],
-  } as const;
-  /** The block page's colors, which the extension keeps dark in every theme. */
-  const BLOCK_PAGE = { bg: "#0f1110", fg: "#f4f5f0", muted: "#aab5ac", button: "#f4f5f0", buttonFg: "#101010" } as const;
+  /** The block page's background in each scheme; its other colors are those of the default theme that paints the browser. */
+  const BLOCK_PAGE_BG = { light: "#ffffff", dark: "#151518" } as const;
   /** How far each site's feed scrolls at its end, in pixels; Bluedit's tall media needs more to read as a scroll. */
   const FEED_TRAVEL: Readonly<Record<BlockerApp, number>> = { y: 150, bluedit: 280, egogram: 150 };
   /** The inbox's folder labels, as fractions of the side bar's width; the first is the inbox itself, selected. */
@@ -82,6 +74,31 @@
   const CONTROLS_LEADING = BUILD_PLATFORM === "macos" || BUILD_PLATFORM === "ios";
 
   const page = $derived(frame.page);
+  const blockView = $derived(page.kind === "block" ? blockPageView(page) : null);
+
+  /** Minutes as the block page writes them, in hours and minutes. */
+  function pageTime(minutes: number): string {
+    return t("vaultSetup.ownLimits.time", Math.floor(minutes / 60), minutes % 60);
+  }
+
+  /** The block page's texts, whose title also names its tab: why the site is blocked, and until when. */
+  function blockPageView(block: Extract<BlockerBrowserPage, { kind: "block" }>): { title: string; copy: string; detail: string | null } {
+    const host = BLOCKER_APP_HOSTS[block.app];
+    const category = t("settings.distractions.browser.categoryLabel.socialMedia");
+    if (block.reason === "limit") {
+      return {
+        title: t("vaultSetup.blocker.limitReached", host, category),
+        copy: t("vaultSetup.blocker.limitReturn", pageTime(LIMITS_BUDGET_MINUTES)),
+        detail: null,
+      };
+    }
+    const time = pageTime(block.minutesLeft);
+    return {
+      title: t("vaultSetup.blocker.blockedAs", host, category),
+      copy: t("vaultSetup.blocker.encouragement"),
+      detail: block.phase === "break" ? t("vaultSetup.blocker.breakLeft", time) : t("vaultSetup.blocker.focusLeft", time),
+    };
+  }
 </script>
 
 {#snippet controls()}
@@ -109,7 +126,7 @@
             <span class="min-w-0 flex-1 truncate">{t("vaultSetup.blocker.newTab")}</span>
           {:else if tab.content === "blocked"}
             <img src={appIconUrl} alt="" class="size-3 shrink-0 rounded-[22%]" draggable="false" />
-            <span class="min-w-0 flex-1 truncate" lang={PAGE_LOCALE}>{PAGE_TEXT.tabTitle}</span>
+            <span class="min-w-0 flex-1 truncate">{blockView?.title}</span>
           {:else}
             <WelcomeParodyIcon app={tab.content} size={11} />
             <span class="min-w-0 flex-1 truncate">
@@ -193,33 +210,18 @@
           </div>
         {:else if page.kind === "blank"}
           <div class="absolute inset-0 bg-background"></div>
-        {:else}
-          {@const host = BLOCKER_APP_HOSTS[page.app]}
+        {:else if blockView}
           <div
-            class="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-4 text-center"
-            lang={PAGE_LOCALE}
-            style:background-color={BLOCK_PAGE.bg}
-            style:color={BLOCK_PAGE.fg}
+            class="absolute inset-0 flex flex-col items-center justify-center px-4 text-center text-[10.5px] leading-4"
+            style:background-color={BLOCK_PAGE_BG[theme.current.iconLabel]}
           >
-            <span class="mb-1.5"><WelcomeParodyIcon app={page.app} size={22} /></span>
-            <p class="max-w-full truncate text-[15px] leading-tight font-bold">
-              {page.reason === "focus" ? PAGE_TEXT.focusTitle(host) : PAGE_TEXT.limitTitle(host)}
-            </p>
-            <p class="text-[10.5px] leading-snug" style:color={BLOCK_PAGE.muted}>
-              {page.reason === "focus" ? PAGE_TEXT.focusCopy : PAGE_TEXT.limitCopy}
-            </p>
-            <p class="text-[10px] font-bold">{page.reason === "focus" ? PAGE_TEXT.focusTime(page.minutesLeft) : PAGE_TEXT.limitTime}</p>
-            <div class="mt-3 flex gap-2 text-[10px] font-semibold">
-              {#each PAGE_TEXT.actions as action (action)}
-                <span
-                  class="flex h-6 min-w-16 items-center justify-center rounded-md px-3"
-                  style:background-color={BLOCK_PAGE.button}
-                  style:color={BLOCK_PAGE.buttonFg}
-                >
-                  {action}
-                </span>
-              {/each}
-            </div>
+            <WelcomeParodyIcon app={page.app} size={24} />
+            <p class="mt-3 max-w-full text-[18px] leading-6 font-semibold tracking-[-0.02em] text-balance">{blockView.title}</p>
+            <p class="mt-1.5 text-balance text-muted-foreground">{blockView.copy}</p>
+            {#if blockView.detail !== null}<p class="mt-2.5 font-medium tabular-nums">{blockView.detail}</p>{/if}
+            <span class="mt-4 flex h-6 items-center rounded-md bg-primary px-3 text-[10px] font-medium text-primary-foreground">
+              {t("titleBar.tab.closeTab")}
+            </span>
           </div>
         {/if}
       </div>

@@ -7,7 +7,7 @@
   /**
    * A Ganbaru notification as Android draws it in the welcome scenes, dropped from the top: the app's full-color round
    * launcher icon, as Samsung, Xiaomi, and other phones show it in the shade, the app's name, a title, and a body, with
-   * room below for a progress bar or actions. It follows the system's light or dark Material palette rather than the app theme,
+   * room below for actions. It follows the system's light or dark Material palette rather than the app theme,
    * because the system paints it. Its sizes scale with `fontSize`, so the same notification fits a full canvas or a
    * small phone.
    */
@@ -29,7 +29,7 @@
     title: string;
     body: string;
     class?: string;
-    /** What follows the body, such as a progress bar or actions. */
+    /** What follows the body, such as actions. */
     children?: Snippet;
   } = $props();
 
@@ -65,7 +65,7 @@
 <style>
   /*
    * Android's Material notification palette in its light and dark variants. The variables also style what a parent
-   * renders inside, such as a progress bar or an action.
+   * renders inside, such as an action.
    */
   .android-notification {
     padding-top: 0.92em;
@@ -81,7 +81,6 @@
     --os-fg: #1b1b1f;
     --os-muted: #45464f;
     --os-accent: #0b57d0;
-    --os-track: rgb(11 87 208 / 0.18);
     --os-button-pressed: rgb(11 87 208 / 0.12);
   }
 
@@ -123,7 +122,6 @@
       --os-fg: #e3e2e6;
       --os-muted: #c5c6d0;
       --os-accent: #a8c7fa;
-      --os-track: rgb(168 199 250 / 0.22);
       --os-button-pressed: rgb(168 199 250 / 0.16);
     }
   }

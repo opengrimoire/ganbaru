@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { expectScrollFollowsDrags, expectSwipes, expectTouchLeavesForTyping, type WelcomeSwipeExpectation } from "./welcome-cursor.test-helpers";
 import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered, welcomeSwipeLength } from "./welcome-cursor";
+import { followsGroupMusic } from "$lib/projects/event-default-group-music";
 import { FILM_SHEET_RISE_MS, FILM_TAP_MS, filmPress, filmTap } from "./welcome-film";
 import {
   PROJECTS_BEATS,
@@ -41,7 +42,9 @@ import {
   PROJECTS_SETTINGS_SCROLLS,
   projectsTimeline,
   type ProjectsScenePhase,
-  type ProjectsScenePicker,
+  projectsGroupMusicFollowed,
+  projectsGroupMusicThumb,
+  type ProjectsSettingsControl,
 } from "./welcome-projects-scene";
 import { welcomeTimelineReal, welcomeTimelineScript, welcomeTimelineSlot } from "./welcome-timeline";
 
@@ -54,9 +57,9 @@ const PHASE_TAPS: Readonly<Record<ProjectsScenePhase, { tap: number; pick: numbe
 };
 
 /** How far the phone's settings have scrolled to `target`, from 0 before its scroll to 1 once it, or a later one, has. */
-function settingsScrolled(elapsed: number, target: ProjectsScenePicker): number {
+function settingsScrolled(elapsed: number, target: ProjectsSettingsControl): number {
   const settings = projectsSettingsScroll(elapsed, true);
-  const order = (to: ProjectsScenePicker | null) => PROJECTS_SETTINGS_SCROLLS.findIndex((scroll) => scroll.target === to);
+  const order = (to: ProjectsSettingsControl | null) => PROJECTS_SETTINGS_SCROLLS.findIndex((scroll) => scroll.target === to);
   if (settings.to === target) return settings.progress;
   return order(settings.to) > order(target) ? 1 : 0;
 }
@@ -82,6 +85,7 @@ const TAP_BEATS: readonly number[] = [
   B.durationPick,
   B.pomodoroTap,
   B.pomodoroPick,
+  B.groupMusicTap,
   ...Object.values(PHASE_TAPS).flatMap(({ tap, pick }) => [tap, pick]),
   B.settingsSaveTap,
   B.settingsCloseTap,
@@ -127,14 +131,15 @@ describe("welcome projects scene", () => {
   it("scrolls each control into view before its tap, from the one before it", () => {
     expect(projectsSettingsScroll(B.settingsTap)).toEqual({ from: null, to: null, progress: 0 });
     expect(projectsSettingsScroll(B.nameTypeEnd)).toEqual({ from: null, to: null, progress: 0 });
-    const taps: readonly [ProjectsScenePicker, number][] = [
+    const taps: readonly [ProjectsSettingsControl, number][] = [
       ["duration", B.durationTap],
       ["pomodoro", B.pomodoroTap],
+      ["group-music", B.groupMusicTap],
       ["focus", B.focusTap],
       ["short-break", B.shortBreakTap],
       ["long-break", B.longBreakTap],
     ];
-    let previous: ProjectsScenePicker | null = null;
+    let previous: ProjectsSettingsControl | null = null;
     for (const [target, tap] of taps) {
       expect(projectsSettingsScroll(tap)).toEqual({ from: previous, to: target, progress: 1 });
       previous = target;
@@ -147,9 +152,10 @@ describe("welcome projects scene", () => {
   });
 
   it("drags the settings once to each control on a phone, done before its tap, while the desktop wheel scrolls them as the drag starts", () => {
-    const scrolls: readonly [ProjectsScenePicker, number, number][] = [
+    const scrolls: readonly [ProjectsSettingsControl, number, number][] = [
       ["duration", B.durationScrollStart, B.durationScrollEnd],
       ["pomodoro", B.pomodoroScrollStart, B.pomodoroScrollEnd],
+      ["group-music", B.groupMusicScrollStart, B.groupMusicScrollEnd],
       ["focus", B.focusScrollStart, B.focusScrollEnd],
       ["short-break", B.shortBreakScrollStart, B.shortBreakScrollEnd],
       ["long-break", B.longBreakScrollStart, B.longBreakScrollEnd],
@@ -168,7 +174,7 @@ describe("welcome projects scene", () => {
   });
 
   it("skips the scrolls a layout has no need of, tapping each control sooner, on desktop and on a phone", () => {
-    const skipped: readonly ProjectsScenePicker[] = ["pomodoro", "long-break"];
+    const skipped: readonly ProjectsSettingsControl[] = ["pomodoro", "long-break"];
     const timeline = projectsTimeline(Object.fromEntries(skipped.map((target) => [target, { kind: "skip" }])));
     const lost = skipped.reduce((sum, target) => {
       const slot = welcomeTimelineSlot(timeline, target);
@@ -178,7 +184,7 @@ describe("welcome projects scene", () => {
     for (const script of [PROJECTS_CURSOR, PROJECTS_TOUCH]) {
       const real = welcomeTimelineScript(timeline, script);
       expect(welcomeCursorScriptOrdered(real)).toBe(true);
-      expect(real.filter((stop) => stop.holds).map((stop) => stop.holds)).toHaveLength(script === PROJECTS_TOUCH ? 3 : 0);
+      expect(real.filter((stop) => stop.holds).map((stop) => stop.holds)).toHaveLength(script === PROJECTS_TOUCH ? 4 : 0);
       const tap = (target: string) => real.find((stop) => stop.target === target && stop.press)?.press?.end;
       expect(tap("projects-close")).toBe(B.settingsCloseTap - lost);
     }
@@ -210,6 +216,14 @@ describe("welcome projects scene", () => {
     expect(projectsDefaultMinutes(B.durationPick)).toBe(PROJECTS_DEFAULT_MINUTES);
     expect(projectsDefaultPreset(B.pomodoroPick - 1)).toBeNull();
     expect(projectsDefaultPreset(B.pomodoroPick)).toBe(PROJECTS_PRESET);
+  });
+
+  it("starts with the group's music, as a new project in a group does, and turns it off before any playlist is picked", () => {
+    expect(projectsGroupMusicFollowed(B.groupMusicTap - 1)).toBe(followsGroupMusic({ groupId: "personal", choice: undefined, hasOwnMusic: false }));
+    expect(projectsGroupMusicThumb(B.groupMusicTap)).toBe(1);
+    expect(projectsGroupMusicFollowed(B.groupMusicTap)).toBe(false);
+    expect(projectsGroupMusicThumb(B.focusScrollStart)).toBe(0);
+    expect(B.groupMusicTap).toBeLessThan(B.focusTap);
   });
 
   it("picks a playlist for each phase in turn", () => {
@@ -305,6 +319,7 @@ describe("welcome projects scene", () => {
       ["projects-duration-option", B.durationPick],
       ["projects-pomodoro", B.pomodoroTap],
       ["projects-pomodoro-option", B.pomodoroPick],
+      ["projects-group-music", B.groupMusicTap],
       ...PROJECTS_PHASES.flatMap((phase) => [
         [`projects-${phase}`, PHASE_TAPS[phase].tap],
         [`projects-${phase}-option`, PHASE_TAPS[phase].pick],
@@ -376,7 +391,6 @@ describe("welcome projects scene", () => {
       const taps = PROJECTS_TOUCH.filter((stop) => stop.target.startsWith("panel-") && stop.press && !stop.follow);
       expect(taps.map((stop) => [stop.target, stop.press?.end])).toEqual([
         ["panel-project", B.projectTap],
-        ["panel-group", B.groupTap],
         ["panel-project-pick", B.projectPick],
         ["panel-save", B.eventSaveTap],
       ]);

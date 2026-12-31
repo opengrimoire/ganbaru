@@ -21,6 +21,7 @@
   import Book from "@lucide/svelte/icons/book";
   import Check from "@lucide/svelte/icons/check";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
+  import ChevronsDownUp from "@lucide/svelte/icons/chevrons-down-up";
   import ChevronsUpDown from "@lucide/svelte/icons/chevrons-up-down";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import ClipboardPaste from "@lucide/svelte/icons/clipboard-paste";
@@ -34,9 +35,11 @@
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import FolderPlus from "@lucide/svelte/icons/folder-plus";
   import GripVertical from "@lucide/svelte/icons/grip-vertical";
+  import ImagePlus from "@lucide/svelte/icons/image-plus";
   import LinkIcon from "@lucide/svelte/icons/link";
   import List from "@lucide/svelte/icons/list";
   import MessageSquare from "@lucide/svelte/icons/message-square";
+  import Mic from "@lucide/svelte/icons/mic";
   import Palette from "@lucide/svelte/icons/palette";
   import PanelLeft from "@lucide/svelte/icons/panel-left";
   import PanelRight from "@lucide/svelte/icons/panel-right";
@@ -49,6 +52,7 @@
   import Settings2 from "@lucide/svelte/icons/settings-2";
   import Share2 from "@lucide/svelte/icons/share-2";
   import SlidersHorizontal from "@lucide/svelte/icons/sliders-horizontal";
+  import SmilePlus from "@lucide/svelte/icons/smile-plus";
   import SquarePen from "@lucide/svelte/icons/square-pen";
   import Star from "@lucide/svelte/icons/star";
   import Table2 from "@lucide/svelte/icons/table-2";
@@ -251,9 +255,33 @@
   const MOBILE_CHROME_BUTTON_CLASS = "mobile-chrome-button flex w-(--mobile-chrome-column) shrink-0 items-center justify-center text-foreground";
   /** A page action in the desktop header. */
   const PAGE_ACTION_CLASS = "flex h-7 min-w-7 shrink-0 items-center justify-center rounded-md px-1.5 text-foreground";
+  const PAGE_ACTION_ICON_STROKE_WIDTH = 1.5;
+  /** The window width from which the desktop header also shows when the page was last edited. */
+  const EDITED_LABEL_MIN_W = 560;
+  /** The actions of a page without an icon, a cover, or comments, above its title. */
+  const TITLE_ACTIONS = [
+    { Icon: SmilePlus, label: "notes.addPageIcon" },
+    { Icon: ImagePlus, label: "notes.addPageCover" },
+    { Icon: MessageSquare, label: "notes.addComment" },
+  ] as const;
+  /** The icon-only trigger of a collection's actions menu, which grows for a finger on a phone. */
+  const ACTIONS_TRIGGER_CLASS = cn(
+    "inline-flex h-8 shrink-0 items-center rounded px-2 text-muted-foreground",
+    mobileShell && "min-h-(--panel-row-height) min-w-11",
+  );
 
-  /** The explorer's desktop toolbar, in the sidebar's order. */
-  const EXPLORER_TOOLS = [SquarePen, FolderPlus, ArrowUpDown, FileQuestionMark, ChevronsUpDown, Search];
+  /**
+   * The explorer's toolbar, in the sidebar's order. Its toggle offers to collapse the folders once one is open. A phone
+   * has no button to find the current file, and its search field is always open above the toolbar.
+   */
+  const explorerTools = $derived([
+    SquarePen,
+    FolderPlus,
+    ArrowUpDown,
+    ...(mobileShell ? [] : [FileQuestionMark]),
+    notesSidebarFolderOpen(elapsed, mobileShell) ? ChevronsDownUp : ChevronsUpDown,
+    ...(mobileShell ? [] : [Search]),
+  ]);
 
   /** The editor's side padding, as the page pads itself on wide and narrow panes. */
   const EDITOR_WIDE_W = 640;
@@ -365,8 +393,8 @@
 
   /** The database's rows: the cast it starts with, then the added row with the role it has so far. */
   const rows = $derived<readonly NotesSceneRow[]>(rowAdded ? [...NOTES_CAST, { key: NOTES_NEW_CHARACTER, role: newRole }] : NOTES_CAST);
-  /** Each role's cards on the board, in row order. */
-  const columns = $derived(NOTES_ROLE_ORDER.map((role) => ({ role, cards: rows.filter((row) => row.role === role) })));
+  /** Each role's cards on the board, in row order, and the column of rows without a role, which the board also shows empty. */
+  const columns = $derived([...NOTES_ROLE_ORDER, null].map((role) => ({ role, cards: rows.filter((row) => row.role === role) })));
 
   /** Whether the desktop pointer has left the canvas, where it hovers the named parts under it. A phone's touch hovers nothing. */
   const cursorAway = $derived(welcomeCursorFrame(cursorScript, realElapsed).away);
@@ -384,7 +412,7 @@
   let slashScroll = $state<HTMLDivElement>();
   let boardViewport = $state<HTMLDivElement>();
   let boardTrack = $state<HTMLDivElement>();
-  let boardColumns = $state<Partial<Record<NotesSceneRole, HTMLDivElement>>>({});
+  let boardColumns = $state<Partial<Record<NotesSceneRole | "empty", HTMLDivElement>>>({});
   let quoteWord = $state<HTMLSpanElement>();
   let contextMenu = $state<HTMLDivElement>();
   let contextParagraph = $state<HTMLSpanElement>();
@@ -673,6 +701,11 @@
   /** Whether the table holds its hover feedback back, as it does while a cell menu is open or a cell's text field is focused. */
   const tableHoverHeld = $derived(menuOpen || nameFocused);
 
+  /** A block's row in the page, tinted while it is under the desktop pointer. */
+  function blockClass(name: string): string {
+    return cn("flex min-w-0 items-start gap-1 rounded-md py-0.5 pr-2", hovered(`block:${name}`) && "bg-accent/50");
+  }
+
   /** Whether a table row is under the desktop pointer. */
   function rowHovered(key: NotesSceneCharacter): boolean {
     return hovered(`row:${key}`);
@@ -748,15 +781,25 @@
   <span class="size-2 shrink-0 rounded-full" style={`${notesBlockColorStyle(NOTES_ROLE_COLORS[role])}; background-color: var(--notes-block-color);`}></span>
 {/snippet}
 
-<!-- A role as the board's column headers draw it. -->
-{#snippet badge(role: NotesSceneRole)}
+<!-- A role, or no role, as the board's column headers draw it. -->
+{#snippet badge(role: NotesSceneRole | null)}
   <span
     class="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[0.733333rem] font-medium"
-    style={`${notesBlockColorStyle(NOTES_ROLE_COLORS[role])}; background-color: color-mix(in srgb, var(--notes-block-color) 15%, var(--card)); color: var(--foreground);`}
+    style={`${notesBlockColorStyle(role ? NOTES_ROLE_COLORS[role] : DEFAULT_COLOR)}; background-color: color-mix(in srgb, var(--notes-block-color) 15%, var(--card)); color: var(--foreground);`}
   >
     <span class="size-2 shrink-0 rounded-full bg-(--notes-block-color)"></span>
-    <span class="truncate">{roleName(role)}</span>
+    <span class="truncate">{role ? roleName(role) : t("notes.databaseTablePresentation.noValue")}</span>
   </span>
+{/snippet}
+
+<!-- A table's selection box, as a fresh database draws it. -->
+{#snippet selectionBox()}
+  <span class={cn("shrink-0 rounded-sm border border-foreground/25", mobileShell ? "size-5" : "size-4")}></span>
+{/snippet}
+
+<!-- The trigger of a collection's actions menu. -->
+{#snippet actionsTrigger()}
+  <span class={ACTIONS_TRIGGER_CLASS}><Ellipsis class="size-3.5 shrink-0" strokeWidth={1.75} /></span>
 {/snippet}
 
 <!-- A context menu row the scene does not pick, dimmed while it does not apply and highlighted under the pointer while it does. -->
@@ -842,9 +885,13 @@
             <GripVertical class="size-3.5" />
           </span>
         {/if}
-        <span class={cn("flex min-h-8 min-w-0 flex-1 items-center rounded-sm text-left text-[0.866667rem] font-medium", cardHovered && "text-primary")}>
+        <span
+          data-scene-hover={`card-title:${row.key}`}
+          class={cn("flex min-h-8 min-w-0 flex-1 items-center rounded-sm text-left text-[0.866667rem] font-medium", hovered(`card-title:${row.key}`) && "text-primary")}
+        >
           <span class="line-clamp-3">{characterName(row.key)}</span>
         </span>
+        {@render actionsTrigger()}
       </div>
     </div>
   </div>
@@ -852,7 +899,7 @@
 
 <!-- The phone's sidebar, under the page until a swipe uncovers it. -->
 {#snippet phoneSidebar()}
-  <WelcomeExplorer items={explorerItems} searchLabel={t("notes.searchLabel")} searchHeight={TOP_BAR_H} />
+  <WelcomeExplorer items={explorerItems} searchLabel={t("notes.searchLabel")} tools={explorerTools} searchHeight={TOP_BAR_H} />
 {/snippet}
 
 <!-- The Notes view: the page's header, the page, and the menus it opens. -->
@@ -860,13 +907,14 @@
   <div bind:this={notesArea} class="relative flex min-h-0 min-w-0 flex-1 flex-col bg-(--cal-bg)">
     {#if mobileShell}
       <div class="flex shrink-0 items-center gap-0 px-(--mobile-chrome-inset)" style:height={`${HEADER_H}px`}>
-        <div class="flex h-12 min-w-0 flex-1 items-center gap-1">
+        <div class="flex h-12 min-w-0 flex-1 items-center gap-0">
           <span class={MOBILE_CHROME_BUTTON_CLASS}><PanelLeft size={MOBILE_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
           <span class={MOBILE_CHROME_BUTTON_CLASS}><Book size={MOBILE_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
         </div>
-        <span class={MOBILE_CHROME_BUTTON_CLASS}><Share2 size={MOBILE_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
-        <span class={MOBILE_CHROME_BUTTON_CLASS}><Star size={MOBILE_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
-        <span class={MOBILE_CHROME_BUTTON_CLASS}><Ellipsis size={MOBILE_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
+        <!-- A phone does not start sharing a page, so its header has no share button. -->
+        {#each [Mic, Star, Ellipsis] as Icon, index (index)}
+          <span class={MOBILE_CHROME_BUTTON_CLASS}><Icon size={MOBILE_ICON_SIZE} strokeWidth={PAGE_ACTION_ICON_STROKE_WIDTH} /></span>
+        {/each}
       </div>
     {:else}
       <div class="flex shrink-0 items-center gap-1 px-3" style:height={`${HEADER_H}px`}>
@@ -892,12 +940,18 @@
             <span class="truncate">{pageName}</span>
             <WorkspaceBreadcrumbTerminalIcon kind="chevron" class="shrink-0 text-muted-foreground" />
           </span>
+          <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md"><WorkspaceBreadcrumbTerminalIcon kind="plus" /></span>
         </span>
         <span class="flex-1"></span>
         <span class="flex shrink-0 items-center gap-1">
-          <span class={PAGE_ACTION_CLASS}><Share2 class="size-4" strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
-          <span class={PAGE_ACTION_CLASS}><Star class="size-4" strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
-          <span class={PAGE_ACTION_CLASS}><Ellipsis class="size-4" strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
+          {#if canvasW >= EDITED_LABEL_MIN_W}
+            <span class="flex h-7 max-w-40 items-center rounded-md px-2 text-[0.8rem] text-foreground">
+              <span class="truncate">{t("notes.metadataEdited", t("notes.metadataJustNow"))}</span>
+            </span>
+          {/if}
+          {#each [Mic, Share2, Star, Ellipsis] as Icon, index (index)}
+            <span class={PAGE_ACTION_CLASS}><Icon class="size-4" strokeWidth={PAGE_ACTION_ICON_STROKE_WIDTH} /></span>
+          {/each}
           <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><Settings2 size={14} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
           <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><Settings size={14} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
         </span>
@@ -908,12 +962,21 @@
     <div bind:this={pageViewport} data-cursor="notes-page" class="relative min-h-0 flex-1 overflow-hidden">
       <div bind:this={pageContent} data-cursor={NOTES_PAGE_CONTENT_TARGET} style:transform={scrollPx > 0 ? `translateY(${-scrollPx}px)` : undefined}>
         <div class="mx-auto flex w-full max-w-208 flex-col pt-3 pb-12" style:padding-inline={`${editorPad}px`}>
-          <div class="min-w-0 pb-5">
+          <div class="min-w-0 pb-5" data-scene-hover="title">
+            <!-- A phone always shows the title's actions, and the desktop while the pointer is over the title. -->
+            <div class={cn("-ml-1.5 flex min-h-8 flex-wrap items-center gap-1.5", !mobileShell && !hovered("title") && "opacity-0")}>
+              {#each TITLE_ACTIONS as action (action.label)}
+                <span class={cn("inline-flex max-w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-[0.8rem] text-muted-foreground", mobileShell && "min-h-12")}>
+                  <action.Icon class="size-3.5" />
+                  <span class="truncate">{t(action.label)}</span>
+                </span>
+              {/each}
+            </div>
             <h1 class="notes-editor-page-title block w-full min-w-0 font-bold leading-[1.2] break-words text-foreground">{pageName}</h1>
           </div>
 
           <!-- The page's first line, a paragraph until Quote in its context menu turns it into a quote. -->
-          <div class="flex min-w-0 items-start gap-1 rounded-md py-0.5 pr-2">
+          <div data-scene-hover="block:quote" class={blockClass("quote")}>
             <div class="relative min-w-0 flex-1">
               <div class={cn(notesRichTextPreviewClass(quoteLineType), "overflow-visible")}>{quoteParts.before}<span bind:this={quoteWord} data-cursor="notes-quote-word" class={cn("relative", quoteWordSelected && "bg-(--selection-background)")}>{quoteParts.word}{#if quoteWordSelected}<span aria-hidden="true" class="pointer-events-none absolute top-full left-0 size-3 -translate-x-full rounded-full rounded-tr-none bg-(--selection-handle)"></span><span aria-hidden="true" class="pointer-events-none absolute top-full left-full size-3 rounded-full rounded-tl-none bg-(--selection-handle)"></span>{/if}</span>{quoteParts.after}</div>
             </div>
@@ -922,7 +985,7 @@
           <!-- The blocks below it, as the editor draws them while none is being edited. -->
           {#each PAGE_BLOCKS as block (block.text)}
             {@const marker = notesBlockMarker(block.type)}
-            <div class="flex min-w-0 items-start gap-1 rounded-md py-0.5 pr-2">
+            <div data-scene-hover={`block:${block.text}`} class={blockClass(block.text)}>
               {#if marker}
                 <div class="notes-editor-body-text min-w-5 shrink-0 select-none whitespace-nowrap py-1 text-right leading-normal text-muted-foreground">{marker}</div>
               {/if}
@@ -933,7 +996,7 @@
           {/each}
 
           <!-- The empty line below them, where the heading shortcut is typed, which turns into a heading once its space is. -->
-          <div class="flex min-w-0 items-start gap-1 rounded-md py-0.5 pr-2">
+          <div data-scene-hover="block:line" class={blockClass("line")}>
             <div class="relative min-w-0 flex-1" data-cursor="notes-line">
               <div class={notesRichTextPreviewClass(headingAdded ? NOTES_HEADING_TYPE : "paragraph")}>{ZERO_WIDTH_SPACE}{headingText}{#if headingCaretOn}<WelcomeCaret />{/if}</div>
             </div>
@@ -941,7 +1004,7 @@
 
           <!-- The paragraph Enter starts below the heading. -->
           {#if paragraphShown}
-            <div class="flex min-w-0 items-start gap-1 rounded-md py-0.5 pr-2">
+            <div data-scene-hover="block:paragraph" class={blockClass("paragraph")}>
               <div class="relative min-w-0 flex-1">
                 <div class={notesRichTextPreviewClass("paragraph")}>{ZERO_WIDTH_SPACE}{paragraphText}{#if paragraphCaretOn}<WelcomeCaret />{/if}</div>
               </div>
@@ -952,7 +1015,7 @@
           {#if slashLineShown && calloutAdded}
             <NotesCalloutEmbeddedRow layers={CALLOUT_LAYERS}>
               {#snippet body()}
-                <div class="notes-callout-surface flex min-w-0 items-start rounded-md pr-2">
+                <div data-scene-hover="block:slash" class={cn("notes-callout-surface flex min-w-0 items-start rounded-md pr-2", hovered("block:slash") && "bg-accent/50")}>
                   <span class="notes-callout-icon flex size-6 shrink-0 items-center justify-center rounded">
                     <NotesPageIcon icon={CALLOUT.icon} size={16} class="notes-callout-icon-glyph" />
                   </span>
@@ -963,7 +1026,7 @@
               {/snippet}
             </NotesCalloutEmbeddedRow>
           {:else if slashLineShown}
-            <div class="flex min-w-0 items-start gap-1 rounded-md py-0.5 pr-2">
+            <div data-scene-hover="block:slash" class={blockClass("slash")}>
               <div class="relative min-w-0 flex-1">
                 <div class={notesRichTextPreviewClass("paragraph")}><span bind:this={slashAnchor}>{ZERO_WIDTH_SPACE}</span>{lineText}{#if lineCaretOn}<WelcomeCaret />{/if}</div>
               </div>
@@ -971,38 +1034,40 @@
           {/if}
 
           <div bind:this={database} class="my-5 space-y-1">
-            <div class="flex items-center gap-2 px-1">
-              <span class="flex min-h-10 min-w-0 items-center truncate text-[1.4rem] leading-tight font-semibold">{t("vaultSetup.notes.database")}</span>
+            <div class="flex min-w-0 items-center gap-2 pl-1">
+              <span class="flex min-h-10 min-w-0 flex-1 items-center text-[1.4rem] leading-tight font-semibold"><span class="truncate">{t("vaultSetup.notes.database")}</span></span>
+              <span class="inline-flex h-8 shrink-0 items-center rounded px-2 text-muted-foreground"><Ellipsis class="size-3.5 shrink-0" strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
             </div>
 
-            <!-- The database toolbar: its views, its settings, and New. -->
-            <div class="flex flex-wrap items-center gap-1 py-1">
-              <span
-                data-scene-hover="tab:table"
-                class={cn(
-                  "inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[0.866667rem] font-medium",
-                  !boardActive ? "bg-accent text-foreground" : hovered("tab:table") ? "bg-accent/60 text-foreground" : "text-muted-foreground",
-                )}
-              >
-                <Table2 class="size-4" strokeWidth={TOOL_ICON_STROKE_WIDTH} />{t("notes.databaseViewTable")}
-              </span>
-              <span
-                data-cursor="notes-board-tab"
-                data-scene-hover="tab:board"
-                class={cn(
-                  "relative inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[0.866667rem] font-medium",
-                  boardActive ? "bg-accent text-foreground" : hovered("tab:board") ? "bg-accent/60 text-foreground" : "text-muted-foreground",
-                )}
-              >
-                <Columns3 class="size-4" strokeWidth={TOOL_ICON_STROKE_WIDTH} />{t("notes.databaseViewBoard")}
-              </span>
-              <span class="ml-auto flex items-center gap-1">
-                <span class="flex size-8 items-center justify-center rounded-md text-muted-foreground"><SlidersHorizontal class="size-4" strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
-                <span class="flex items-center rounded-md bg-primary text-primary-foreground">
-                  <span class="flex min-h-8 items-center rounded-l-md px-3 text-[0.866667rem] font-medium">{t("notes.databaseNew")}</span>
-                  <span class="h-5 w-px bg-primary-foreground/25"></span>
-                  <span class="flex min-h-8 items-center rounded-r-md px-1.5"><ChevronDown size={14} strokeWidth={2} /></span>
+            <!-- The database toolbar: its views and the button that adds one, its settings, and New. -->
+            <div class="flex min-w-0 flex-wrap items-center gap-1 py-1">
+              <span class="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+                <span
+                  data-scene-hover="tab:table"
+                  class={cn(
+                    "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[0.866667rem] font-medium",
+                    !boardActive ? "bg-accent text-foreground" : hovered("tab:table") ? "bg-accent/60 text-foreground" : "text-muted-foreground",
+                  )}
+                >
+                  <Table2 class="size-4" strokeWidth={TOOL_ICON_STROKE_WIDTH} />{t("notes.databaseViewTable")}
                 </span>
+                <span
+                  data-cursor="notes-board-tab"
+                  data-scene-hover="tab:board"
+                  class={cn(
+                    "relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[0.866667rem] font-medium",
+                    boardActive ? "bg-accent text-foreground" : hovered("tab:board") ? "bg-accent/60 text-foreground" : "text-muted-foreground",
+                  )}
+                >
+                  <Columns3 class="size-4" strokeWidth={TOOL_ICON_STROKE_WIDTH} />{t("notes.databaseViewBoard")}
+                </span>
+                <span class="inline-flex h-8 shrink-0 items-center rounded px-2 text-muted-foreground"><Plus class="size-3.5 shrink-0" strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
+              </span>
+              <span class="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground"><SlidersHorizontal class="size-4" /></span>
+              <span class="inline-flex shrink-0 items-center rounded-md bg-primary text-primary-foreground">
+                <span class="flex min-h-8 items-center rounded-l-md px-3 text-[0.866667rem] font-medium">{t("notes.databaseNew")}</span>
+                <span class="h-5 w-px bg-primary-foreground/25"></span>
+                <span class="inline-flex h-8 items-center rounded px-2"><ChevronDown class="size-3.5 shrink-0 text-muted-foreground" strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
               </span>
             </div>
 
@@ -1014,8 +1079,10 @@
                 style:visibility={boardShown >= 1 ? "hidden" : undefined}
                 style:opacity={boardShown > 0 ? 1 - boardShown : undefined}
               >
-                <CollectionRow template={TABLE_TEMPLATE} gutter={TABLE_GUTTER} header dividerTop>
-                  <div></div>
+                <CollectionRow template={TABLE_TEMPLATE} gutter={TABLE_GUTTER} header dividerTop data-scene-hover="row:header">
+                  <div class="flex items-center justify-center self-stretch">
+                    {#if mobileShell || hovered("row:header")}{@render selectionBox()}{/if}
+                  </div>
                   <div></div>
                   <CollectionCell class="gap-1.5">
                     {#if preferences.notesShowPropertyIcons}<CollectionPropertyIcon kind="title" class="size-3.5 shrink-0 text-muted-foreground" />{/if}
@@ -1025,7 +1092,7 @@
                     {#if preferences.notesShowPropertyIcons}<CollectionPropertyIcon kind="select" class="size-3.5 shrink-0 text-muted-foreground" />{/if}
                     <span class="truncate">{t("vaultSetup.notes.role")}</span>
                   </CollectionCell>
-                  <div class="grid min-h-(--collection-table-row-height) min-w-0 place-items-center self-stretch text-muted-foreground">
+                  <div class="grid min-h-(--collection-table-row-height) min-w-0 items-center justify-items-start self-stretch text-muted-foreground">
                     <span class="grid size-9 place-items-center"><Plus size={14} strokeWidth={1.75} class="size-3.5" /></span>
                   </div>
                 </CollectionRow>
@@ -1035,9 +1102,13 @@
                   {@const editing = added && nameFocused}
                   <CollectionRow template={TABLE_TEMPLATE} gutter={TABLE_GUTTER} data-scene-hover={`row:${row.key}`} style={rowStyle(row.key)}>
                     <div class="flex h-full items-center justify-center">
-                      {#if mobileShell || rowHovered(row.key)}<span class="grid size-4 shrink-0 place-items-center rounded-sm border border-foreground/25"></span>{/if}
+                      {#if mobileShell || rowHovered(row.key)}{@render selectionBox()}{/if}
                     </div>
-                    <div></div>
+                    <div class="flex items-center justify-center self-stretch">
+                      {#if mobileShell || rowHovered(row.key)}
+                        <span class="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground"><ChevronRight class="size-3.5" strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
+                      {/if}
+                    </div>
                     <CollectionCell data-scene-hover={`cell:${row.key}:name`} style={cellBackground(`cell:${row.key}:name`, added ? "name" : null)}>
                       <span class="flex h-8 w-full min-w-0 items-center rounded-sm border border-transparent px-1">
                         {#if editing}
@@ -1046,7 +1117,9 @@
                           <span class="truncate text-foreground">{characterName(row.key)}</span>
                         {/if}
                       </span>
-                      {#if !editing && !mobileShell && rowHovered(row.key)}
+                      {#if !editing && mobileShell}
+                        <span class="ml-1 flex h-6 shrink-0 items-center rounded-md border border-border bg-popover px-1.5 text-[0.75rem] text-popover-foreground">{t("collections.property.open")}</span>
+                      {:else if !editing && rowHovered(row.key)}
                         <span class="absolute top-1/2 right-1 z-10 flex h-6 -translate-y-1/2 items-center gap-1 rounded-md border border-border bg-popover px-1.5 text-[0.75rem] text-popover-foreground">
                           <PanelRight class="size-3.5" aria-hidden="true" /><span>{t("collections.property.open")}</span>
                         </span>
@@ -1085,38 +1158,38 @@
               <div
                 bind:this={boardViewport}
                 data-cursor="notes-board"
-                class="min-w-0 overflow-hidden @container [grid-area:1/1]"
+                class="min-w-0 overflow-hidden pt-2 @container [grid-area:1/1]"
                 style:visibility={boardShown <= 0 ? "hidden" : undefined}
                 style:opacity={boardShown > 0 && boardShown < 1 ? boardShown : undefined}
               >
                 <div bind:this={boardTrack} data-cursor={NOTES_BOARD_TRACK_TARGET} class="relative flex min-w-0 gap-3 py-2" style:transform={boardScrollPx > 0 ? `translateX(${-boardScrollPx}px)` : undefined}>
-                {#each columns as column (column.role)}
+                {#each columns as column (column.role ?? "empty")}
                   <div
-                    bind:this={boardColumns[column.role]}
+                    bind:this={boardColumns[column.role ?? "empty"]}
                     class="scene-board-column flex min-h-56 shrink-0 flex-col rounded-lg border border-transparent bg-muted/20 p-1"
                   >
                     <div class="flex min-h-10 min-w-0 items-center gap-2 px-2">
                       <span class="min-w-0 flex-1">{@render badge(column.role)}</span>
                       <span class="text-[0.8rem] text-muted-foreground tabular-nums">{formatNumber(localization.locale, column.cards.length)}</span>
-                      <span class="inline-flex size-8 shrink-0 items-center justify-center rounded text-muted-foreground"><Ellipsis class="size-3.5" strokeWidth={1.75} /></span>
+                      {@render actionsTrigger()}
                     </div>
-                    <div class="flex min-h-0 flex-1 flex-col gap-2 px-1 pb-1">
+                    <div class="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-1 pb-1 [scrollbar-gutter:stable]">
                       {#each column.cards as entry (entry.key)}
                         {@render card(entry)}
                       {:else}
                         <p class="rounded-md border border-dashed border-border px-3 py-5 text-[0.8rem] text-muted-foreground">{t("notes.databaseRowsEmpty")}</p>
                       {/each}
-                    </div>
-                    <div class="mt-1 shrink-0">
-                      <span
-                        data-scene-hover={`add-card:${column.role}`}
-                        class={cn(
-                          "flex min-h-(--collection-table-row-height) w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-collection",
-                          hovered(`add-card:${column.role}`) ? "bg-accent/40 text-foreground" : "text-muted-foreground",
-                        )}
-                      >
-                        <Plus class="size-4 shrink-0" /><span class="truncate">{t("notes.databaseBoardAddCard")}</span>
-                      </span>
+                      <div class="mt-1 shrink-0">
+                        <span
+                          data-scene-hover={`add-card:${column.role ?? "empty"}`}
+                          class={cn(
+                            "flex min-h-(--collection-table-row-height) w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-collection",
+                            hovered(`add-card:${column.role ?? "empty"}`) ? "bg-accent/40 text-foreground" : "text-muted-foreground",
+                          )}
+                        >
+                          <Plus class="size-4 shrink-0" /><span class="truncate">{t("notes.databaseBoardAddCard")}</span>
+                        </span>
+                      </div>
                     </div>
                   </div>
                 {/each}
@@ -1189,6 +1262,9 @@
         {/each}
       </div>
     </div>
+    <span class="flex min-h-(--panel-row-height) w-full shrink-0 items-center justify-between border-t border-border px-3 py-2 text-left">
+      {t("notes.slashClose")}<kbd class="text-panel-detail text-muted-foreground">Esc</kbd>
+    </span>
   </div>
 
   <!--
@@ -1282,7 +1358,7 @@
       <!-- The title bar's tabs, with the project's Notes showing, and its utilities, over the explorer and the page. -->
       <WelcomeTitleBar height={TOP_BAR_H} endPadding={TITLE_BAR_END_PX} tabs={titleTabs} />
       <div class="flex min-h-0 flex-1">
-        <WelcomeExplorer items={explorerItems} searchLabel={t("notes.searchLabel")} tools={EXPLORER_TOOLS} canvasWidth={canvasW} expanded={explorerExpanded} {hovered} />
+        <WelcomeExplorer items={explorerItems} searchLabel={t("notes.searchLabel")} tools={explorerTools} canvasWidth={canvasW} expanded={explorerExpanded} {hovered} />
         {@render notesPage()}
       </div>
     {/if}

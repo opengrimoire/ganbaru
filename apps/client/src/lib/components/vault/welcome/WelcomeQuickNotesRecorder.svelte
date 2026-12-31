@@ -10,7 +10,14 @@
    * default microphone, its ring following the voice's `level`, and its time counting `recordedMs` up to the longest a
    * recording may last. The microphone button, which stops it, is named for the pointer or finger.
    */
-  let { opacity, recordedMs, level, mobile }: { opacity: number; recordedMs: number; level: number; mobile: boolean } = $props();
+  let { opacity, recordedMs, level, mobile, hovered }: {
+    opacity: number;
+    recordedMs: number;
+    level: number;
+    mobile: boolean;
+    /** Whether the part of that name is under the desktop pointer. */
+    hovered: (name: string) => boolean;
+  } = $props();
 
   const { t } = getLocalization();
   const QUIET_SCALE = 0.82;
@@ -34,7 +41,7 @@
     </div>
     <p class="mt-2 text-sm text-muted-foreground tabular-nums">{formatPlaybackTime(recordedMs)} / {formatPlaybackTime(QUICK_NOTE_RECORDING_MAX_DURATION_MS)}</p>
     <div class="mt-4 flex w-full justify-end gap-2">
-      <span class={cn("flex items-center rounded-lg px-3 text-sm", mobile ? "h-11" : "h-9")}>{t("common.cancel")}</span>
+      <span data-scene-hover="recorder:cancel" class={cn("flex items-center rounded-lg px-3 text-sm", mobile ? "h-11" : "h-9", hovered("recorder:cancel") && "bg-accent")}>{t("common.cancel")}</span>
     </div>
   </div>
 </div>

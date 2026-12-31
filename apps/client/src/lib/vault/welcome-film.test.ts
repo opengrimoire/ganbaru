@@ -20,6 +20,7 @@ import {
   filmBreakTint,
   filmClockMinute,
   filmCursorScript,
+  filmEventFinishedAlert,
   filmEventPanelFrame,
   filmTouchScript,
   filmDayRails,
@@ -333,6 +334,13 @@ describe("the film's pause", () => {
     expect(filmPaused(FILM_BEATS.resumeAt)).toBe(false);
   });
 
+  it("alerts a phone of the finished event while the desktop shows its finished screen", () => {
+    expect(filmEventFinishedAlert(FILM_BEATS.eventEnd)).toBe(0);
+    expect(filmEventFinishedAlert(FILM_BEATS.resumeAt)).toBe(0);
+    expect(filmEventFinishedAlert(FILM_BEATS.eventOut)).toBe(1);
+    expect(filmEventFinishedAlert(FILM_BEATS.end)).toBe(0);
+  });
+
   it("shows a touch only while its tap lasts", () => {
     const end = FILM_BEATS.pauseStart;
     expect(filmTap(end - FILM_TAP_MS - 1, end)).toBe(0);
@@ -564,8 +572,7 @@ describe("the film's phone touch", () => {
   /** Each control the touch taps on a phone, the beat its tap lands on, and the beat that draws the control. */
   const taps = [
     { target: "panel-project", tap: FILM_BEATS.projectTap, shown: FILM_BEATS.panelOpen + FILM_SHEET_RISE_MS },
-    { target: "panel-group", tap: FILM_BEATS.groupTap, shown: FILM_BEATS.projectTap },
-    { target: "panel-project-pick", tap: FILM_BEATS.projectPick, shown: FILM_BEATS.groupTap },
+    { target: "panel-project-pick", tap: FILM_BEATS.projectPick, shown: FILM_BEATS.projectTap },
     { target: "panel-title", tap: FILM_BEATS.titleTap, shown: FILM_BEATS.panelOpen },
     { target: "panel-save", tap: FILM_BEATS.createSaved, shown: FILM_BEATS.panelOpen },
     { target: "phone-ring", tap: FILM_BEATS.pauseTap + FILM_TAP_MS, shown: FILM_BEATS.breakEnd },
@@ -588,13 +595,17 @@ describe("the film's phone touch", () => {
     }
   });
 
+  it("picks the project without tapping its group, since the phone's picker lists every group's projects", () => {
+    expect(script.some((entry) => entry.target === "panel-group")).toBe(false);
+  });
+
   it("presses wherever the phone's taps showed, and nowhere else outside the drag", () => {
     const { createStart, createEnd } = FILM_BEATS;
     for (let elapsed = 0; elapsed <= FILM_BEATS.end; elapsed += 10) {
       if (elapsed >= createStart && elapsed <= createEnd) continue;
       const { touches } = filmEventPanelFrame(elapsed, "Title");
       const tapped = Math.max(
-        filmPanelOpen(elapsed) ? Math.max(touches.project, touches.group, touches.projectPick, touches.title, touches.save) : 0,
+        filmPanelOpen(elapsed) ? Math.max(touches.project, touches.projectPick, touches.title, touches.save) : 0,
         filmTap(elapsed, FILM_BEATS.pauseTap + FILM_TAP_MS),
         filmTap(elapsed, FILM_BEATS.pauseStart),
         filmTap(elapsed, FILM_BEATS.resumeAt),

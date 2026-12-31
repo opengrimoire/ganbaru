@@ -10,8 +10,8 @@
  * the others. The tag bar's Journal then filters the notes down to the journal entries and gives the composer the
  * Journal tag's color and background, so "Take a note" now starts a journal entry in them. Today's date is typed as its
  * title and a voice recording added from the recorder, and it takes the first place among the journal entries. The
- * panel then closes back to the Calendar: by the Quick notes button again with a pointer, and on a phone by the bottom
- * bar's Calendar, which leaves the Quick notes page.
+ * panel then closes back to the Calendar: by its close button with a pointer, and on a phone by the bottom bar's
+ * Calendar, which leaves the Quick notes page.
  */
 
 import type { EventColor } from "$lib/calendar/types";
@@ -147,6 +147,27 @@ export const QUICK_NOTES_JOURNAL_NOTE = "journalToday" satisfies QuickNotesScene
 export const QUICK_NOTES_FILTERED_NOTES: readonly QuickNotesSceneNote[] = QUICK_NOTES_CAST
   .filter((card) => card.tag === QUICK_NOTES_FILTER_TAG)
   .map((card) => card.key);
+
+/** The actions a card shows under the pointer, in the card's order. */
+export const QUICK_NOTES_CARD_ACTIONS = ["pin", "color", "tag", "reminder", "archive", "trash", "copy"] as const;
+
+/** The tools at the start of the desktop editor's toolbar, before Undo and Redo, in the editor's order. */
+export const QUICK_NOTES_EDITOR_TOOLS = [
+  "formatting",
+  "color",
+  "tag",
+  "reminder",
+  "images",
+  "drawing",
+  "dictation",
+  "recording",
+  "checklist",
+  "archive",
+  "more",
+] as const;
+
+/** The tools at the start of a phone editor's bottom toolbar, before Undo, Redo, and the menu, in the editor's order. */
+export const QUICK_NOTES_PHONE_EDITOR_TOOLS = ["add", "color", "formatting", "dictation"] as const;
 
 /** The palette slots the accent color prefers, in order, so one taken by the default color or a tag has a fallback. */
 const ACCENT_PREFERENCES: readonly EventColor[] = [12, 11, 13, 4, 1, 18];
@@ -353,7 +374,7 @@ export const QUICK_NOTES_RECORDED_MS = 64_000;
  * is picked; the drawing button opens the drawing editor, the sketch is drawn, and its back arrow brings it into the
  * note; and Close closes the idea. The tag bar's Journal filters the notes, "Take a note" opens a journal entry, a
  * click on its title moves the caret there and the date is typed, the recording button opens the recorder until its
- * microphone button stops it, and Close closes the entry. The Quick notes button then closes the panel.
+ * microphone button stops it, and Close closes the entry. The panel's close button then closes it.
  */
 export const QUICK_NOTES_BEATS = filmBeats([
   ["openTap", 900],
@@ -490,7 +511,7 @@ export function quickNotesSceneStill(mobile: boolean): number {
   );
 }
 
-/** When the panel closes: on the Quick notes button's tap with a pointer, on the bottom bar Calendar's tap on a phone. */
+/** When the panel closes: on its close button's click with a pointer, on the bottom bar Calendar's tap on a phone. */
 export function quickNotesPanelClose(mobile: boolean): number {
   return quickNotesSceneBeats(mobile).panelCloseTap;
 }
@@ -619,6 +640,8 @@ export interface QuickNotesSceneEditor {
   /** Whether the caret shows in the title or in the body: steady while typed into, blinking after, and gone once another control takes focus. */
   titleCaret: boolean;
   bodyCaret: boolean;
+  /** Whether the body has the focus, which a phone's text formatting button needs. */
+  bodyFocused: boolean;
   /** How far the note has taken its tag's color and background, from 0 to 1: the idea from the pick, the journal entry from its start. */
   tagged: number;
   /** Whether the sketch has been brought into the note, and the voice recording added. */
@@ -641,19 +664,22 @@ export interface QuickNotesSceneTexts {
 export function quickNotesEditor(elapsed: number, mobile: boolean, texts: QuickNotesSceneTexts): QuickNotesSceneEditor | null {
   const beats = quickNotesSceneBeats(mobile);
   if (elapsed >= beats.composerTap && elapsed < beats.closeTap + QUICK_NOTES_EDITOR_FADE_MS) {
+    const bodyFocused = elapsed < beats.tagTap;
     return {
       note: QUICK_NOTES_IDEA_NOTE,
       opacity: overlayOpacity(elapsed, beats.composerTap, beats.closeTap),
       title: "",
       body: filmTyped(elapsed, texts.ideaBody, beats.bodyTypeStart, beats.bodyTypeEnd),
       titleCaret: false,
-      bodyCaret: elapsed < beats.tagTap && filmCaretOn(elapsed, beats.bodyTypeEnd),
+      bodyCaret: bodyFocused && filmCaretOn(elapsed, beats.bodyTypeEnd),
+      bodyFocused,
       tagged: easeInOutCubic(filmSpan(elapsed, beats.tagPick, beats.tagPick + QUICK_NOTES_RECOLOR_MS)),
       drawn: elapsed >= beats.doneTap,
       recorded: false,
     };
   }
   if (elapsed >= beats.journalComposerTap && elapsed < beats.journalCloseTap + QUICK_NOTES_EDITOR_FADE_MS) {
+    const bodyFocused = elapsed < beats.titleTap;
     const focusLeaves = mobile ? M.recordAddTap : beats.recordTap;
     return {
       note: QUICK_NOTES_JOURNAL_NOTE,
@@ -661,7 +687,8 @@ export function quickNotesEditor(elapsed: number, mobile: boolean, texts: QuickN
       title: filmTyped(elapsed, texts.journalTitle, beats.titleTypeStart, beats.titleTypeEnd),
       body: "",
       titleCaret: elapsed >= beats.titleTap && elapsed < focusLeaves && filmCaretOn(elapsed, beats.titleTypeEnd),
-      bodyCaret: elapsed < beats.titleTap && filmCaretOn(elapsed, beats.journalComposerTap),
+      bodyCaret: bodyFocused && filmCaretOn(elapsed, beats.journalComposerTap),
+      bodyFocused,
       tagged: 1,
       drawn: false,
       recorded: elapsed >= beats.stopTap,

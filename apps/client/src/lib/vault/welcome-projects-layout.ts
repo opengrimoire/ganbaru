@@ -3,7 +3,7 @@
  * sits, and where the project settings rest for each control, all from measured boxes in logical canvas pixels.
  */
 import { welcomeSwipeReach } from "./welcome-cursor";
-import { PROJECTS_PICKERS, type ProjectsScenePicker } from "./welcome-projects-scene";
+import { PROJECTS_SETTINGS_CONTROLS, type ProjectsSettingsControl } from "./welcome-projects-scene";
 import { welcomeSwipePlay, type WelcomeScrollPlay } from "./welcome-timeline";
 
 /** Room kept above or below a settings control once the settings scroll it into view. */
@@ -43,7 +43,7 @@ export interface ListLayout {
 export interface SettingsLayout {
   viewport: Box;
   contentHeight: number;
-  controls: Record<ProjectsScenePicker, Box>;
+  controls: Record<ProjectsSettingsControl, Box>;
   /** Save, when it ends the content and scrolls along as on a phone, or null when it stays below the viewport. */
   save: Box | null;
   durationMenuHeight: number;
@@ -112,7 +112,7 @@ export function projectsCellMenuPlace(input: {
 }
 
 /**
- * Where the settings rest for each picker's control: the least scroll from the one before, or from the top for the first,
+ * Where the settings rest for each control:the least scroll from the one before, or from the top for the first,
  * that brings it into view. The last control brings a Save that scrolls along into view too, since Save is tapped next.
  * A control that already shows whole where the settings rest keeps them there, so its scroll has nowhere to go. A phone's finger, with `touch`, swipes past the
  * least scroll by its reach of the settings' height when that keeps the control in view, as a person's stroke goes
@@ -121,15 +121,15 @@ export function projectsCellMenuPlace(input: {
 export function projectsSettingsOffsets(
   layout: SettingsLayout,
   touch = false,
-): Record<ProjectsScenePicker, number> {
+): Record<ProjectsSettingsControl, number> {
   const viewportHeight = layout.viewport.height;
   const maxScroll = Math.max(0, layout.contentHeight - viewportHeight);
   const clamp = (value: number) => Math.min(maxScroll, Math.max(0, value));
-  const offsets = {} as Record<ProjectsScenePicker, number>;
+  const offsets = {} as Record<ProjectsSettingsControl, number>;
   let previous = 0;
-  for (const target of PROJECTS_PICKERS) {
+  for (const target of PROJECTS_SETTINGS_CONTROLS) {
     const box = layout.controls[target];
-    const end = target === PROJECTS_PICKERS.at(-1) && layout.save ? layout.save : box;
+    const end = target === PROJECTS_SETTINGS_CONTROLS.at(-1) && layout.save ? layout.save : box;
     const bottom = end.top + end.height;
     const shows = box.top >= previous && bottom <= previous + viewportHeight;
     if (!shows) {
@@ -151,14 +151,14 @@ const SETTINGS_SKIP_PX = 0.5;
  * inside the settings' viewport, `extent` tall, pressing `anchor` of the way down; the desktop wheel keeps the beats.
  */
 export function projectsSettingsPlays(
-  offsets: Record<ProjectsScenePicker, number>,
+  offsets: Record<ProjectsSettingsControl, number>,
   extent: number,
   anchor: number,
   touch = false,
-): Record<ProjectsScenePicker, WelcomeScrollPlay> {
-  const plays = {} as Record<ProjectsScenePicker, WelcomeScrollPlay>;
+): Record<ProjectsSettingsControl, WelcomeScrollPlay> {
+  const plays = {} as Record<ProjectsSettingsControl, WelcomeScrollPlay>;
   let previous = 0;
-  for (const target of PROJECTS_PICKERS) {
+  for (const target of PROJECTS_SETTINGS_CONTROLS) {
     const next = offsets[target];
     const distance = Math.abs(next - previous);
     if (distance < SETTINGS_SKIP_PX) plays[target] = { kind: "skip" };

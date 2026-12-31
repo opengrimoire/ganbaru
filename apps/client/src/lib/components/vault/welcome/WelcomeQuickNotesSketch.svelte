@@ -14,7 +14,7 @@
    */
   let { progress = 1, pen = false, class: className }: { progress?: number; pen?: boolean; class?: string } = $props();
 
-  /** The pen's color and its size in the page's units, as the drawing editor's default pen draws them. */
+  /** The drawing editor's default pen color, and a size in the page's units among its thicker pens, so the sketch reads on a small card. */
   const INK = "#202124";
   const INK_WIDTH = 1.6;
 

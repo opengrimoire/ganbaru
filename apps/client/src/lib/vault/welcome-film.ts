@@ -30,8 +30,9 @@ const FILM_OPENING_BEATS = {
   createEnd: 1300,
   panelOpen: 1450,
   /**
-   * A tap on the project trigger opens the project picker, a tap on a group opens its projects, and a tap on a project
-   * picks it, which gives the event the project's color and Focus rhythm.
+   * A tap on the project trigger opens the project picker, resting on a group opens its projects on desktop, where a
+   * phone lists them from the start, and a tap on a project picks it, which gives the event the project's name, color,
+   * and Focus rhythm.
    */
   projectTap: 2450,
   groupTap: 3350,
@@ -471,8 +472,21 @@ export function filmRingMenuOpen(elapsed: number): boolean {
  * it and slides away once the tap on its Resume button lands, as the system closes it.
  */
 export function filmNotification(elapsed: number): number {
-  const shown = filmSpan(elapsed, FILM_BEATS.notificationIn, FILM_BEATS.notificationIn + FILM_NOTIFICATION_IN_MS);
-  const gone = filmSpan(elapsed, FILM_BEATS.resumeAt, FILM_BEATS.resumeAt + FILM_NOTIFICATION_OUT_MS);
+  return notificationSlide(elapsed, FILM_BEATS.notificationIn, FILM_BEATS.resumeAt);
+}
+
+/**
+ * How far a phone's alert for the finished event has come in at `elapsed`, from 0 hidden to 1 shown. A phone has no
+ * finished screen: its system shows this alert for as long as the desktop's screen stays.
+ */
+export function filmEventFinishedAlert(elapsed: number): number {
+  return notificationSlide(elapsed, FILM_BEATS.eventEnd, FILM_BEATS.eventOut);
+}
+
+/** A notification's slide in from `start` and away from `end`, from 0 hidden to 1 shown. */
+function notificationSlide(elapsed: number, start: number, end: number): number {
+  const shown = filmSpan(elapsed, start, start + FILM_NOTIFICATION_IN_MS);
+  const gone = filmSpan(elapsed, end, end + FILM_NOTIFICATION_OUT_MS);
   return easeInOutCubic(shown) * (1 - easeInOutCubic(gone));
 }
 
@@ -611,7 +625,6 @@ export function filmEventPanelFrame(elapsed: number, title: string): WelcomeEven
     caretOn: filmCaretOn(elapsed, FILM_BEATS.typeEnd),
     touches: {
       project: filmTap(elapsed, FILM_BEATS.projectTap),
-      group: filmTap(elapsed, FILM_BEATS.groupTap),
       projectPick: filmTap(elapsed, FILM_BEATS.projectPick),
       title: filmTap(elapsed, FILM_BEATS.titleTap),
       sheetDrag: 0,
@@ -680,9 +693,9 @@ export function filmCursorScript(): WelcomeCursorScript {
 
 /**
  * The phone's touch through the film, on the same taps the desktop pointer clicks: it presses on the empty morning and
- * drags the session out by its bottom edge, taps the project trigger once the sheet has risen, the project's group and
- * then the project in the picker, and taps in the title, then drops out of view to the keyboard while the title is typed
- * and comes back up to save. It then taps the Focus ring in the Calendar toolbar, its pause item, and Resume on the paused
+ * drags the session out by its bottom edge, taps the project trigger once the sheet has risen, the project in the phone's
+ * single list of groups and projects, and taps in the title, then drops out of view to the keyboard while the title is
+ * typed and comes back up to save. It then taps the Focus ring in the Calendar toolbar, its pause item, and Resume on the paused
  * notification. It is built on call for the same reason as {@link filmCursorScript}.
  */
 export function filmTouchScript(): WelcomeCursorScript {
@@ -701,8 +714,7 @@ export function filmTouchScript(): WelcomeCursorScript {
       press: { start: createStart, end: createEnd },
     },
     cursorClick("panel-project", FILM_BEATS.projectTap, { after: FILM_BEATS.panelOpen + FILM_SHEET_RISE_MS }),
-    cursorClick("panel-group", FILM_BEATS.groupTap, { after: FILM_BEATS.projectTap, anchor: [0.4, 0.5] }),
-    cursorClick("panel-project-pick", FILM_BEATS.projectPick, { after: FILM_BEATS.groupTap, anchor: [0.4, 0.5] }),
+    cursorClick("panel-project-pick", FILM_BEATS.projectPick, { after: FILM_BEATS.projectTap, anchor: [0.4, 0.5] }),
     cursorClick("panel-title", FILM_BEATS.titleTap, { after: FILM_BEATS.projectPick, anchor: [0.25, 0.5] }),
     keyboard,
     cursorClick("panel-save", FILM_BEATS.createSaved, cursorRise(keyboard)),

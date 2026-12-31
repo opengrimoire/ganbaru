@@ -17,7 +17,6 @@ import {
   blockingBrowserPage,
   blockingClock,
   blockingFocusing,
-  blockingFocusRemaining,
   blockingNotice,
   blockingPan,
   blockingPhase,
@@ -69,7 +68,8 @@ describe("welcome blocking scene", () => {
       kind: "block",
       app: "bluedit",
       reason: "focus",
-      minutesLeft: BLOCKING_EVENT.end - BLOCKING_EVENT.start,
+      phase: "focus",
+      minutesLeft: BLOCKING_RAIL.focus[0].end - BLOCKING_RAIL.focus[0].start,
     });
     expect(blockingBrowserPage(B.focusEnd - 1)).toMatchObject({ kind: "block", app: "y", reason: "focus" });
     expect(blockingBrowserPage(B.focusEnd)).toMatchObject({ kind: "feed", app: "y" });
@@ -93,16 +93,20 @@ describe("welcome blocking scene", () => {
     expect(blockingFocusing(B.yBlocked)).toBe(true);
   });
 
-  it("says the minutes left in Focus as the timer rounds them", () => {
+  it("says the minutes left in the running focus or break, never in the whole event", () => {
+    const longest = Math.max(...[...BLOCKING_RAIL.focus, ...BLOCKING_RAIL.breaks].map((span) => span.end - span.start));
+    const phases = new Set<string>();
     for (const elapsed of moments()) {
       const page = blockingBrowserPage(elapsed);
-      if (page.kind === "block" && page.reason === "focus") {
-        expect(page.minutesLeft).toBe(Math.ceil(blockingFocusRemaining(elapsed) / 60));
-        expect(page.minutesLeft).toBeGreaterThan(0);
-      }
+      if (page.kind !== "block" || page.reason !== "focus") continue;
+      const clock = blockingClock(elapsed);
+      const spans = page.phase === "break" ? BLOCKING_RAIL.breaks : BLOCKING_RAIL.focus;
+      expect(spans.some((span) => clock >= span.start && clock < span.end)).toBe(true);
+      expect(page.minutesLeft).toBeGreaterThan(0);
+      expect(page.minutesLeft).toBeLessThanOrEqual(longest);
+      phases.add(page.phase);
     }
-    expect(blockingFocusRemaining(0)).toBe((BLOCKING_EVENT.end - BLOCKING_EVENT.start) * 60);
-    expect(blockingFocusRemaining(B.focusEnd)).toBe(0);
+    expect([...phases].sort()).toEqual(["break", "focus"]);
   });
 
   it("sends Egogram Home during the event and lets it open after", () => {
@@ -158,7 +162,7 @@ describe("welcome blocking scene", () => {
     expect(blockingPhase(B.focusStart - 1)).toBeNull();
     expect(blockingPhase(B.focusEnd)).toBeNull();
     const [first] = BLOCKING_RAIL.focus;
-    expect(blockingPhase(B.focusStart)).toEqual({ remainingSeconds: (first.end - first.start) * 60, totalSeconds: (first.end - first.start) * 60 });
+    expect(blockingPhase(B.focusStart)).toEqual({ kind: "focus", remainingSeconds: (first.end - first.start) * 60, totalSeconds: (first.end - first.start) * 60 });
     for (const elapsed of moments()) {
       const phase = blockingPhase(elapsed);
       expect(phase !== null).toBe(blockingFocusing(elapsed));
@@ -171,7 +175,7 @@ describe("welcome blocking scene", () => {
     const pause = BLOCKING_RAIL.breaks[0];
     const inBreak = moments(1).find((elapsed) => blockingClock(elapsed) >= pause.start && blockingClock(elapsed) < pause.end);
     expect(inBreak).toBeDefined();
-    expect(blockingPhase(inBreak ?? 0)?.totalSeconds).toBe((pause.end - pause.start) * 60);
+    expect(blockingPhase(inBreak ?? 0)).toMatchObject({ kind: "break", totalSeconds: (pause.end - pause.start) * 60 });
   });
 
   it("keeps every animated value between 0 and 1", () => {

@@ -2,14 +2,15 @@
   import Ban from "@lucide/svelte/icons/ban";
   import Check from "@lucide/svelte/icons/check";
   import Bell from "@lucide/svelte/icons/bell";
-  import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Clock4 from "@lucide/svelte/icons/clock-4";
   import Music from "@lucide/svelte/icons/eighth-notes";
   import Lock from "@lucide/svelte/icons/lock";
+  import Monitor from "@lucide/svelte/icons/monitor";
   import Plus from "@lucide/svelte/icons/plus";
   import Repeat from "@lucide/svelte/icons/repeat";
   import Search from "@lucide/svelte/icons/search";
+  import Smartphone from "@lucide/svelte/icons/smartphone";
   import SquareDashedPlus from "@lucide/svelte/icons/square-dashed-plus";
   import Timer from "@lucide/svelte/icons/timer";
   import Users from "@lucide/svelte/icons/users";
@@ -17,7 +18,9 @@
   import { untrack, type Component } from "svelte";
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import StarredIconBadge from "$lib/components/ui/StarredIconBadge.svelte";
+  import SheetGrabber from "$lib/components/ui/SheetGrabber.svelte";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
+  import { MUSIC_OUTPUT_DEVICES, UNSET_MUSIC_OUTPUT_DEVICE, musicOutputDeviceLabelKey } from "$lib/music/output-device";
   import { displayCanonicalTime } from "$lib/components/calendar/event-panel/date-time-controller.svelte";
   import { PANEL_MAX_WIDTH } from "$lib/components/calendar/event-panel/geometry-controller.svelte";
   import {
@@ -69,12 +72,13 @@
 
   /**
    * The event panel of the welcome scenes, drawn with the event panel's own classes: it opens on an event, where a
-   * project is picked from the project picker, which gives the event the project's color, Focus rhythm, and music, a
-   * title may be typed and the Music section opened with its rows' playlist pickers, and the event is saved. On
+   * project is picked from the project picker, which gives the event the project's name, color, Focus rhythm, and
+   * music, a title may be typed over that name and the Music section opened with its rows' playlist pickers, and the
+   * event is saved. On
    * desktop the panel floats over the Calendar as it would in a window the size of the canvas, with the picker's
    * dropdown and its projects flyout, except that where the Calendar would center it, the scene keeps it to the right
    * so the event stays in view; on a phone it is the bottom sheet, risen to its peek over the grid with Save in its
-   * header, with the picker's full screen dialog.
+   * header, with the picker's full screen dialog, one list of every group and its projects.
    * Every frame is a function of `frame`, which the scene computes from its time.
    */
   let {
@@ -179,9 +183,10 @@
   const pane = $derived(frame.pane);
   const picked = $derived(frame.picked);
   const typed = $derived(frame.typed);
+  /** The name the picked project gives the event until one is typed over it: the project's own. */
+  const defaultName = $derived(picked ? pickedProject.label : "");
   const typing = $derived(frame.typing);
   const caretOn = $derived(frame.caretOn);
-  const groupTouch = $derived(frame.touches.group);
   const pickTouch = $derived(frame.touches.projectPick);
   const saveTouch = $derived(frame.touches.save);
   const music = $derived(frame.music);
@@ -440,8 +445,8 @@
   /** The floating panel is placed from its measured height, so it stays hidden until its first measure. */
   const placed = $derived(mobileLayout ? peekHeight > 0 : naturalHeight > 0);
   const pickerOpen = $derived(pane !== null);
-  /** The group row stays highlighted from its tap while its projects are open; the project row while it is tapped. */
-  const groupHighlighted = $derived(groupTouch > 0 || pane === "projects" || hovered === "panel-group");
+  /** The desktop picker's group row stays highlighted while its projects are open; the project row while it is pressed. */
+  const groupHighlighted = $derived(pane === "projects" || hovered === "panel-group");
   const projectHighlighted = $derived(pickTouch > 0 || hovered === "panel-project-pick");
 </script>
 
@@ -458,20 +463,37 @@
   </div>
 {/snippet}
 
-{#snippet pickerFooter(label: string, mobile: boolean)}
-  <div class={cn("relative z-10 shrink-0 bg-popover", mobile ? "max-h-[55%] overflow-y-auto overscroll-contain p-2" : "p-1.5")}>
+{#snippet groupRowContent(group: WelcomeEventPanelPickerRow)}
+  <ProjectAvatar place={{ name: group.label, color: group.color }} size={PICKER_AVATAR_SIZE} class="shrink-0" />
+  <span class="truncate">{group.label}</span>
+  <span class="flex items-center justify-end self-stretch">
+    <ChevronRight size={PICKER_GLYPH_SIZE} strokeWidth={PICKER_ICON_STROKE_WIDTH} class="size-4 text-popover-foreground/60" />
+  </span>
+{/snippet}
+
+{#snippet footerButton(label: string)}
+  <div class={cn("flex min-w-0 flex-1 items-center justify-center gap-1.5 px-1 text-popover-foreground", mobileLayout ? "min-h-12 rounded-xl text-base" : "min-h-8 rounded-floating-item")}>
+    <Plus size={PICKER_GLYPH_SIZE} strokeWidth={PICKER_ICON_STROKE_WIDTH} class="shrink-0" />
+    <span class="truncate">{label}</span>
+  </div>
+{/snippet}
+
+<!-- The footer of the groups: a new group or a new project outside every group. -->
+{#snippet groupsFooter()}
+  <div class={cn("relative z-10 shrink-0 bg-popover", mobileLayout ? "p-2" : "p-1.5")}>
     <div class="pointer-events-none absolute left-1.5 right-1.5 top-0 border-t border-border/70"></div>
-    <div class={cn("menu-item justify-center", mobile && "min-h-12 rounded-xl text-sm")}>
-      <Plus size={mobile ? 18 : 13} strokeWidth={PICKER_ICON_STROKE_WIDTH} />
-      <span>{label}</span>
+    <div class={cn("flex items-center", mobileLayout ? "min-h-12" : "min-h-8")}>
+      {@render footerButton(t("calendar.eventPanel.newGroup"))}
+      <div class="mx-1 h-5 border-l border-border/70"></div>
+      {@render footerButton(t("calendar.eventPanel.newProject"))}
     </div>
   </div>
 {/snippet}
 
-{#snippet projectRow(project: WelcomeEventPanelPickerRow, mobile: boolean)}
+{#snippet projectRow(project: WelcomeEventPanelPickerRow)}
   <div
     data-cursor={project.id === pickedProject.id ? "panel-project-pick" : undefined}
-    class={cn("menu-item relative flex gap-2 text-popover-foreground", mobile && "min-h-12 px-3 text-sm")}
+    class={cn("menu-item relative flex gap-2 text-popover-foreground", mobileLayout && "min-h-12 px-3 pl-9.5 text-base")}
     data-highlighted={project.id === pickedProject.id && projectHighlighted ? "" : undefined}
   >
     <StarredIconBadge>
@@ -491,8 +513,9 @@
     {#if mobileLayout}
       <!-- The sheet's header: the grabber, then close and Save. -->
       <div bind:offsetHeight={barHeight} class="sticky top-0 z-10 shrink-0" style="background-color: var(--panel-bg);">
-        <div class="flex justify-center pt-2 pb-1.5">
-          <div data-cursor="panel-grabber" class="h-1 w-9 rounded-full bg-muted-foreground/40"></div>
+        <div class="relative">
+          <SheetGrabber surface="var(--panel-bg)" />
+          <span data-cursor="panel-grabber" class="absolute inset-y-0 left-1/2 w-9 -translate-x-1/2"></span>
         </div>
         <div class="flex items-center gap-1 px-1">
           <div class="panel-chrome flex h-12 w-12 shrink-0 items-center justify-center rounded-floating-item text-muted-foreground">
@@ -502,7 +525,7 @@
           <div class="flex h-12 shrink-0 items-center pl-1 pr-3">
             <span
               data-cursor="panel-save"
-              class="relative rounded-full bg-foreground px-6 py-2 text-[0.866667rem] font-medium text-background"
+              class="relative flex h-(--sheet-pill-height) items-center rounded-full bg-foreground px-6 text-[0.866667rem] font-medium text-background"
               style:transform={filmPressTransform(saveTouch)}
             >
               {t("common.save")}
@@ -533,9 +556,9 @@
                 <div
                   class={cn(
                     "w-full overflow-hidden whitespace-pre bg-transparent py-0.5 text-[1rem] font-semibold",
-                    typed ? "text-foreground" : "text-event-panel-placeholder",
+                    typed || defaultName ? "text-foreground" : "text-event-panel-placeholder",
                   )}
-                >{#if typed}{typed}{:else if !typing}{t("calendar.eventPanel.titlePlaceholder")}{/if}{#if typing && caretOn}<WelcomeCaret />{/if}{#if typing && !typed && !caretOn}&#8203;{/if}</div>
+                >{#if typed}{typed}{:else if defaultName}<span class={cn(typing && "bg-(--selection-background)")}>{defaultName}</span>{:else if !typing}{t("calendar.eventPanel.titlePlaceholder")}{/if}{#if typing && caretOn && (typed || !defaultName)}<WelcomeCaret />{/if}{#if typing && !typed && !defaultName && !caretOn}&#8203;{/if}</div>
               </div>
               <div class={cn("event-identity-controls flex items-center", mobileLayout ? "gap-1" : "gap-2.5")}>
                 <div
@@ -629,7 +652,7 @@
                   <div
                     data-control
                     class={cn(
-                      "flex w-10 shrink-0 items-center justify-center",
+                      "section-toggle flex w-10 shrink-0 items-center justify-center",
                       enabled ? "bg-black/3 text-foreground dark:bg-black/30" : "text-muted-foreground/50",
                     )}
                   >
@@ -650,7 +673,7 @@
                   <div
                     data-control
                     class={cn(
-                      "flex w-10 shrink-0 items-center justify-center",
+                      "section-toggle flex w-10 shrink-0 items-center justify-center",
                       musicOn ? "bg-black/3 text-foreground dark:bg-black/30" : "text-muted-foreground/50",
                     )}
                   >
@@ -665,6 +688,24 @@
                   {#if music}
                     <div bind:offsetHeight={musicBodyHeight} class="music-body py-2.5 pl-1" style="background-color: var(--panel-bg);">
                       <div class={cn("music-grid", showSounds && "phase-columns")}>
+                        <span class="col-span-full truncate text-[0.8rem] text-foreground">{t("calendar.eventPanel.musicPlaysOn")}</span>
+                        <div class="col-span-full grid grid-cols-2 gap-2">
+                          {#each MUSIC_OUTPUT_DEVICES as device (device)}
+                            {@const DeviceIcon = device === "mobile" ? Smartphone : Monitor}
+                            <div
+                              data-control
+                              class={cn(
+                                "flex h-(--control-height) min-w-0 items-center gap-2 rounded px-2.5 text-left text-[0.8rem]",
+                                device === UNSET_MUSIC_OUTPUT_DEVICE
+                                  ? "bg-black/5 text-event-panel-input-text dark:bg-black/15"
+                                  : "bg-black/2.5 text-muted-foreground dark:bg-black/7.5",
+                              )}
+                            >
+                              <DeviceIcon size={MUSIC_ICON_SIZE} strokeWidth={MUSIC_ICON_STROKE_WIDTH} class="shrink-0 text-muted-foreground" />
+                              <span class="min-w-0 flex-1 truncate">{t(musicOutputDeviceLabelKey(device))}</span>
+                            </div>
+                          {/each}
+                        </div>
                         {#each music.rows as row (row.phase)}
                           <span class="music-label truncate text-[0.8rem] text-foreground">{phaseLabel(row.phase)}</span>
                           <div bind:this={musicTriggers[row.phase]} data-control data-cursor={`panel-playlist-${row.phase}`} class={MUSIC_TRIGGER_CLASS}>
@@ -727,21 +768,14 @@
   </div>
 
   {#if pickerOpen && mobileLayout}
-    <!-- The picker's full screen dialog: the groups, then the tapped group's projects. -->
+    <!-- The picker's full screen dialog: one list of the groups, each with its projects under it. -->
     <div class="absolute inset-0 z-80 box-border flex items-stretch justify-center p-2">
       <div class="surface-backdrop absolute inset-0"></div>
       <div class="relative z-10 h-full min-h-0 w-full max-w-xl">
         <div class="project-picker-panel surface-floating flex h-full min-h-0 w-full flex-col overflow-hidden rounded-2xl">
           <div class="border-b border-border/70 p-2">
             <div class="flex min-h-14 items-center gap-1">
-              {#if pane === "projects"}
-                <div class="flex min-h-12 min-w-12 items-center justify-center rounded-xl">
-                  <ChevronLeft size={22} strokeWidth={PICKER_ICON_STROKE_WIDTH} />
-                </div>
-              {/if}
-              <h2 class="min-w-0 flex-1 truncate px-2 text-base font-semibold">
-                {pane === "projects" ? pickedGroup.label : t("projects.navigator.pickerLabel")}
-              </h2>
+              <h2 class="min-w-0 flex-1 truncate px-2 text-base font-semibold">{t("projects.navigator.pickerLabel")}</h2>
               <div class="flex min-h-12 min-w-12 items-center justify-center rounded-xl">
                 <X size={22} strokeWidth={PICKER_ICON_STROKE_WIDTH} />
               </div>
@@ -751,29 +785,30 @@
           <div class="relative min-h-0 flex-1">
             <div class="hide-scrollbar h-full min-h-0 overflow-hidden overscroll-contain px-1 py-2">
               <div class="grid px-1">
-                {#if pane === "projects"}
-                  {#each pickerProjects as project (project.id)}
-                    <div class="px-1">{@render projectRow(project, true)}</div>
-                  {/each}
-                {:else}
-                  {#each pickerGroups as group (group.id)}
-                    <div class="px-1">
-                      <div
-                        data-cursor={group.id === pickedGroup.id ? "panel-group" : undefined}
-                        class="menu-item relative grid min-h-12 grid-cols-[1.125rem_minmax(0,1fr)_1.5rem] gap-2 px-3"
-                        data-highlighted={group.id === pickedGroup.id && groupHighlighted ? "" : undefined}
-                      >
+                {#each pickerGroups as group (group.id)}
+                  <div class="px-1">
+                    <div class="flex items-center">
+                      <div class="menu-item relative min-h-12 min-w-0 flex-1 gap-2 px-3 text-base">
                         <ProjectAvatar place={{ name: group.label, color: group.color }} size={PICKER_AVATAR_SIZE} class="shrink-0" />
-                        <span class="truncate text-sm">{group.label}</span>
-                        <ChevronRight size={18} strokeWidth={PICKER_ICON_STROKE_WIDTH} class="justify-self-end text-popover-foreground/60" />
+                        <span class="min-w-0 flex-1 truncate">{group.label}</span>
                       </div>
+                      <span class="flex size-12 shrink-0 items-center justify-center rounded-xl text-popover-foreground/60">
+                        <Plus size={PICKER_GLYPH_SIZE} strokeWidth={PICKER_ICON_STROKE_WIDTH} />
+                      </span>
                     </div>
-                  {/each}
-                {/if}
+                    {#if group.id === pickedGroup.id}
+                      <div class="grid">
+                        {#each pickerProjects as project (project.id)}
+                          {@render projectRow(project)}
+                        {/each}
+                      </div>
+                    {/if}
+                  </div>
+                {/each}
               </div>
             </div>
           </div>
-          {@render pickerFooter(pane === "projects" ? t("calendar.eventPanel.createProject") : t("calendar.eventPanel.createGroup"), true)}
+          {@render groupsFooter()}
         </div>
       </div>
     </div>
@@ -798,15 +833,11 @@
                       class="menu-item relative grid grid-cols-[1rem_minmax(0,1fr)_1rem] gap-2"
                       data-highlighted={groupHighlighted ? "" : undefined}
                     >
-                      <ProjectAvatar place={{ name: group.label, color: group.color }} size={PICKER_AVATAR_SIZE} class="shrink-0" />
-                      <span class="truncate">{group.label}</span>
-                      <ChevronRight size={13} strokeWidth={PICKER_ICON_STROKE_WIDTH} class="justify-self-end text-popover-foreground/60" />
+                      {@render groupRowContent(group)}
                     </div>
                   {:else}
                     <div class="menu-item grid grid-cols-[1rem_minmax(0,1fr)_1rem] gap-2">
-                      <ProjectAvatar place={{ name: group.label, color: group.color }} size={PICKER_AVATAR_SIZE} class="shrink-0" />
-                      <span class="truncate">{group.label}</span>
-                      <ChevronRight size={13} strokeWidth={PICKER_ICON_STROKE_WIDTH} class="justify-self-end text-popover-foreground/60" />
+                      {@render groupRowContent(group)}
                     </div>
                   {/if}
                 </div>
@@ -814,7 +845,7 @@
             </div>
           </div>
         </div>
-        {@render pickerFooter(t("calendar.eventPanel.createGroup"), false)}
+        {@render groupsFooter()}
       </div>
     </div>
     {#if pane === "projects"}
@@ -823,13 +854,17 @@
           <div class="hide-scrollbar h-full min-h-0 overflow-hidden px-1 py-1">
             <div class="grid">
               {#each pickerProjects as project (project.id)}
-                {@render projectRow(project, false)}
+                {@render projectRow(project)}
               {/each}
             </div>
           </div>
         </div>
-        <div bind:offsetHeight={flyoutFooterHeight}>
-          {@render pickerFooter(t("calendar.eventPanel.createProject"), false)}
+        <div bind:offsetHeight={flyoutFooterHeight} class="relative z-10 shrink-0 bg-popover p-1.5">
+          <div class="pointer-events-none absolute left-1.5 right-1.5 top-0 border-t border-border/70"></div>
+          <div class="menu-item justify-center">
+            <Plus size={PICKER_GLYPH_SIZE} strokeWidth={PICKER_ICON_STROKE_WIDTH} class="shrink-0" />
+            <span class="truncate">{t("calendar.eventPanel.newProject")}</span>
+          </div>
         </div>
       </div>
     {/if}
@@ -859,7 +894,6 @@
               <span class="min-w-0 flex-1 truncate font-medium">{option.name}</span>
               {#if chosen}<Check size={14} />{/if}
               <span class="shrink-0 text-panel-detail tabular-nums text-muted-foreground">{formatNumber(localization.locale, option.count)}</span>
-              
             </div>
           {/each}
         </div>
@@ -882,8 +916,17 @@
     overflow: hidden;
   }
 
+  .panel-root[data-mobile="true"] {
+    --sheet-touch-height: 3rem;
+    --sheet-pill-height: 2.375rem;
+  }
+
   .panel-root[data-mobile="true"] [data-control] {
-    min-height: 3rem;
+    min-height: var(--sheet-touch-height);
+  }
+
+  .panel-root[data-mobile="true"] .section-toggle {
+    width: var(--sheet-touch-height);
   }
 
   .panel-root[data-mobile="true"] .event-identity-controls .event-identity-trigger {

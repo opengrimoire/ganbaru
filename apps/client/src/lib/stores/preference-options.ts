@@ -139,7 +139,7 @@ export const FOCUS_BREAK_END_ESC_PRESS_OPTIONS = Object.freeze([1, 3, 10, 20, 50
 export type FocusBreakEndEscPresses =
   | (typeof FOCUS_BREAK_END_ESC_PRESS_OPTIONS)[number]
   | null;
-export const DEFAULT_FOCUS_BREAK_END_ESC_PRESSES: FocusBreakEndEscPresses = 10;
+export const DEFAULT_FOCUS_BREAK_END_ESC_PRESSES = 10 satisfies FocusBreakEndEscPresses;
 export const FOCUS_BREAK_EXTENSION_LIMIT_OPTIONS = Object.freeze([1, 3, 5, 10, 15] as const);
 export type FocusBreakExtensionLimit =
   | (typeof FOCUS_BREAK_EXTENSION_LIMIT_OPTIONS)[number]

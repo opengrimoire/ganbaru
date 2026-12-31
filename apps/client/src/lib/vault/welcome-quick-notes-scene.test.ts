@@ -362,6 +362,8 @@ describe("welcome quick notes scene", () => {
       expect(quickNotesEditor(beats.closeTap, mobile, TEXTS)?.recorded).toBe(false);
       expect(quickNotesEditor(beats.closeTap + QUICK_NOTES_EDITOR_FADE_MS, mobile, TEXTS)).toBeNull();
       expect(quickNotesEditor(beats.tagTap, mobile, TEXTS)?.bodyCaret).toBe(false);
+      expect(quickNotesEditor(beats.tagTap - 1, mobile, TEXTS)?.bodyFocused).toBe(true);
+      expect(quickNotesEditor(beats.tagTap, mobile, TEXTS)?.bodyFocused).toBe(false);
       const frames = moments(beats.tagTap - beats.bodyTypeEnd).map((offset) => quickNotesEditor(beats.bodyTypeEnd + offset, mobile, TEXTS));
       expect(frames.some((frame) => frame?.bodyCaret === false)).toBe(true);
       expect(frames.some((frame) => frame?.bodyCaret === true)).toBe(true);
@@ -380,6 +382,8 @@ describe("welcome quick notes scene", () => {
       expect(opened?.titleCaret).toBe(false);
       const tapped = quickNotesEditor(beats.titleTap, mobile, TEXTS);
       expect(tapped?.bodyCaret).toBe(false);
+      expect(quickNotesEditor(beats.titleTap - 1, mobile, TEXTS)?.bodyFocused).toBe(true);
+      expect(tapped?.bodyFocused).toBe(false);
       expect(tapped?.titleCaret).toBe(true);
       expect(quickNotesEditor(beats.titleTypeStart, mobile, TEXTS)?.title).toBe("");
       const typed = quickNotesEditor(beats.titleTypeEnd, mobile, TEXTS);

@@ -14,7 +14,7 @@
   /**
    * Canvas geometry in logical pixels: a width and a height the room chooses between these bounds. A desktop's smallest
    * width keeps the builder's folder tree beside the review, and the smallest height keeps a row of playlist cards in
-   * view under the review's player, or a phone's folder tree under its Add to playlist button.
+   * view under the review's player, or a phone's Save and continue under its Add to playlist button.
    */
   const MIN_CANVAS_W = mobileShell ? WELCOME_MIN_CANVAS_W : 640;
   const MAX_CANVAS_W = 920;
@@ -46,9 +46,11 @@
   import PauseIcon from "@lucide/svelte/icons/pause";
   import Pencil from "@lucide/svelte/icons/pencil";
   import PlayIcon from "@lucide/svelte/icons/play";
+  import Plus from "@lucide/svelte/icons/plus";
   import RadioTower from "@lucide/svelte/icons/radio-tower";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import Repeat from "@lucide/svelte/icons/repeat";
+  import Scissors from "@lucide/svelte/icons/scissors";
   import Search from "@lucide/svelte/icons/search";
   import Shuffle from "@lucide/svelte/icons/shuffle";
   import SkipBack from "@lucide/svelte/icons/skip-back";
@@ -123,6 +125,7 @@
     musicEventDrawnIn,
     musicEventPanelFrame,
     musicEventRail,
+    musicFolderTracks,
     musicItemReviewed,
     musicNotification,
     musicNowPlaying,
@@ -133,14 +136,17 @@
     musicPlaylistSheet,
     musicProjectPicked,
     musicRailRecorded,
+    musicReviewGroups,
     musicReviewItem,
+    musicReviewOpenHeading,
     musicReviewProgress,
     musicReviewProgressOfTrack,
-    musicSceneSources,
+    musicReviewTreeScroll,
     musicTracks,
     musicTypedTitle,
+    type MusicReviewFolder,
+    type MusicReviewGroup,
     type MusicScenePlaylist,
-    type MusicSceneSource,
     type MusicSceneTrack,
   } from "$lib/vault/welcome-music-scene";
 
@@ -193,10 +199,8 @@
   /** The phone player's skip and play icons. */
   const PHONE_TRANSPORT_ICON_SIZE = 28;
 
-  /** The share of the window the review takes beside the folder tree, as the builder's columns divide it. */
-  const REVIEW_WIDTH_SHARE = 2 / 2.72;
-  /** Below this width the review tightens its padding, as the review does. */
-  const NARROW_REVIEW_W = 620;
+  /** The shape of a video's thumbnail in the review; a track's artwork is square. */
+  const VIDEO_RATIO = 16 / 9;
   /** The room a phone's bottom sheet leaves above itself, and the share of the rest it rises to. */
   const SHEET_TOP_REM = 2.5;
   const SHEET_PEEK_RATIO = 0.6;
@@ -247,7 +251,7 @@
 
   /** The cards of the review's playlists, the two the scene uses first so they stay in view on a short builder. */
   const CARD_ORDER: readonly MusicScenePlaylist[] = ["workFocus", "breakCalm", "workGanbare", "breakActive"];
-  const SOURCES = musicSceneSources(mobileShell);
+  const REVIEW_GROUPS = musicReviewGroups(mobileShell);
 
   const now = new Date();
   const sceneDate = filmWorkday(now);
@@ -272,11 +276,15 @@
     }
     return { left: 0, top: 0, width: canvasW, height: canvasH - BOTTOM_BAR_H };
   });
-  const narrowReview = $derived((mobileShell ? canvasW : panelFrame.width * REVIEW_WIDTH_SHARE) < NARROW_REVIEW_W);
   /** The builder's tab strip, whose end fades where its tabs run past it. */
   let tabsRoom = $state(0);
   let tabsWidth = $state(0);
   const tabsOverflow = $derived(tabsWidth > tabsRoom);
+  /** The room of the review tree's open list, and the height of one of its rows. */
+  let treeRoom = $state(0);
+  let treeRowHeight = $state(0);
+  const openHeading = $derived(musicReviewOpenHeading(elapsed, mobileShell));
+  const treeScroll = $derived(musicReviewTreeScroll(elapsed, mobileShell, treeRoom, treeRowHeight));
   /** The control the desktop pointer is on; a phone's touch hovers nothing. */
   const hovered = $derived(mobileShell ? null : welcomeCursorHovered(MUSIC_CURSOR_SCRIPT, elapsed));
   const reviewItem = $derived(musicReviewItem(elapsed, mobileShell));
@@ -346,8 +354,18 @@
     return { icon: playlistIcon(key), name: playlistName(key) };
   }
 
-  function sourceName(source: MusicSceneSource): string {
-    return source === "local" ? t("music.builder.localMusic") : t("music.builder.youtube");
+  /** A folder's name in the review tree; the linked local folder is the system's own music folder. */
+  function folderName(folder: MusicReviewFolder): string {
+    switch (folder) {
+      case "local": return t("music.title");
+      case "youtube": return t("music.builder.youtube");
+      case "spotify": return t("music.builder.spotify");
+    }
+  }
+
+  /** How many tracks a heading of the review tree holds in its folders. */
+  function groupCount(group: MusicReviewGroup): number {
+    return group.folders.reduce((sum, folder) => sum + musicFolderTracks(folder, mobileShell).length, 0);
   }
 
   /** A track's length or position as a player shows it: minutes and seconds, with hours when it has them. */
@@ -406,16 +424,16 @@
 
 
 <!-- A sound slider, for playback positions and volume: a rounded track without a thumb, as the real one draws it. -->
-{#snippet soundSlider(fraction: number)}
-  <div class="relative h-3.5">
-    <div class="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 overflow-hidden rounded-full" style:background="color-mix(in srgb, var(--foreground) 22%, transparent)">
+{#snippet soundSlider(fraction: number, boxClass = "h-3.5", trackClass = "h-1")}
+  <div class={cn("relative", boxClass)}>
+    <div class={cn("absolute inset-x-0 top-1/2 -translate-y-1/2 overflow-hidden rounded-full", trackClass)} style:background="color-mix(in srgb, var(--foreground) 22%, transparent)">
       <div class="h-full bg-primary" style:width={`${fraction * 100}%`}></div>
     </div>
   </div>
 {/snippet}
 
-{#snippet playerButton(Icon: typeof Music, size: number, strokeWidth: number, dimmed: string | false)}
-  <span class={cn("inline-flex size-9 shrink-0 items-center justify-center rounded-md bg-secondary text-secondary-foreground", dimmed)}>
+{#snippet playerButton(Icon: typeof Music, size: number, strokeWidth: number, dimmed: string | false, boxClass = "size-9")}
+  <span class={cn("inline-flex shrink-0 items-center justify-center rounded-md bg-secondary text-secondary-foreground", boxClass, dimmed)}>
     <Icon {size} {strokeWidth} />
   </span>
 {/snippet}
@@ -439,9 +457,10 @@
       </div>
       <div class="mt-2 flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-2">
-          {#each [SkipBack, PlayIcon, SkipForward, Shuffle] as Icon, index (index)}
-            {@render playerButton(Icon, PLAYER_ICON_SIZE, PLAYER_ICON_STROKE_WIDTH, "opacity-50")}
+          {#each [SkipBack, PlayIcon, SkipForward] as Icon, index (index)}
+            {@render playerButton(Icon, PLAYER_ICON_SIZE, PLAYER_ICON_STROKE_WIDTH, "opacity-50", "size-[34px]")}
           {/each}
+          {@render playerButton(Shuffle, PLAYER_ICON_SIZE, PLAYER_ICON_STROKE_WIDTH, "opacity-50")}
         </div>
         <div class="flex items-center gap-2">
           <span class="flex items-center gap-2 text-[0.8rem] text-muted-foreground">
@@ -458,8 +477,8 @@
   </div>
 {/snippet}
 
-{#snippet phoneIconButton(Icon: typeof Music, dimmed: boolean)}
-  <span class={cn(MUSIC_MOBILE_ICON_BUTTON, dimmed && "opacity-40")}>
+{#snippet phoneIconButton(Icon: typeof Music, dimmed: boolean, active = false)}
+  <span class={cn(MUSIC_MOBILE_ICON_BUTTON, active && "text-primary", dimmed && "opacity-40")}>
     <Icon size={MUSIC_MOBILE_ICON_SIZE} strokeWidth={MUSIC_MOBILE_ICON_STROKE} />
   </span>
 {/snippet}
@@ -475,7 +494,7 @@
   <div class="flex h-full min-h-0 flex-col px-4 pb-8">
     <div class="-mr-3 -ml-1 flex shrink-0 items-center gap-1 pt-2">
       <span class="-ml-2 flex min-w-0 flex-1">
-        <span class="inline-flex min-h-12 min-w-0 items-center gap-1.5 px-3 font-semibold">
+        <span class="inline-flex min-h-12 min-w-0 items-center gap-1 px-3 font-semibold">
           <span class="truncate">{t("music.launcher.choosePlaylist")}</span><ChevronDown size={14} class="shrink-0" />
         </span>
       </span>
@@ -483,19 +502,19 @@
       {@render phoneIconButton(ListTodo, false)}
       {@render phoneIconButton(ListMusic, false)}
     </div>
-    <div class="phone-media relative flex min-h-0 flex-1 items-center justify-center py-4">
+    <div class="phone-media relative flex min-h-0 flex-1 items-center justify-center">
       <div class="phone-artwork grid place-items-center rounded-2xl bg-secondary text-muted-foreground"><Music size={56} strokeWidth={1.2} /></div>
     </div>
     <p class="shrink-0 truncate text-xl font-semibold">{t("music.mobile.nothingPlaying")}</p>
     <div class="mt-3 shrink-0">
-      <div class="opacity-50">{@render soundSlider(0)}</div>
+      <div class="opacity-50">{@render soundSlider(0, "h-4")}</div>
       <div class="mt-1 flex justify-between text-panel-detail tabular-nums text-muted-foreground">
         <span>{formatPlaybackTime(DEFAULT_PLAYBACK_SNAPSHOT.positionMs)}</span>
         <span>{formatPlaybackTime(DEFAULT_PLAYBACK_SNAPSHOT.durationMs)}</span>
       </div>
     </div>
     <div class="-mx-3 mt-2 flex shrink-0 items-center justify-between">
-      {@render phoneIconButton(Shuffle, true)}
+      {@render phoneIconButton(Shuffle, true, true)}
       {@render phoneSkip(SkipBack)}
       <span class="inline-flex size-16 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground opacity-50">
         <PlayIcon size={PHONE_TRANSPORT_ICON_SIZE} fill="currentColor" strokeWidth={0} class="translate-x-[6%]" />
@@ -533,7 +552,7 @@
 
 <!-- The builder's header: its tabs on Review, after a phone's back button or before a desktop window's close button. -->
 {#snippet builderHeader()}
-  <header class="builder-header flex shrink-0 items-center gap-2 px-3" class:phone={mobileShell}>
+  <header class={cn("builder-header flex shrink-0 items-center px-3", mobileShell ? "phone gap-2" : "gap-3")}>
     {#if mobileShell}
       <span class="shrink-0 rounded-full bg-secondary/55 p-0.5">
         <span data-cursor={MUSIC_BACK_TARGET} class="grid size-8 place-items-center rounded-full bg-background"><ChevronLeft size={18} /></span>
@@ -574,31 +593,60 @@
       <span class="grid h-6 w-6 shrink-0 place-items-center rounded-full text-muted-foreground"><RefreshCw size={12} /></span>
     </div>
   </div>
-  <div class="min-h-0 flex-1 overflow-hidden px-1.5">
-    {#each SOURCES as source (source)}
-      {@const tracks = musicTracks(source, mobileShell)}
-      <div class="relative flex h-8 min-w-0 items-center rounded-lg">
-        <span class="grid h-8 w-7 shrink-0 place-items-center text-muted-foreground"><ChevronRight size={13} class="rotate-90" /></span>
-        <span class="grid h-full w-7 shrink-0 place-items-center">{@render checkbox(false)}</span>
-        <span class="flex min-w-0 flex-1 items-center pr-2">
-          <span class="review-list-text min-w-0 flex-1 truncate font-medium">{sourceName(source)}</span>
-          <span class="text-panel-detail tabular-nums text-muted-foreground">{tracks.length}</span>
-        </span>
-      </div>
-      {#each tracks as track, row (track.title)}
-        {@const active = reviewItem.source === source && reviewItem.row === row}
-        <div class={cn("relative flex h-8 min-w-0 items-center rounded-lg pl-10", active && "bg-primary/10 text-foreground")}>
-          <span class="grid h-full w-7 shrink-0 place-items-center">{@render checkbox(false)}</span>
-          <span class="flex min-w-0 flex-1 items-center pr-2">
-            <span class="review-list-text min-w-0 flex-1 truncate">{track.title}</span>
-            {#if musicItemReviewed(elapsed, source, row, mobileShell)}
-              <span class="ml-2 grid h-5 w-5 shrink-0 place-items-center text-primary"><Check size={12} strokeWidth={2.5} /></span>
-            {/if}
-          </span>
+  <div class="flex min-h-0 flex-1 flex-col overflow-hidden pb-2">
+    {#each REVIEW_GROUPS as group (group.heading)}
+      {@const open = openHeading === group.heading}
+      <div class="tree-rows shrink-0">
+        <div class="relative flex h-8 min-w-0 items-center rounded-lg" bind:offsetHeight={treeRowHeight}>
+          {@render treeArrow(true, open)}
+          {@render treeName(group.heading === "local" ? t("music.builder.localMusicOnThisDevice") : t("music.builder.online"), groupCount(group))}
+          {#if group.heading === "online"}
+            <span class="mr-1 grid h-6 w-6 shrink-0 place-items-center rounded-full text-muted-foreground"><Plus size={13} /></span>
+          {/if}
         </div>
-      {/each}
+      </div>
+      {#if open}
+        <div class="tree-rows min-h-0 shrink overflow-hidden" bind:clientHeight={treeRoom}>
+          <div style:transform={treeScroll > 0 ? `translateY(${-treeScroll}px)` : undefined}>
+            {#each group.folders as folder (folder)}
+              {@const tracks = musicFolderTracks(folder, mobileShell)}
+              <div class="relative flex h-8 min-w-0 items-center rounded-lg pl-3">
+                {@render treeArrow(tracks.length > 0, true)}
+                <span class={cn("grid h-full w-7 shrink-0 place-items-center", tracks.length === 0 && "opacity-50")}>{@render checkbox(false)}</span>
+                {@render treeName(folderName(folder), tracks.length)}
+              </div>
+              {#each tracks as track, row (track.title)}
+                {@const active = reviewItem.source === folder && reviewItem.row === row}
+                <div class={cn("relative flex h-8 min-w-0 items-center rounded-lg pl-13", active && "bg-primary/10 text-foreground")}>
+                  <span class="grid h-full w-7 shrink-0 place-items-center">{@render checkbox(false)}</span>
+                  <span class="flex min-w-0 flex-1 items-center pr-2">
+                    <span class="review-list-text min-w-0 flex-1 truncate">{track.title}</span>
+                    {#if folder !== "spotify" && musicItemReviewed(elapsed, folder, row, mobileShell)}
+                      <span class="ml-2 grid h-5 w-5 shrink-0 place-items-center text-primary"><Check size={12} strokeWidth={2.5} /></span>
+                    {/if}
+                  </span>
+                </div>
+              {/each}
+            {/each}
+          </div>
+        </div>
+      {/if}
     {/each}
   </div>
+{/snippet}
+
+<!-- The arrow cell of a heading or folder in the tree, empty when it holds nothing to open. -->
+{#snippet treeArrow(shown: boolean, open: boolean)}
+  <span class="grid h-8 w-7 shrink-0 place-items-center text-muted-foreground">
+    {#if shown}<ChevronRight size={13} class={cn(open && "rotate-90")} />{/if}
+  </span>
+{/snippet}
+
+{#snippet treeName(name: string, count: number)}
+  <span class="flex min-w-0 flex-1 items-center pr-2">
+    <span class="review-list-text min-w-0 flex-1 truncate font-medium">{name}</span>
+    <span class="shrink-0 text-panel-detail tabular-nums text-muted-foreground">{count}</span>
+  </span>
 {/snippet}
 
 {#snippet playlistCard(key: MusicScenePlaylist)}
@@ -630,8 +678,8 @@
     </div>
   </div>
   <div class="min-h-0 flex-1 overflow-hidden px-3">
-    <!-- On a desktop the scene's narrower window fits two cards across the review, as a full size review does. -->
-    <div class={cn("grid gap-2 pb-3", !mobileShell && "grid-cols-2")}>
+    <!-- A desktop's cards keep at least two columns, so both playlists the scene picks stay in view in its smallest window. -->
+    <div class={cn("grid gap-2 pb-3", !mobileShell && "playlist-columns")}>
       {#each CARD_ORDER as key (key)}{@render playlistCard(key)}{/each}
     </div>
   </div>
@@ -639,22 +687,23 @@
 
 <!-- The review's open track with its player, then its playlists, which a phone keeps behind a button above the tree. -->
 {#snippet reviewWorkspace()}
-  <section class={cn("shrink-0", narrowReview ? "p-2.5" : "px-4 pb-3 pt-2")}>
-    <div class={cn("flex items-center justify-between", narrowReview ? "gap-1.5" : "gap-3")}>
+  <section class="review-audition shrink-0 px-4 pb-3 pt-2">
+    <div class="review-toolbar flex items-center justify-between gap-3">
       <p class="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground">
         {t("music.builder.reviewProgress", reviewProgress.reviewed, reviewProgress.total)}
       </p>
-      <span class="flex shrink-0 items-center gap-x-0.5">
-        <span class={cn("inline-flex h-8 items-center rounded-md text-xs text-foreground", narrowReview ? "gap-1 px-1.5" : "gap-1.5 px-2")}><PlayIcon size={13} />{t("music.builder.reviewAutoplayOn")}</span>
-        <span class={cn("inline-flex h-8 items-center rounded-md text-xs text-foreground", narrowReview ? "gap-1 px-1.5" : "gap-1.5 px-2")}><Eye size={13} />{t("music.builder.ignoreOff")}</span>
-      </span>
+      <div class="review-toolbar-actions flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+        <span class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-foreground"><PlayIcon size={13} />{t("music.builder.reviewAutoplayOn")}</span>
+        <span class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-foreground"><Scissors size={13} />{t("music.skipParts.title")}</span>
+        <span class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-foreground"><Eye size={13} />{t("music.builder.ignoreOff")}</span>
+      </div>
     </div>
 
-    <div class="mt-4 flex min-w-0 items-center gap-4">
+    <div class="review-player mt-4 flex min-w-0 items-center gap-4">
       <div
         data-cursor="music-review-media"
-        class="relative h-28 shrink-0 overflow-hidden rounded-xl"
-        style:width={reviewItem.source === "youtube" ? "9.3333rem" : "7rem"}
+        class="review-media relative shrink-0 overflow-hidden rounded-xl"
+        style:--media-ratio={reviewItem.source === "youtube" ? VIDEO_RATIO : 1}
         style:background={artwork(reviewTrack)}
       ></div>
       <div class="min-w-0 flex-1">
@@ -662,13 +711,13 @@
         <p class="mt-0.5 truncate text-xs text-muted-foreground">{reviewTrack.artist}</p>
         <div class="mt-4 flex items-center gap-3">
           <div class="min-w-0 flex-1 text-xs tabular-nums text-muted-foreground">
-            {@render soundSlider(reviewPlayed)}
+            {@render soundSlider(reviewPlayed, "h-4", "h-[0.3rem]")}
             <div class="mt-1 flex justify-between">
               <span>{duration(reviewPlayed * reviewTrack.seconds)}</span>
               <span>{duration(reviewTrack.seconds)}</span>
             </div>
           </div>
-          <span class="grid size-10 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground">
+          <span class="review-play grid shrink-0 place-items-center rounded-full bg-primary text-primary-foreground">
             <PauseIcon size={18} fill="currentColor" />
           </span>
         </div>
@@ -920,7 +969,7 @@
                   MUSIC_EVENT.start,
                   MUSIC_EVENT.start + drawnMinutes,
                   picked ? THESIS : undefined,
-                  typedTitle || t("calendar.event.noTitle"),
+                  typedTitle || (picked ? t("vaultSetup.film.thesisProject") : t("calendar.event.noTitle")),
                   false,
                   true,
                   false,
@@ -1033,6 +1082,10 @@
     --review-list-font-size: calc(var(--panel-font-size) * 0.9375);
   }
 
+  .builder {
+    container-type: size;
+  }
+
   .builder-header {
     padding-block: 0.375rem;
     border-bottom: 1px solid color-mix(in srgb, var(--border) 46%, transparent);
@@ -1076,8 +1129,79 @@
     font-weight: 600;
   }
 
-  /* The phone player's square artwork, as large as its room allows. */
+  /* The review tree's rows, which leave the room of its scrollbar at their end. */
+  .tree-rows {
+    padding-right: calc(0.375rem + var(--app-scrollbar-size));
+    padding-left: 0.375rem;
+  }
+
+  /* The open track's picture keeps its shape inside a largest width and height, as the review draws it. */
+  .review-media {
+    --media-max-width: calc(7rem * 16 / 9);
+    --media-max-height: 7rem;
+    aspect-ratio: var(--media-ratio);
+    width: min(var(--media-max-width), calc(var(--media-max-height) * var(--media-ratio)));
+  }
+
+  .review-play {
+    width: 38px;
+    height: 38px;
+  }
+
+  .playlist-columns {
+    grid-template-columns: repeat(auto-fit, minmax(min(12rem, calc(50% - 0.25rem)), 1fr));
+  }
+
+  /* The review's own rules for a narrow builder. */
+  @container (width < 620px) {
+    .review-toolbar {
+      flex-wrap: wrap;
+      gap: 0 0.375rem;
+    }
+
+    .review-toolbar > p {
+      flex-basis: 7rem;
+    }
+
+    .review-toolbar-actions {
+      column-gap: 0.125rem;
+      justify-content: flex-start;
+    }
+
+    .review-toolbar-action {
+      gap: 0.25rem;
+      padding-inline: 0.375rem;
+    }
+
+    .review-audition {
+      padding: 0.625rem;
+    }
+
+    .review-media {
+      --media-max-width: 9.3333rem;
+    }
+  }
+
+  @container (width < 380px) {
+    .review-player {
+      align-items: flex-start;
+    }
+
+    .review-media {
+      --media-max-width: 6.6667rem;
+      --media-max-height: 5rem;
+    }
+
+    .review-play {
+      width: 30px;
+      height: 30px;
+    }
+  }
+
+  /* The phone player's square artwork, as large as its room allows. The room above it gives up what the larger text of
+     its playlist menu takes. */
   .phone-media {
+    padding-block: max(0rem, calc(1rem - (1.5rem - 0.784rem * var(--type-scale)))) 1rem;
     container-type: size;
   }
 

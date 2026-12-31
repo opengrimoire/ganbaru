@@ -1,14 +1,16 @@
 /**
- * Timing for the welcome scene on daily limits: one social media limit groups the Y and Bluedit websites and Egogram's
- * phone app, and counts time from both devices. Y's feed scrolls in a laptop's browser beside the inbox until Y's tab
+ * Timing for the welcome scene on limits: the social media category's limit, with a daily and a weekly time, holds the Y
+ * and Bluedit websites and Egogram's phone app, and counts time from both devices. Y's feed scrolls in a laptop's browser beside the inbox until Y's tab
  * is closed; then Egogram opened on a phone uses the rest of the day's budget, returns Home, and posts the limit
  * notification. Each time Egogram is opened again it returns Home at once, and back on the laptop, every site of the
  * limit typed into the browser opens the extension's block page instead.
  */
 
+import { DEFAULT_CATEGORY_LIMIT_MINUTES, distractionsUsageServices, type DistractionsUsageService } from "$lib/distractions";
 import { cursorClick, cursorRest, cursorSwipes, type WelcomeCursorScript, welcomeSwipeDragged, welcomeSwipeDrags } from "./welcome-cursor";
 import {
   BLOCKER_APP_HOSTS,
+  BLOCKER_APP_NAMES,
   BLOCKER_APP_OPEN_MS,
   BLOCKER_CURSOR_TARGETS,
   BLOCKER_FEED_SWIPE_ANCHOR,
@@ -33,7 +35,10 @@ import {
 } from "./welcome-blocker";
 import { easeInOutCubic, filmSpan } from "./welcome-film";
 
-/** The daily limit's budget, and how much of it each device uses, in minutes. */
+/** The limit's weekly time in minutes, the one the app proposes for a category. The week starts with nothing used. */
+export const LIMITS_WEEK_MINUTES = DEFAULT_CATEGORY_LIMIT_MINUTES.week;
+
+/** The limit's daily time, and how much of it each device uses, in minutes. */
 export const LIMITS_BUDGET_MINUTES = 60;
 export const LIMITS_BROWSER_MINUTES = 40;
 export const LIMITS_PHONE_MINUTES = LIMITS_BUDGET_MINUTES - LIMITS_BROWSER_MINUTES;
@@ -130,6 +135,22 @@ export function limitsUsage(elapsed: number): { browser: number; phone: number }
     browser: LIMITS_BROWSER_MINUTES * filmSpan(elapsed, B.browserUseStart, B.browserUseEnd),
     phone: LIMITS_PHONE_MINUTES * filmSpan(elapsed, PHONE_USE_START, B.limitReached),
   };
+}
+
+/** The package that Egogram's time is recorded under, and the name its phone sent for it. */
+const EGOGRAM_PACKAGE = "com.egogram.android";
+const PHONE_APP_NAMES: ReadonlyMap<string, string> = new Map([[EGOGRAM_PACKAGE, BLOCKER_APP_NAMES.egogram]]);
+
+/** What used the limit so far, grouped and ordered as Settings lists it: nothing before use, then each source once used. */
+export function limitsServices(elapsed: number): DistractionsUsageService[] {
+  const usage = limitsUsage(elapsed);
+  return distractionsUsageServices(
+    [
+      { sourceType: "website", sourceKey: BLOCKER_APP_HOSTS.y, usedSeconds: usage.browser * 60 },
+      { sourceType: "mobile-app", sourceKey: EGOGRAM_PACKAGE, usedSeconds: usage.phone * 60 },
+    ],
+    PHONE_APP_NAMES,
+  );
 }
 
 /** The new tab's page and tab before `attempt` commits: empty for the first site, the last site's block page after. */

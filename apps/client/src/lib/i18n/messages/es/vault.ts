@@ -33,6 +33,12 @@ export const vaultSetup = {
     mailTab: "Recibidos",
     newTab: "Nueva pestaña",
     yTab: (name: string) => `Inicio / ${name}`,
+    blockedAs: (host: string, category: string) => `${host} está bloqueado como ${category}`,
+    encouragement: "Mantente fuerte y sigue adelante.",
+    focusLeft: (time: string) => `${time} restantes de enfoque`,
+    breakLeft: (time: string) => `${time} restantes de descanso`,
+    limitReached: (host: string, limit: string) => `${host} alcanzó el límite de ${limit} de hoy`,
+    limitReturn: (time: string) => `El límite es de ${time} al día, vuelve mañana.`,
   },
   blocking: {
     headline: "Sin distracciones mientras trabajas",
@@ -42,21 +48,20 @@ export const vaultSetup = {
   limits: {
     headline: "Límites compartidos en cada dispositivo",
     sceneDescription:
-      "Una breve animación de un límite diario de una hora para redes sociales que incluye los sitios de Y y Egogram y la app de Egogram. El tiempo en Y en el navegador de una laptop llena parte de una barra; luego se cierra la pestaña de Y y Egogram en un teléfono llena el resto, cada uno con su color. Al agotarse la hora, Egogram vuelve a la pantalla de inicio con una notificación, y cada vez que se abre de nuevo vuelve ahí al instante. De vuelta en la laptop, Y escrito en una pestaña nueva abre la página de bloqueo de Ganbaru, y lo mismo pasa con el sitio de Egogram.",
-    limitName: "Redes sociales",
+      "Una breve animación de un límite para redes sociales de una hora al día y siete horas a la semana, con una barra para cada uno. El tiempo en Y en el navegador de una laptop llena parte de las dos barras; luego se cierra la pestaña de Y y Egogram en un teléfono llena el resto del día, y cada uno aparece bajo las barras con su color cuando se usa. Al agotarse la hora, Egogram vuelve a la pantalla de inicio con una notificación, y cada vez que se abre de nuevo vuelve ahí al instante. De vuelta en la laptop, Y escrito en una pestaña nueva abre la página de bloqueo de Ganbaru, y lo mismo pasa con Bluedit.",
   },
   music: {
     headline: "Tus playlists empiezan automáticamente",
     sceneDescription:
-      "Una breve animación del creador de playlists: una canción de Música local se agrega a la playlist Trabajo (concentración) y luego un video de YouTube a Descanso (tranquilo). En el Calendario, un evento toma el proyecto Tesis, que no tiene música propia, y en su sección de Música se elige Trabajo (concentración) para la concentración y Descanso (tranquilo) para los descansos cortos. Cuando el Pomodoro del evento empieza solo, una notificación muestra que suena automáticamente una canción local de Trabajo (concentración), y cuando empieza el descanso, otra muestra el video de YouTube de Descanso (tranquilo).",
+      "Una breve animación del creador de playlists: una canción local se agrega a la playlist Trabajo (concentración) y luego un video de YouTube a Descanso (tranquilo). En el Calendario, un evento toma el proyecto Tesis, que no tiene música propia, y en su sección de Música se elige Trabajo (concentración) para la concentración y Descanso (tranquilo) para los descansos cortos. Cuando el Pomodoro del evento empieza solo, una notificación muestra que suena automáticamente una canción local de Trabajo (concentración), y cuando empieza el descanso, otra muestra el video de YouTube de Descanso (tranquilo).",
     phoneSceneDescription:
-      "Una breve animación del creador de playlists: una canción de Música local se agrega a la playlist Trabajo (concentración) y luego otra a Descanso (tranquilo). En el Calendario, un evento toma el proyecto Tesis, que no tiene música propia, y en su sección de Música se elige Trabajo (concentración) para la concentración y Descanso (tranquilo) para los descansos cortos. Cuando el Pomodoro del evento empieza solo, una notificación muestra que suena automáticamente una canción de Trabajo (concentración), y cuando empieza el descanso, otra muestra la canción de Descanso (tranquilo).",
+      "Una breve animación del creador de playlists: una canción local se agrega a la playlist Trabajo (concentración) y luego otra a Descanso (tranquilo). En el Calendario, un evento toma el proyecto Tesis, que no tiene música propia, y en su sección de Música se elige Trabajo (concentración) para la concentración y Descanso (tranquilo) para los descansos cortos. Cuando el Pomodoro del evento empieza solo, una notificación muestra que suena automáticamente una canción de Trabajo (concentración), y cuando empieza el descanso, otra muestra la canción de Descanso (tranquilo).",
     playingNotice: (track: string, playlist: string) => `Reproduciendo ${track} de ${playlist}`,
   },
   projects: {
     headline: "Predeterminados para cada proyecto",
     sceneDescription:
-      "Una breve animación de las opciones del Calendario, que muestran todos los proyectos, y de los predeterminados de eventos del proyecto Novela, abiertos desde ahí, donde el nombre del evento se fija en Sesión de escritura, la duración en 2 horas y el Pomodoro en Creativo, se elige una playlist para el enfoque, los descansos cortos y los descansos largos, y los predeterminados se guardan y se cierran. Luego se arrastra un evento nuevo, y al elegir Novela para él recibe el color del proyecto, el nombre Sesión de escritura, 2 horas, el Pomodoro Creativo y las tres playlists.",
+      "Una breve animación de las opciones del Calendario, que muestran todos los proyectos, y de los predeterminados de eventos del proyecto Novela, abiertos desde ahí, donde el nombre del evento se fija en Sesión de escritura, la duración en 2 horas y el Pomodoro en Creativo, se desactiva la música del grupo, se elige una playlist para el enfoque, los descansos cortos y los descansos largos, y los predeterminados se guardan y se cierran. Luego se arrastra un evento nuevo, y al elegir Novela para él recibe el color del proyecto, el nombre Sesión de escritura, 2 horas, el Pomodoro Creativo y las tres playlists.",
     project: "Novela",
     eventName: "Sesión de escritura",
     task: {
@@ -172,7 +177,6 @@ export const vaultSetup = {
     channel: "general",
     channels: { research: "investigación", coverArt: "portada" },
     tabGroup: "Escritura",
-    roles: { claude: "Comentarios de la historia", codex: "Versiones del libro electrónico" },
     prompt: "lee el capítulo 2 y dime qué sabe Llain de Unnde.",
     searchQuery: "Llain",
     chapterPath: "capitulos/02.md",

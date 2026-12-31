@@ -243,8 +243,6 @@ export const calendar = {
     project: "Project",
     projectPlaceholder: "No project",
     searchProjects: "Search projects...",
-    createGroup: "Create a group",
-    createProject: "Create project",
     newGroup: "New group",
     newProject: "New project",
     noProjectsFound: "No projects found",

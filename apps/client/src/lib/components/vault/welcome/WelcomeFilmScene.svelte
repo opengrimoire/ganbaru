@@ -81,12 +81,12 @@
   import ClockPlus from "@lucide/svelte/icons/clock-plus";
   import Coffee from "@lucide/svelte/icons/coffee";
   import Music from "@lucide/svelte/icons/eighth-notes";
-  import ExternalLink from "@lucide/svelte/icons/external-link";
   import PauseIcon from "@lucide/svelte/icons/pause";
   import PlayIcon from "@lucide/svelte/icons/play";
   import Repeat from "@lucide/svelte/icons/repeat";
   import SkipBack from "@lucide/svelte/icons/skip-back";
   import SkipForward from "@lucide/svelte/icons/skip-forward";
+  import Square from "@lucide/svelte/icons/square";
   import Users from "@lucide/svelte/icons/users";
   import { DEFAULT_PLAYBACK_SNAPSHOT, MAX_VOLUME } from "$lib/music/playback";
   import type { PomodoroPresetKey } from "$lib/pomodoro/rhythm";
@@ -138,6 +138,7 @@
     filmRingMenuOpen,
     filmSessionMinute,
     filmSessionMoment,
+    filmEventFinishedAlert,
     filmEventPanelFrame,
     filmCursorScript,
     filmTouchScript,
@@ -171,7 +172,7 @@
   const TITLE_TABS: readonly WelcomeTitleTab[] = [{ place: null, active: true }];
   /** The Focus menu's icons and how much its extend item adds, as the menu draws them. */
   const MENU_ICON_SIZE = 14;
-  const MENU_ICON_STROKE_WIDTH = 1.8;
+  const MENU_ICON_STROKE_WIDTH = 1.5;
   const FOCUS_EXTENSION_MINUTES = 3;
   /** Where the desktop Focus menu opens: a little under the title bar, its end on the ring's end. */
   const MENU_TOP_PX = TOP_BAR_H + 4;
@@ -385,8 +386,8 @@
   const ringRemaining = $derived(moment.kind === "done" ? 0 : moment.remainingSeconds);
   const ringTotal = $derived(moment.kind === "done" ? 0 : moment.totalSeconds);
   /**
-   * The paused notification the app sends, drawn as this platform's system shows it: Android's ongoing Focus
-   * notification, a Windows toast, or a GNOME banner on Linux. Its Resume action is what resumes Focus.
+   * The paused reminder the app sends, drawn as this platform's system shows it: an Android notification, a Windows
+   * toast, or a GNOME banner on Linux. Its Resume action is what resumes Focus.
    */
   const notificationKind: FilmNotificationKind = mobileShell
     ? "android"
@@ -395,8 +396,8 @@
       : "gnome";
   const notification = $derived(filmNotification(elapsed));
   const resumeTouch = $derived(filmTap(elapsed, FILM_BEATS.resumeAt));
-  /** The paused phase's progress, as the phone's ongoing notification draws it. */
-  const notificationProgress = $derived(ringTotal > 0 ? (ringTotal - ringRemaining) / ringTotal : 0);
+  /** The alert a phone sends when the drawn event finishes, in place of the desktop's finished screen. */
+  const finishedAlert = $derived(mobileShell ? filmEventFinishedAlert(elapsed) : 0);
 
   /** The session while it is dragged out, then saved. */
   const drawn = $derived(easeInOutCubic(filmSpan(elapsed, FILM_BEATS.createStart, FILM_BEATS.createEnd)));
@@ -663,6 +664,10 @@
           <span>{t("titleBar.pomodoro.goToBreakNow")}</span>
           <Coffee class="shrink-0 opacity-70" size={MENU_ICON_SIZE} strokeWidth={MENU_ICON_STROKE_WIDTH} />
         </div>
+        <div class="menu-item justify-between gap-4 whitespace-nowrap">
+          <span>{t("focusDialog.stopSession")}</span>
+          <Square class="shrink-0 opacity-70" size={MENU_ICON_SIZE} strokeWidth={MENU_ICON_STROKE_WIDTH} />
+        </div>
         {#if !mobileShell}
           <div role="separator" class="menu-separator"></div>
           <div class="menu-label"><span class="block truncate">{t("titleBar.music.noMusicLoaded")}</span></div>
@@ -681,7 +686,7 @@
           <PomodoroMenuVolume value={DEFAULT_PLAYBACK_SNAPSHOT.volume} max={MAX_VOLUME} />
           <div class="menu-item justify-between gap-4 whitespace-nowrap">
             <span>{t("titleBar.music.open")}</span>
-            <ExternalLink class="shrink-0 opacity-70" size={MENU_ICON_SIZE} strokeWidth={MENU_ICON_STROKE_WIDTH} />
+            <Music class="shrink-0 opacity-70" size={MENU_ICON_SIZE} strokeWidth={MENU_ICON_STROKE_WIDTH} />
           </div>
         {/if}
       </div>
@@ -780,7 +785,7 @@
                     SESSION_START,
                     SESSION_START + drawnMinutes,
                     projectPicked ? THESIS : undefined,
-                    typedTitle || t("calendar.event.noTitle"),
+                    typedTitle || (projectPicked ? t("vaultSetup.film.thesisProject") : t("calendar.event.noTitle")),
                     false,
                     true,
                   )}
@@ -852,23 +857,35 @@
       <WelcomePhoneBottomBar current="calendar" />
     {/if}
 
-    <!-- The break screen, with its date and time, countdown, and keys. -->
-    {#if breakScreen > 0}
+    <!-- The break screen: a phone's with its title, countdown, and buttons, and the desktop's with its date and time, countdown, and keys. -->
+    {#if breakScreen > 0 && mobileShell}
+      <div class="film-screen absolute inset-0 z-50 flex flex-col items-center gap-4 p-4 text-center" style={screenStyle(breakPalette, breakScreen)}>
+        <div class="my-auto flex flex-col items-center gap-2">
+          <p class="film-screen-muted text-xl font-semibold">{t("pomodoroNotification.shortBreakTitle")}</p>
+          <p class="film-screen-main text-[5rem] leading-none font-semibold tabular-nums">{formatBlockedScreenDuration(breakSeconds)}</p>
+        </div>
+        <div class="flex w-full max-w-sm flex-col gap-3">
+          <span class="film-screen-button film-screen-main">{t("pomodoroOverlay.extendBreakMinute")}</span>
+          <span class="film-screen-button film-screen-main">
+            <span>{t("pomodoroOverlay.endBreak")}</span>
+            <span class="film-screen-muted font-normal tabular-nums">{t("pomodoroOverlay.endBreakTaps", 0, DEFAULT_FOCUS_BREAK_END_ESC_PRESSES)}</span>
+          </span>
+        </div>
+      </div>
+    {:else if breakScreen > 0}
       <div class="film-screen absolute inset-0 z-50 flex flex-col items-center justify-center" style={screenStyle(breakPalette, breakScreen)}>
         <p class="film-screen-small film-screen-main absolute inset-x-0 top-4 px-4 text-center">
           {formatBlockedScreenDateTime(new Date(filmDate.getFullYear(), filmDate.getMonth(), filmDate.getDate(), 0, clock), localization.locale)}
         </p>
         <p class="film-screen-timer film-screen-main tabular-nums">{formatBlockedScreenDuration(breakSeconds)}</p>
-        {#if !mobileShell}
-          <div class="film-screen-hints film-screen-subtle absolute inset-x-0 bottom-5 flex flex-col items-center gap-1.5 px-4 text-center">
-            {#if extensionHint && breakCopy.primaryHint}
-              <p>{t("pomodoroOverlay.press")} <span class="film-screen-main">{extensionHint}</span> {t("pomodoroOverlay.to")} {breakCopy.primaryHint.label}</p>
-            {/if}
-            {#if endBreakHint && breakCopy.secondaryHint}
-              <p>{t("pomodoroOverlay.press")} <span class="film-screen-main">{endBreakHint}</span> {t("pomodoroOverlay.to")} {breakCopy.secondaryHint.label}</p>
-            {/if}
-          </div>
-        {/if}
+        <div class="film-screen-hints film-screen-subtle absolute inset-x-0 bottom-5 flex flex-col items-center gap-1.5 px-4 text-center">
+          {#if extensionHint && breakCopy.primaryHint}
+            <p>{t("pomodoroOverlay.press")} <span class="film-screen-main">{extensionHint}</span> {t("pomodoroOverlay.to")} {breakCopy.primaryHint.label}</p>
+          {/if}
+          {#if endBreakHint && breakCopy.secondaryHint}
+            <p>{t("pomodoroOverlay.press")} <span class="film-screen-main">{endBreakHint}</span> {t("pomodoroOverlay.to")} {breakCopy.secondaryHint.label}</p>
+          {/if}
+        </div>
       </div>
     {/if}
 
@@ -894,26 +911,28 @@
       <WelcomeFilmNotification
         kind={notificationKind}
         shown={notification}
-        title={notificationKind === "android" ? title("writeChapter") : t("pomodoroNotification.pausedReminderTitle")}
-        body={notificationKind === "android" ? t("pomodoroNotification.pausedText") : t("pomodoroNotification.pausedReminderBody")}
-        actions={notificationKind === "android"
-          ? [{ label: t("pomodoroNotification.resumeFocusLabel"), touch: resumeTouch }]
-          : [
-              { label: t("pomodoroNotification.resumeFocusLabel"), touch: resumeTouch },
-              { label: t("pomodoroNotification.dismissPromptsLabel"), touch: 0 },
-            ]}
-        progress={notificationKind === "android" ? notificationProgress : null}
+        title={t("pomodoroNotification.pausedReminderTitle")}
+        body={t("pomodoroNotification.pausedReminderBody")}
+        actions={[
+          { label: t("pomodoroNotification.resumeFocusLabel"), touch: resumeTouch },
+          { label: t("pomodoroNotification.dismissPromptsLabel"), touch: 0 },
+        ]}
       />
     {/if}
 
-    <!-- The drawn event's finished screen. -->
-    {#if eventFinishedScreen > 0}
+    <!-- The end of the drawn event: an alert on a phone, and the finished screen on desktop. -->
+    {#if finishedAlert > 0}
+      <WelcomeFilmNotification
+        kind={notificationKind}
+        shown={finishedAlert}
+        title={t("pomodoroNotification.focusCompleteTitle")}
+        body={t("pomodoroNotification.sessionCompleteText")}
+      />
+    {/if}
+    {#if !mobileShell && eventFinishedScreen > 0}
       <div class="film-screen absolute inset-0 z-50 flex flex-col items-center justify-center gap-8 px-4 text-center" style={screenStyle(eventFinishedPalette, eventFinishedScreen)}>
         <p class="film-screen-title film-screen-main">{eventFinishedCopy.title}</p>
-        <!-- A phone has no keys: its screen continues with a tap. -->
-        <p class="film-screen-small film-screen-muted">
-          {mobileShell ? t("pomodoroOverlay.tapToContinue") : eventFinishedCopy.subtitle}
-        </p>
+        <p class="film-screen-small film-screen-muted">{eventFinishedCopy.subtitle}</p>
       </div>
     {/if}
 
@@ -975,6 +994,23 @@
     font-variant-numeric: tabular-nums;
     letter-spacing: 0;
     line-height: 0.85;
+  }
+
+  /* A button of a phone's break screen. */
+  .film-screen-button {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    column-gap: 0.5rem;
+    min-height: 3rem;
+    padding: 0.5rem 1rem;
+    border: 1px solid var(--film-screen-subtle);
+    border-radius: var(--radius-md);
+    background-color: color-mix(in oklab, var(--film-screen-main) 10%, transparent);
+    font-size: 1rem;
+    line-height: 1.5;
+    font-weight: 500;
   }
 
   .film-screen-title {

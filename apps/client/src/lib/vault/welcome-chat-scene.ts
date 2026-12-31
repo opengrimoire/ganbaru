@@ -1,10 +1,10 @@
 /**
  * Timing for the welcome scene on Chat. The Novel project's sidebar opens over its channels and closes again. In the
  * #general channel, an at sign typed into the composer opens the reference picker, a short query narrows it to Opus,
- * and Enter accepts Opus, which turns the query into a mention and shows the assignment it will create. The question is
- * typed after the mention and sent, which opens its reply thread, where Opus thinks, reads the chapter, searches the
- * manuscript, folds that work into one line, and streams its reply. The channel's tab then joins another tab in a tab
- * group, as `welcome-chat-tabs.ts` times it.
+ * and Enter accepts Opus, which turns the query into a mention. The question is typed after the mention and sent, which
+ * opens its reply thread, where Opus thinks, reads the chapter, searches the manuscript, and streams its reply, with one
+ * line that tells its work all along. The channel's tab then joins another tab in a tab group, as
+ * `welcome-chat-tabs.ts` times it.
  */
 
 import { CHAT_TABS_CURSOR, CHAT_TABS_END, CHAT_TABS_TOUCH } from "./welcome-chat-tabs";
@@ -50,6 +50,12 @@ export const CHAT_SCENE_QUERY_LENGTH = 2;
 /** The query typed after the at sign, as a person types a name: its first letters, in lowercase. */
 export const CHAT_SCENE_QUERY = CHAT_SCENE_MENTIONED.name.slice(0, CHAT_SCENE_QUERY_LENGTH).toLowerCase();
 
+/** The tools at the start of a composer's footer, in the order it draws them; a thread's composer ends with `share`. */
+export const CHAT_SCENE_COMPOSER_TOOLS = ["attach", "emoji", "schedule", "dictation", "share"] as const;
+
+/** One of a composer's tools. */
+export type ChatSceneComposerTool = (typeof CHAT_SCENE_COMPOSER_TOOLS)[number];
+
 /** The tool steps of the turn, in the order Opus takes them. */
 export type ChatSceneStepKey = "read" | "search";
 export const CHAT_SCENE_STEPS: readonly ChatSceneStepKey[] = ["read", "search"];
@@ -82,8 +88,8 @@ export const CHAT_BEATS = {
   replyStart: 10940,
   readStart: 11540,
   searchStart: 12340,
-  /** The work folds into one line, the reply streams in, and the turn ends. */
-  fold: 13140,
+  /** The steps are done and the reply streams in, until the turn ends. */
+  streamStart: 13140,
   streamEnd: 14940,
   /** The reply has been on screen long enough to read. */
   replyRead: 15940,
@@ -96,10 +102,10 @@ const B = CHAT_BEATS;
 /** How long the last frame rests before the scene starts over. */
 export const CHAT_END_HOLD_MS = 900;
 
-/** The frame shown as a still with reduced motion: the reply in full under its folded work, in the open thread. */
+/** The frame shown as a still with reduced motion: the reply in full under how long it took, in the open thread. */
 export const CHAT_STILL = B.replyRead;
 
-/** How long the reference picker and the assignment preview take to rise in, and the picker to fade out. */
+/** How long the reference picker takes to rise in and to fade out. */
 export const CHAT_PICKER_ENTER_MS = 160;
 export const CHAT_PICKER_EXIT_MS = 100;
 
@@ -112,14 +118,11 @@ export const CHAT_COMPOSER_EXPAND_MS = 240;
 /** How long a new message takes to rise into its feed. */
 export const CHAT_MESSAGE_IN_MS = 140;
 
-/** How long the turn's steps take to fold into their summary line. */
-export const CHAT_STEPS_FOLD_MS = 260;
-
 /** How long one sweep of an active step's shimmer takes, and how far into a sweep a step starts. */
 export const CHAT_SHIMMER_SWEEP_MS = 1500;
 const CHAT_SHIMMER_LEAD_MS = 250;
 
-/** The seconds the summary line says the turn worked for. */
+/** The seconds the turn says it worked for once it ends. */
 export const CHAT_SCENE_WORKED_SECONDS = 8;
 
 /** The phone swipe that brings in the sidebar, and the channel's row in it, whose tap moves the sidebar back out. */
@@ -224,12 +227,12 @@ export function chatReplyStripShown(elapsed: number): boolean {
   return elapsed >= B.replyStart;
 }
 
-/** Whether Opus is working, from Send until the reply has streamed in, which turns the thread's Send into Stop. */
+/** Whether Opus is working, from Send until the reply has streamed in, while the thread offers to stop the work. */
 export function chatWorking(elapsed: number): boolean {
   return chatSent(elapsed) && elapsed < B.streamEnd;
 }
 
-/** Where the turn is before its steps fold: thinking, or at a step, done or not. */
+/** Where a step of the turn is. */
 export type ChatSceneStepState = "hidden" | "active" | "done";
 
 /** Whether the turn shows its thought, which the first step replaces. */
@@ -237,10 +240,10 @@ export function chatThinkingShown(elapsed: number): boolean {
   return elapsed >= B.replyStart && elapsed < B.readStart;
 }
 
-/** When each step starts, and when it is done: at the next step, or as the work folds. */
+/** When each step starts, and when it is done: at the next step, or as the reply starts. */
 const STEP_SPANS: Readonly<Record<ChatSceneStepKey, { start: number; done: number }>> = {
   read: { start: B.readStart, done: B.searchStart },
-  search: { start: B.searchStart, done: B.fold },
+  search: { start: B.searchStart, done: B.streamStart },
 };
 
 /** A step's state at `elapsed`. */
@@ -250,9 +253,14 @@ export function chatStepState(key: ChatSceneStepKey, elapsed: number): ChatScene
   return elapsed < span.done ? "active" : "done";
 }
 
-/** How far the steps have folded into their summary line, from 0 to 1. */
-export function chatStepsFolded(elapsed: number): number {
-  return easeInOutCubic(filmSpan(elapsed, B.fold, B.fold + CHAT_STEPS_FOLD_MS));
+/** What the one line of the turn's work says: the step it is at, what its steps did, or how long the ended turn took. */
+export type ChatSceneTurnLine = ChatSceneStepKey | "summary" | "worked";
+
+/** The turn's line at `elapsed`, which groups every step so far, or nothing before the first step. */
+export function chatTurnLine(elapsed: number): ChatSceneTurnLine | null {
+  if (elapsed < B.readStart) return null;
+  if (elapsed >= B.streamEnd) return "worked";
+  return CHAT_SCENE_STEPS.find((key) => chatStepState(key, elapsed) === "active") ?? "summary";
 }
 
 /**
@@ -271,10 +279,10 @@ export function chatActiveSince(elapsed: number): number {
   return step ? STEP_SPANS[step].start : 0;
 }
 
-/** As much of `reply` as has streamed in, a whole word at a time, from the fold until the turn ends. */
+/** As much of `reply` as has streamed in, a whole word at a time, until the turn ends. */
 export function chatStreamedReply(elapsed: number, reply: string): string {
   const words = reply.split(" ");
-  const shown = Math.floor(filmSpan(elapsed, B.fold, B.streamEnd) * words.length);
+  const shown = Math.floor(filmSpan(elapsed, B.streamStart,B.streamEnd) * words.length);
   return words.slice(0, shown).join(" ");
 }
 

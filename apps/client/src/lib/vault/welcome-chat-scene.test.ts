@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import composerSource from "$lib/components/chat/composer/ChatMessageComposer.svelte?raw";
 import {
   CHAT_CARD_DRAG,
   CHAT_CHANNEL_TAB_TARGET,
@@ -28,6 +29,7 @@ import {
   CHAT_PICK_TARGET,
   CHAT_TOUCH,
   CHAT_SCENE_AGENTS,
+  CHAT_SCENE_COMPOSER_TOOLS,
   CHAT_SCENE_MENTIONED,
   CHAT_SCENE_QUERY,
   CHAT_SCENE_STEPS,
@@ -53,12 +55,13 @@ import {
   chatShimmerPosition,
   chatSidebarShown,
   chatStepState,
-  chatStepsFolded,
   chatStreamedReply,
   chatThinkingShown,
   chatThreadShown,
   chatTouches,
+  chatTurnLine,
   chatWorking,
+  type ChatSceneComposerTool,
 } from "./welcome-chat-scene";
 
 const B = CHAT_BEATS;
@@ -85,7 +88,6 @@ describe("welcome chat scene", () => {
         chatMessageIn(elapsed),
         chatThreadShown(elapsed),
         chatReplyIn(elapsed),
-        chatStepsFolded(elapsed),
         ...Object.values(chatTouches(elapsed)),
       ];
       for (const value of values) {
@@ -163,7 +165,22 @@ describe("welcome chat scene", () => {
     expect(chatWorking(B.streamEnd)).toBe(false);
   });
 
-  it("thinks, then takes its steps in order, each active until the next starts, and folds them all", () => {
+  it("draws the composer's tools in the order the real composer has them", () => {
+    const start = composerSource.indexOf('aria-label={t("chat.composer.attachImages")}');
+    const tools = composerSource.slice(start, composerSource.indexOf("<ChatSendButton", start));
+    const markers: Record<ChatSceneComposerTool, string> = {
+      attach: "chat.composer.attachImages",
+      emoji: "chat.composer.insertEmoji",
+      schedule: "scheduleMenuOpen",
+      dictation: "<ChatDictationTool",
+      share: "{#if threadComposer}",
+    };
+    const places = CHAT_SCENE_COMPOSER_TOOLS.map((tool) => tools.indexOf(markers[tool]));
+    for (const [index, place] of places.entries()) expect(place, CHAT_SCENE_COMPOSER_TOOLS[index]).toBeGreaterThanOrEqual(0);
+    expect(places).toEqual([...places].sort((a, b) => a - b));
+  });
+
+  it("thinks, then takes its steps in order, each active until the next starts", () => {
     expect(chatThinkingShown(B.replyStart)).toBe(true);
     expect(chatActiveSince(B.replyStart + 1)).toBe(B.replyStart);
     expect(chatThinkingShown(B.readStart)).toBe(false);
@@ -173,9 +190,19 @@ describe("welcome chat scene", () => {
     expect(chatStepState("read", B.searchStart)).toBe("done");
     expect(chatStepState("search", B.searchStart)).toBe("active");
     expect(chatActiveSince(B.searchStart + 1)).toBe(B.searchStart);
-    for (const key of CHAT_SCENE_STEPS) expect(chatStepState(key, B.fold)).toBe("done");
-    expect(chatStepsFolded(B.fold)).toBe(0);
-    expect(chatStepsFolded(B.streamEnd)).toBe(1);
+    for (const key of CHAT_SCENE_STEPS) expect(chatStepState(key, B.streamStart)).toBe("done");
+  });
+
+  it("tells the work in one line: the current step, then what the steps did, then how long the ended turn took", () => {
+    expect(chatTurnLine(B.readStart - 1)).toBeNull();
+    expect(chatTurnLine(B.readStart)).toBe("read");
+    expect(chatTurnLine(B.searchStart)).toBe("search");
+    expect(chatTurnLine(B.streamStart)).toBe("summary");
+    expect(chatTurnLine(B.streamEnd - 1)).toBe("summary");
+    expect(chatTurnLine(B.streamEnd)).toBe("worked");
+    for (const elapsed of moments()) {
+      if (elapsed >= B.replyStart) expect(chatThinkingShown(elapsed)).toBe(chatTurnLine(elapsed) === null);
+    }
   });
 
   it("never thinks and shows an active step at once", () => {
@@ -193,9 +220,9 @@ describe("welcome chat scene", () => {
     }
   });
 
-  it("streams the reply in whole words from the fold, in full once the turn ends", () => {
-    expect(chatStreamedReply(B.fold, REPLY)).toBe("");
-    const halfway = chatStreamedReply((B.fold + B.streamEnd) / 2, REPLY);
+  it("streams the reply in whole words once the steps are done, in full once the turn ends", () => {
+    expect(chatStreamedReply(B.streamStart, REPLY)).toBe("");
+    const halfway = chatStreamedReply((B.streamStart +B.streamEnd) / 2, REPLY);
     expect(halfway.length).toBeGreaterThan(0);
     expect(REPLY.startsWith(halfway)).toBe(true);
     expect(REPLY.split(" ")).toContain(halfway.split(" ").at(-1));
@@ -205,7 +232,7 @@ describe("welcome chat scene", () => {
   it("shows the full reply in the open thread with every menu closed in its still frame", () => {
     expect(chatStreamedReply(CHAT_STILL, REPLY)).toBe(REPLY);
     expect(chatThreadShown(CHAT_STILL)).toBe(1);
-    expect(chatStepsFolded(CHAT_STILL)).toBe(1);
+    expect(chatTurnLine(CHAT_STILL)).toBe("worked");
     expect(chatReplyStripShown(CHAT_STILL)).toBe(true);
     expect(chatPickerShown(CHAT_STILL)).toBe(0);
     expect(chatWorking(CHAT_STILL)).toBe(false);

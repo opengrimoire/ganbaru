@@ -1,7 +1,7 @@
 <script lang="ts">
   import { getNavigation } from "$lib/stores/navigation.svelte";
   import { availableAppViews, type View } from "$lib/navigation";
-  import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
+  import { BUILD_PLATFORM, BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { createAppWorkspaceLocationAdapter } from "$lib/workspace-tabs/app-location-adapter";
   import { getCalendar } from "$lib/stores/calendar.svelte";
@@ -1449,6 +1449,12 @@
     {@const DictationToastHost = module.default}
     <DictationToastHost />
   {/await}
+  {#if BUILD_PLATFORM === "linux"}
+    {#await import("$lib/components/dictation/DictationShortcutHost.svelte") then module}
+      {@const DictationShortcutHost = module.default}
+      <DictationShortcutHost host={isMainWindow} />
+    {/await}
+  {/if}
   {#if notesHeldEditNotice.current}
     {#await import("$lib/components/notes/conflicts/NotesHeldEditToast.svelte") then module}
       {@const NotesHeldEditToast = module.default}

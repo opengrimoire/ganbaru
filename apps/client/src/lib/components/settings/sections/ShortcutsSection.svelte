@@ -1,13 +1,12 @@
 <script lang="ts">
-  import { onMount, tick, type Component } from "svelte";
-  import ArrowDown from "@lucide/svelte/icons/arrow-down";
-  import ArrowLeft from "@lucide/svelte/icons/arrow-left";
-  import ArrowRight from "@lucide/svelte/icons/arrow-right";
-  import ArrowUp from "@lucide/svelte/icons/arrow-up";
+  import { onMount, tick } from "svelte";
   import Search from "@lucide/svelte/icons/search";
   import X from "@lucide/svelte/icons/x";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
+  import { BUILD_PLATFORM } from "$lib/platform";
+  import DictationShortcutRow from "$lib/components/settings/DictationShortcutRow.svelte";
+  import ShortcutKeys from "$lib/components/settings/ShortcutKeys.svelte";
   import CalendarScrollbar from "$lib/components/calendar/CalendarScrollbar.svelte";
   import {
     SHORTCUT_GROUPS,
@@ -23,18 +22,14 @@
   const shortcutGroups = $derived(localizedShortcutGroups(SHORTCUT_GROUPS, t));
   const filteredGroups = $derived(filterShortcutGroups(shortcutGroups, search));
   const hasSearch = $derived(search.trim().length > 0);
+  /** Only Linux has a way to write into other apps. */
+  const showsDictation = $derived(
+    BUILD_PLATFORM === "linux" && t("dictationShortcut.label").toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
+  );
 
   async function focusSearchInput(): Promise<void> {
     await tick();
     searchInput?.focus();
-  }
-
-  function arrowIconForKey(key: string): Component | undefined {
-    if (key === "Arrow left") return ArrowLeft;
-    if (key === "Arrow right") return ArrowRight;
-    if (key === "Arrow up") return ArrowUp;
-    if (key === "Arrow down") return ArrowDown;
-    return undefined;
   }
 
   onMount(() => {
@@ -75,7 +70,10 @@
 
   <div class="relative min-h-0 flex-1">
     <div bind:this={shortcutsScrollEl} use:scrollEdgeFadeAction class="hide-scrollbar h-full overflow-y-auto pr-1">
-      {#if filteredGroups.length === 0}
+      {#if showsDictation}
+        <div class={["empty:hidden", filteredGroups.length > 0 && "pb-5"]}><DictationShortcutRow /></div>
+      {/if}
+      {#if filteredGroups.length === 0 && !showsDictation}
         <div class="px-1 py-6 text-[0.866667rem] text-muted-foreground">
           {t("shortcutList.noResults")}
         </div>
@@ -103,25 +101,7 @@
                   </div>
                   <div class="flex min-w-0 flex-col items-start gap-1.5 overflow-hidden">
                     {#each item.keys as key}
-                      <span class="flex flex-wrap items-center gap-1">
-                        {#each shortcutParts(key) as part, i}
-                          {#if i > 0}
-                            <span class="text-[0.733333rem] leading-5 text-muted-foreground">+</span>
-                          {/if}
-                          {@const ArrowIcon = arrowIconForKey(part)}
-                          <kbd
-                            class="inline-flex min-h-6 items-center justify-center rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[0.733333rem] leading-5 text-foreground shadow-sm"
-                            aria-label={ArrowIcon ? part : undefined}
-                            title={ArrowIcon ? part : undefined}
-                          >
-                            {#if ArrowIcon}
-                              <ArrowIcon size={13} strokeWidth={2.1} aria-hidden="true" />
-                            {:else}
-                              {part}
-                            {/if}
-                          </kbd>
-                        {/each}
-                      </span>
+                      <ShortcutKeys keys={shortcutParts(key)} />
                     {/each}
                   </div>
                 </div>

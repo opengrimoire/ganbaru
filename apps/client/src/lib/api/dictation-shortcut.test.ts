@@ -1,0 +1,39 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: vi.fn() }));
+
+import { mapSystemShortcutSetup, setDictationShortcut } from "./dictation-shortcut";
+
+const shortcut = { control: true, alt: true, shift: false, meta: false, key: "space" };
+
+beforeEach(() => invokeMock.mockReset());
+
+describe("mapSystemShortcutSetup", () => {
+  it("reads each kind of desktop", () => {
+    expect(mapSystemShortcutSetup({ kind: "managed", shortcut })).toEqual({ kind: "managed", shortcut });
+    expect(mapSystemShortcutSetup({ kind: "managed", shortcut: null })).toEqual({ kind: "managed", shortcut: null });
+    expect(mapSystemShortcutSetup({ kind: "manual", command: "ganbaru --dictate" }))
+      .toEqual({ kind: "manual", command: "ganbaru --dictate" });
+    expect(mapSystemShortcutSetup({ kind: "unavailable" })).toEqual({ kind: "unavailable" });
+  });
+
+  it("refuses incomplete answers", () => {
+    expect(() => mapSystemShortcutSetup({ kind: "managed", shortcut: { ...shortcut, alt: 1 } })).toThrow();
+    expect(() => mapSystemShortcutSetup({ kind: "managed" })).toThrow();
+    expect(() => mapSystemShortcutSetup({ kind: "manual" })).toThrow();
+    expect(() => mapSystemShortcutSetup({ kind: "other" })).toThrow();
+  });
+});
+
+describe("setDictationShortcut", () => {
+  it("tells a shortcut in use apart from a failure", async () => {
+    invokeMock.mockResolvedValueOnce(null);
+    await expect(setDictationShortcut(shortcut)).resolves.toBe("set");
+    invokeMock.mockRejectedValueOnce({ code: "taken" });
+    await expect(setDictationShortcut(shortcut)).resolves.toBe("taken");
+    invokeMock.mockRejectedValueOnce({ code: "failed", message: "gsettings" });
+    await expect(setDictationShortcut(null)).rejects.toMatchObject({ code: "failed" });
+  });
+});

@@ -136,8 +136,8 @@
   }
   .music-builder-row:hover { background: color-mix(in srgb, var(--accent) 55%, transparent); }
   .music-builder-row-playing { background: color-mix(in srgb, var(--primary) 7%, transparent); }
-  .music-builder-artwork { position: relative; display: grid; height: 2.75rem; width: 2.75rem; flex: none; place-items: center; overflow: hidden; border-radius: 0.65rem; background: linear-gradient(145deg, color-mix(in srgb, var(--primary) 13%, var(--secondary)), var(--secondary)); color: var(--muted-foreground); }
-  .music-builder-artwork-youtube { width: calc(2.75rem * 16 / 9); }
+  .music-builder-artwork { position: relative; display: grid; height: 42px; width: 42px; flex: none; place-items: center; overflow: hidden; border-radius: 0.65rem; background: linear-gradient(145deg, color-mix(in srgb, var(--primary) 13%, var(--secondary)), var(--secondary)); color: var(--muted-foreground); }
+  .music-builder-artwork-youtube { width: 74px; }
   .music-builder-play-overlay { position: absolute; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--background) 55%, transparent); color: var(--foreground); opacity: 0; transition: opacity 120ms ease; }
   .music-builder-play-overlay.playing { opacity: 1; }
   .music-builder-row:hover .music-builder-play-overlay, .music-builder-row:focus-within .music-builder-play-overlay { opacity: 1; }

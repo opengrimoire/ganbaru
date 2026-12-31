@@ -1126,7 +1126,7 @@
             type="button"
             onclick={() => { void player.playPreviousTrack(); }}
             disabled={!player.canPlayPreviousTrack}
-            class="inline-flex h-9 w-9 items-center justify-center rounded-md bg-secondary text-secondary-foreground transition-colors disabled:pointer-events-none disabled:opacity-50"
+            class="music-transport-button inline-flex items-center justify-center rounded-md bg-secondary text-secondary-foreground transition-colors disabled:pointer-events-none disabled:opacity-50"
             title={t("music.lastTrackTitle", formatShortcut("Mod + ←"))}
             aria-label={t("music.lastTrack")}
           >
@@ -1136,7 +1136,7 @@
             type="button"
             onclick={() => { void player.togglePlay(); }}
             disabled={!player.currentSource || player.tabLoading}
-            class="inline-flex h-9 w-9 items-center justify-center rounded-md bg-secondary text-secondary-foreground transition-colors disabled:pointer-events-none disabled:opacity-50"
+            class="music-transport-button inline-flex items-center justify-center rounded-md bg-secondary text-secondary-foreground transition-colors disabled:pointer-events-none disabled:opacity-50"
             title={player.tabLoading ? t("music.builder.loading") : player.isPlaying ? t("music.pauseShortcut") : t("music.playShortcut")}
             aria-label={player.tabLoading ? t("music.builder.loading") : player.isPlaying ? t("music.pause") : t("music.play")}
           >
@@ -1152,7 +1152,7 @@
             type="button"
             onclick={() => { void player.playNextTrack(); }}
             disabled={!player.canPlayNextTrack}
-            class="inline-flex h-9 w-9 items-center justify-center rounded-md bg-secondary text-secondary-foreground transition-colors disabled:pointer-events-none disabled:opacity-50"
+            class="music-transport-button inline-flex items-center justify-center rounded-md bg-secondary text-secondary-foreground transition-colors disabled:pointer-events-none disabled:opacity-50"
             title={t("music.nextTrackTitle", formatShortcut("Mod + →"))}
             aria-label={t("music.nextTrack")}
           >
@@ -1360,6 +1360,12 @@
 
   .music-panel-bottom {
     border-radius: 0 0 calc(var(--floating-radius) - 1px) calc(var(--floating-radius) - 1px);
+  }
+
+  /* Whole pixels, with an even rest around the icon, keep the turning loader centered: WebKitGTK draws a turning icon only at whole pixels. */
+  .music-transport-button {
+    height: 34px;
+    width: 34px;
   }
 
   .music-header-title {

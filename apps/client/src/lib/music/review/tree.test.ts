@@ -19,7 +19,7 @@ import {
   type MusicReviewTreeNode,
   type MusicReviewTreeRow,
 } from "./tree";
-import { localRootCollection, reviewTreeOf } from "./tree.fixtures";
+import { localRootCollection, reviewTreeOf, youtubePlaylistCollection } from "./tree.fixtures";
 
 function item(id: string, relativePath: string | null, sourceKind: MusicItemListEntry["sourceKind"] = "local-file"): MusicItemListEntry {
   return {
@@ -109,6 +109,48 @@ describe("music review tree", () => {
     expect(openRows(reviewTreeOf([song]))).toEqual(["Online", "Spotify", "song"]);
     expect(openRows(reviewTreeOf([song], { emptyServices: true }))).toEqual(["Online", "YouTube", "Spotify", "song"]);
     expect(reviewTreeOf([])).toEqual([]);
+  });
+
+  describe("with added playlists", () => {
+    const video = (id: string, ...sourceCollectionIds: string[]): MusicItemListEntry =>
+      ({ ...item(id, null, "youtube-video"), sourceCollectionIds });
+    const collections = [
+      youtubePlaylistCollection("a", "Alpha"),
+      youtubePlaylistCollection("b", "Beta"),
+      youtubePlaylistCollection("empty", "Empty"),
+    ];
+    const items = [video("a1", "a"), video("b1", "b"), video("b2", "b"), video("shared", "a", "b"), video("single")];
+    const tree = reviewTreeOf(items, { collections });
+
+    it("shows a track in every playlist that holds it and counts it once", () => {
+      expect(openRows(tree)).toEqual(["Online", "YouTube", "single", "Alpha", "a1", "shared", "Beta", "b1", "b2", "shared"]);
+      expect(tree[0]?.itemIds).toEqual(["single", "a1", "shared", "b1", "b2"]);
+      const folders = flattenMusicReviewTree(tree, musicReviewTreeFolderIds(tree))
+        .flatMap((row) => row.kind === "item" && row.item.id === "shared" ? [row.folderId] : []);
+      expect(new Set(folders).size).toBe(2);
+    });
+
+    it("goes on inside the playlist where the user opened a shared track", () => {
+      const beta = "review-playlist:b";
+      expect(musicReviewTreeItemIds(tree)).toEqual(["single", "a1", "shared", "b1", "b2"]);
+      expect(musicReviewTreeItemIds(tree, beta)).toEqual(["single", "a1", "b1", "b2", "shared"]);
+      expect(nextPendingMusicReviewTreeItemId(tree, "b2", new Set(), beta)).toBe("shared");
+      expect(musicReviewTreeAncestorFolderIds(tree, "shared").at(-1)).toBe("review-playlist:a");
+      expect(musicReviewTreeAncestorFolderIds(tree, "shared", beta).at(-1)).toBe(beta);
+      expect(musicReviewTreeAncestorFolderIds(tree, "a1", beta).at(-1)).toBe("review-playlist:a");
+    });
+
+    it("finds a playlist by its name and counts a shared match once", () => {
+      expect(names(searchMusicReviewTree(tree, "beta").rows)).toEqual(["Online", "YouTube", "Beta", "b1", "b2", "shared"]);
+      const shared = searchMusicReviewTree(tree, "shared");
+      expect(names(shared.rows)).toEqual(["Online", "YouTube", "Alpha", "shared", "Beta", "shared"]);
+      expect(shared.matchCount).toBe(1);
+    });
+
+    it("names a selected shared track once", () => {
+      const summary = summarizeMusicReviewTreeSelection(tree, items, new Set(["shared"]), new Set());
+      expect(summary).toMatchObject({ itemCount: 1, contextLabels: ["shared"] });
+    });
   });
 
   it("does not match headings in a search", () => {

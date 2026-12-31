@@ -41,9 +41,10 @@ Newly discovered items enter review. Review shows source hierarchy, metadata, ar
 - Ignored items are hidden by default, can be revealed, and can return to unreviewed one at a time or in bulk.
 - The Review badge counts unique unreviewed canonical items, not per-source totals, because one item can belong to several collections.
 - The builder shows a complete projection, not a progressively filling list. It keeps its workspace, active item, and drafts while the app shell is alive.
-- The review tree groups tracks by where they come from. Each device has a heading with its local folders, this device first. The Online heading holds YouTube and Spotify. A heading only groups, so it cannot be selected and the search skips its name.
+- The review tree groups tracks by where they come from. Each device has a heading with its local folders, this device first. The Online heading holds YouTube and Spotify. Each service shows its added playlists as folders, and tracks added alone stand beside them. A heading only groups, so it cannot be selected and the search skips its name.
 - The top level of the review tree always stays in view and opens one group at a time, so no group needs a long scroll. A search lists the matches of every group together.
-- A folder linked on several devices shows once, under this device when it is linked here. Review is a list of work, so each track has one place in it.
+- A folder linked on several devices shows once, under this device when it is linked here, so a local track has one place.
+- An online track shows in every added playlist that holds it, because a playlist must look complete. All rows of the track share one review state, and counts include the track once. Review goes on in the playlist where the user opened the track.
 - On desktop, YouTube and Spotify always show. One button on the online heading adds a link of either service. Android shows a service only when it has tracks.
 - Review tree search matches folder names, titles, artists, albums, and paths. It keeps the spaces that the user types. Folders show matching and total track counts. Selecting a folder during a search selects only its matches.
 

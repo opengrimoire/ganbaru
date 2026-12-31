@@ -182,6 +182,6 @@
   .source-content-list { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent; }
   .source-folder-row { position: relative; display: flex; height: 4rem; min-width: 0; align-items: center; gap: 0.65rem; border-radius: 0.75rem; padding: 0.35rem 0.45rem; }
   .source-folder-row:hover { background: color-mix(in srgb, var(--accent) 55%, transparent); }
-  .folder-artwork { position: relative; display: grid; height: 2.75rem; width: 2.75rem; flex: none; place-items: center; overflow: hidden; border-radius: 0.65rem; background: color-mix(in srgb, var(--secondary) 78%, transparent); color: var(--muted-foreground); }
+  .folder-artwork { position: relative; display: grid; height: 42px; width: 42px; flex: none; place-items: center; overflow: hidden; border-radius: 0.65rem; background: color-mix(in srgb, var(--secondary) 78%, transparent); color: var(--muted-foreground); }
   .folder-alert-badge { position: absolute; right: 0.2rem; bottom: 0.2rem; display: grid; place-items: center; border-radius: 999px; background: var(--background); color: var(--foreground); }
 </style>

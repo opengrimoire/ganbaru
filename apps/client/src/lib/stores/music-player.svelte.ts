@@ -229,6 +229,11 @@ class MusicPlayerStore {
     return this.entries[this.currentQueueIndex]?.itemId ?? null;
   }
 
+  /** The parts of the current track that playback skips. */
+  get currentSkipRanges(): NativeMusicQueueEntry["skipRanges"] {
+    return this.entries[this.currentQueueIndex]?.skipRanges ?? [];
+  }
+
   get highlightedQueueIndex(): number {
     return this.currentQueueIndex;
   }

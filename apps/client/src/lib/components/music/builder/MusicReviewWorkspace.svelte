@@ -218,7 +218,7 @@
     : "0%");
   const skipParts = $derived(detail?.skipRanges ?? []);
 
-  followMusicSkipParts(() => player, () => ({
+  const seeker = followMusicSkipParts(() => player, () => ({
     active: active && reviewPlayerReady && !skipPartsOpen,
     parts: skipParts,
   }));
@@ -545,9 +545,9 @@
     } else if (modified) {
       return;
     } else if (event.key === "ArrowLeft") {
-      event.preventDefault(); void player.seekByMs(-10_000);
+      event.preventDefault(); seeker.seekBy(-10_000);
     } else if (event.key === "ArrowRight") {
-      event.preventDefault(); void player.seekByMs(10_000);
+      event.preventDefault(); seeker.seekBy(10_000);
     } else if (event.key === "ArrowUp") {
       event.preventDefault(); void player.adjustVolume(0.05);
     } else if (event.key === "ArrowDown") {
@@ -559,7 +559,7 @@
     } else if (event.key === "-" || event.code === "NumpadSubtract") {
       event.preventDefault(); void player.setRate(clampRate(player.snapshot.rate - 0.25));
     } else if (!event.shiftKey && /^[07-9]$/.test(event.key) && player.snapshot.durationMs) {
-      event.preventDefault(); void player.seekToMs(Math.round(player.snapshot.durationMs * Number(event.key) / 10));
+      event.preventDefault(); seeker.seekTo(Math.round(player.snapshot.durationMs * Number(event.key) / 10));
     }
   }
 </script>
@@ -695,7 +695,7 @@
           <div class="mt-4 flex items-center gap-3">
             <div class="min-w-0 flex-1 text-xs tabular-nums text-muted-foreground">
               <div class="relative">
-                <input type="range" min="0" max={reviewPlayerReady ? player.progressMax : previewDurationMs} value={reviewPlayerReady ? player.progressValue : 0} disabled={!reviewPlayerReady} oninput={(event) => { void player.seekToMs(Number(event.currentTarget.value)); }} class="sound-slider block w-full" style={`--sound-slider-end: ${seekSliderProgress}; --sound-slider-hit-height: 1rem; --sound-slider-track-height: 0.3rem;`} aria-label={t("music.seek")} />
+                <input type="range" min="0" max={reviewPlayerReady ? player.progressMax : previewDurationMs} value={reviewPlayerReady ? player.progressValue : 0} disabled={!reviewPlayerReady} oninput={(event) => seeker.seekTo(Number(event.currentTarget.value))} class="sound-slider block w-full" style={`--sound-slider-end: ${seekSliderProgress}; --sound-slider-hit-height: 1rem; --sound-slider-track-height: 0.3rem;`} aria-label={t("music.seek")} />
                 <MusicSkipMarks parts={skipParts} durationMs={previewDurationMs} height="0.5rem" />
               </div>
               <div class="mt-1 flex justify-between">

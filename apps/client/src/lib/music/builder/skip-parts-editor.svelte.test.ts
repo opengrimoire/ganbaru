@@ -18,6 +18,7 @@ describe("MusicSkipPartsEditor", () => {
     const save = vi.fn(async () => undefined);
     const editor = createEditor(save);
     editor.endAt(60_000, DURATION_MS);
+    expect(editor.addAfter(59_000, DURATION_MS)).toEqual({ startMs: 60_500, endMs: MUSIC_SKIP_TO_END_MS });
     editor.beginAt(90_000, DURATION_MS);
     editor.move(1, "start", 91_000, DURATION_MS);
     await vi.runAllTimersAsync();
@@ -51,12 +52,18 @@ describe("MusicSkipPartsEditor", () => {
     const editor = createEditor(async () => undefined, [
       { startMs: 20_000, endMs: 40_000 }, middle, { startMs: 120_000, endMs: MUSIC_SKIP_TO_END_MS },
     ]);
-    editor.beginAt(150_000, DURATION_MS);
+    expect(editor.addAfter(100_000, DURATION_MS)).toBeNull();
     expect(editor.full).toBe(true);
     expect(editor.changed).toBe(false);
-    editor.endAt(150_000, DURATION_MS);
+    editor.endAt(110_000, DURATION_MS);
     expect(editor.full).toBe(false);
     expect(editor.changed).toBe(true);
+  });
+
+  it("plays a skipped part again when an edge is moved over it", () => {
+    const editor = createEditor(async () => undefined, [middle]);
+    editor.move(0, "end", 120_000, DURATION_MS);
+    expect(editor.parts).toEqual([]);
   });
 
   it("stays open once after a failed save, and closes when it fails again", async () => {

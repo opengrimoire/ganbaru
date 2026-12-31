@@ -45,7 +45,7 @@ Music separates canonical library identity from source location and playback sta
 - User playlists and memberships are independent of source collections, so removing or refreshing a source never destroys a playlist.
 - Playlists, memberships, and preset sounds sort by order key, then id. A move rewrites only the moved rows.
 - Volumes, rates, and soundscape levels and variations are integer thousandths, so equal values compare exactly.
-- Skipped parts belong to the track, in `music_item_skip_ranges`. They apply in every playlist and queue except review, which plays the whole track. An import sets them only when the track has none.
+- Skipped parts belong to the track, in `music_item_skip_ranges`. They apply in every playlist and queue. The native queue of Review leaves them out, because the interface applies them there while they change. An import sets them only when the track has none.
 - Listening statistics are per device and item. Reads combine them across devices.
 
 ### Device links and soundscapes

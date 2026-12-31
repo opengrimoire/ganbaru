@@ -77,6 +77,7 @@ export const music = {
     startOf: (position: number) => `Start of part ${position}`,
     endOf: (position: number) => `End of part ${position}`,
     goTo: (position: number) => `Go to part ${position}`,
+    add: "Keep another part",
     remove: (position: number) => `Remove part ${position}`,
     limit: (count: number) => `A track can keep up to ${count} parts`,
   },

@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  addMusicPart,
   beginMusicPartAt,
   endMusicPartAt,
   formatMusicSkipTime,
   keepsWholeMusicTrack,
   keptMusicParts,
+  movedKeptMusicMs,
   moveMusicPartEdge,
   musicPlaybackRanOn,
   musicSkipReachesEnd,
+  nearestKeptMusicMs,
   nextMusicSkipJump,
   skippedMusicParts,
   MUSIC_SKIP_TO_END_MS,
@@ -54,7 +57,9 @@ describe("setting where kept parts begin and end", () => {
   it("keeps two parts of a track by going through it once", () => {
     const first = endMusicPartAt(whole, 60_000, DURATION_MS);
     expect(first).toEqual([intro]);
-    const second = beginMusicPartAt(first, 180_000, DURATION_MS)!;
+    const added = addMusicPart(first, 59_000, DURATION_MS)!;
+    expect(added.added).toEqual({ startMs: 60_500, endMs: END });
+    const second = beginMusicPartAt(added.kept, 180_000, DURATION_MS);
     expect(second).toEqual([intro, ending]);
     expect(endMusicPartAt(second, 270_000, DURATION_MS)).toEqual([intro, { startMs: 180_000, endMs: 270_000 }]);
   });
@@ -72,7 +77,7 @@ describe("setting where kept parts begin and end", () => {
 
   it("joins parts that meet", () => {
     expect(endMusicPartAt([intro, ending], 179_800, DURATION_MS)).toEqual(whole);
-    expect(beginMusicPartAt([intro], 60_000, DURATION_MS)).toEqual(whole);
+    expect(beginMusicPartAt([intro, ending], 60_000, DURATION_MS)).toEqual(whole);
   });
 
   it("takes a moment beside an end of the track as that end", () => {
@@ -83,18 +88,57 @@ describe("setting where kept parts begin and end", () => {
   it("changes nothing where a part would be too short or has no beginning", () => {
     const parts = [intro, ending];
     expect(beginMusicPartAt(parts, 59_500, DURATION_MS)).toBe(parts);
-    expect(beginMusicPartAt([intro], DURATION_MS, DURATION_MS)).toEqual([intro]);
+    const early = [intro];
+    expect(beginMusicPartAt(early, 60_000, DURATION_MS)).toBe(early);
     expect(endMusicPartAt(parts, 180_500, DURATION_MS)).toBe(parts);
     const late = [ending];
     expect(endMusicPartAt(late, 60_000, DURATION_MS)).toBe(late);
     expect(endMusicPartAt(whole, DURATION_MS, DURATION_MS)).toBe(whole);
   });
 
-  it("refuses a fourth part, but still moves the three", () => {
-    const parts = [intro, { startMs: 100_000, endMs: 120_000 }, { startMs: 180_000, endMs: 200_000 }];
-    expect(beginMusicPartAt(parts, 250_000, DURATION_MS)).toBeNull();
-    expect(beginMusicPartAt(parts, 170_000, DURATION_MS)?.[2]).toEqual({ startMs: 170_000, endMs: 200_000 });
-    expect(endMusicPartAt(parts, 250_000, DURATION_MS)[2]).toEqual({ startMs: 180_000, endMs: 250_000 });
+});
+
+describe("addMusicPart", () => {
+  const second = { startMs: 90_000, endMs: 180_000 };
+
+  it("keeps the skipped sound after the position, apart from the parts beside it", () => {
+    expect(addMusicPart([intro, second], 30_000, DURATION_MS)?.kept).toEqual([intro, { startMs: 60_500, endMs: 89_500 }, second]);
+    expect(addMusicPart([intro, second], 120_000, DURATION_MS)?.kept).toEqual([intro, second, { startMs: 180_500, endMs: END }]);
+  });
+
+  it("returns to the first skipped sound when none follows", () => {
+    expect(addMusicPart([ending], 200_000, DURATION_MS)?.added).toEqual({ startMs: 0, endMs: 179_500 });
+  });
+
+  it("adds nothing without enough skipped sound", () => {
+    expect(addMusicPart(whole, 0, DURATION_MS)).toBeNull();
+    expect(addMusicPart([intro, { startMs: 61_500, endMs: END }], 0, DURATION_MS)).toBeNull();
+  });
+});
+
+describe("staying in the kept parts", () => {
+  const kept = [intro, { startMs: 90_000, endMs: 180_000 }];
+
+  it("moves a skipped position to the nearest edge, and plays the last second before an end", () => {
+    expect(nearestKeptMusicMs(kept, 70_000)).toBe(59_000);
+    expect(nearestKeptMusicMs(kept, 80_000)).toBe(90_000);
+    expect(nearestKeptMusicMs(kept, 299_000)).toBe(179_000);
+    expect(nearestKeptMusicMs([ending], 10_000)).toBe(180_000);
+  });
+
+  it("keeps a position that plays, also right before a rounded beginning", () => {
+    expect(nearestKeptMusicMs(kept, 30_000)).toBe(30_000);
+    expect(nearestKeptMusicMs(kept, 89_960)).toBe(89_960);
+    expect(nearestKeptMusicMs(whole, 299_990)).toBe(299_990);
+  });
+
+  it("counts only the time that plays in a relative move", () => {
+    expect(movedKeptMusicMs(kept, 58_000, 5_000, DURATION_MS)).toBe(93_000);
+    expect(movedKeptMusicMs(kept, 93_000, -5_000, DURATION_MS)).toBe(58_000);
+    expect(movedKeptMusicMs(kept, 5_000, -10_000, DURATION_MS)).toBe(0);
+    expect(movedKeptMusicMs([ending], 182_000, -10_000, DURATION_MS)).toBe(180_000);
+    expect(movedKeptMusicMs(kept, 175_000, 10_000, DURATION_MS)).toBe(179_000);
+    expect(movedKeptMusicMs(kept, 179_500, 10_000, DURATION_MS)).toBe(179_500);
   });
 });
 
@@ -102,9 +146,9 @@ describe("moveMusicPartEdge", () => {
   const second = { startMs: 90_000, endMs: 180_000 };
 
   it("stops an edge at the other edge and at the parts beside it", () => {
-    expect(moveMusicPartEdge([intro, second], 1, "start", 10_000, DURATION_MS)[1].startMs).toBe(60_500);
+    expect(moveMusicPartEdge([intro, second], 1, "start", 10_000, DURATION_MS)[1].startMs).toBe(60_000);
     expect(moveMusicPartEdge([intro, second], 1, "start", 190_000, DURATION_MS)[1].startMs).toBe(179_000);
-    expect(moveMusicPartEdge([intro, second], 0, "end", 100_000, DURATION_MS)[0].endMs).toBe(89_500);
+    expect(moveMusicPartEdge([intro, second], 0, "end", 100_000, DURATION_MS)[0].endMs).toBe(90_000);
     expect(moveMusicPartEdge([intro, second], 1, "end", 10_000, DURATION_MS)[1].endMs).toBe(91_000);
   });
 
@@ -142,21 +186,18 @@ describe("musicPlaybackRanOn", () => {
 describe("nextMusicSkipJump", () => {
   it("plans a jump only when the next part is close", () => {
     expect(nextMusicSkipJump([middle, ending], 50_000, 50_250)).toBeNull();
-    expect(nextMusicSkipJump([middle, ending], 58_750, 59_000)).toEqual({ aheadMs: 1_000, part: middle });
+    expect(nextMusicSkipJump([middle, ending], 58_750, 59_000)).toEqual({ aheadMs: 1_000, part: middle, ranInto: true });
   });
 
-  it("jumps at once after playback ran into a part", () => {
-    expect(nextMusicSkipJump([middle], 59_900, 60_150)).toEqual({ aheadMs: 0, part: middle });
-  });
-
-  it("plays a part that a person seeks into", () => {
-    expect(nextMusicSkipJump([middle], null, 60_150)).toBeNull();
-    expect(nextMusicSkipJump([middle], 61_000, 61_250)).toBeNull();
-  });
-
-  it("jumps over an opening part from the first moment only", () => {
+  it("jumps at once from inside a part, and tells whether playback ran into it", () => {
+    expect(nextMusicSkipJump([middle], 59_900, 60_150)).toEqual({ aheadMs: 0, part: middle, ranInto: true });
+    expect(nextMusicSkipJump([middle], null, 70_000)).toEqual({ aheadMs: 0, part: middle, ranInto: false });
     const opening = { startMs: 0, endMs: 12_000 };
-    expect(nextMusicSkipJump([opening], null, 0)).toEqual({ aheadMs: 0, part: opening });
-    expect(nextMusicSkipJump([opening], null, 5_000)).toBeNull();
+    expect(nextMusicSkipJump([opening], null, 0)).toEqual({ aheadMs: 0, part: opening, ranInto: false });
+  });
+
+  it("does not jump again from the end of a part", () => {
+    expect(nextMusicSkipJump([middle], null, 89_960)).toBeNull();
+    expect(nextMusicSkipJump([middle], null, 90_000)).toBeNull();
   });
 });

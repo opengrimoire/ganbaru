@@ -98,11 +98,13 @@ describe("MusicSkipPartsDialog", () => {
     await vi.waitFor(() => expect(setup.actions.seekToMs).toHaveBeenCalledWith(50_000));
     await playAt(setup, 60_000);
     button("End the part to keep here").click();
+    await tick();
+    button("Keep another part").click();
     await playAt(setup, 90_000);
     button("Start the part to keep here").click();
     await tick();
     expect(document.querySelectorAll("[data-kept-part]")).toHaveLength(2);
-    expect(setup.actions.seekToMs).toHaveBeenCalledOnce();
+    expect(setup.actions.seekToMs.mock.calls).toEqual([[50_000], [59_000], [60_500]]);
     expect(setup.player.isPlaying).toBe(true);
     button("Close").click();
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledWith(true));
@@ -145,6 +147,18 @@ describe("MusicSkipPartsDialog", () => {
     expect(api.saveMusicItemSkipRanges).toHaveBeenLastCalledWith("song", [
       { startMs: 0, endMs: 12_000 }, { startMs: 180_000, endMs: MUSIC_SKIP_TO_END_MS },
     ]);
+  });
+
+  it("takes a click on a skipped part to the nearest part that plays", async () => {
+    loadDetail.mockResolvedValue(detailWith([{ startMs: 60_000, endMs: 90_000 }]));
+    const setup = await open();
+    await vi.waitFor(() => expect(button("Start the part to keep here").disabled).toBe(false));
+    const timeline = document.querySelector<HTMLInputElement>("input[type='range']")!;
+    for (const value of ["70000", "85000"]) {
+      timeline.value = value;
+      timeline.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    expect(setup.actions.seekToMs.mock.calls).toEqual([[59_000], [90_000]]);
   });
 
   it("moves an edge from the keyboard and plays the track with Space on any button", async () => {

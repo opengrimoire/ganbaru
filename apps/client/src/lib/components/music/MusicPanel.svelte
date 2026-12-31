@@ -24,6 +24,7 @@
   import MusicSoundscapeControl from "$lib/components/music/soundscape/MusicSoundscapeControl.svelte";
   import MusicTabAccessGuide from "$lib/components/music/MusicTabAccessGuide.svelte";
   import MusicBuilderDialog from "$lib/components/music/builder/MusicBuilderDialog.svelte";
+  import MusicSkipMarks from "$lib/components/music/builder/MusicSkipMarks.svelte";
   import MusicPreparationActivity from "$lib/components/music/builder/MusicPreparationActivity.svelte";
   import { revealLocalFile } from "$lib/api/music";
   import { getMusicInspectorDetail, removeMusicSnooze } from "$lib/api/music-library";
@@ -1099,19 +1100,22 @@
       {#key player.currentSource?.identity ?? "empty"}
         <div class="flex items-center gap-2 text-[0.733333rem] tabular-nums text-muted-foreground">
           <span class="shrink-0 text-left">{formatPlaybackTime(player.snapshot.positionMs)}</span>
-          <input
-            type="range"
-            min="0"
-            max={player.progressMax}
-            value={player.progressValue}
-            disabled={!player.currentSource}
-            class="sound-slider min-w-0 flex-1 disabled:opacity-50"
-            style={`--sound-slider-end: ${seekSliderProgress};`}
-            aria-label={t("music.seek")}
-            oninput={(event) => { void player.seekToMs(Number(event.currentTarget.value)); }}
-            onpointerup={releaseRangeFocus}
-            onpointercancel={releaseRangeFocus}
-          />
+          <div class="relative flex min-w-0 flex-1 items-center">
+            <input
+              type="range"
+              min="0"
+              max={player.progressMax}
+              value={player.progressValue}
+              disabled={!player.currentSource}
+              class="sound-slider min-w-0 flex-1 disabled:opacity-50"
+              style={`--sound-slider-end: ${seekSliderProgress};`}
+              aria-label={t("music.seek")}
+              oninput={(event) => { void player.seekToMs(Number(event.currentTarget.value)); }}
+              onpointerup={releaseRangeFocus}
+              onpointercancel={releaseRangeFocus}
+            />
+            <MusicSkipMarks parts={player.currentSkipRanges} durationMs={player.snapshot.durationMs ?? 0} height="0.4rem" />
+          </div>
           <span class="shrink-0 text-right">{formatPlaybackTime(player.snapshot.durationMs)}</span>
         </div>
       {/key}

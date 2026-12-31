@@ -13,6 +13,15 @@ use std::sync::Arc;
 pub const SKIP_TO_END_MS: u64 = 86_400_000;
 /// How close to the end of a track a skip counts as its end, since shown durations are rounded to a second.
 const SKIP_END_TOLERANCE_MS: u64 = 1_000;
+/// How much of a kept part plays before its end when a seek lands on that end.
+const KEPT_END_CUE_MS: u64 = 1_000;
+
+/// Returns where to play from to hear the end of a kept part.
+fn end_cue(part: &SessionSkipRange) -> u64 {
+    part.end_ms
+        .saturating_sub(KEPT_END_CUE_MS)
+        .max(part.start_ms)
+}
 
 impl SessionQueueEntry {
     /// Returns where playback continues when `position_ms` is inside a skipped part.
@@ -918,10 +927,9 @@ impl SessionPolicy {
                 transition.changed = true;
             }
             SessionIntent::Seek { position_ms } => self.seek(position_ms, &mut transition),
-            SessionIntent::SeekBy { delta_ms } => self.seek(
-                self.position_ms.saturating_add_signed(delta_ms),
-                &mut transition,
-            ),
+            SessionIntent::SeekBy { delta_ms } => {
+                self.seek(self.moved_position(delta_ms), &mut transition)
+            }
             SessionIntent::Volume { volume } => {
                 if volume.is_finite() {
                     self.volume = volume.clamp(0.0, 1.0);
@@ -1030,8 +1038,9 @@ impl SessionPolicy {
 
     /// Gives the queued entries of a track its saved skip ranges and keeps the playback position.
     ///
-    /// The next observation performs a skip that covers the position. Review plays the whole track,
-    /// so its queue stays as it is and only the queue that it set aside changes.
+    /// The next observation performs a skip that covers the position. The interface performs the
+    /// skips of Review, where they can change while the track plays, so the queue of Review stays as
+    /// it is and only the queue that it set aside changes.
     pub fn set_item_skip_ranges(
         &mut self,
         item_id: &str,
@@ -1242,8 +1251,84 @@ impl SessionPolicy {
         Some(target.max(minimum).min(maximum.max(minimum)))
     }
 
+    /// The parts of the selected source that play, in order. Without a skipped part it is all of it.
+    fn kept_parts(&self) -> Vec<SessionSkipRange> {
+        let Some(entry) = self.current_entry() else {
+            return Vec::new();
+        };
+        let minimum = entry.source.start_ms.unwrap_or(0);
+        let maximum = entry
+            .source
+            .end_ms
+            .or(self.duration_ms)
+            .unwrap_or(SKIP_TO_END_MS);
+        let mut kept = Vec::with_capacity(entry.skip_ranges.len() + 1);
+        let mut start_ms = minimum;
+        for range in &entry.skip_ranges {
+            let end_ms = range.start_ms.min(maximum);
+            if end_ms > start_ms {
+                kept.push(SessionSkipRange { start_ms, end_ms });
+            }
+            start_ms = start_ms.max(range.end_ms);
+        }
+        if start_ms < maximum && (start_ms == minimum || !self.skip_reaches_end(start_ms)) {
+            kept.push(SessionSkipRange {
+                start_ms,
+                end_ms: maximum,
+            });
+        }
+        kept
+    }
+
+    /// Moves a target in a skipped part to the nearest edge that plays, and keeps every other target.
+    fn nearest_kept_position(&self, target: u64) -> u64 {
+        if self
+            .current_entry()
+            .is_none_or(|entry| entry.skip_target(target).is_none())
+        {
+            return target;
+        }
+        self.kept_parts()
+            .iter()
+            .map(|part| {
+                if target < part.start_ms {
+                    (part.start_ms - target, part.start_ms)
+                } else {
+                    (target.saturating_sub(part.end_ms), end_cue(part))
+                }
+            })
+            .min_by_key(|(distance, _)| *distance)
+            .map_or(target, |(_, position)| position)
+    }
+
+    /// Moves the position by an amount of time that plays, as if skipped parts were not in the track.
+    fn moved_position(&self, delta_ms: i64) -> u64 {
+        let target = self.position_ms.saturating_add_signed(delta_ms);
+        if self
+            .current_entry()
+            .is_none_or(|entry| entry.skip_ranges.is_empty())
+        {
+            return target;
+        }
+        let kept = self.kept_parts();
+        let from = self.nearest_kept_position(self.position_ms);
+        let played: u64 = kept
+            .iter()
+            .map(|part| from.clamp(part.start_ms, part.end_ms) - part.start_ms)
+            .sum();
+        let mut left = played.saturating_add_signed(delta_ms);
+        for part in &kept {
+            let length = part.end_ms - part.start_ms;
+            if left < length {
+                return part.start_ms + left;
+            }
+            left -= length;
+        }
+        kept.last().map_or(target, |part| from.max(end_cue(part)))
+    }
+
     fn seek(&mut self, target: u64, transition: &mut Transition) {
-        let Some(position_ms) = self.position_in_source(target) else {
+        let Some(position_ms) = self.position_in_source(self.nearest_kept_position(target)) else {
             return;
         };
         self.position_ms = position_ms;

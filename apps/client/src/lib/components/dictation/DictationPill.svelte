@@ -1,7 +1,6 @@
-<!-- @component The running dictation: the waves of the voice, the language, and a stop button. The text keeps the focus. -->
+<!-- @component The running dictation: the language and a stop button over the waves of the voice. The text keeps the focus. -->
 <script lang="ts">
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
-  import Mic from "@lucide/svelte/icons/mic";
   import MicOff from "@lucide/svelte/icons/mic-off";
   import Square from "@lucide/svelte/icons/square";
   import Select from "$lib/components/ui/Select.svelte";
@@ -9,6 +8,7 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getDictation } from "$lib/stores/dictation.svelte";
   import { getDictationLanguages } from "$lib/stores/dictation-languages.svelte";
+  import { cn } from "$lib/utils";
   import VoiceWave from "./VoiceWave.svelte";
 
   const { t } = getLocalization();
@@ -41,29 +41,27 @@
   data-dictation-control
 >
   <VoiceWave level={dictation.level} />
-  <span class="relative grid size-6 place-items-center pointer-coarse:size-9 [&_svg]:size-3 pointer-coarse:[&_svg]:size-4" aria-hidden={!silent}>
-    {#if dictation.phase.kind !== "listening"}
-      <LoaderCircle strokeWidth={2} class="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-    {:else if silent}
-      <span role="img" aria-label={t("dictation.noSound")} data-app-tooltip={t("dictation.noSound")}>
-        <MicOff strokeWidth={2} aria-hidden="true" />
-      </span>
-    {:else}
-      <Mic strokeWidth={2} aria-hidden="true" />
-    {/if}
-  </span>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <span class="relative flex" onmousedown={keepFocus}>
+  <span class="relative flex" data-app-tooltip={silent ? t("dictation.noSound") : undefined} onmousedown={keepFocus}>
     <Select
       inline
       appearance="quiet"
-      class="w-auto [&>button]:gap-0.5 [&>button>svg]:-mr-0.75 [&>button]:rounded-full [&>button]:hover:bg-primary/15 [&>button]:focus-visible:bg-primary/15 [&>button]:active:bg-primary/20 [&>button]:aria-expanded:bg-primary/15"
+      class={cn(
+        "w-auto [&>button]:gap-0.5 [&>button]:rounded-full [&>button]:pl-2 [&>button]:hover:bg-primary/15 [&>button]:focus-visible:bg-primary/15 [&>button]:active:bg-primary/20 [&>button]:aria-expanded:bg-primary/15 pointer-coarse:[&>button]:pr-2.5 pointer-coarse:[&>button]:pl-3 [&>button>svg]:-mr-0.75",
+        silent && "[&>button>svg]:invisible",
+      )}
       value={dictation.language ?? AUTOMATIC}
       options={languageOptions}
       triggerLabel={dictation.language?.split("-", 1)[0]?.toUpperCase() ?? t("dictation.automaticLanguageShort")}
       ariaLabel={t("dictation.language")}
       onChange={chooseLanguage}
     />
+    {#if silent}
+      <!-- It takes the place of the arrow, so a pause in the speech does not move the control. -->
+      <span class="pointer-events-none absolute inset-y-0 right-0.5 grid place-items-center pointer-coarse:right-1.5" role="img" aria-label={t("dictation.noSound")}>
+        <MicOff size={11} strokeWidth={2} aria-hidden="true" />
+      </span>
+    {/if}
   </span>
   <button
     type="button"
@@ -74,6 +72,10 @@
     onmousedown={keepFocus}
     onclick={() => void dictation.finish()}
   >
-    <Square strokeWidth={2} class="size-2.5 fill-current pointer-coarse:size-3.5" aria-hidden="true" />
+    {#if dictation.phase.kind === "listening"}
+      <Square strokeWidth={2} class="size-2.5 fill-current pointer-coarse:size-3.5" aria-hidden="true" />
+    {:else}
+      <LoaderCircle strokeWidth={2} class="size-3 animate-spin motion-reduce:animate-none pointer-coarse:size-4" aria-hidden="true" />
+    {/if}
   </button>
 </div>

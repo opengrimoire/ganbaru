@@ -47,7 +47,7 @@ The microphone button is in the composer of Chat, beside the schedule button, in
 - An empty Chat composer also has a dictation button in the place of Send. Send returns when there is text. Only the user sends the message.
 - Words go to the caret, in the text the user was in last. The user can move the caret during a dictation.
 - Words appear while the user speaks. The last few can still change until the recognizer is sure of them.
-- The button becomes a pill with a microphone, the language, and a stop button. Waves rise behind them with ordinary speech and rest in silence, and take no space of their own. The pill shows when the microphone delivers no sound.
+- The button becomes a pill with the language and a stop button. Waves rise behind them with ordinary speech and rest in silence, and take no space of their own. The pill shows when the microphone delivers no sound.
 - In a Quick note on desktop, the pill floats in the middle above the footer instead, so the footer buttons do not move. The microphone button stays and also stops the dictation.
 - Escape stops the dictation and keeps the text.
 - One Undo removes one dictated run. A run ends when the user types, moves the caret, or stops.

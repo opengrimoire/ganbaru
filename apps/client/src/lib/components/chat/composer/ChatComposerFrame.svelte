@@ -377,7 +377,7 @@
   @container chat-composer (max-width: 390px) { .toolbar-left { gap: 0.1rem; } .context-meter { display: none; } }
   @container chat-composer (max-width: 300px) { .composer-editor-frame { padding-inline: 0.8rem; } .composer-toolbar { padding-inline: 0.4rem; } }
   /* The dictation pill is wider than its button, so on a narrow composer the tools between it and the first one give it their room. */
-  @container chat-composer (max-width: 330px) { .toolbar-left:has(> :global([role="group"][data-dictation-control])) > :global(:not(:first-child, [data-dictation-control])) { display: none; } }
-  @media (pointer: coarse) { @container chat-composer (max-width: 450px) { .toolbar-left:has(> :global([role="group"][data-dictation-control])) > :global(:not(:first-child, [data-dictation-control])) { display: none; } } }
+  @container chat-composer (max-width: 295px) { .toolbar-left:has(> :global([role="group"][data-dictation-control])) > :global(:not(:first-child, [data-dictation-control])) { display: none; } }
+  @media (pointer: coarse) { @container chat-composer (max-width: 420px) { .toolbar-left:has(> :global([role="group"][data-dictation-control])) > :global(:not(:first-child, [data-dictation-control])) { display: none; } } }
   @media (prefers-reduced-motion: reduce) { .chat-composer { scroll-behavior: auto; } .chat-composer.collapsible .toolbar-left > :global(*), .chat-composer.collapsible .toolbar-right > :global(*), .chat-composer.tools-away .toolbar-left > :global(:not(:first-child)), .chat-composer.tools-away .toolbar-right > :global(:not(:last-child)) { transition: none; } }
 </style>

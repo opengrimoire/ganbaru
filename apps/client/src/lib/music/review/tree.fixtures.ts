@@ -25,7 +25,7 @@ export function reviewTreeOf(
   return buildMusicReviewTree(items, {
     collections: [localRootCollection("root-1", "Music")],
     localGroups: {
-      thisDevice: { name: "Local (Laptop) (this device)", pathName: "Local (Laptop)", rootIds: new Set(["root-1"]) },
+      thisDevice: { name: "Local (this device)", pathName: "Local (this device)", rootIds: new Set(["root-1"]) },
       otherDevices: [],
     },
     names: { youtube: "YouTube", spotify: "Spotify", online: "Online", unlinkedFiles: "Unlinked files" },

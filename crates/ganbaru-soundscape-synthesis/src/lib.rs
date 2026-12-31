@@ -1,34 +1,52 @@
 //! Procedural soundscape layers, rendered block by block without any recording.
 //!
 //! Each [`LayerKind`] has a voice that adds its sound to a stereo block. A layer is one thing, so that
-//! a mix is made of parts the listener can tell apart: rain itself is a field of drops, whose cost does
+//! a mix is made of parts the listener can tell apart. Rain itself is a field of drops, whose cost does
 //! not depend on how many fall, and each surface is only the drops that land on it, written ahead one
-//! at a time. [`Variation`] moves the level of any layer the way weather does.
+//! at a time. A fire, animals, people, and machines are likewise only themselves, without the place
+//! around them, and some of them rest between one sound and the next. [`Variation`] moves the level of any layer the
+//! way weather does.
 
+mod birds;
+mod cafe;
+mod desk;
 mod drops;
 mod dsp;
 mod field;
+mod fire;
+mod insects;
 mod lanes;
+mod machines;
 mod nature;
 mod noise;
 mod pane;
 mod rain;
+mod rests;
 mod room;
 mod shower;
+mod space;
 mod surfaces;
 mod thunder;
 mod variation;
+mod voices;
 
 #[cfg(test)]
 mod tests;
 
+use birds::{Birds, Owl};
+use cafe::{Crockery, Espresso};
+use desk::{Pages, Pencil};
 use dsp::{Random, from_decibels, soften_peak};
+use fire::Fire;
+use insects::Crickets;
+use machines::{Train, Ventilation};
 use nature::{Stream, Waves, Wind};
 use noise::{Noise, NoiseColor};
 use rain::{DistantRain, OpenRain};
 use serde::{Deserialize, Serialize};
 use surfaces::{GlassDrops, LeafDrops, PavementDrips};
 use thunder::Thunder;
+use voices::Murmur;
 
 pub use dsp::{BLOCK_FRAMES, Block, Frame, SAMPLE_RATE};
 pub use variation::{HIGHEST_DECIBELS, LOWEST_DECIBELS, Variation, gain};
@@ -68,10 +86,21 @@ pub enum LayerKind {
     Wind,
     Stream,
     Waves,
+    Fire,
+    Crickets,
+    Birds,
+    Owl,
+    Voices,
+    Cups,
+    Espresso,
+    Pages,
+    Pencil,
+    Ventilation,
+    Train,
 }
 
 impl LayerKind {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 24] = [
         Self::White,
         Self::Pink,
         Self::Brown,
@@ -85,6 +114,17 @@ impl LayerKind {
         Self::Wind,
         Self::Stream,
         Self::Waves,
+        Self::Fire,
+        Self::Crickets,
+        Self::Birds,
+        Self::Owl,
+        Self::Voices,
+        Self::Cups,
+        Self::Espresso,
+        Self::Pages,
+        Self::Pencil,
+        Self::Ventilation,
+        Self::Train,
     ];
 
     /// The name this kind is stored under.
@@ -103,6 +143,17 @@ impl LayerKind {
             Self::Wind => "wind",
             Self::Stream => "stream",
             Self::Waves => "waves",
+            Self::Fire => "fire",
+            Self::Crickets => "crickets",
+            Self::Birds => "birds",
+            Self::Owl => "owl",
+            Self::Voices => "voices",
+            Self::Cups => "cups",
+            Self::Espresso => "espresso",
+            Self::Pages => "pages",
+            Self::Pencil => "pencil",
+            Self::Ventilation => "ventilation",
+            Self::Train => "train",
         }
     }
 
@@ -121,6 +172,13 @@ impl LayerKind {
             | Self::Thunder
             | Self::Wind
             | Self::Waves => 0.0,
+            Self::Fire | Self::Cups => 3.0,
+            Self::Train => 4.0,
+            Self::Ventilation | Self::Owl => 5.0,
+            Self::Voices => 6.0,
+            Self::Crickets | Self::Pages => 8.0,
+            Self::Birds | Self::Espresso => 9.0,
+            Self::Pencil => 10.0,
             Self::RainWindow => 5.0,
             Self::RainDripping => 6.0,
             Self::Stream => 4.0,
@@ -145,6 +203,17 @@ impl LayerKind {
             Self::Wind => Box::new(Wind::new(random)),
             Self::Stream => Box::new(Stream::new(random)),
             Self::Waves => Box::new(Waves::new(random)),
+            Self::Fire => Box::new(Fire::new(random)),
+            Self::Crickets => Box::new(Crickets::new(random)),
+            Self::Birds => Box::new(Birds::new(random)),
+            Self::Owl => Box::new(Owl::new(random)),
+            Self::Voices => Box::new(Murmur::new(random)),
+            Self::Cups => Box::new(Crockery::new(random)),
+            Self::Espresso => Box::new(Espresso::new(random)),
+            Self::Pages => Box::new(Pages::new(random)),
+            Self::Pencil => Box::new(Pencil::new(random)),
+            Self::Ventilation => Box::new(Ventilation::new(random)),
+            Self::Train => Box::new(Train::new(random)),
         }
     }
 }

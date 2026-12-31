@@ -165,6 +165,17 @@ string_enum!(MusicGeneratedNoiseKind {
     Wind => "wind",
     Stream => "stream",
     Waves => "waves",
+    Fire => "fire",
+    Crickets => "crickets",
+    Birds => "birds",
+    Owl => "owl",
+    Voices => "voices",
+    Cups => "cups",
+    Espresso => "espresso",
+    Pages => "pages",
+    Pencil => "pencil",
+    Ventilation => "ventilation",
+    Train => "train",
 });
 #[cfg(not(target_os = "ios"))]
 string_enum!(MusicSoundscapeAvailability {

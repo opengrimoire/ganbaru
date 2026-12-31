@@ -43,12 +43,12 @@ describe("soundscape boundary contracts", () => {
     expect(parseMusicSoundscapePresets([preset])[0].icon).toBe("lucide:cloud-rain");
     expect(parseMusicSoundscapePresets([{ ...preset, icon: "emoji:🌧️" }])[0].icon).toBe("emoji:🌧️");
     expect(() => parseMusicSoundscapePresets([{ ...preset, icon: "unknown" }])).toThrow("icon");
-    const definitions = ["white", "waves", "brown", "rain-dripping", "pink", "rain-distant"].map((generatedKind) => ({
+    const definitions = ["white", "waves", "brown", "fire", "rain-dripping", "pink", "rain-distant"].map((generatedKind) => ({
       id: generatedKind, sourceKind: "generated-noise", generatedKind, bundledIdentity: null,
       name: generatedKind, icon: "lucide:audio-lines", availability: "available", localPath: null,
       createdAtMs: 1, updatedAtMs: 1, version: 1,
     }));
-    expect(orderedGeneratedSounds(parseMusicSoundscapes(definitions)).map((entry) => entry.generatedKind)).toEqual(["rain-distant", "rain-dripping", "waves", "brown", "pink", "white"]);
+    expect(orderedGeneratedSounds(parseMusicSoundscapes(definitions)).map((entry) => entry.generatedKind)).toEqual(["rain-distant", "rain-dripping", "waves", "fire", "brown", "pink", "white"]);
   });
 
   it("parses preset mixes in stored order, keeps emptied presets, keeps layers merged past the cap, and rejects repeats and out-of-range levels", () => {

@@ -253,6 +253,27 @@ impl Arrivals {
     }
 }
 
+/// Moves a phase given in turns, from 0 to 1, on by a positive `step`.
+#[inline]
+pub(crate) fn turned(turns: f32, step: f32) -> f32 {
+    let turns = turns + step;
+    turns - (turns as i32) as f32
+}
+
+/// The sine of a phase given in turns, from 0 to 1. Its overtones stay below -70 dB.
+#[inline]
+pub(crate) fn sine(turns: f32) -> f32 {
+    // Folds the phase onto the quarter turns around zero, where a short series is exact enough.
+    let turns = if turns > 0.5 { turns - 1.0 } else { turns };
+    let folded = if turns.abs() > 0.25 {
+        0.5_f32.copysign(turns) - turns
+    } else {
+        turns
+    };
+    let square = folded * folded;
+    folded * (TAU + square * (-41.341_7 + square * (81.605_2 - 76.705_9 * square)))
+}
+
 /// Equal-power gains for a position from -1 (left) to 1 (right).
 pub(crate) fn pan_gains(position: f32) -> Frame {
     let angle = (position + 1.0) * (PI / 4.0);

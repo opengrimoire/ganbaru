@@ -215,6 +215,8 @@ const QUIET_LEAVES_VERSION: i64 = 20_261_231_024_000;
 const RARE_THUNDER_VERSION: i64 = 20_261_231_043_000;
 /// Version of the migration that removes the drops in puddles.
 const NO_PUDDLES_VERSION: i64 = 20_261_231_053_000;
+/// Version of the migration that adds a fire, animals, rooms, and a train.
+const BEYOND_WATER_VERSION: i64 = 20_261_231_061_500;
 
 /// The layers of a seeded soundscape as `(soundscape, level, variation)`, in order.
 async fn layers_of(pool: &sqlx::SqlitePool, preset: &str) -> Vec<(String, i64, i64)> {
@@ -244,6 +246,12 @@ fn fresh_vaults_seed_layered_soundscapes_over_every_generated_layer() {
         assert_eq!(
             presets,
             [
+                ("Campfire", 1000, 3),
+                ("Coffee shop", 1200, 4),
+                ("Fireplace", 1000, 2),
+                ("Forest morning", 1000, 3),
+                ("Library", 1400, 3),
+                ("Night train", 1000, 2),
                 ("Ocean waves", 700, 2),
                 ("Rain (forest)", 1576, 5),
                 ("Rain (heavy)", 1000, 2),
@@ -251,6 +259,7 @@ fn fresh_vaults_seed_layered_soundscapes_over_every_generated_layer() {
                 ("Rain (soft)", 1000, 2),
                 ("Rain (window)", 1250, 3),
                 ("Stream", 650, 2),
+                ("Summer night", 1000, 3),
                 ("Thunderstorm", 1200, 3),
             ]
             .map(|(name, level, layers)| (name.to_owned(), level, layers))
@@ -282,7 +291,7 @@ fn fresh_vaults_seed_layered_soundscapes_over_every_generated_layer() {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(layers, 13);
+        assert_eq!(layers, 24);
         let shared_names: Vec<String> = sqlx::query_scalar(
             "SELECT s.name FROM music_soundscapes s JOIN music_soundscape_presets p ON p.name = s.name",
         )
@@ -808,6 +817,87 @@ fn the_drops_in_puddles_leave_every_soundscape_that_has_them() {
             .unwrap();
             assert_eq!(deletions, 2, "other devices lose the sound too");
         }
+    });
+}
+
+#[test]
+fn sounds_beyond_water_join_a_vault_without_touching_its_own_soundscapes() {
+    super::block_on(async {
+        let own = |sql: &str| sqlx::AssertSqlSafe(sql.to_owned());
+        let pool = publishing_pool_before(
+            BEYOND_WATER_VERSION,
+            "UPDATE music_soundscape_presets SET name = 'My storm', level_milli = 900
+             WHERE id = 'preset-generated-thunderstorm';
+             UPDATE music_soundscape_state SET active_preset_id = 'preset-generated-thunderstorm';
+             INSERT INTO music_soundscapes
+                 (id, source_kind, name, icon, availability, created_at_ms, updated_at_ms, version)
+             VALUES ('cafe', 'local-loop', 'Café', 'lucide:coffee', 'missing', 3, 4, 5);
+             INSERT INTO music_soundscape_presets
+                 (id, name, icon, level_milli, created_at_ms, updated_at_ms, version)
+             VALUES ('desk', 'Desk', 'lucide:moon', 1500, 3, 4, 5);
+             INSERT INTO music_soundscape_preset_sounds
+                 (preset_id, soundscape_id, order_key, level_milli, variation_milli, pause_seconds, sync_key)
+             VALUES ('desk', 'cafe', 'a0', 400, 100, 30, 'desk-cafe'),
+                    ('desk', 'generated-thunder-noise', 'a1', 250, 200, 900, 'desk-thunder');",
+        )
+        .await;
+        let stored = "SELECT group_concat(line, char(10)) FROM (
+                 SELECT 'sound|' || id || '|' || source_kind || '|' || coalesce(generated_kind, '') || '|'
+                     || name || '|' || icon || '|' || availability || '|' || version || '|'
+                     || created_at_ms || '|' || updated_at_ms AS line
+                 FROM music_soundscapes WHERE created_at_ms <> 1798697700000
+                 UNION ALL
+                 SELECT 'preset|' || id || '|' || name || '|' || level_milli || '|' || version
+                 FROM music_soundscape_presets WHERE created_at_ms <> 1798697700000
+                 UNION ALL
+                 SELECT 'layer|' || preset_id || '|' || soundscape_id || '|' || sync_key || '|'
+                     || order_key || '|' || level_milli || '|' || variation_milli || '|' || pause_seconds
+                 FROM music_soundscape_preset_sounds WHERE preset_id IN
+                     (SELECT id FROM music_soundscape_presets WHERE created_at_ms <> 1798697700000)
+                 UNION ALL
+                 SELECT 'active|' || coalesce(active_preset_id, '') FROM music_soundscape_state
+                 ORDER BY line)";
+        let before: String = sqlx::query_scalar(own(stored))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        up_to(BEYOND_WATER_VERSION).run(&pool).await.unwrap();
+        let after: String = sqlx::query_scalar(own(stored))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(before, after);
+
+        let published: Vec<(i64, i64, i64)> = sqlx::query_as(
+            "SELECT table_id, COUNT(*), SUM(created) FROM sync_capture WHERE deleted = 0
+             GROUP BY table_id ORDER BY table_id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(published, [(59, 11, 11), (60, 7, 7), (61, 20, 20)]);
+        let deleted: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM sync_capture WHERE deleted = 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(deleted, 0);
+
+        sqlx::raw_sql("DELETE FROM sync_capture; DELETE FROM music_soundscapes WHERE id = 'cafe';")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let removed: Vec<(i64, String)> = sqlx::query_as(
+            "SELECT table_id, row_key FROM sync_capture WHERE deleted = 1 ORDER BY table_id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            removed,
+            [(59, "cafe".to_owned()), (61, "desk-cafe".to_owned())],
+            "the new tables still cascade and capture"
+        );
     });
 }
 

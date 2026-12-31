@@ -462,17 +462,17 @@ fn thunder_approaches_before_it_is_loud_and_rests_after_it() {
     }
 }
 
-/// The seconds at which thunder starts after a rest, within `seconds`.
-fn strikes(seed: u64, seconds: usize, pause: impl Fn(usize) -> f32) -> Vec<f64> {
+/// The seconds at which a layer starts after a rest, within `seconds`.
+fn starts(kind: LayerKind, seed: u64, seconds: usize, pause: impl Fn(usize) -> f32) -> Vec<f64> {
     const SILENCE: f32 = 1e-5;
-    let mut thunder = Generator::new(LayerKind::Thunder, seed);
+    let mut generator = Generator::new(kind, seed);
     let mut block = [[0.0; 2]; BLOCK_FRAMES];
     let mut starts = Vec::new();
     let mut quiet_blocks = usize::MAX;
     let blocks_per_second = SAMPLE_RATE as usize / BLOCK_FRAMES;
     for index in 0..seconds * blocks_per_second {
-        thunder.set_pause(pause(index / blocks_per_second));
-        thunder.render(&mut block, 1.0);
+        generator.set_pause(pause(index / blocks_per_second));
+        generator.render(&mut block, 1.0);
         if block.iter().flatten().all(|sample| sample.abs() < SILENCE) {
             quiet_blocks = quiet_blocks.saturating_add(1);
         } else {
@@ -489,7 +489,7 @@ fn strikes(seed: u64, seconds: usize, pause: impl Fn(usize) -> f32) -> Vec<f64> 
 fn a_long_pause_makes_thunder_rare_but_not_absent() {
     const HOUR: usize = 3_600;
     for seed in 0..3 {
-        let rare = strikes(seed, HOUR, |_| 600.0);
+        let rare = starts(LayerKind::Thunder, seed, HOUR, |_| 600.0);
         assert!((3..=12).contains(&rare.len()), "seed {seed}: {rare:?}");
         assert!(rare[0] < 200.0, "seed {seed}: {rare:?}");
         let shortest = rare.windows(2).map(|pair| pair[1] - pair[0]);
@@ -500,18 +500,92 @@ fn a_long_pause_makes_thunder_rare_but_not_absent() {
 #[test]
 fn a_shorter_pause_also_shortens_the_rest_that_is_under_way() {
     let changed_at = 120;
-    let rare = strikes(SEED, 240, |_| 1_800.0);
-    let hastened = strikes(
-        SEED,
-        240,
-        |second| {
-            if second < changed_at { 1_800.0 } else { 15.0 }
-        },
-    );
+    let rare = starts(LayerKind::Thunder, SEED, 240, |_| 1_800.0);
+    let hastened = starts(LayerKind::Thunder, SEED, 240, |second| {
+        if second < changed_at { 1_800.0 } else { 15.0 }
+    });
     let after = |starts: &[f64]| {
         let changed_at = changed_at as f64;
         starts.iter().filter(|start| **start > changed_at).count()
     };
     assert!(after(&hastened) >= 2, "{hastened:?}");
     assert!(after(&hastened) > after(&rare), "{rare:?} {hastened:?}");
+}
+
+#[test]
+fn layers_that_come_now_and_then_follow_their_usual_pause() {
+    const QUARTER_HOUR: usize = 900;
+    for kind in [LayerKind::Owl, LayerKind::Espresso, LayerKind::Pages] {
+        let usual = starts(kind, SEED, QUARTER_HOUR, |_| 30.0).len();
+        let rare = starts(kind, SEED, QUARTER_HOUR, |_| 300.0);
+        assert!(rare[0] < 120.0, "{}: {rare:?}", kind.as_str());
+        assert!(
+            usual > 3 * rare.len(),
+            "{}: {usual} {rare:?}",
+            kind.as_str()
+        );
+    }
+}
+
+#[test]
+fn places_and_machines_never_fall_silent() {
+    for kind in [
+        LayerKind::Crickets,
+        LayerKind::Fire,
+        LayerKind::Voices,
+        LayerKind::Ventilation,
+        LayerKind::Train,
+    ] {
+        let frames = listen(kind, SEED, 60, 1.0);
+        let seconds: Vec<f64> = frames
+            .chunks(SAMPLE_RATE as usize)
+            .map(|second| {
+                let samples: Vec<f64> = second.iter().map(|frame| f64::from(frame[0])).collect();
+                decibels(power(&samples))
+            })
+            .collect();
+        let quietest = seconds.iter().copied().fold(f64::MAX, f64::min);
+        assert!(
+            quietest > median(seconds) - 10.0,
+            "{}: {quietest} dB",
+            kind.as_str()
+        );
+    }
+}
+
+#[test]
+fn animals_are_heard_without_the_place_around_them() {
+    // Songs are narrow, so an octave without one holds next to nothing.
+    for (kind, song, elsewhere) in [
+        (LayerKind::Birds, 3_500.0, 300.0),
+        (LayerKind::Crickets, 4_500.0, 500.0),
+        (LayerKind::Owl, 400.0, 6_000.0),
+    ] {
+        let frames = listen(kind, SEED, 30, 1.0);
+        let [song, elsewhere] =
+            [song, elsewhere].map(|frequency| decibels(power(&band(&frames, 0, frequency))));
+        assert!(
+            song > elsewhere + 10.0,
+            "{}: {song} {elsewhere}",
+            kind.as_str()
+        );
+    }
+}
+
+#[test]
+fn a_fire_has_a_body_under_its_crackle() {
+    let frames = listen(LayerKind::Fire, SEED, 30, 1.0);
+    let body = decibels(power(&band(&frames, 0, 125.0)));
+    let crackle = band(&frames, 0, 5_000.0);
+    assert!(body > decibels(power(&crackle)) + 3.0);
+    assert!(kurtosis(&crackle) > 20.0, "separate snaps, not a hiss");
+}
+
+#[test]
+fn voices_are_a_murmur_with_soft_consonants() {
+    // Clear consonants draw attention, and they live in the highs.
+    let frames = listen(LayerKind::Voices, SEED, 30, 1.0);
+    let murmur = decibels(power(&band(&frames, 0, 400.0)));
+    let consonants = decibels(power(&band(&frames, 0, 5_000.0)));
+    assert!(murmur > consonants + 10.0, "{murmur} {consonants}");
 }

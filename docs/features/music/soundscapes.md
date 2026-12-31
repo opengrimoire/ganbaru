@@ -34,6 +34,11 @@ The app generates its own layers while they play, so they need no audio files an
 - Distant rain, Nearby rain, and Downpour are the rain itself. Distant rain is a dark hush, Nearby rain has clear drops, and Downpour is full and heavy.
 - Drops on leaves, Drops on glass, and Drips on pavement are only the drops that hit that surface.
 - Thunder, Wind, Running water, and Breaking waves are other weather and water.
+- Birdsong, Crickets, and Owl are animals.
+- Burning wood is a fire.
+- Murmuring voices, Cups and saucers, and Espresso machine are the parts of a coffee shop.
+- Turning pages, Pencil on paper, and Room ventilation are the parts of a quiet room.
+- Train wheels is the ride as heard from a seat.
 - Noise (brown), Noise (pink), and Noise (white) are plain noise, named for what they are.
 
 A layer is one thing that the listener can point at, and a soundscape is a scene made of layers.
@@ -52,6 +57,13 @@ A drop must sound like the material that it hits. No drop has a note, because a 
 - Many small drops always fall between the clear ones, because drops out of silence sound artificial.
 
 Thunder is built from the shape of a lightning channel, because that shape makes the claps and the rolls. Every strike is different, gets duller as it rolls away, and rests in silence before the next one. Strikes stay kilometers away and swell from a murmur, so that thunder never startles a person who works or sleeps.
+
+The other sounds also exist to help a person concentrate, so none of them asks for attention.
+
+- Voices are a murmur of many people and never form words, because understandable speech is what distracts most.
+- Animals sing at different distances, and no phrase repeats exactly.
+- Snaps of a fire, cups, and rail joints stay close to the level of the sound around them.
+- Keyboard typing and clocks are not included, because many people find them irritating.
 
 Users can add their own local audio loops as layers, with a chosen name and icon from the playlist icon picker.
 
@@ -79,9 +91,16 @@ Variation makes a layer drift, swell, and calm down by itself at random moments 
 - A layer from a file changes only in volume, and never beyond full scale.
 - A layer that plays on its own from the builder has no variation, so the user hears the plain layer.
 
-Thunder also has a usual pause, from 15 seconds to 30 minutes, because it is the only layer that comes now and then. The pause is an average, and each rest is random around it, so the next strike is never predictable. A layer that the user adds starts at 30 seconds.
+Thunder, Owl, Espresso machine, and Turning pages come now and then, so they also have a usual pause, from 15 seconds to 30 minutes. The pause is an average, and each rest is random around it, so the next sound is never predictable. A layer that the user adds starts at 30 seconds.
 
-New vaults start with eight soundscapes, each a mix of two to four layers with some variation: Rain (soft), Rain (moderate), Rain (heavy), Rain (window), Rain (forest), Thunderstorm, Stream, and Ocean waves. Thunder in the forest is quiet and very rare, with a usual pause of ten minutes, and thunder in the thunderstorm rests about half a minute.
+New vaults start with fifteen soundscapes, each a mix of two to five layers with some variation:
+
+- Rain: Rain (soft), Rain (moderate), Rain (heavy), Rain (window), Rain (forest), and Thunderstorm.
+- Water: Stream and Ocean waves.
+- Outdoors: Forest morning, Summer night, and Campfire.
+- Indoors: Fireplace, Coffee shop, Library, and Night train.
+
+Thunder in the forest is quiet and very rare, with a usual pause of ten minutes, and thunder in the thunderstorm rests about half a minute.
 
 The builder creates and edits soundscapes in a modal editor, which asks before it discards unsaved changes.
 

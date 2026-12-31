@@ -49,8 +49,13 @@ pub async fn definitions(
                     WHEN 'rain-heavy' THEN 2 WHEN 'rain-leaves' THEN 3
                     WHEN 'rain-window' THEN 4 WHEN 'rain-dripping' THEN 5
                     WHEN 'thunder' THEN 6 WHEN 'wind' THEN 7
-                    WHEN 'stream' THEN 8 WHEN 'waves' THEN 9 WHEN 'brown' THEN 10
-                    WHEN 'pink' THEN 11 WHEN 'white' THEN 12 ELSE 13 END,
+                    WHEN 'stream' THEN 8 WHEN 'waves' THEN 9
+                    WHEN 'birds' THEN 10 WHEN 'crickets' THEN 11 WHEN 'owl' THEN 12
+                    WHEN 'fire' THEN 13 WHEN 'voices' THEN 14 WHEN 'cups' THEN 15
+                    WHEN 'espresso' THEN 16 WHEN 'pages' THEN 17
+                    WHEN 'pencil' THEN 18 WHEN 'ventilation' THEN 19
+                    WHEN 'train' THEN 20 WHEN 'brown' THEN 21
+                    WHEN 'pink' THEN 22 WHEN 'white' THEN 23 ELSE 24 END,
                   lower(name), id",
     )
     .fetch_all(pool)
@@ -532,6 +537,17 @@ mod tests {
                     "Wind",
                     "Running water",
                     "Breaking waves",
+                    "Birdsong",
+                    "Crickets",
+                    "Owl",
+                    "Burning wood",
+                    "Murmuring voices",
+                    "Cups and saucers",
+                    "Espresso machine",
+                    "Turning pages",
+                    "Pencil on paper",
+                    "Room ventilation",
+                    "Train wheels",
                     "Brown noise",
                     "Pink noise",
                     "White noise",

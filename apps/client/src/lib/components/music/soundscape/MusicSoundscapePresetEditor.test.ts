@@ -202,7 +202,7 @@ describe("Soundscape preset editor", () => {
     expect(onDone).toHaveBeenCalledWith(null);
   });
 
-  it("previews and saves the pause of thunder, the only layer that has one", async () => {
+  it("previews and saves the pause of a layer that comes now and then, and offers none for the others", async () => {
     const thunder: MusicSoundscapeDefinition = { ...sound("generated-thunder", "Thunder"), sourceKind: "generated-noise", generatedKind: "thunder", localPath: null };
     definitions = [...baseDefinitions, thunder];
     const far = { soundscapeId: thunder.id, level: 0.6, variation: 0.4, pauseSeconds: 600 };

@@ -5,12 +5,28 @@ import {
   MAX_SOUNDSCAPE_LAYERS,
   MAX_SOUNDSCAPE_PRESET_LEVEL,
   SOUNDSCAPE_PAUSE_SECONDS,
+  type MusicGeneratedNoiseKind,
   type MusicSoundscapeDefinition,
   type MusicSoundscapePreset,
   type MusicSoundscapePresetSound,
 } from "./contracts";
 
-type SeededPresetName = "rainSoft" | "rainModerate" | "rainHeavy" | "rainWindow" | "rainForest" | "thunderstorm" | "stream" | "waves";
+type SeededPresetName =
+  | "rainSoft"
+  | "rainModerate"
+  | "rainHeavy"
+  | "rainWindow"
+  | "rainForest"
+  | "thunderstorm"
+  | "stream"
+  | "waves"
+  | "forestMorning"
+  | "summerNight"
+  | "fireplace"
+  | "campfire"
+  | "coffeeShop"
+  | "library"
+  | "nightTrain";
 
 /** Seeded soundscapes keyed by id, with their localized name and the English name they are stored under. */
 const SEEDED_PRESETS: Readonly<Record<string, { name: SeededPresetName; storedName: string }>> = {
@@ -22,6 +38,13 @@ const SEEDED_PRESETS: Readonly<Record<string, { name: SeededPresetName; storedNa
   "preset-generated-thunderstorm": { name: "thunderstorm", storedName: "Thunderstorm" },
   "preset-generated-stream": { name: "stream", storedName: "Stream" },
   "preset-generated-waves": { name: "waves", storedName: "Ocean waves" },
+  "preset-generated-forest-morning": { name: "forestMorning", storedName: "Forest morning" },
+  "preset-generated-summer-night": { name: "summerNight", storedName: "Summer night" },
+  "preset-generated-fireplace": { name: "fireplace", storedName: "Fireplace" },
+  "preset-generated-campfire": { name: "campfire", storedName: "Campfire" },
+  "preset-generated-coffee-shop": { name: "coffeeShop", storedName: "Coffee shop" },
+  "preset-generated-library": { name: "library", storedName: "Library" },
+  "preset-generated-night-train": { name: "nightTrain", storedName: "Night train" },
 };
 
 /** Level a sound joins a preset draft at: the full preset level. */
@@ -31,7 +54,7 @@ export const DEFAULT_PRESET_SOUND_VARIATION = 0;
 /** Average pause a sound that comes now and then joins a preset draft with, in seconds. */
 export const DEFAULT_PRESET_SOUND_PAUSE_SECONDS = 30;
 
-/** Average pauses the editor offers, in seconds: fine steps for a near storm, wide ones for rare thunder. */
+/** Average pauses the editor offers, in seconds: fine steps for a near storm or a busy place, wide ones for rare sounds. */
 export const PRESET_SOUND_PAUSE_STEPS = [15, 30, 45, 60, 120, 180, 240, 300, 480, 600, 900, 1200, 1800] as const;
 
 /** Ends of the preset level slider, in percent of the Music volume setting. */
@@ -76,9 +99,12 @@ export function setPresetDraftSoundVariation(sounds: readonly MusicSoundscapePre
   return sounds.map((sound) => sound.soundscapeId === id ? { ...sound, variation: next } : sound);
 }
 
+/** Generated sounds that rest between one time and the next. */
+const KINDS_WITH_PAUSES: ReadonlySet<MusicGeneratedNoiseKind | null> = new Set<MusicGeneratedNoiseKind>(["thunder", "owl", "espresso", "pages"]);
+
 /** Whether a layer sounds now and then, with a pause the listener can choose, instead of all the time. */
 export function soundComesNowAndThen(definition: Pick<MusicSoundscapeDefinition, "generatedKind">): boolean {
-  return definition.generatedKind === "thunder";
+  return KINDS_WITH_PAUSES.has(definition.generatedKind);
 }
 
 /** Position of the offered pause closest to a stored one. */

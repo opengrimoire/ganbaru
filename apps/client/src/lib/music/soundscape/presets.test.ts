@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { en } from "$lib/i18n/messages/en";
 import { es } from "$lib/i18n/messages/es";
 import type { Translate } from "$lib/i18n/translator.svelte";
-import { MAX_SOUNDSCAPE_LAYERS, SOUNDSCAPE_PAUSE_SECONDS, type MusicSoundscapeDefinition } from "./contracts";
+import { GENERATED_SOUND_KINDS, MAX_SOUNDSCAPE_LAYERS, SOUNDSCAPE_PAUSE_SECONDS, type MusicSoundscapeDefinition } from "./contracts";
 import {
   formatPresetLevelAdjustment,
   formatPresetSoundPause,
@@ -14,6 +14,7 @@ import {
   setPresetDraftSoundLevel,
   setPresetDraftSoundPause,
   setPresetDraftSoundVariation,
+  soundComesNowAndThen,
   soundDisplayName,
   togglePresetDraftSound,
 } from "./presets";
@@ -62,6 +63,12 @@ describe("soundscape preset drafts", () => {
     expect(setPresetDraftSoundPause(draft, "thunder", 9000)[1].pauseSeconds).toBe(1800);
   });
 
+  it("gives a pause only to layers that rest between one sound and the next", () => {
+    const resting = GENERATED_SOUND_KINDS.filter((generatedKind) => soundComesNowAndThen({ generatedKind }));
+    expect(resting).toEqual(["thunder", "owl", "espresso", "pages"]);
+    expect(soundComesNowAndThen({ generatedKind: null })).toBe(false);
+  });
+
   it("offers pauses over the whole supported range and shows a stored one at the closest step", () => {
     expect(PRESET_SOUND_PAUSE_STEPS[0]).toBe(SOUNDSCAPE_PAUSE_SECONDS.min);
     expect(PRESET_SOUND_PAUSE_STEPS.at(-1)).toBe(SOUNDSCAPE_PAUSE_SECONDS.max);
@@ -105,6 +112,7 @@ describe("soundscape preset names", () => {
   it("localizes seeded presets until the listener renames them", () => {
     expect(presetDisplayName({ id: "preset-generated-pink-noise", name: "Rain (moderate)" }, t)).toBe("translated:music.soundscape.seededName.rainModerate");
     expect(presetDisplayName({ id: "preset-generated-rain-forest", name: "Rain (forest)" }, t)).toBe("translated:music.soundscape.seededName.rainForest");
+    expect(presetDisplayName({ id: "preset-generated-coffee-shop", name: "Coffee shop" }, t)).toBe("translated:music.soundscape.seededName.coffeeShop");
     expect(presetDisplayName({ id: "preset-generated-pink-noise", name: "Desk rain" }, t)).toBe("Desk rain");
     expect(presetDisplayName({ id: "evening", name: "Rain (moderate)" }, t)).toBe("Rain (moderate)");
   });

@@ -836,34 +836,42 @@ const roofSlats = Array.from({ length: 9 }, (_, index) => {
   return polyline([[144 + 214 * way, 42], [114 + 274 * way, 80]]);
 }).join("");
 
-/** The tops of the boards that carry the books in the study scene. */
-const LIBRARY_BOARDS = [92, 134, 176, 218, 260] as const;
-/** The left edges of both bookcases, beside the window seat. */
-const LIBRARY_CASES = [136, 336] as const;
-const LIBRARY_CASE_WIDTH = 48;
-/** The widths and heights of neighboring books, in tones that repeat out of step with them. */
-const LIBRARY_BOOKS = [[8, 30], [6, 26], [9, 33], [6, 29], [7, 24], [10, 31], [6, 33], [8, 27], [7, 31], [9, 25], [6, 30]] as const;
-const LIBRARY_TONES = [0.19, 0.13, 0.16, 0.23] as const;
+/** The upright line that the study scene is balanced around. */
+const TREE_MIDDLE = 256;
 
-/** The books of both bookcases, one shape for each tone. */
-function libraryBooks(): QuickNoteBackgroundShape[] {
-  const spines = LIBRARY_TONES.map(() => "");
-  let next = 0;
-  for (const left of LIBRARY_CASES) {
-    for (const board of LIBRARY_BOARDS) {
-      let x = left + 2;
-      for (;;) {
-        const [width, height] = LIBRARY_BOOKS[next % LIBRARY_BOOKS.length];
-        if (x + width > left + LIBRARY_CASE_WIDTH - 1) break;
-        spines[next % spines.length] += rect(x, board - height, width - 1, height);
-        x += width;
-        next += 1;
-      }
-      next += 2;
-    }
-  }
-  return LIBRARY_TONES.map((tone, index) => ({ d: spines[index], tone }));
-}
+/** The right half of the trunk from its top to its roots, as distances from the middle. */
+const TREE_TRUNK: readonly Point[] = [
+  [0, 80], [40, 80], [70, 90], [76, 120], [84, 160], [87, 205], [95, 242],
+  [118, 266], [140, 279], [138, 285], [104, 283], [84, 279], [60, 283], [0, 283],
+];
+
+/** The leaves of the crown, as distances from the middle. */
+const TREE_LEAVES: readonly Point[] = [
+  [0, 28], [-40, 44], [40, 44], [-19, 66], [19, 66], [-76, 74], [76, 74], [-58, 88], [58, 88], [-104, 98], [104, 98],
+];
+
+/** The left edge, top, width, and height of each book piled on the left and on the right of the owl. */
+const TREE_BOOKS = [
+  [190, 255, 34, 11], [193, 246, 30, 9], [191, 235, 32, 11], [194.5, 227, 27, 8], [195, 217, 28, 10],
+  [288, 256, 34, 10], [288.5, 245, 31, 11], [289, 237, 32, 8], [289.5, 226, 29, 11], [289.5, 217, 27, 9],
+] as const;
+
+/** The trunk of the tree, the same on both sides. */
+const treeTrunk = polygon(roundedOutline([
+  ...TREE_TRUNK.map(([out, y]): Point => [TREE_MIDDLE + out, y]),
+  ...TREE_TRUNK.map(([out, y]): Point => [TREE_MIDDLE - out, y]).reverse(),
+]));
+
+/** Two round tufts of the crown, one on each side of the middle. */
+const treeTufts = (out: number, y: number, radius: number) => circle(TREE_MIDDLE - out, y, radius) + circle(TREE_MIDDLE + out, y, radius);
+
+/** The arched hollow of the tree, which reaches `half` to each side of the middle. */
+const treeHollow = (half: number, top: number) =>
+  `M${TREE_MIDDLE - half} 266V${top + half}A${half} ${half} 0 0 1 ${TREE_MIDDLE + half} ${top + half}V266Z`;
+
+/** Every second book of the piles, from the first or the second one. */
+const treeBooks = (first: 0 | 1) =>
+  TREE_BOOKS.filter((_, index) => index % 2 === first).map(([x, y, width, height]) => roundRect(x, y, width, height - 0.8, 2.5)).join("");
 
 export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, QuickNoteBackgroundScene>> = Object.freeze({
   clouds: {
@@ -1002,42 +1010,37 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
     ],
   },
   study: {
-    focus: { x: 130, y: 32, size: 262 },
+    focus: { x: 151, y: 84, size: 210 },
     shapes: [
       { d: surface(276), tone: 0.065 },
-      // The bookcases around the alcove.
-      { d: rect(128, 46, 264, 230), tone: 0.12 },
-      { d: LIBRARY_CASES.map((x) => rect(x, 54, LIBRARY_CASE_WIDTH, 206)).join(""), tone: 0.07 },
-      ...libraryBooks(),
-      { d: LIBRARY_CASES.flatMap((x) => LIBRARY_BOARDS.map((y) => rect(x, y, LIBRARY_CASE_WIDTH, 4))).join(""), tone: 0.12 },
-      { d: roundRect(122, 38, 276, 10, 4) + rect(125, 268, 270, 8), tone: 0.2 },
-      // The window with its seat.
-      { d: "M192 262V126A68 68 0 0 1 328 126V262Z", tone: 0.19 },
-      { d: "M200 206V126A60 60 0 0 1 320 126V206Z", tone: 0.02 },
-      { d: "M260 66V206M200 126H320M200 166H320", tone: 0.13, stroke: 3 },
-      { d: "M200 126A60 60 0 0 1 320 126", tone: 0.13, stroke: 3 },
-      { d: rect(192, 214, 136, 48), tone: 0.15 },
-      { d: roundRect(199, 222, 58, 30, 3) + roundRect(263, 222, 58, 30, 3), tone: 0.2 },
-      { d: circle(228, 237, 3) + circle(292, 237, 3), tone: 0.1 },
-      { d: roundRect(188, 203, 144, 13, 6), tone: 0.25 },
+      // The old tree, with a study in its hollow.
+      { d: treeTrunk, tone: 0.17 },
+      { d: treeHollow(73, 113), tone: 0.25 },
+      { d: treeHollow(67, 119), tone: 0.03 },
+      { d: circle(TREE_MIDDLE, 56, 46), tone: 0.105 },
+      { d: treeTufts(50, 64, 42), tone: 0.105 },
+      { d: treeTufts(94, 92, 38), tone: 0.105 },
+      { d: TREE_LEAVES.map(([out, y]) => `M${TREE_MIDDLE + out - 7} ${y}Q${TREE_MIDDLE + out} ${y + 7} ${TREE_MIDDLE + out + 7} ${y}`).join(""), tone: 0.17, stroke: 2.4 },
+      // The books, with a candle on one pile and a hot drink on the other.
+      { d: treeBooks(0), tone: 0.2 },
+      { d: treeBooks(1), tone: 0.13 },
+      { d: roundRect(202, 202, 9, 15, 2), tone: 0.12 },
+      { d: "M206.5 188C211 194 211 200 206.5 200S202 194 206.5 188Z", tone: 0.24 },
+      { d: "M299 203H313V212Q313 217 308 217H304Q299 217 299 212Z", tone: 0.26 },
+      { d: "M313 205.5H314.5A3 3 0 0 1 314.5 211.5H313", tone: 0.26, stroke: 2 },
       // The owl, with its wings at rest.
-      { d: "M212 205C196 180 200 146 214 128C210 119 209 110 210 101C219 106 227 110 235 111Q250 107 265 111C273 110 281 106 290 101C291 110 290 119 286 128C300 146 304 180 288 205Z", tone: 0.2 },
-      { d: "M222 205C212 180 224 158 250 158S288 180 278 205Z", tone: 0.1 },
-      { d: [[238, 168], [250, 168], [262, 168], [232, 176], [244, 176], [256, 176], [268, 176]].map(([x, y]) => `M${x - 4.5} ${y}Q${x} ${y + 5} ${x + 4.5} ${y}`).join(""), tone: 0.18, stroke: 2 },
-      { d: "M212 146C198 160 196 186 209 204C222 196 225 168 212 146ZM288 146C302 160 304 186 291 204C278 196 275 168 288 146Z", tone: 0.26 },
-      { d: ellipse(233, 135, 18, 19) + ellipse(267, 135, 18, 19), tone: 0.09 },
-      { d: circle(233, 136, 13) + circle(267, 136, 13), tone: 0.33, stroke: 2.6 },
-      { d: "M246 133Q250 130 254 133", tone: 0.33, stroke: 2.6 },
-      { d: "M227 137Q233 143 239 137M261 137Q267 143 273 137", tone: 0.33, stroke: 2.6 },
-      { d: "M245 145H255L250 155Z", tone: 0.32 },
-      // The open book in front of it.
-      { d: "M250 186C240 179 226 178 214 181V208C226 205 240 206 250 211C260 206 274 205 286 208V181C274 178 260 179 250 186Z", tone: 0.3 },
-      { d: "M250 187V209", tone: 0.18, stroke: 2 },
-      { d: roundRect(222, 187, 18, 3, 1.5) + roundRect(260, 187, 18, 3, 1.5), tone: 0.2 },
-      // A hot drink on the seat.
-      { d: "M321 190H324A4.5 4.5 0 0 1 324 199H320", tone: 0.28, stroke: 2.6 },
-      { d: "M304 186H322V198Q322 204 316 204H310Q304 204 304 198Z", tone: 0.28 },
-      { d: smoothLine([[310, 182], [307, 178], [311, 174], [309, 170]]) + smoothLine([[317, 182], [314, 178], [318, 174], [316, 170]]), tone: 0.1, stroke: 2.6 },
+      { d: "M221 266C206.3 243 210 211.7 222.9 195.2C219.2 186.9 218.3 178.6 219.2 170.3C227.5 174.9 234.8 178.6 242.2 179.5Q256 175.8 269.8 179.5C277.2 178.6 284.5 174.9 292.8 170.3C293.7 178.6 292.8 186.9 289.1 195.2C302 211.7 305.7 243 291 266Z", tone: 0.2 },
+      { d: "M230.2 266C221 243 232.1 222.8 256 222.8S291 243 281.8 266Z", tone: 0.1 },
+      { d: [[245, 232], [256, 232], [267, 232], [239.5, 239.3], [250.5, 239.3], [261.5, 239.3], [272.5, 239.3]].map(([x, y]) => `M${x - 4.1} ${y}Q${x} ${y + 4.6} ${x + 4.1} ${y}`).join(""), tone: 0.18, stroke: 1.9 },
+      { d: "M221 211.7C208.2 224.6 206.3 248.5 218.3 265.1C230.2 257.7 233 232 221 211.7ZM291 211.7C303.8 224.6 305.7 248.5 293.7 265.1C281.8 257.7 279 232 291 211.7Z", tone: 0.26 },
+      { d: ellipse(240.4, 201.6, 16.6, 17.5) + ellipse(271.6, 201.6, 16.6, 17.5), tone: 0.09 },
+      { d: circle(240.4, 202.5, 12) + circle(271.6, 202.5, 12), tone: 0.33, stroke: 2.4 },
+      { d: "M252.3 199.8Q256 197 259.7 199.8M234.8 203.4Q240.4 209 246 203.4M266 203.4Q271.6 209 277.2 203.4", tone: 0.33, stroke: 2.4 },
+      { d: "M251.4 210.8H260.6L256 220Z", tone: 0.32 },
+      // The open book in front of it, on the doorstep.
+      { d: "M256 248.5C246.8 242.1 233.9 241.2 222.9 243.9V268.8C233.9 266 246.8 266.9 256 271.5C265.2 266.9 278.1 266 289.1 268.8V243.9C278.1 241.2 265.2 242.1 256 248.5Z", tone: 0.31 },
+      { d: "M256 249.4V265.1", tone: 0.18, stroke: 1.9 },
+      { d: roundRect(174, 264, 164, 7, 3.5), tone: 0.27 },
     ],
   },
   science: {

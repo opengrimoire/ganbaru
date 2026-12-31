@@ -1,12 +1,20 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ComposerMotion, composerTextOffset, type ComposerRest } from "./composer-motion";
+import { ComposerMotion, composerTextPath, type ComposerRest } from "./composer-motion";
 
 const row: ComposerRest = { height: 54, textLeft: 57, textTop: 38 };
 const full: ComposerRest = { height: 94, textLeft: 21, textTop: 77 };
 
 afterEach(() => vi.unstubAllGlobals());
+
+/** Return the horizontal and vertical offsets of a path, in CSS pixels. */
+function offsets(path: readonly string[]): { x: number; y: number }[] {
+  return path.map((point) => {
+    const [x = Number.NaN, y = Number.NaN] = point.split(" ").map(Number.parseFloat);
+    return { x, y };
+  });
+}
 
 /** A composer box on a page whose bottom edge is at 600, with the observer callback in the hands of the test. */
 function composerAt(start: ComposerRest) {
@@ -19,42 +27,77 @@ function composerAt(start: ComposerRest) {
   });
   const box = document.createElement("section");
   const text = document.createElement("div");
+  const surface = document.createElement("div");
   const animations: { playState: string; cancel: ReturnType<typeof vi.fn> }[] = [];
-  const animate = vi.fn(() => {
+  const animate = () => vi.fn(() => {
     const animation = { playState: "running", cancel: vi.fn() };
     animations.push(animation);
     return animation as unknown as Animation;
   });
-  box.animate = animate;
-  text.animate = animate;
+  const animateSurface = animate();
+  const animateText = animate();
+  surface.animate = animateSurface;
+  text.animate = animateText;
   box.getBoundingClientRect = () => new DOMRect(8, 600 - rest.height, 344, rest.height);
   text.getBoundingClientRect = () => new DOMRect(8 + rest.textLeft, 600 - rest.textTop, 200, 21);
   return {
-    motion: new ComposerMotion(box, text),
-    animate,
+    motion: new ComposerMotion(box, text, surface),
+    surface,
+    animateSurface,
+    animateText,
     animations,
     resize(next: ComposerRest) { rest = next; },
     observe: () => observed(),
   };
 }
 
-describe("composerTextOffset", () => {
-  it("starts the text where it was, measured from the bottom edge that stays in place", () => {
-    expect(composerTextOffset(row, full)).toBe("36px 39px");
-    expect(composerTextOffset(full, row)).toBe("-36px -39px");
+describe("composerTextPath", () => {
+  it("starts where the text was, measured from the bottom edge that stays in place, and ends at its new place", () => {
+    expect(offsets(composerTextPath(row, full)).at(0)).toEqual({ x: 36, y: 39 });
+    expect(offsets(composerTextPath(row, full)).at(-1)).toEqual({ x: 0, y: 0 });
+    expect(offsets(composerTextPath(full, row)).at(0)).toEqual({ x: -36, y: -39 });
+    expect(offsets(composerTextPath(full, row)).at(-1)).toEqual({ x: 0, y: 0 });
+  });
+
+  it("leaves the row away from the first control before it turns up and back over it", () => {
+    const path = offsets(composerTextPath(row, full));
+    const widest = path.reduce((most, point) => (point.x > most.x ? point : most));
+    expect(widest.x - 36).toBeGreaterThan(10);
+    // Most of the climb is still ahead at the widest point, so the curve goes around the control and not across it.
+    expect(widest.y).toBeGreaterThan(39 * 0.7);
+    expect(path.every((point, index) => index === 0 || point.y < (path[index - 1]?.y ?? 0))).toBe(true);
+  });
+
+  it("returns to the row over the same curve", () => {
+    const opening = offsets(composerTextPath(row, full)).map(({ x, y }) => ({ x: x + full.textLeft, y: full.textTop - y }));
+    const closing = offsets(composerTextPath(full, row)).map(({ x, y }) => ({ x: x + row.textLeft, y: row.textTop - y }));
+    closing.reverse().forEach((point, index) => {
+      expect(point.x).toBeCloseTo(opening[index]?.x ?? Number.NaN, 1);
+      expect(point.y).toBeCloseTo(opening[index]?.y ?? Number.NaN, 1);
+    });
   });
 });
 
 describe("ComposerMotion", () => {
-  it("grows the surface and carries the text from the last resting layout", () => {
+  it("raises the surface and carries the text from the last resting layout in the same time", () => {
     const composer = composerAt(row);
     composer.observe();
     composer.resize(full);
     composer.motion.play();
-    expect(composer.animate.mock.calls).toEqual([
-      [{ height: ["54px", "94px"] }, expect.objectContaining({ pseudoElement: "::before" })],
-      [{ translate: ["36px 39px", "0px 0px"] }, expect.any(Object)],
-    ]);
+    expect(composer.animateSurface).toHaveBeenCalledWith({ translate: ["0px 40px", "0px 0px"] }, expect.any(Object));
+    expect(composer.animateText).toHaveBeenCalledWith({ translate: composerTextPath(row, full) }, expect.any(Object));
+    const timings = [composer.animateSurface, composer.animateText].map((animate) => (animate.mock.calls[0] as unknown[])[1]);
+    expect(timings[0]).toEqual(timings[1]);
+    expect(composer.surface.style.getPropertyValue("--composer-surface-reach")).toBe("0px");
+  });
+
+  it("extends the surface downwards while it sinks to the row, so no gap opens under it", () => {
+    const composer = composerAt(full);
+    composer.observe();
+    composer.resize(row);
+    composer.motion.play();
+    expect(composer.animateSurface).toHaveBeenCalledWith({ translate: ["0px -40px", "0px 0px"] }, expect.any(Object));
+    expect(composer.surface.style.getPropertyValue("--composer-surface-reach")).toBe("40px");
   });
 
   it("does not move before it knows a resting layout or when the height stays the same", () => {
@@ -62,7 +105,8 @@ describe("ComposerMotion", () => {
     composer.motion.play();
     composer.observe();
     composer.motion.play();
-    expect(composer.animate).not.toHaveBeenCalled();
+    expect(composer.animateSurface).not.toHaveBeenCalled();
+    expect(composer.animateText).not.toHaveBeenCalled();
   });
 
   it("replaces a motion that is still running", () => {
@@ -73,6 +117,6 @@ describe("ComposerMotion", () => {
     composer.resize(row);
     composer.motion.play();
     expect(composer.animations.slice(0, 2).every(({ cancel }) => cancel.mock.calls.length === 1)).toBe(true);
-    expect(composer.animate).toHaveBeenLastCalledWith({ translate: ["-36px -39px", "0px 0px"] }, expect.any(Object));
+    expect(composer.animateText).toHaveBeenLastCalledWith({ translate: composerTextPath(full, row) }, expect.any(Object));
   });
 });

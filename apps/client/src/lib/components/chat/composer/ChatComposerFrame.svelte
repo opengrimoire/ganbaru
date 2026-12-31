@@ -120,13 +120,14 @@
   let meterElement: HTMLElement | undefined = $state();
   let boxElement: HTMLElement | undefined = $state();
   let textElement: HTMLElement | undefined = $state();
+  let surfaceElement: HTMLElement | undefined = $state();
   let motion: ComposerMotion | null = null;
   let composing = $state(false);
   let formattingToolbar: ChatFormattingToolbar | undefined = $state();
 
   $effect(() => {
-    if (!collapsible || !boxElement || !textElement) return;
-    const current = new ComposerMotion(boxElement, textElement);
+    if (!collapsible || !boxElement || !textElement || !surfaceElement) return;
+    const current = new ComposerMotion(boxElement, textElement, surfaceElement);
     motion = current;
     return () => {
       motion = null;
@@ -237,6 +238,10 @@
 </script>
 
 <section bind:this={boxElement} class:hero class:collapsible class:collapsed={collapsible && collapsed} class="chat-composer" data-chat-composer-container role="group" ondragover={(event) => event.preventDefault()} ondrop={handleDrop}>
+  {#if collapsible}
+    <div class="surface surface-top" aria-hidden="true"><div bind:this={surfaceElement} class="surface-face"></div></div>
+    <div class="surface surface-bottom surface-face" aria-hidden="true"></div>
+  {/if}
   {@render above?.()}
   <div class="editor-shell">
     <!-- Taps on the padding around the editor, which is most of a collapsed row, still reach the editor. -->
@@ -300,9 +305,9 @@
 </section>
 
 <style>
-  .chat-composer { container-type: inline-size; container-name: chat-composer; position: relative; display: grid; width:min(100%,var(--chat-conversation-max-width,60rem)); margin: 0 auto; overflow: visible; --composer-background: var(--card); --composer-border: color-mix(in srgb, var(--border) 88%, transparent); --composer-shadow: 0 8px 22px -18px rgb(0 0 0 / 0.24), 0 1px 4px -3px rgb(0 0 0 / 0.16); border: 1px solid var(--composer-border); border-radius: 1.3rem; background: var(--composer-background); box-shadow: var(--composer-shadow); }
+  .chat-composer { container-type: inline-size; container-name: chat-composer; position: relative; display: grid; width:min(100%,var(--chat-conversation-max-width,60rem)); margin: 0 auto; overflow: visible; --composer-background: var(--card); --composer-border: color-mix(in srgb, var(--border) 88%, transparent); --composer-shadow: 0 8px 22px -18px rgb(0 0 0 / 0.24), 0 1px 4px -3px rgb(0 0 0 / 0.16); border: 1px solid var(--composer-border); --composer-radius: 1.3rem; border-radius: var(--composer-radius); background: var(--composer-background); box-shadow: var(--composer-shadow); }
   .chat-composer.hero { width:min(100%,var(--chat-conversation-max-width,60rem)); text-align: left; }
-  .chat-composer > :global(:not(.editor-shell)) { margin-inline: 0.75rem; }
+  .chat-composer > :global(:not(.editor-shell, .surface)) { margin-inline: 0.75rem; }
   .editor-shell { position: relative; }
   .composer-editor-frame { padding: 1rem 1.25rem 0; }
   .composer-editor { position: relative; display: block; box-sizing: border-box; width: 100%; min-height: 1lh; max-height: 6lh; overflow-y: auto; background: transparent; padding: 0; color: var(--foreground); caret-color: var(--foreground); font-size: var(--chat-conversation-font-size, calc(0.875rem * var(--type-scale))); line-height: var(--chat-conversation-line-height, calc(1.3125rem * var(--type-scale))); outline: none; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -321,12 +326,21 @@
   /*
     A collapsed composer is one row as tall as a touch control plus its inset. The toolbar is pulled up over the
     editor row, so the first leading control sits at one end and the actions at the other,
-    where they also are in the open composer. The layout changes at once, and `ComposerMotion` moves the text and
-    the surface, which the box paints behind itself so it can grow without a new layout of the page.
+    where they also are in the open composer. The layout changes at once, and `ComposerMotion` moves the text and the
+    upper part of the surface. That part slides behind the edge of a fixed lower part, so the surface seems to grow
+    although nothing changes its size.
   */
   .chat-composer.collapsible { --composer-row-inset: 0.25rem; --composer-row: calc(var(--composer-control-size, 2.75rem) + var(--composer-row-inset) * 2); --composer-line: var(--chat-conversation-line-height, calc(1.3125rem * var(--type-scale))); isolation: isolate; border-color: transparent; background: transparent; box-shadow: none; }
-  .chat-composer.collapsible::before { position: absolute; inset: auto -1px -1px; z-index: -1; height: calc(100% + 2px); border: 1px solid var(--composer-border); border-radius: inherit; background: var(--composer-background); box-shadow: var(--composer-shadow); content: ""; pointer-events: none; }
-  .chat-composer.collapsible .toolbar-left > :global(*), .chat-composer.collapsible .toolbar-right > :global(*) { transition: opacity 160ms ease 40ms, visibility 0s linear 0s; }
+  .chat-composer.collapsible > .surface { position: absolute; inset-inline: -1px; z-index: -1; box-sizing: border-box; pointer-events: none; }
+  .chat-composer.collapsible .surface-face { border: 1px solid var(--composer-border); background: var(--composer-background); box-shadow: var(--composer-shadow); }
+  /* Both parts continue past the line where they meet and are cut there, so the border and the shadow cross it evenly. */
+  .chat-composer.collapsible > .surface-top { top: -1px; bottom: calc(var(--composer-radius) - 1px); clip-path: inset(-100vh -2rem 0); }
+  .surface-top > .surface-face { position: absolute; inset: 0 0 calc(-2rem - var(--composer-surface-reach, 0px)); border-radius: var(--composer-radius) var(--composer-radius) 0 0; }
+  .chat-composer.collapsible > .surface-bottom { bottom: -1px; height: calc(var(--composer-radius) + 2rem); border-radius: 0 0 var(--composer-radius) var(--composer-radius); clip-path: inset(2rem -2rem -2rem); }
+  /* The tools appear in place, from the first one outwards, as the text leaves their row. */
+  .chat-composer.collapsible .toolbar-left > :global(*), .chat-composer.collapsible .toolbar-right > :global(*) { transition: opacity 200ms ease-out var(--tool-delay, 60ms), visibility 0s linear 0s; }
+  .chat-composer.collapsible .toolbar-left > :global(:nth-child(3)) { --tool-delay: 95ms; }
+  .chat-composer.collapsible .toolbar-left > :global(:nth-child(n + 4)) { --tool-delay: 130ms; }
   .chat-composer.collapsed .composer-editor-frame { padding: calc((var(--composer-row) - var(--composer-line)) / 2) calc(var(--composer-row) + var(--composer-row-inset)); }
   .chat-composer.collapsed .composer-editor { max-height: var(--composer-line); }
   .chat-composer.collapsed .composer-editor:global([data-empty="true"])::before { inset-inline: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -337,7 +351,7 @@
     On phones the composer has the color of the page, and round tools the size of the main button sit concentric with its
     round corners. Each tool keeps its touch size, and only the circle inside it is painted.
   */
-  :global(html[data-shell="mobile"]) .chat-composer { --composer-background: var(--cal-bg); --composer-shadow: 0 2px 14px -4px rgb(0 0 0 / 0.14); border-radius: calc(1.625rem + 1px); }
+  :global(html[data-shell="mobile"]) .chat-composer { --composer-background: var(--cal-bg); --composer-shadow: 0 2px 14px -4px rgb(0 0 0 / 0.14); --composer-radius: calc(1.625rem + 1px); }
   :global(html[data-shell="mobile"]) .chat-composer:not(.collapsed) .composer-toolbar { padding: 0.5rem 0.25rem 0.25rem; }
   :global(html[data-shell="mobile"]) .chat-composer .toolbar-left :global(.tool-button) { width: 2.75rem; height: 2.75rem; border-radius: 999px; background: color-mix(in srgb, var(--foreground) 7%, transparent) content-box; padding: calc((2.75rem - var(--composer-send-visual-size, 2.35rem)) / 2); color: var(--foreground); }
   :global(html[data-shell="mobile"]) .chat-composer .toolbar-left :global(.tool-button:active) { background-color: color-mix(in srgb, var(--foreground) 13%, transparent); }

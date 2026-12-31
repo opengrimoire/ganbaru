@@ -912,14 +912,10 @@ const CHALK_SIGNS: Readonly<Record<string, readonly [width: number, strokes: str
   "=": [11, "0,-9.5 11,-10|0,-4.5 11,-5"],
   "+": [10, "0,-7 10,-7|5,-12 5,-2"],
   "-": [9, "0,-7 9,-7.5"],
-  "·": [2, "1,-8 1.4,-7.6"],
   "≥": [10, "0,-15 10,-10.5 0,-6|0,-1.5 10,-1.5"],
   "(": [5, "~5,-22 0,-10 5,3"],
   ")": [5, "~0,-22 5,-10 0,3"],
-  "∫": [11, "~11,-25 7.5,-27 5.5,-20 4.5,0 3,7 -1,6"],
-  "∞": [16, "~8,-7 12,-12 16,-7 12,-2 8,-7 4,-12 0,-7 4,-2 8,-7"],
   "∂": [9,"~1,-17 5,-20 9,-14 8,-4 4,0 0,-4 3,-10 9,-8"],
-  "∇": [14, "0,-19 14,-19 7,0 0,-19"],
   "Δ": [14, "0,0 7,-20 14,0 0,0"],
   "Σ": [13, "13,-20 0,-20 7,-10 0,0 13,0"],
   "ħ": [8, "1,-20 0,0|~0,-7 4,-12 7.5,-10 8,0|-2,-14.5 7,-17"],
@@ -927,16 +923,17 @@ const CHALK_SIGNS: Readonly<Record<string, readonly [width: number, strokes: str
   "ε": [8, "~8,-11 3,-12 1,-9 5,-6.5|~5,-6.5 0,-4 2,0 8,-1"],
   "θ": [9, "~4.5,-20 0,-11 1,-2 4.5,0 9,-8 8.5,-17 4.5,-20|0,-10 9,-10"],
   "λ": [10, "~0,-19 3,-18 6,-8 10,0|5,-11 0,0"],
-  "π": [11, "~-1,-10 2,-12 11,-12|~3,-12 3,-5 1,0|~8,-12 8,-3 10.5,0"],
-  "ρ": [9, "~0,6 0,-4 2,-11 6,-12 9,-7 6,-1 0,-2"],
   "σ": [12, "~12,-12 5,-12 0,-6 3,0 8,-3 8,-9 5,-12"],
   "ψ": [12, "~0,-12 1,-5 6,-2 11,-5 12,-12|6.5,-18 5.5,6"],
   "ω": [13, "~2,-12 0,-5 2,0 5,-1 6,-8 7,-1 10,0 12.5,-5 10,-12"],
   A: [12, "0,0 6,-20 12,0|2.5,-8 10,-8"],
-  E: [11, "11,-20 1,-20 0,0 11,0|0.5,-10 9,-10"],
   F: [11, "11,-20 1,-20 0,0|0.5,-10 9,-10"],
   G: [13, "~11,-17 6,-20 0,-12 2,-2 7,0 12,-4|7,-8 12.5,-8 12.5,0"],
+  H: [12, "0,-20 0,0|12,-20 12,0|0,-10 12,-10"],
+  K: [11, "0,-20 0,0|11,-20 0,-9|3,-11 11,0"],
   L: [10, "1,-20 0,0 10,0"],
+  N: [12, "0,0 0,-20 12,0 12,-20"],
+  O: [13, "~6,-20 0,-15 0,-5 6,0 13,-5 13,-15 6,-20"],
   S: [10, "~10,-17 5,-20 1,-16 5,-11 9,-6 5,0 0,-3"],
   W: [18, "0,-20 4,0 9,-14 13,0 18,-20"],
   c: [9, "~9,-10 5,-12 0.5,-7 2,-1 5,0 9,-2"],
@@ -981,6 +978,11 @@ function chalkArrow(from: Point, tip: Point): ChalkStroke[] {
   return [chalkLine(from, tip), chalkArrowHead(from, tip)];
 }
 
+/** A bent arrow from one thing on the board to what follows from it. */
+function chalkLink(from: Point, bend: Point, tip: Point): ChalkStroke[] {
+  return [{ points: [from, bend, tip], curved: true }, chalkArrowHead(bend, tip)];
+}
+
 function movedStrokes(strokes: readonly ChalkStroke[], x: number, y: number, scale = 1): ChalkStroke[] {
   return strokes.map(({ points, curved }) => ({ curved, points: points.map(([across, down]): Point => [x + across * scale, y + down * scale]) }));
 }
@@ -991,6 +993,10 @@ function chalkSigns(text: string): ChalkWriting {
   let width = -CHALK_GAP;
   let drop = 0;
   for (const sign of text) {
+    if (sign === " ") {
+      width += CHALK_GAP;
+      continue;
+    }
     const [signWidth, drawn] = CHALK_SIGNS[sign];
     const left = width + CHALK_GAP;
     const stray = Math.sin(left * 1.7 + sign.charCodeAt(0)) * CHALK_STRAY;
@@ -1047,28 +1053,6 @@ function fraction(over: string | ChalkWriting, under: string | ChalkWriting): Ch
       ...movedStrokes(bottom.strokes, (width - bottom.width * scale) / 2, base, scale),
       chalkLine([0, -7], [width, -8]),
     ],
-  };
-}
-
-function squareRoot(part: string): ChalkWriting {
-  const { width, rise, drop, strokes } = written(part);
-  const top = rise + 4;
-  return {
-    width: width + 13,
-    rise: top,
-    drop,
-    strokes: [...movedStrokes(strokes, 11, 0), chalkLine([0, -8], [3, -10], [6, 1], [10, -top], [width + 14, -top - 0.5])],
-  };
-}
-
-/** An integral sign with its limits, over the whole number line. */
-function wholeLineIntegral(): ChalkWriting {
-  const sign = chalkSigns("∫");
-  return {
-    width: sign.width + 9,
-    rise: 30,
-    drop: 10,
-    strokes: [...sign.strokes, ...movedStrokes(chalkSigns("∞").strokes, 13, -21, 0.5), ...movedStrokes(chalkSigns("-∞").strokes, 5, 10, 0.5)],
   };
 }
 
@@ -1133,12 +1117,56 @@ const trussSketch: readonly ChalkStroke[] = [
   ...chalkLabel("F", 96, -52),
 ];
 
-/** Parallel rays that a lens brings together at its focal point. */
-const lensSketch: readonly ChalkStroke[] = [
-  chalkLine([-70, 0], [84, 0]),
-  ...[8, -8].map((bulge) => chalkCurve(8, (way) => [bulge * Math.sin(Math.PI * way), -34 + 68 * way])),
-  ...[-22, -10, 10, 22].map((height) => chalkLine([-66, height], [0, height], [78, -height * 0.7])),
-  ...chalkLabel("f", 42, 26),
+/** The strain of a metal under growing stress: elastic, then yielding, hardening, and necking until it breaks. */
+const stressPlot: readonly ChalkStroke[] = [
+  ...chalkArrow([0, 3], [0, -62]),
+  ...chalkArrow([-3, 0], [78, 0]),
+  chalkLine([0, 0], [12, -34]),
+  { points: [[12, -34], [15, -41], [20, -37], [27, -38], [40, -54], [54, -52], [62, -43]], curved: true },
+  chalkLine([59.5, -45.5], [64.5, -40.5]),
+  chalkLine([59.5, -40.5], [64.5, -45.5]),
+  ...chalkLabel("σ", 5, -56),
+  ...chalkLabel("ε", 72, 13),
+];
+
+/** A caffeine molecule as chemists draw it: carbon atoms are the bare corners, and line ends are methyl groups. */
+const caffeineSketch: readonly ChalkStroke[] = [
+  // The ring of six atoms, open where a nitrogen atom is written, then the ring of five.
+  chalkLine([-10, -11.2], [0, -17], [14.7, -8.5], [14.7, 8.5], [4.7, 14.3]),
+  chalkLine([-4.7, 14.3], [-14.7, 8.5], [-14.7, -3]),
+  chalkLine([14.7, -8.5], [25.8, -12.1]),
+  chalkLine([33.8, -9.6], [40.9, 0], [34, 9.4]),
+  chalkLine([25.8, 12.1], [14.7, 8.5]),
+  // The second line of each double bond.
+  chalkLine([11.4, -6], [11.4, 6]),
+  chalkLine([37, -0.4], [31.6, 7]),
+  chalkLine([-1.6, -17], [-1.6, -28]),
+  chalkLine([1.6, -17], [1.6, -28]),
+  chalkLine([-13.9, 7.1], [-23.4, 12.6]),
+  chalkLine([-15.5, 9.9], [-25, 15.4]),
+  // The bonds to the three methyl groups.
+  chalkLine([-19.5, -11.3], [-29.4, -17]),
+  chalkLine([0, 23], [0, 34]),
+  chalkLine([32.6, -19], [36.1, -30]),
+  ...([["N", -14.7, -8.5], ["N", 0, 17], ["N", 30.9, -13.8], ["N", 30.9, 13.8], ["O", 0, -34], ["O", -29.4, 17]] as const)
+    .flatMap(([atom, x, y]) => movedStrokes(chalkSigns(atom).strokes, x - 3.3, y + 4.2, 0.42)),
+];
+
+/** A tree of species. A bar ends each living branch, and the branches without one died out. */
+const treeSketch: readonly ChalkStroke[] = [
+  { points: [[0, 0], [-1, -14], [3, -30]], curved: true },
+  { points: [[3, -30], [-6, -40], [-18, -48]], curved: true },
+  { points: [[3, -30], [10, -42], [20, -48]], curved: true },
+  { points: [[-18, -48], [-30, -53], [-39, -66]], curved: true },
+  { points: [[-18, -48], [-20, -62], [-16, -80]], curved: true },
+  { points: [[-18.5, -61], [-27, -68], [-29, -78]], curved: true },
+  { points: [[20, -48], [16, -62], [6, -80]], curved: true },
+  { points: [[20, -48], [28, -58], [27, -80]], curved: true },
+  { points: [[26, -60], [36, -63], [42, -74]], curved: true },
+  { points: [[0.5, -20], [12, -21], [24, -29]], curved: true },
+  { points: [[-6, -40], [-5, -50], [-1, -56]], curved: true },
+  ...([[-39, -66, 0.6], [-16, -80, 0.2], [-29, -78, 0.2], [6, -80, -0.5], [27, -80, 0], [42, -74, 0.5]] as const)
+    .map(([x, y, turn]) => chalkLine([x - 4 * Math.cos(turn), y - 4 * Math.sin(turn)], [x + 4 * Math.cos(turn), y + 4 * Math.sin(turn)])),
 ];
 
 /**
@@ -1194,33 +1222,49 @@ function chalkPath(places: readonly BoardPlace[]): string {
 }
 
 /**
- * The working of theory and engineering on a blackboard, fainter toward the top. On the right, a pendulum
- * leads to its equation of motion, the solution, and its plot, so these four must agree.
+ * The working of many sciences on a blackboard, fainter toward the top. Each arrow is a true relation, and
+ * nothing stands alone:
+ *
+ * - A pendulum gives its equation of motion, the solution, and its plot.
+ * - The Schrödinger equation explains the bonds of a molecule.
+ * - The entropy of a gas has the same form as the entropy of information.
+ * - The Fourier series is behind the uncertainty of position and momentum.
+ * - A population that outgrows its resources drives the evolution of species.
+ * - Gravity gives the orbit of a planet.
+ * - The load in a bridge gives the stress in its bars, and stress strains the material until it breaks.
  */
 function blackboard(): QuickNoteBackgroundShape[] {
   const fresh: BoardPlace[] = [
     { strokes: pendulumSketch, x: 172, y: 158, size: 0.98 },
-    { strokes: [chalkCurve(2, (way) => [43 * way, way === 0.5 ? -16 : 0]), chalkArrowHead([21, -16], [43, 0])], x: 205, y: 176 },
+    { strokes: chalkLink([205, 176], [226, 160], [248, 176]), x: 0, y: 0 },
     { strokes: formula(angleRate([3.5, 9.5]), "+2λ", angleRate([6.5]), "+", fraction("g", "L"), "θ=0").strokes, x: 255, y: 189, size: 0.88, tilt: -0.03 },
     { strokes: swingPlot, x: 244, y: 282, size: 1.02 },
-    { strokes: formula("iħ", fraction("∂ψ", "∂t"), "=Ĥψ").strokes, x: 4, y: 268, size: 1.12, tilt: -0.03 },
-    { strokes: trussSketch, x: -214, y: 262, size: 1.04 },
-    { strokes: orbitSketch, x: -330, y: 248, size: 1.05, tilt: -0.12 },
+    { strokes: formula("iħ", fraction("∂ψ", "∂t"), "=Ĥψ").strokes, x: 4, y: 272, size: 1.08, tilt: -0.03 },
+    { strokes: treeSketch, x: -52, y: 288, size: 1.05 },
+    { strokes: orbitSketch, x: -168, y: 250, size: 0.95, tilt: -0.12 },
+    { strokes: trussSketch, x: -410, y: 264, size: 0.95 },
   ];
   const older: BoardPlace[] = [
-    { strokes: [{ points: [[0, 0], [14, -22], [-2, -44]], curved: true }, chalkArrowHead([14, -22], [-2, -44])], x: 384, y: 178 },
+    { strokes: chalkLink([384, 178], [398, 156], [382, 134]), x: 0, y: 0 },
     { strokes: formula("θ=Ae", raised("-λt"), "cosωt").strokes, x: 246, y: 130, size: 0.85, tilt: -0.03 },
-    { strokes: formula("∇·E=", fraction("ρ", formula("ε", lowered("0")))).strokes, x: 8, y: 198, tilt: 0.02 },
-    { strokes: formula(wholeLineIntegral(), "e", raised(formula("-x", raised("2"))), "dx=", squareRoot("π")).strokes, x: 10, y: 138, size: 0.95, tilt: -0.03 },
-    { strokes: formula("σ=", fraction("F", "A")).strokes, x: -66, y: 190, tilt: -0.02 },
-    { strokes: lensSketch, x: -152, y: 156, size: 0.8, tilt: -0.02 },
-    { strokes: formula("F=G", fraction(formula("m", lowered("1"), "m", lowered("2")), formula("r", raised("2")))).strokes, x: -392, y: 182, size: 0.95, tilt: -0.02 },
+    { strokes: chalkLink([122, 238], [136, 222], [116, 206]), x: 0, y: 0 },
+    { strokes: caffeineSketch, x: 66, y: 180, size: 1.1 },
+    { strokes: formula(fraction("dN", "dt"), "=rN(1-", fraction("N", "K"), ")").strokes, x: -108, y: 162, size: 0.74, tilt: -0.02 },
+    { strokes: chalkLink([-62, 178], [-68, 188], [-59, 198]), x: 0, y: 0 },
+    { strokes: formula("F=G", fraction(formula("m", lowered("1"), "m", lowered("2")), formula("r", raised("2")))).strokes, x: -228, y: 166, size: 0.86, tilt: -0.02 },
+    { strokes: chalkLink([-190, 180], [-202, 192], [-194, 208]), x: 0, y: 0 },
+    { strokes: formula("σ=", fraction("F", "A")).strokes, x: -404, y: 176, size: 0.95, tilt: -0.02 },
+    { strokes: chalkLink([-398, 232], [-408, 214], [-396, 196]), x: 0, y: 0 },
+    { strokes: chalkLink([-352, 170], [-340, 158], [-326, 164]), x: 0, y: 0 },
+    { strokes: stressPlot, x: -314, y: 188 },
   ];
   const fading: BoardPlace[] = [
-    { strokes: formula("E=mc", raised("2")).strokes, x: 282, y: 82, tilt: -0.02 },
-    { strokes: formula("ΔxΔp≥", fraction("ħ", "2")).strokes, x: 144, y: 100, size: 0.85, tilt: 0.02 },
-    { strokes: formula("f(x)=Σc", lowered("n"), "e", raised("inx")).strokes, x: -108, y: 96, size: 0.9, tilt: -0.02 },
-    { strokes: formula("S=k", "log", "W").strokes, x: -330, y: 118, size: 0.95, tilt: -0.03 },
+    { strokes: chalkSigns("S=k log W").strokes, x: 150, y: 88, size: 0.85, tilt: -0.02 },
+    { strokes: chalkLink([242, 80], [256, 72], [270, 79]), x: 0, y: 0 },
+    { strokes: chalkSigns("H=-Σp log p").strokes, x: 276, y: 84, size: 0.85, tilt: -0.02 },
+    { strokes: formula("f(x)=Σc", lowered("n"), "e", raised("inx")).strokes, x: -150, y: 108, size: 0.85, tilt: -0.02 },
+    { strokes: chalkLink([-26, 100], [-12, 92], [2, 100]), x: 0, y: 0 },
+    { strokes: formula("ΔxΔp≥", fraction("ħ", "2")).strokes, x: 12, y: 110, size: 0.85, tilt: 0.02 },
   ];
   return [
     { d: chalkPath(fading), tone: 0.12, stroke: 1.8 },

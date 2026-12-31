@@ -194,11 +194,12 @@
     {/if}
   </button>
   {#if !mobileLayout}
-    <!-- The row's empty space belongs to the card: a click there opens the note and a press there drags it, as above the row.
+    <!-- The side padding lines the first icon up with the text above, past the space around the icon in its button.
+      The row's empty space belongs to the card: a click there opens the note and a press there drags it, as above the row.
       Keyboard users open the note from the card's own button. -->
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus -->
     <div
-      class={["quick-note-actions flex min-h-9 cursor-default items-center px-1 pb-1.5", selecting && "pointer-events-none invisible"]}
+      class={["quick-note-actions flex min-h-9 cursor-default items-center px-1.5 pb-1.5", selecting && "pointer-events-none invisible"]}
       role="toolbar"
       onclick={(event) => { if (event.target === event.currentTarget) onOpen(); }}
     >

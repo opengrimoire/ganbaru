@@ -706,7 +706,7 @@
       {/if}
     </span>
     {#if !mobileShell}
-      <span class="flex min-h-9 items-center px-1 pb-1.5" style:opacity={live && !shown ? 0 : undefined}>
+      <span class="flex min-h-9 items-center px-1.5 pb-1.5" style:opacity={live && !shown ? 0 : undefined}>
         {#each QUICK_NOTES_CARD_ACTIONS as action (action)}
           <!-- Copy copies the body and the checklist, so it is off in a note that has neither. -->
           {@const disabled = action === "copy" && !card.body && !card.checklist}

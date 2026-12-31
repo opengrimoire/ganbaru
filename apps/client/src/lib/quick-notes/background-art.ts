@@ -576,9 +576,9 @@ function thoughtTrail(pieces: number, from: number, to: number): QuickNoteBackgr
 const tubes = [testTube(160, 178, 242, 206), testTube(182, 178, 242, 218), testTube(204, 178, 242, 196)];
 
 /** The edges of the canvas in the art scene, whose painting continues what stands behind it. */
-const CANVAS = { left: 136, top: 36, right: 276, bottom: 236 } as const;
+const CANVAS: Box = { left: 136, top: 36, right: 276, bottom: 236 };
 
-/** How many points a curve takes when it becomes an outline that the canvas can crop. */
+/** How many points a curve takes when it becomes an outline that a box can crop. */
 const OUTLINE_CURVE_STEPS = 8;
 const OUTLINE_STALK_STEPS = 16;
 
@@ -612,9 +612,17 @@ function stalkOutline(from: Point, bend: Point, to: Point, widthAt: (way: number
   return [...left, ...right.reverse()];
 }
 
-/** The part of an outline that lies on the canvas, cut along one edge of the canvas after another. */
-function onCanvas(outline: readonly Point[]): Point[] {
-  const edges = [[0, CANVAS.left, 1], [0, CANVAS.right, -1], [1, CANVAS.top, 1], [1, CANVAS.bottom, -1]] as const;
+/** The straight edges of an upright box. */
+interface Box {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** The part of an outline that lies inside a box, cut along one edge of the box after another. */
+function insideBox(outline: readonly Point[], box: Box): Point[] {
+  const edges = [[0, box.left, 1], [0, box.right, -1], [1, box.top, 1], [1, box.bottom, -1]] as const;
   return edges.reduce<Point[]>((kept, [axis, edge, inward]) => kept.flatMap((point, index) => {
     const next = kept[(index + 1) % kept.length];
     const depth = (point[axis] - edge) * inward;
@@ -838,85 +846,53 @@ const GROCERIES: readonly (Placement & { outline: readonly Point[]; tone: number
 
 const bagRim = smoothLine(Array.from({ length: VESSEL_RING_STEPS + 1 }, (_, step) => onVessel(BAG, Math.PI * (step / VESSEL_RING_STEPS - 0.5), 1)));
 
-/**
- * The see-through pot of the cooking scene. Its soup is a small sea: mushrooms drift in it like jellyfish on noodle
- * tentacles, carrots swim, herbs grow like seaweed, and pasta shells and peas lie on the bottom.
- */
-const POT = { left: 142, right: 362, rim: 96, soup: 116, bottom: 250, corner: 34 } as const;
+/** The edges of the knife's blade in the cooking scene, which shows the onion behind it cut open. */
+const BLADE: Box = { left: 150, top: 128, right: 396, bottom: 216 };
+const bladeSide = `M${BLADE.left} ${BLADE.top}H342C370 ${BLADE.top} 389 162 ${BLADE.right} ${BLADE.bottom}H${BLADE.left + 6}`
+  + `Q${BLADE.left} ${BLADE.bottom} ${BLADE.left} ${BLADE.bottom - 6}Z`;
 
-/** The inside of the pot from a height down to its bottom. */
-function potBelow(top: number): string {
-  const { left, right, bottom, corner } = POT;
-  return `M${left} ${top}V${bottom - corner}Q${left} ${bottom} ${left + corner} ${bottom}H${right - corner}Q${right} ${bottom} ${right} ${bottom - corner}V${top}Z`;
-}
+const ONION: Placement = { x: 262, y: 188, lean: 0, size: 1.5 };
+/** The upright side view of an onion, with its neck at the top. */
+const ONION_BULB: readonly Point[] = [
+  [-5, -72], [5, -72], [7, -58], [22, -47], [48, -26], [54, 4], [42, 32], [16, 45],
+  [0, 47], [-16, 45], [-42, 32], [-54, 4], [-48, -26], [-22, -47], [-7, -58],
+];
+/** Where the neck of the onion meets its bulb. */
+const ONION_SHOULDER = -47;
 
-/** A part of the pot's lid, drawn flat around the middle of its edge and placed resting on the left of the rim. */
-function onLid(d: string): string {
-  return place(d, 248, 73, -10);
-}
-
-const MUSHROOM_CAP: readonly Point[] = [[-34, 4], [-32, -12], [-18, -28], [0, -33], [18, -28], [32, -12], [34, 4], [22, 9], [0, 11], [-22, 9]];
-const MUSHROOM_GILLS: readonly Point[] = [[-28, 5], [-14, 1], [0, 0], [14, 1], [28, 5], [14, 10], [0, 11], [-14, 10]];
-const MUSHROOM_STEM: readonly Point[] = [[-9, 6], [9, 6], [8, 18], [11, 28], [0, 32], [-11, 28], [-8, 18]];
-
-/** The noodles under a mushroom: where each hangs from, its length, and where in its wave it starts. */
-const NOODLES = [
-  { x: -23, length: 46, phase: 0 },
-  { x: -13, length: 60, phase: 1 },
-  { x: 13, length: 58, phase: 0.4 },
-  { x: 23, length: 44, phase: 1.4 },
+/** The layers of the cut onion from its skin in, each `size` of the bulb, with pale flesh between thin darker walls. */
+const ONION_LAYERS = [
+  { size: 1, tone: 0.25 },
+  { size: 0.91, tone: 0.05 },
+  { size: 0.77, tone: 0.13 },
+  { size: 0.7, tone: 0.05 },
+  { size: 0.56, tone: 0.13 },
+  { size: 0.49, tone: 0.05 },
+  { size: 0.35, tone: 0.13 },
+  { size: 0.28, tone: 0.05 },
+  { size: 0.14, tone: 0.13 },
 ] as const;
-const NOODLE_STEPS = 8;
 
-/** A mushroom that drifts like a jellyfish, with its cap in the given tone. */
-function jellyMushroom(placement: Placement, tone: number): QuickNoteBackgroundShape[] {
-  const noodles = NOODLES.map(({ x, length, phase }) => smoothLine(placedPoints(
-    placement,
-    Array.from({ length: NOODLE_STEPS + 1 }, (_, step) => [x + 4.5 * Math.sin(step * 1.05 + phase), 8 + length * step / NOODLE_STEPS]),
-  )));
-  return [
-    { d: noodles.join(""), tone: tone - 0.06, stroke: fixed(3 * Math.sqrt(placement.size)) },
-    { d: polygon(placedOutline(placement, MUSHROOM_STEM)), tone: tone - 0.07 },
-    { d: polygon(placedOutline(placement, MUSHROOM_CAP)), tone },
-    { d: polygon(placedOutline(placement, MUSHROOM_GILLS)), tone: tone - 0.1 },
-  ];
+/** One layer of the cut onion where the blade shows it. Inner layers have a shorter neck. */
+function onionLayer(size: number): string {
+  const neck = size === 1 ? 1 : 0.7;
+  const layer = ONION_BULB.map(([x, y]): Point => [
+    x * size,
+    (Math.max(y, ONION_SHOULDER) + Math.min(y - ONION_SHOULDER, 0) * neck) * size,
+  ]);
+  return polygon(insideBox(placedOutline(ONION, layer), BLADE));
 }
 
-/** A carrot lying with its tip to the left, and the creases across it. */
-const CARROT: readonly Point[] = [[-46, 1], [-30, -7], [-8, -12], [14, -14], [24, -9], [26, 0], [24, 9], [14, 14], [-8, 12], [-30, 8]];
-const CARROT_CREASES: readonly (readonly Point[])[] = [[[-4, -11], [-2, -4]], [[9, 13], [7, 5]], [[14, -13], [12, -6]]];
+/** The lines down the skin of the onion below the blade, which close in on its root. */
+const onionSkin = [-42, -28, -12, 12, 28, 42].map((reach) => smoothLine(placedPoints(
+  ONION,
+  [14, 20, 26, 32, 38].map((y): Point => [reach * Math.sqrt(1 - (y / -ONION_SHOULDER) ** 2), y]),
+))).join("");
 
-/** A carrot that swims to the left like a fish, with its greens as the tail. */
-function carrotFish(placement: Placement, tone: number): QuickNoteBackgroundShape[] {
-  const { lean, size } = placement;
-  const [[tailX, tailY], [eyeX, eyeY]] = placedPoints(placement, [[22, 0], [-24, -2]]);
-  const green = (angle: number, length: number, width: number): string => leaf(tailX, tailY, angle + lean, length * size, width * size);
-  return [
-    { d: `${green(-38, 32, 11)}${green(38, 32, 11)}`, tone: tone - 0.045 },
-    { d: green(0, 26, 10), tone: tone - 0.015 },
-    { d: polygon(placedOutline(placement, CARROT)), tone },
-    { d: CARROT_CREASES.map((crease) => polyline(placedPoints(placement, crease))).join(""), tone: tone + 0.08, stroke: fixed(2 * size) },
-    { d: circle(eyeX, eyeY, 2 * size), tone: 0.04 },
-  ];
+/** A shoot that grows out of the neck of the onion. */
+function onionShoot(bend: Point, tip: Point): string {
+  return polygon(stalkOutline([ONION.x, 92], bend, tip, (way) => 11 * (1 - way * 0.85)));
 }
-
-const PASTA_SHELL: readonly Point[] = [[0, 9], [-6, 8], [-17, 2], [-18, -8], [-9, -15], [0, -17], [9, -15], [18, -8], [17, 2], [6, 8]];
-
-/** A pasta shell lying on the bottom of the pot, with its ridges fanning out. */
-function pastaShell(placement: Placement, tone: number): QuickNoteBackgroundShape[] {
-  const ridges = [-11, -5.5, 0, 5.5, 11].map((x) => polyline(placedPoints(placement, [[x * 0.25, 5], [x, Math.abs(x) * 0.25 - 11]])));
-  return [
-    { d: polygon(placedOutline(placement, PASTA_SHELL)), tone },
-    { d: ridges.join(""), tone: tone - 0.08, stroke: fixed(1.7 * placement.size) },
-  ];
-}
-
-const potHerbs = [sprig([176, 249], [158, 200], [178, 138], 8, 19), sprig([334, 249], [354, 206], [336, 158], 7, 18)];
-
-/** The flames under the pot, tall and short by turns. */
-const flames = Array.from({ length: 8 }, (_, index) => (
-  place("M0 0C-9 -3 -8 -10 0 -19C8 -10 9 -3 0 0Z", 189 + index * 18, 271, 0, index % 2 === 0 ? 1 : 0.8)
-));
 
 export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, QuickNoteBackgroundScene>> = Object.freeze({
   clouds: {
@@ -976,30 +952,19 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
     ],
   },
   food: {
-    focus: { x: 112, y: 6, size: 280 },
+    focus: { x: 118, y: 24, size: 268 },
     shapes: [
-      { d: surface(268), tone: 0.065 },
-      { d: flames.join(""), tone: 0.16 },
-      { d: roundRect(176, 267, 152, 7, 3), tone: 0.24 },
-      { d: "M144 124H128Q118 124 118 134.5T128 145H144M360 124H376Q386 124 386 134.5T376 145H360", tone: 0.21, stroke: 7 },
-      { d: potBelow(POT.rim), tone: 0.045 },
-      { d: potBelow(POT.soup), tone: 0.105 },
-      { d: ellipse(252, POT.soup, 110, 6), tone: 0.07 },
-      { d: potHerbs.map((herb) => herb.stem).join(""), tone: 0.165, stroke: 2.4 },
-      { d: potHerbs.map((herb) => herb.leaves).join(""), tone: 0.165 },
-      ...jellyMushroom({ x: 221, y: 163, lean: -9, size: 1.08 }, 0.22),
-      ...jellyMushroom({ x: 319, y: 145, lean: 12, size: 0.6 }, 0.205),
-      ...carrotFish({ x: 297, y: 204, lean: 5, size: 0.88 }, 0.2),
-      ...carrotFish({ x: 274, y: 169, lean: 3, size: 0.46 }, 0.17),
-      ...pastaShell({ x: 250, y: 238, lean: -10, size: 1 }, 0.19),
-      ...pastaShell({ x: 306, y: 241, lean: 14, size: 0.7 }, 0.165),
-      { d: `${circle(216, 243, 4.5)}${circle(225, 244, 3.6)}${circle(281, 243, 4.6)}${circle(289, 244.5, 3.2)}`, tone: 0.17 },
-      { d: `${circle(270, 146, 4.5)}${circle(277, 134, 3)}${circle(267, 130, 2.4)}${circle(194, 134, 3.4)}${circle(200, 125, 2.2)}${circle(348, 136, 3)}`, tone: 0.045 },
-      { d: potBelow(POT.rim), tone: 0.19, stroke: 5 },
-      { d: `M${POT.left - 4} ${POT.rim}H${POT.right + 4}`, tone: 0.24, stroke: 8 },
-      { d: onLid("M-104 0C-96 -26 -52 -33 0 -33S96 -24 104 0Z"), tone: 0.12 },
-      { d: onLid("M-108 0H108"), tone: 0.24, stroke: 7 },
-      { d: onLid(`${ellipse(0, -43, 12, 8)}${rect(-6, -38, 12, 6)}`), tone: 0.24 },
+      { d: surface(272), tone: 0.065 },
+      { d: roundRect(130, 259, 262, 15, 6), tone: 0.16 },
+      { d: onionShoot([256, 52], [228, 30]) + onionShoot([268, 52], [300, 38]), tone: 0.15 },
+      { d: onionShoot([264, 52], [270, 20]), tone: 0.19 },
+      { d: polygon(placedOutline(ONION, ONION_BULB)), tone: 0.1 },
+      { d: onionSkin, tone: 0.145, stroke: 2.4 },
+      { d: bladeSide, tone: 0.18 },
+      ...ONION_LAYERS.map(({ size, tone }) => ({ d: onionLayer(size), tone })),
+      { d: `M${BLADE.left + 3} ${BLADE.bottom - 1.5}H${BLADE.right - 2}`, tone: 0.09, stroke: 3 },
+      { d: "M152 126V152C134 154 120 150 104 152S80 162 70 158S60 142 64 134S76 126 88 127S134 126 152 126Z", tone: 0.27 },
+      { d: circle(84, 142, 3) + circle(108, 140, 3) + circle(132, 140, 3), tone: 0.12 },
     ],
   },
   groceries: {
@@ -1090,7 +1055,7 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
       { d: rect(CANVAS.left - 2.5, CANVAS.top - 2.5, CANVAS.right - CANVAS.left + 5, CANVAS.bottom - CANVAS.top + 5), tone: 0.01 },
       { d: rect(CANVAS.left, CANVAS.top, CANVAS.right - CANVAS.left, CANVAS.bottom - CANVAS.top), tone: 0.045 },
       ...stillLife.map(({ outlines, painted }) => ({
-        d: outlines.map(onCanvas).filter((outline) => outline.length > 0).map(polygon).join(""),
+        d: outlines.map((outline) => insideBox(outline, CANVAS)).filter((outline) => outline.length > 0).map(polygon).join(""),
         tone: painted,
       })),
       { d: roundRect(CANVAS.left + 4, CANVAS.bottom + 2.5, CANVAS.right - CANVAS.left - 8, 7.5, 2.5), tone: 0.23 },

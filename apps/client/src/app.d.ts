@@ -11,6 +11,8 @@ declare global {
   interface GanbaruAndroidInsetsBridge {
     systemBars(): string;
     keyboard(): string;
+    /** Whether `keyboard()` follows every frame of a slide. Otherwise it changes once, to the height the keyboard gets. */
+    keyboardSlides(): boolean;
   }
 
   interface GanbaruAndroidAppearanceBridge {

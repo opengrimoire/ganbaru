@@ -1,6 +1,5 @@
 package org.opengrimoire.ganbaru
 
-import android.animation.ValueAnimator
 import android.app.UiModeManager
 import android.content.Context
 import android.content.pm.ActivityInfo
@@ -14,7 +13,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.view.animation.PathInterpolator
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -74,23 +72,23 @@ private class AndroidInsetsBridge(displayDensity: Float) {
   @Synchronized
   fun keyboard(): String = toCssPixels(keyboard).toString()
 
+  /** Whether [keyboard] follows every frame of a slide. Earlier systems report only the height the keyboard gets. */
+  @JavascriptInterface
+  fun keyboardSlides(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+
   private fun toCssPixels(value: Int): Int = (value / density).roundToInt()
 }
-
-/** Duration of the slide played when the system reports a keyboard change without animating it, in milliseconds. */
-private const val KEYBOARD_FALLBACK_DURATION_MS = 250L
 
 /**
  * Follows the soft keyboard without resizing the WebView. The activity draws edge to edge, so the keyboard slides over
  * the page, and the page lifts the surface holding the focused field by the reported height. The height follows every
- * frame of the system keyboard animation on Android 11 and later; when the system reports a change without animating
- * it, the tracker plays a short slide of its own, so the page always moves with the keyboard instead of jumping.
+ * frame of the system keyboard animation on Android 11 and later. Earlier versions report the final height just before the
+ * keyboard appears, and the page takes its place at once, so the keyboard never covers the focused field on its way in.
  */
 private class KeyboardTracker(private val webView: WebView, private val onChanged: (height: Int) -> Unit) {
   private var height = 0
   private var settledHeight = 0
   private var keyboardAnimating = false
-  private var fallback: ValueAnimator? = null
 
   /** Current keyboard height over the bottom edge of the WebView, in device pixels. */
   val bottom: Int
@@ -106,7 +104,6 @@ private class KeyboardTracker(private val webView: WebView, private val onChange
         override fun onPrepare(animation: WindowInsetsAnimationCompat) {
           if (animation.typeMask and WindowInsetsCompat.Type.ime() == 0) return
           keyboardAnimating = true
-          fallback?.cancel()
         }
 
         override fun onProgress(
@@ -129,18 +126,11 @@ private class KeyboardTracker(private val webView: WebView, private val onChange
 
   /**
    * Records [keyboardBottom], the height the keyboard settles at. While the system animates the keyboard, its frames
-   * report the height instead; otherwise the height slides to [keyboardBottom].
+   * report the height instead.
    */
   fun update(keyboardBottom: Int) {
     settledHeight = keyboardBottom
-    if (keyboardAnimating || keyboardBottom == height) return
-    fallback?.cancel()
-    fallback = ValueAnimator.ofInt(height, keyboardBottom).apply {
-      duration = KEYBOARD_FALLBACK_DURATION_MS
-      interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
-      addUpdateListener { animator -> set(animator.animatedValue as Int) }
-      start()
-    }
+    if (!keyboardAnimating) set(keyboardBottom)
   }
 
   private fun set(value: Int) {

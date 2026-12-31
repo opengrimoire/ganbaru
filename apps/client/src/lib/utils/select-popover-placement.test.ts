@@ -64,7 +64,7 @@ describe("placeSelectPopover under the soft keyboard", () => {
   beforeEach(() => {
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
     vi.stubGlobal("innerHeight", SCREEN_HEIGHT);
-    window.GanbaruAndroidInsets = { systemBars: () => "0,0,0,0", keyboard: () => String(keyboard) };
+    window.GanbaruAndroidInsets = { systemBars: () => "0,0,0,0", keyboard: () => String(keyboard), keyboardSlides: () => true };
     initializeViewportTracking();
     slideKeyboard(0);
   });

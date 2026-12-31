@@ -25,6 +25,7 @@ import {
   type KeyboardSurfaceMode,
   type VerticalSpan,
 } from "$lib/mobile/keyboard";
+import { prefersReducedMotion } from "$lib/utils/smooth-swap";
 
 const DEFAULT_WIDTH = 1200;
 const DEFAULT_HEIGHT = 800;
@@ -41,10 +42,19 @@ let visibleHeight = $state(DEFAULT_HEIGHT);
 let coarsePointer = $state(false);
 let hoverAvailable = $state(true);
 let initialized = false;
+
+/** How a dialog travels when the keyboard reports only its final height, so the dialog does not jump. */
+const KEYBOARD_STEP_MOTION: KeyframeAnimationOptions = {
+  duration: 200,
+  easing: "cubic-bezier(0.2, 0.8, 0.2, 1)",
+  composite: "add",
+};
+
 /** The surface following the soft keyboard, with its dialog's span measured before it started to follow. */
 interface KeyboardSurface {
   layer: HTMLElement;
   mode: KeyboardSurfaceMode;
+  dialogElement: Element;
   dialog: VerticalSpan;
 }
 
@@ -142,7 +152,7 @@ function applyAndroidSystemBarInsets(root: HTMLElement, insets: SystemBarInsets 
   root.style.setProperty("--safe-area-left", `${insets.left}px`);
 }
 
-/** Whether the Android shell reports the keyboard height, so the page follows the keyboard on every frame. */
+/** Whether the Android shell reports the keyboard height. */
 function hasAndroidInsetsBridge(): boolean {
   return typeof window !== "undefined" && window.GanbaruAndroidInsets !== undefined;
 }
@@ -159,7 +169,7 @@ function applyKeyboardSurface(next: HTMLElement | null, viewportHeight: number, 
   if (!next) return;
   const dialog = document.activeElement?.closest('[aria-modal="true"]') ?? next;
   const { top, bottom } = dialog.getBoundingClientRect();
-  keyboardSurface = { layer: next, mode: keyboardSurfaceMode(dialog, viewportHeight, safeBottom), dialog: { top, bottom } };
+  keyboardSurface = { layer: next, mode: keyboardSurfaceMode(dialog, viewportHeight, safeBottom), dialogElement: dialog, dialog: { top, bottom } };
   next.setAttribute(KEYBOARD_SURFACE_ATTRIBUTE, keyboardSurface.mode);
 }
 
@@ -175,6 +185,19 @@ function applyKeyboardShift(keyboardTop: number, safeTop: number): void {
   keyboardSurface.layer.style.setProperty(KEYBOARD_SHIFT_PROPERTY, `${shift}px`);
 }
 
+/** Return the dialog that a keyboard changing to `nextInset` in one step moves, or null when nothing needs to travel. */
+function dialogMovedInOneStep(nextInset: number): Element | null {
+  if (nextInset === keyboardInset || window.GanbaruAndroidInsets?.keyboardSlides?.() !== false) return null;
+  return document.activeElement?.closest('[aria-modal="true"]') ?? keyboardSurface?.dialogElement ?? null;
+}
+
+/** Let `dialog` travel from `previousTop`, its top edge before the keyboard changed, to its new place. */
+function travelFrom(dialog: Element, previousTop: number): void {
+  const distance = previousTop - dialog.getBoundingClientRect().top;
+  if (distance === 0 || prefersReducedMotion()) return;
+  dialog.animate({ translate: [`0px ${distance}px`, "0px 0px"] }, KEYBOARD_STEP_MOTION);
+}
+
 /**
  * Read the viewport and publish it as CSS variables. While the soft keyboard is open, the surface holding focus
  * follows it: `--keyboard-inset` is how far the keyboard reaches above the bottom safe area, the page shrinks by
@@ -183,7 +206,8 @@ function applyKeyboardShift(keyboardTop: number, safeTop: number): void {
  * Everything behind that surface keeps its size, and so does a modal surface that takes focus without a text field
  * while the keyboard hides. `--visual-viewport-full-height` ignores the keyboard, so a sheet can paint the space under
  * it and stay solid when the keyboard hides before the shell reports it. On Android the keyboard height comes from the
- * shell alone, which reports it on every frame of the keyboard slide.
+ * shell alone, which reports it on every frame of the keyboard slide, or once where the system does not report frames.
+ * The page then takes its place in one step before the keyboard appears, and a dialog travels there.
  */
 function refreshViewport(): void {
   const next = readViewport();
@@ -193,6 +217,8 @@ function refreshViewport(): void {
   const nextKeyboardInset = hasAndroidInsetsBridge() ? overlap : Math.max(next.keyboardInset, overlap);
   const surfaceHeight = Math.max(0, next.height - overlap);
   const nextVisibleHeight = Math.max(0, next.height - androidKeyboard);
+  const movedDialog = dialogMovedInOneStep(nextKeyboardInset);
+  const movedDialogTop = movedDialog?.getBoundingClientRect().top ?? 0;
   width = next.width;
   height = next.height;
   layoutWidth = next.layoutWidth;
@@ -229,6 +255,7 @@ function refreshViewport(): void {
   if (systemBars !== null) systemBarInsets = systemBars;
   root.dataset.orientation = viewportOrientation(next.width, next.height);
   root.dataset.input = next.coarsePointer ? "coarse" : "fine";
+  if (movedDialog) travelFrom(movedDialog, movedDialogTop);
 }
 
 /**

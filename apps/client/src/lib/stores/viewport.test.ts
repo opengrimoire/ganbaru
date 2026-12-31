@@ -10,6 +10,7 @@ const KEYBOARD_HEIGHT = 300;
 const NAVIGATION_HEIGHT = 48;
 
 let keyboard = 0;
+let keyboardSlides = true;
 let frames: FrameRequestCallback[] = [];
 
 /** Run the pending animation frame, after every focus change of the current task as in a browser. */
@@ -59,6 +60,7 @@ describe("surfaces under the soft keyboard", () => {
     window.GanbaruAndroidInsets = {
       systemBars: () => `0,0,${NAVIGATION_HEIGHT},0`,
       keyboard: () => String(keyboard),
+      keyboardSlides: () => keyboardSlides,
     };
     initializeViewportTracking();
     pageField = document.createElement("input");
@@ -67,6 +69,7 @@ describe("surfaces under the soft keyboard", () => {
 
   afterEach(() => {
     slideKeyboard(0);
+    keyboardSlides = true;
     document.body.replaceChildren();
     delete window.GanbaruAndroidInsets;
     vi.unstubAllGlobals();
@@ -103,6 +106,23 @@ describe("surfaces under the soft keyboard", () => {
     expect(layer.getAttribute(KEYBOARD_SURFACE_ATTRIBUTE)).toBe("lift");
     slideKeyboard(0);
     expect(layer.hasAttribute(KEYBOARD_SURFACE_ATTRIBUTE)).toBe(false);
+  });
+
+  it.each([
+    ["travels to its place when the keyboard reports only its final height", false, [[{ translate: ["0px 252px", "0px 0px"] }, expect.any(Object)]]],
+    ["does not travel when it follows every frame of the keyboard", true, []],
+  ])("a lifted sheet %s", (_behavior, slides, moves) => {
+    keyboardSlides = slides;
+    const { dialog, field } = openSheet();
+    const animate = vi.fn();
+    dialog.animate = animate;
+    dialog.getBoundingClientRect = () => {
+      const lift = Number.parseFloat(document.documentElement.style.getPropertyValue("--keyboard-inset")) || 0;
+      return new DOMRect(0, 400 - lift, 360, SCREEN_HEIGHT - 400);
+    };
+    field.focus();
+    slideKeyboard(KEYBOARD_HEIGHT);
+    expect(animate.mock.calls).toEqual(moves);
   });
 
   it("keeps the page above the keyboard while one of its fields has focus", () => {

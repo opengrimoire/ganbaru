@@ -42,7 +42,7 @@ export function parseAndroidSystemBarInsets(value: unknown): SystemBarInsets | n
 
 /**
  * Parse the Android soft keyboard height bridge response, in CSS pixels. It is the height the keyboard covers from the
- * bottom edge of the WebView, navigation bar included, and it follows the keyboard while it slides.
+ * bottom edge of the WebView, navigation bar included, and it follows the keyboard while it slides on Android 11 and later.
  */
 export function parseAndroidKeyboardHeight(value: unknown): number | null {
   if (typeof value !== "string" || value.trim() === "") return null;
@@ -65,7 +65,7 @@ export function keyboardSafeAreaOverlap(keyboardHeight: number, safeBottom: numb
  *
  * A soft keyboard that shrinks the visual viewport without resizing the page shows up here. The Android shell keeps
  * keyboard insets away from the WebView, which would otherwise shrink its visual viewport at once to the final keyboard
- * height, and reports the height through its bridge on every frame instead.
+ * height, and reports the height through its bridge instead.
  */
 export function calculateKeyboardInset(
   layoutHeight: number,

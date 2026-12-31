@@ -13,6 +13,7 @@ export const RUST_DEPENDENCY_CREDITS: readonly DependencyCredit[] = [
   { name: "chrono", authors: ["Kang Seonghoon and contributors"], license: "MIT OR Apache-2.0" },
   { name: "dunce", authors: ["Kornel"], license: "CC0-1.0 OR MIT-0 OR Apache-2.0" },
   { name: "flate2", authors: ["Alex Crichton", "Josh Triplett"], license: "MIT OR Apache-2.0" },
+  { name: "gio", authors: ["The gtk-rs Project Developers"], license: "MIT" },
   { name: "gstreamer", authors: ["Sebastian Dröge"], license: "MIT OR Apache-2.0" },
   { name: "gtk", authors: ["The gtk-rs Project Developers"], license: "MIT" },
   { name: "hpke", authors: ["Michael Rosenberg"], license: "MIT OR Apache-2.0" },

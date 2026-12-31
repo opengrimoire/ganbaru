@@ -8,8 +8,11 @@
   if (globalThis.ganbaruSpotify) return;
 
   const COVER = /\/image\/([0-9a-f]{40})(?:[?#]|$)/;
-  /** Covers share one ID in several sizes. The medium one is kept, whichever size the page shows. */
-  const COVER_SIZE = /^ab67616d0000(?:4851|1e02|b273)/;
+  /**
+   * Album covers share one ID in several sizes and formats, named by its four digits after the zeros.
+   * The medium JPEG is kept, whichever one the page shows, because the app shows only JPEG covers.
+   */
+  const COVER_SIZE = /^ab67616d0000[0-9a-f]{4}/;
   const MEDIUM_COVER = "ab67616d00001e02";
   const CLOCK = /^\d{1,3}(?::[0-5]\d){1,2}$/;
   /** A page that is on screen draws many times in this period. */

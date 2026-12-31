@@ -12,6 +12,11 @@ export function localRootCollection(localRootId: string, name: string): MusicSou
   };
 }
 
+/** Builds the source collection of an added YouTube playlist for tests. */
+export function youtubePlaylistCollection(id: string, name: string): MusicSourceCollection {
+  return { ...localRootCollection(id, name), id, kind: "youtube-playlist", localRootId: null, youtubePlaylistId: id };
+}
+
 /** Builds a review tree for tests: the root `root-1`, named Music, is on this device unless `sources` says otherwise. */
 export function reviewTreeOf(
   items: readonly MusicItemListEntry[],

@@ -4,7 +4,7 @@ import { mount, tick, unmount, type ComponentProps } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MusicItemListEntry } from "$lib/music/library/contracts";
 import { createMusicReviewTreeViewState } from "$lib/music/builder/view-state";
-import { reviewTreeOf } from "$lib/music/review/tree.fixtures";
+import { reviewTreeOf, youtubePlaylistCollection } from "$lib/music/review/tree.fixtures";
 import MusicReviewTree from "./MusicReviewTree.svelte";
 
 type TreeProps = ComponentProps<typeof MusicReviewTree>;
@@ -114,6 +114,40 @@ describe("MusicReviewTree", () => {
     });
     await tick();
     expect(groupHeaders()[1]).toBe("Expand Online");
+  });
+
+  it("keeps the playlist where the user opened a track that another folded playlist also holds", async () => {
+    const shared = {
+      ...item("shared", "Shared", ""), sourceKind: "youtube-video" as const, localRootId: null, relativePath: null,
+      sourceCollectionIds: ["a", "b"],
+    };
+    const onActivate = vi.fn();
+    const onViewStateChange = vi.fn();
+    const mountShared = (props: Partial<TreeProps>): void => {
+      target = document.createElement("div");
+      document.body.append(target);
+      component = mountTree(target, {
+        items: [shared], totalCount: 1, activeItemId: null, onActivate, onViewStateChange,
+        tree: reviewTreeOf([shared], { collections: [youtubePlaylistCollection("a", "Alpha"), youtubePlaylistCollection("b", "Beta")] }),
+        ...props,
+      });
+    };
+    mountShared({});
+    await tick();
+    clickRow("Collapse Alpha");
+    await tick();
+    clickRow("Shared");
+    await tick();
+    expect(onActivate).toHaveBeenCalledWith("shared");
+    const viewState = onViewStateChange.mock.lastCall?.[0];
+    if (component) await unmount(component);
+    target?.remove();
+
+    mountShared({ activeItemId: "shared", viewState });
+    await tick();
+    expect(target?.querySelector('[aria-label="Expand Alpha"]')).not.toBeNull();
+    expect(target?.querySelector('[aria-label="Collapse Beta"]')).not.toBeNull();
+    expect(target?.querySelectorAll('[data-review-item-id="shared"]')).toHaveLength(1);
   });
 
   it("searches every group at once", async () => {

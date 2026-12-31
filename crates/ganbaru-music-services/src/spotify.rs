@@ -4,6 +4,7 @@
 pub mod short_link;
 
 use crate::picture_cache::PictureCache;
+use ganbaru_music_library::spotify::medium_cover_id;
 use ganbaru_sync::domains::music::is_spotify_image_id;
 use reqwest::Url;
 use std::path::Path;
@@ -20,7 +21,8 @@ fn cover_url(image_id: &str) -> Result<Url, String> {
         .map_err(|error| format!("name Spotify cover: {error}"))
 }
 
-/// Loads a cover that Spotify's own page showed, from a bounded, device-local cache.
+/// Loads a cover that Spotify's own page showed, from a bounded, device-local cache. Album covers
+/// load in their medium size, because some of their other sizes are not JPEG.
 pub async fn music_spotify_cover(
     cache_dir: &Path,
     image_id: &str,
@@ -28,8 +30,9 @@ pub async fn music_spotify_cover(
     if !is_spotify_image_id(image_id) {
         return Err("The Spotify image id is invalid.".to_string());
     }
+    let image_id = medium_cover_id(image_id);
     COVERS
-        .data_url(cache_dir, image_id, vec![cover_url(image_id)?])
+        .data_url(cache_dir, &image_id, vec![cover_url(&image_id)?])
         .await
 }
 

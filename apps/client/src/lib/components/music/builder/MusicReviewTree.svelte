@@ -75,6 +75,7 @@
   let explicitlyCollapsedIds = $state<Set<string>>(new Set(untrack(() => viewState.collapsedFolderIds)));
   let openGroupId = $state(untrack(() => viewState.openGroupId));
   let revealedItemId = $state(untrack(() => viewState.revealedItemId));
+  let openedFolderId = $state(untrack(() => viewState.openedFolderId));
   let selectedIds = $state<Set<string>>(new Set(untrack(() => viewState.selectedItemIds)));
   let selectedFolderIds = $state<Set<string>>(new Set(untrack(() => viewState.selectedFolderIds)));
   let handledSelectionClearRequest = $state(untrack(() => selectionClearRequest));
@@ -139,21 +140,26 @@
   $effect(() => {
     const itemId = activeItemId;
     if (!itemId || itemId === revealedItemId) return;
-    const [groupId, ...folderIds] = musicReviewTreeAncestorFolderIds(tree, itemId);
+    const [groupId, ...folderIds] = musicReviewTreeAncestorFolderIds(tree, itemId, openedFolderId);
     if (!groupId) return;
     revealedItemId = itemId;
     openGroupId = groupId;
     const nextCollapsed = new Set(explicitlyCollapsedIds);
     for (const folderId of folderIds) nextCollapsed.delete(folderId);
     explicitlyCollapsedIds = nextCollapsed;
-    void revealActiveItem(itemId);
+    void revealActiveItem(itemId, folderIds.at(-1) ?? groupId);
   });
 
-  async function revealActiveItem(itemId: string): Promise<void> {
+  function openItem(itemId: string, folderId: string): void {
+    openedFolderId = folderId;
+    onActivate(itemId);
+  }
+
+  async function revealActiveItem(itemId: string, folderId: string): Promise<void> {
     const generation = ++revealGeneration;
     await tick();
     if (generation !== revealGeneration || !scrollNode || activeItemId !== itemId || scrollNode.clientHeight <= 0) return;
-    const index = rows.findIndex((row) => row.kind === "item" && row.item.id === itemId);
+    const index = rows.findIndex((row) => row.kind === "item" && row.item.id === itemId && row.folderId === folderId);
     if (index < 0) return;
     const target = musicReviewTreeRevealScrollTop(
       scrollNode.scrollTop,
@@ -300,6 +306,7 @@
       selectedFolderIds: [...selectedFolderIds],
       scrollTop,
       revealedItemId,
+      openedFolderId,
     });
   });
 </script>
@@ -343,12 +350,12 @@
       <p class="px-3 py-6 text-center text-panel-detail text-muted-foreground">{t("music.builder.noReviewSearchMatches")}</p>
     {/if}
     <div style={`height: ${windowed.topSpacer}px`} aria-hidden="true"></div>
-    {#each visibleRows as row (row.kind === "folder" ? row.node.id : row.item.id)}
+    {#each visibleRows as row (row.kind === "folder" ? row.node.id : `${row.folderId}\n${row.item.id}`)}
       {#if row.kind === "folder"}
         {@render folderRow(row.node, row.depth)}
       {:else}
         <div data-review-item-id={row.item.id} class={cn("relative flex h-8 min-w-0 items-center rounded-lg", selectedIds.has(row.item.id) || activeItemId === row.item.id ? "bg-primary/10 text-foreground" : "hover:bg-accent/50")} style={`padding-left: ${row.depth * 0.75 + 1.75}rem`}>
-          <button type="button" onclick={() => onActivate(row.item.id)} class="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" aria-label={row.item.reviewState === "reviewed" ? `${row.item.title}, ${t("music.builder.markReviewed")}` : row.item.reviewState === "ignored" ? `${row.item.title}, ${t("music.builder.ignored")}` : row.item.title} aria-current={activeItemId === row.item.id ? "true" : undefined}></button>
+          <button type="button" onclick={() => openItem(row.item.id, row.folderId)} class="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" aria-label={row.item.reviewState === "reviewed" ? `${row.item.title}, ${t("music.builder.markReviewed")}` : row.item.reviewState === "ignored" ? `${row.item.title}, ${t("music.builder.ignored")}` : row.item.title} aria-current={activeItemId === row.item.id ? "true" : undefined}></button>
           <label class="relative z-10 grid h-full w-7 shrink-0 cursor-pointer place-items-center">
             <Checkbox checked={selectedIds.has(row.item.id)} disabled={selectionDisabled} onChange={() => toggleItem(row.item.id)} label={t("music.builder.selectTrack", row.item.title)} />
           </label>

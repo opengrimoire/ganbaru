@@ -40,6 +40,7 @@
   } from "$lib/music/review";
   import {
     firstMusicReviewTreeItemId,
+    musicReviewTreeItemIds,
     nextPendingMusicReviewSelectionItemId,
     nextPendingMusicReviewTreeItemId,
     summarizeMusicReviewTreeSelection,
@@ -66,6 +67,7 @@
     active = true,
     selectedItemIds,
     selectedFolderIds,
+    openedFolderId = null,
     onClearSelection,
     autoplay,
     onAutoplayChange,
@@ -95,6 +97,8 @@
     active?: boolean;
     selectedItemIds: string[];
     selectedFolderIds: string[];
+    /** The folder where the user opened a track, whose order review follows. */
+    openedFolderId?: string | null;
     onClearSelection: () => void;
     autoplay: boolean;
     onAutoplayChange: (value: boolean) => void;
@@ -122,7 +126,6 @@
   let lastAutoplayedId = $state<string | null>(null);
   let checklistRoot = $state<HTMLElement | null>(null);
   let prefetchedArtworkUrls = $state<Record<string, string>>({});
-  let prefetchedArtworkReadyIds = $state<Set<string>>(new Set());
   let artworkPrefetchGeneration = 0;
   let preparingNext = $state(false);
   let ignoreConfirmOpen = $state(false);
@@ -164,7 +167,7 @@
   const reviewItemsFullyLoaded = $derived(
     library.currentWindow.items.length >= library.currentWindow.totalCount,
   );
-  const reviewItemIds = $derived(reviewTree.flatMap((node) => node.itemIds));
+  const reviewItemIds = $derived(musicReviewTreeItemIds(reviewTree, openedFolderId));
   const initialReviewItemId = $derived(reviewItemsFullyLoaded
     ? firstMusicReviewTreeItemId(reviewTree)
     : null);
@@ -287,7 +290,6 @@
       }));
       if (generation !== artworkPrefetchGeneration) return;
       prefetchedArtworkUrls = Object.fromEntries(entries.filter((entry) => entry !== null));
-      prefetchedArtworkReadyIds = new Set(details.map((entry) => entry.item.id));
     });
   });
 
@@ -353,12 +355,11 @@
   async function ensureReviewArtwork(itemId: string | null): Promise<void> {
     if (!itemId) return;
     const details = await inspector.prefetch([itemId]);
-    if (prefetchedArtworkReadyIds.has(itemId)) return;
+    if (prefetchedArtworkUrls[itemId]) return;
     const entry = details.find((candidate) => candidate.item.id === itemId);
     if (!entry) return;
     const url = await loadDecodedReviewArtwork(entry);
     if (url) prefetchedArtworkUrls = { ...prefetchedArtworkUrls, [itemId]: url };
-    prefetchedArtworkReadyIds = new Set([...prefetchedArtworkReadyIds, itemId]);
   }
 
   async function finishReviewState(reviewState: "unreviewed" | "reviewed" | "ignored"): Promise<void> {
@@ -411,10 +412,10 @@
     try {
       const fromItemId = item.id;
       const skipped = new Set(sessionSkippedIds).add(item.id);
-      let nextItemId = nextPendingMusicReviewTreeItemId(reviewTree, item.id, skipped);
+      let nextItemId = nextPendingMusicReviewTreeItemId(reviewTree, item.id, skipped, openedFolderId);
       if (!nextItemId) {
         viewState.sessionSkippedIds = [];
-        nextItemId = nextPendingMusicReviewTreeItemId(reviewTree, item.id, new Set());
+        nextItemId = nextPendingMusicReviewTreeItemId(reviewTree, item.id, new Set(), openedFolderId);
       } else {
         viewState.sessionSkippedIds = [...skipped];
       }
@@ -456,7 +457,7 @@
   async function saveSelectionAndContinue(): Promise<void> {
     if (!selectionReady || !selectionNeedsSave || bulk.saving || preparingNext) return;
     const savedItemIds = new Set(selectedIdSet);
-    const nextItemId = nextPendingMusicReviewSelectionItemId(reviewTree, savedItemIds);
+    const nextItemId = nextPendingMusicReviewSelectionItemId(reviewTree, savedItemIds, openedFolderId);
     preparingNext = true;
     try {
       if (!await bulk.saveReviewSelection()) return;
@@ -475,7 +476,7 @@
   async function ignoreSelection(): Promise<void> {
     if (!selectionCanIgnore || bulk.saving || preparingNext) return;
     const ignoredItemIds = new Set(selectedIdSet);
-    const nextItemId = nextPendingMusicReviewSelectionItemId(reviewTree, ignoredItemIds);
+    const nextItemId = nextPendingMusicReviewSelectionItemId(reviewTree, ignoredItemIds, openedFolderId);
     preparingNext = true;
     try {
       if (!await bulk.ignoreReviewSelection()) return;
@@ -784,7 +785,8 @@
   .review-main { min-height: 0; }
   .review-audition { flex: 0 0 auto; }
   .review-classify { min-height: 14rem; flex: 1 1 0; }
-  .review-play { display: grid; height: 2.5rem; width: 2.5rem; place-items: center; border-radius: 9999px; background: var(--primary); color: var(--primary-foreground); }
+  /* Whole pixels, with an even rest around the icon, keep the turning loader centered: WebKitGTK draws a turning icon only at whole pixels. */
+  .review-play { display: grid; height: 38px; width: 38px; place-items: center; border-radius: 9999px; background: var(--primary); color: var(--primary-foreground); }
   .review-play:disabled { opacity: 0.4; }
   .review-action { display: inline-flex; min-height: 2.25rem; align-items: center; justify-content: center; gap: 0.375rem; border-radius: 0.5rem; padding: 0 0.5rem; font-size: var(--text-xs); font-weight: 600; }
   .review-action:disabled { cursor: not-allowed; }
@@ -806,7 +808,7 @@
   @container (width < 380px) {
     .review-player { align-items: flex-start; }
     .review-media { height: 5rem; width: 5rem; }
-    .review-play { height: 2rem; width: 2rem; }
+    .review-play { height: 30px; width: 30px; }
   }
   @container (width >= 620px) and (width < 860px) {
     .review-classify { min-height: 15rem; }

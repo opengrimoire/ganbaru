@@ -9,7 +9,7 @@ use crate::identity::{
     youtube_playlist_identity_key, youtube_video_identity_key,
 };
 use sqlx::{AssertSqlSafe, Sqlite, SqlitePool, Transaction};
-use std::collections::HashSet;
+use std::{borrow::Cow, collections::HashSet};
 
 use super::*;
 
@@ -80,7 +80,7 @@ pub(crate) struct OnlineMedia<'request> {
     pub title: &'request str,
     pub artist: &'request str,
     pub duration_ms: Option<i64>,
-    pub cover_id: Option<&'request str>,
+    pub cover_id: Option<Cow<'request, str>>,
     pub resolution_state: MusicYouTubeResolutionState,
 }
 
@@ -90,7 +90,7 @@ pub(crate) struct OnlineSnapshot<'request> {
     pub playlist_id: &'request str,
     pub name: &'request str,
     /// The cover of the playlist itself, when the read found one.
-    pub cover_id: Option<&'request str>,
+    pub cover_id: Option<Cow<'request, str>>,
     pub media: Vec<OnlineMedia<'request>>,
     /// The playlist holds more than `media` lists.
     pub partial: bool,
@@ -248,7 +248,7 @@ pub(crate) async fn apply_snapshot(
         service,
         snapshot.playlist_id,
         snapshot.name,
-        snapshot.cover_id,
+        snapshot.cover_id.as_deref(),
         at_ms,
     )
     .await?;
@@ -444,7 +444,7 @@ async fn upsert_row(
         .bind(service.source_kind().as_ref())
         .bind(service.media_kind().as_ref())
         .bind((service == OnlineService::YouTube).then_some(media.media_id))
-        .bind(media.cover_id)
+        .bind(media.cover_id.as_deref())
         .bind(if supplied_title.is_empty() {
             media.media_id
         } else {
@@ -477,6 +477,7 @@ async fn upsert_row(
     let next_duration = media.duration_ms.or(stored.duration_ms);
     let next_cover = media
         .cover_id
+        .as_deref()
         .map(str::to_string)
         .or(stored.spotify_image_id);
     let next_state = resolution.map_or(stored.youtube_resolution_state, |resolution| {

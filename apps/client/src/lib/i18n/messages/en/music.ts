@@ -155,7 +155,6 @@ export const music = {
       "rain-heavy": "Downpour",
       "rain-leaves": "Drops on leaves",
       "rain-window": "Drops on glass",
-      "rain-puddles": "Drops in puddles",
       "rain-dripping": "Drips on pavement",
       thunder: "Thunder",
       wind: "Wind",

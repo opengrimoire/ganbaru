@@ -13,7 +13,7 @@
 //!   not alone in silence.
 
 use crate::Voice;
-use crate::drops::{Bubble, Burst, Drops, Place};
+use crate::drops::{Burst, Drops, Place};
 use crate::dsp::{Block, RATE, Random, Wander, from_decibels};
 use crate::pane::Pane;
 use crate::room::Room;
@@ -181,67 +181,6 @@ impl Voice for GlassDrops {
                 drops.strike(offset, place, contact, pane.struck(random, level));
             });
         self.room.process(block);
-    }
-}
-
-/// Drops that fall into puddles: a small splash and the round note of a trapped air bubble.
-pub(crate) struct PuddleDrops {
-    splashes: Shower,
-    gusts: Gusts,
-}
-
-impl PuddleDrops {
-    pub(crate) fn new(mut random: Random) -> Self {
-        Self {
-            splashes: Shower::new(random.fork(), 15.0),
-            gusts: Gusts::new(random.fork(), 5.0, 2.4),
-        }
-    }
-}
-
-impl Voice for PuddleDrops {
-    fn render(&mut self, block: &mut Block, strength: f32) {
-        let strength = strength * self.gusts.advance();
-        self.splashes
-            .render(block, strength, |drops, random, offset, loudness| {
-                let heard = random.distance_loudness(3.4);
-                let place = Place::random(random, 1.0, heard / 5.0);
-                let level = 0.080 * heard * loudness;
-                drops.impact(
-                    offset,
-                    place,
-                    0.000_6,
-                    [Burst {
-                        body: 500.0,
-                        top: 2_600.0,
-                        level: level * 2.4,
-                        decay: random.between(0.003, 0.007),
-                    }],
-                );
-                // The bubble closes a few milliseconds after the impact, and big drops trap more
-                // than one.
-                let mut delay = random.between(0.005, 0.016);
-                let mut loudness = level;
-                let mut frequency = random.between_ratio(380.0, 1_300.0);
-                for _ in 0..3 {
-                    drops.bubble(
-                        offset + frames(delay),
-                        place,
-                        Bubble {
-                            level: loudness,
-                            frequency,
-                            rise: random.between(0.02, 0.10),
-                            length: random.between(0.45, 0.8),
-                        },
-                    );
-                    if !random.chance(0.35) {
-                        break;
-                    }
-                    delay += random.between(0.010, 0.050);
-                    loudness *= random.between(0.3, 0.7);
-                    frequency *= random.between_ratio(0.8, 1.5);
-                }
-            });
     }
 }
 

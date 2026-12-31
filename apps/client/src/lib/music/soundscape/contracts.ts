@@ -9,7 +9,6 @@ export const GENERATED_SOUND_KINDS = [
   "rain-heavy",
   "rain-leaves",
   "rain-window",
-  "rain-puddles",
   "rain-dripping",
   "thunder",
   "wind",

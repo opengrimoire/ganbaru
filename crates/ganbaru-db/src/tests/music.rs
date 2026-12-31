@@ -213,6 +213,8 @@ const DISTINCT_LAYERS_VERSION: i64 = 20_261_230_235_500;
 const QUIET_LEAVES_VERSION: i64 = 20_261_231_024_000;
 /// Version of the migration that adds rare thunder to the seeded forest and removes the roof.
 const RARE_THUNDER_VERSION: i64 = 20_261_231_043_000;
+/// Version of the migration that removes the drops in puddles.
+const NO_PUDDLES_VERSION: i64 = 20_261_231_053_000;
 
 /// The layers of a seeded soundscape as `(soundscape, level, variation)`, in order.
 async fn layers_of(pool: &sqlx::SqlitePool, preset: &str) -> Vec<(String, i64, i64)> {
@@ -280,7 +282,7 @@ fn fresh_vaults_seed_layered_soundscapes_over_every_generated_layer() {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(layers, 14);
+        assert_eq!(layers, 13);
         let shared_names: Vec<String> = sqlx::query_scalar(
             "SELECT s.name FROM music_soundscapes s JOIN music_soundscape_presets p ON p.name = s.name",
         )
@@ -617,10 +619,10 @@ fn the_roof_is_named_for_its_tiles_unless_somebody_renamed_it() {
     });
 }
 
-/// A vault that already publishes its Music rows, right before the forest gets its thunder.
-async fn publishing_pool_before_rare_thunder(changes: &str) -> sqlx::SqlitePool {
+/// A vault that already publishes its Music rows, right before the migration `version`.
+async fn publishing_pool_before(version: i64, changes: &str) -> sqlx::SqlitePool {
     let pool = empty_memory_pool().await;
-    up_to(RARE_THUNDER_VERSION - 1).run(&pool).await.unwrap();
+    up_to(version - 1).run(&pool).await.unwrap();
     for sql in [
         "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms) VALUES (zeroblob(16), 'vault', 0);
          INSERT INTO sync_seeded_tables (table_id) VALUES (59), (60), (61)",
@@ -654,7 +656,7 @@ fn the_seeded_forest_gets_rare_thunder_unless_somebody_changed_it() {
             ),
             ("DELETE FROM music_soundscape_presets", None),
         ] {
-            let pool = publishing_pool_before_rare_thunder(change).await;
+            let pool = publishing_pool_before(RARE_THUNDER_VERSION, change).await;
             let before = layers_of(&pool, forest).await;
             up_to(RARE_THUNDER_VERSION).run(&pool).await.unwrap();
 
@@ -734,7 +736,7 @@ fn the_roof_goes_away_but_a_soundscape_rebuilt_around_other_sounds_stays() {
                 (Some("own".to_owned()), 1),
             ),
         ] {
-            let pool = publishing_pool_before_rare_thunder(&changes).await;
+            let pool = publishing_pool_before(RARE_THUNDER_VERSION, &changes).await;
             up_to(RARE_THUNDER_VERSION).run(&pool).await.unwrap();
             assert_eq!(layers_of(&pool, preset).await, layers, "{changes}");
             let state: (Option<String>, i64) = sqlx::query_as(
@@ -762,6 +764,49 @@ fn the_roof_goes_away_but_a_soundscape_rebuilt_around_other_sounds_stays() {
             .await
             .unwrap();
             assert_eq!(deletions, 1, "other devices lose the roof too");
+        }
+    });
+}
+
+#[test]
+fn the_drops_in_puddles_leave_every_soundscape_that_has_them() {
+    super::block_on(async {
+        let puddles = "generated-rain-puddles-noise";
+        let wind = "generated-wind-noise";
+        for (sounds, left, playing) in [
+            (vec![puddles, wind], vec![(wind.to_owned(), 700, 100)], 1),
+            (vec![puddles], vec![], 0),
+        ] {
+            let mut changes =
+                "INSERT INTO music_soundscape_presets (id, name, icon, created_at_ms, updated_at_ms)
+                 VALUES ('own', 'Yard', 'lucide:house', 1, 1);
+                 UPDATE music_soundscape_state SET active_preset_id = 'own', desired_playing = 1;"
+                    .to_owned();
+            for (index, sound) in sounds.iter().enumerate() {
+                changes += &format!(
+                    "INSERT INTO music_soundscape_preset_sounds
+                        (preset_id, soundscape_id, order_key, level_milli, variation_milli, sync_key)
+                     VALUES ('own', '{sound}', 'c00{index}', 700, 100, 'k{index}');"
+                );
+            }
+            let pool = publishing_pool_before(NO_PUDDLES_VERSION, &changes).await;
+            up_to(NO_PUDDLES_VERSION).run(&pool).await.unwrap();
+            assert_eq!(layers_of(&pool, "own").await, left);
+            let state: (Option<String>, i64) = sqlx::query_as(
+                "SELECT active_preset_id, desired_playing FROM music_soundscape_state",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(state, (Some("own".to_owned()), playing));
+            let deletions: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM sync_capture
+                 WHERE deleted = 1 AND row_key IN ('k0', 'generated-rain-puddles-noise')",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(deletions, 2, "other devices lose the sound too");
         }
     });
 }

@@ -160,7 +160,6 @@ string_enum!(MusicGeneratedNoiseKind {
     RainHeavy => "rain-heavy",
     RainLeaves => "rain-leaves",
     RainWindow => "rain-window",
-    RainPuddles => "rain-puddles",
     RainDripping => "rain-dripping",
     Thunder => "thunder",
     Wind => "wind",

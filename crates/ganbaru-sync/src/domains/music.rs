@@ -241,8 +241,8 @@ mod allowed {
         "much-more-often",
     ];
     pub const SOUNDSCAPE_SOURCE_KINDS: &[&str] = &["generated-noise", "local-loop", "bundled-loop"];
-    /// `rain-roof` is retired: no device makes that sound, and stored rows and operations that
-    /// carry it stay valid.
+    /// `rain-roof` and `rain-puddles` are retired: no device makes those sounds, and stored rows and
+    /// operations that carry them stay valid.
     pub const GENERATED_KINDS: &[&str] = &[
         "rain-distant",
         "rain-steady",

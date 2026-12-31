@@ -10,10 +10,9 @@ const RAIN: [LayerKind; 3] = [
     LayerKind::RainHeavy,
 ];
 /// Drops on something near the listener, without the rain around it.
-const SURFACES: [LayerKind; 4] = [
+const SURFACES: [LayerKind; 3] = [
     LayerKind::RainLeaves,
     LayerKind::RainWindow,
-    LayerKind::RainPuddles,
     LayerKind::RainDripping,
 ];
 
@@ -179,7 +178,7 @@ fn tone_share(frames: &[Frame]) -> f64 {
 }
 
 #[test]
-fn drops_have_a_note_only_when_they_fall_into_water() {
+fn drops_on_a_surface_have_no_note() {
     // A note makes a drop sound like plastic.
     for (kind, most) in [
         (LayerKind::RainDripping, 0.17),
@@ -189,17 +188,12 @@ fn drops_have_a_note_only_when_they_fall_into_water() {
         let share = tone_share(&listen(kind, SEED, 30, 1.0));
         assert!(share < most, "{}: {share}", kind.as_str());
     }
-    let puddles = tone_share(&listen(LayerKind::RainPuddles, SEED, 30, 1.0));
-    assert!(puddles > 0.6, "{puddles}");
 }
 
 #[test]
 fn drops_on_a_surface_are_over_at_once() {
     // A blow that rings on sounds like metal.
     for kind in SURFACES {
-        if kind == LayerKind::RainPuddles {
-            continue;
-        }
         let sound = band(&listen(kind, SEED, 30, 1.0), 0, 1_000.0);
         let level = |from: usize, to: usize| decibels(power(&sound[from * STEP..to * STEP]));
         let fall = median(

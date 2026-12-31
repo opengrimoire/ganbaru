@@ -11,7 +11,7 @@ pub const MAX_SOUNDSCAPE_LAYERS: usize = 16;
 /// Kinds of generated sounds that the app does not make.
 ///
 /// A device with an older version can still sync such a sound, which then stays out of every list.
-const RETIRED_GENERATED_KINDS: [&str; 1] = ["rain-roof"];
+const RETIRED_GENERATED_KINDS: [&str; 2] = ["rain-roof", "rain-puddles"];
 
 /// Whether a stored sound is one that the app does not make.
 pub fn is_retired_generated_kind(kind: Option<&str>) -> bool {
@@ -47,10 +47,10 @@ pub async fn definitions(
          ORDER BY CASE generated_kind
                     WHEN 'rain-distant' THEN 0 WHEN 'rain-steady' THEN 1
                     WHEN 'rain-heavy' THEN 2 WHEN 'rain-leaves' THEN 3
-                    WHEN 'rain-window' THEN 4 WHEN 'rain-puddles' THEN 5
-                    WHEN 'rain-dripping' THEN 6 WHEN 'thunder' THEN 7 WHEN 'wind' THEN 8
-                    WHEN 'stream' THEN 9 WHEN 'waves' THEN 10 WHEN 'brown' THEN 11
-                    WHEN 'pink' THEN 12 WHEN 'white' THEN 13 ELSE 14 END,
+                    WHEN 'rain-window' THEN 4 WHEN 'rain-dripping' THEN 5
+                    WHEN 'thunder' THEN 6 WHEN 'wind' THEN 7
+                    WHEN 'stream' THEN 8 WHEN 'waves' THEN 9 WHEN 'brown' THEN 10
+                    WHEN 'pink' THEN 11 WHEN 'white' THEN 12 ELSE 13 END,
                   lower(name), id",
     )
     .fetch_all(pool)
@@ -527,7 +527,6 @@ mod tests {
                     "Downpour",
                     "Drops on leaves",
                     "Drops on glass",
-                    "Drops in puddles",
                     "Drips on pavement",
                     "Thunder",
                     "Wind",

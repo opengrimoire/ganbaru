@@ -32,7 +32,7 @@ One volume control and soundscape-only playback are deliberate. Listeners never 
 The app generates its own layers while they play, so they need no audio files and never repeat like a recorded loop:
 
 - Distant rain, Nearby rain, and Downpour are the rain itself. Distant rain is a dark hush, Nearby rain has clear drops, and Downpour is full and heavy.
-- Drops on leaves, Drops on glass, Drops in puddles, and Drips on pavement are only the drops that hit that surface.
+- Drops on leaves, Drops on glass, and Drips on pavement are only the drops that hit that surface.
 - Thunder, Wind, Running water, and Breaking waves are other weather and water.
 - Noise (brown), Noise (pink), and Noise (white) are plain noise, named for what they are.
 
@@ -44,7 +44,7 @@ A layer is one thing that the listener can point at, and a soundscape is a scene
 
 Rain is never only noise. Plain noise sounds like frying, because real rain is thousands of separate impacts over a low, steady body. Each rain layer therefore combines a rolled-off body with random drops of different size, pitch, distance, and direction.
 
-A drop must sound like the material that it hits. Only a drop that falls into water has a note, because a drop with a note on any other surface sounds like plastic or metal.
+A drop must sound like the material that it hits. No drop has a note, because a drop with a note sounds like plastic or metal.
 
 - Pavement gives a flat, bright smack with fine spatter.
 - Glass moves as a whole pane, with hundreds of small resonances and no single note.

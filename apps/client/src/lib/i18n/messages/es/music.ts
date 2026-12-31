@@ -158,7 +158,6 @@ export const music = {
       "rain-heavy": "Aguacero",
       "rain-leaves": "Gotas en las hojas",
       "rain-window": "Gotas en el cristal",
-      "rain-puddles": "Gotas en charcos",
       "rain-dripping": "Goteo en el pavimento",
       thunder: "Truenos",
       wind: "Viento",

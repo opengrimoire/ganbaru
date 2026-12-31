@@ -27,7 +27,7 @@ use nature::{Stream, Waves, Wind};
 use noise::{Noise, NoiseColor};
 use rain::{DistantRain, OpenRain};
 use serde::{Deserialize, Serialize};
-use surfaces::{GlassDrops, LeafDrops, PavementDrips, PuddleDrops};
+use surfaces::{GlassDrops, LeafDrops, PavementDrips};
 use thunder::Thunder;
 
 pub use dsp::{BLOCK_FRAMES, Block, Frame, SAMPLE_RATE};
@@ -63,7 +63,6 @@ pub enum LayerKind {
     RainHeavy,
     RainLeaves,
     RainWindow,
-    RainPuddles,
     RainDripping,
     Thunder,
     Wind,
@@ -72,7 +71,7 @@ pub enum LayerKind {
 }
 
 impl LayerKind {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 13] = [
         Self::White,
         Self::Pink,
         Self::Brown,
@@ -81,7 +80,6 @@ impl LayerKind {
         Self::RainHeavy,
         Self::RainLeaves,
         Self::RainWindow,
-        Self::RainPuddles,
         Self::RainDripping,
         Self::Thunder,
         Self::Wind,
@@ -100,7 +98,6 @@ impl LayerKind {
             Self::RainHeavy => "rain-heavy",
             Self::RainLeaves => "rain-leaves",
             Self::RainWindow => "rain-window",
-            Self::RainPuddles => "rain-puddles",
             Self::RainDripping => "rain-dripping",
             Self::Thunder => "thunder",
             Self::Wind => "wind",
@@ -124,7 +121,6 @@ impl LayerKind {
             | Self::Thunder
             | Self::Wind
             | Self::Waves => 0.0,
-            Self::RainPuddles => 2.0,
             Self::RainWindow => 5.0,
             Self::RainDripping => 6.0,
             Self::Stream => 4.0,
@@ -144,7 +140,6 @@ impl LayerKind {
             Self::RainHeavy => Box::new(OpenRain::heavy(random)),
             Self::RainLeaves => Box::new(LeafDrops::new(random)),
             Self::RainWindow => Box::new(GlassDrops::new(random)),
-            Self::RainPuddles => Box::new(PuddleDrops::new(random)),
             Self::RainDripping => Box::new(PavementDrips::new(random)),
             Self::Thunder => Box::new(Thunder::new(random)),
             Self::Wind => Box::new(Wind::new(random)),

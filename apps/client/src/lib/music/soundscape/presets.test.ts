@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { en } from "$lib/i18n/messages/en";
+import { es } from "$lib/i18n/messages/es";
 import type { Translate } from "$lib/i18n/translator.svelte";
 import { MAX_SOUNDSCAPE_LAYERS, type MusicSoundscapeDefinition } from "./contracts";
 import {
@@ -90,5 +92,14 @@ describe("soundscape layer names", () => {
   it("names generated layers by their localized noise and local layers by their stored name", () => {
     expect(soundDisplayName({ ...sound("generated-brown-noise", "Brown noise"), sourceKind: "generated-noise", generatedKind: "brown", localPath: null }, t)).toBe("translated:music.soundscape.generatedName.brown");
     expect(soundDisplayName(sound("thunder", "Thunder"), t)).toBe("Thunder");
+  });
+
+  it("never names a layer like another layer or like a soundscape", () => {
+    for (const { music } of [en, es]) {
+      const layers = Object.values(music.soundscape.generatedName);
+      const soundscapes = new Set<string>(Object.values(music.soundscape.seededName));
+      expect(new Set<string>(layers).size).toBe(layers.length);
+      expect(layers.filter((name) => soundscapes.has(name))).toEqual([]);
+    }
   });
 });

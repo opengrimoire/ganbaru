@@ -2,7 +2,7 @@
 
 use std::f32::consts::TAU;
 
-use crate::dsp::{BLOCK_FRAMES, Block, Frame, OnePole, RATE, Random, decay_per_frame, pan_gains};
+use crate::dsp::{Block, Frame, OnePole, RATE, Random, decay_per_frame, pan_gains};
 
 /// Longest sound one drop can make, plus the block it starts in. A power of two.
 const RING_FRAMES: usize = 16_384;
@@ -11,6 +11,8 @@ const RING_MASK: usize = RING_FRAMES - 1;
 const EAR_DELAY_FRAMES: f32 = 30.0;
 /// Decay times after which a sound is inaudible (-60 dB).
 const TAIL_DECAYS: f32 = 6.9;
+/// Too small to hear, but enough to keep a fading value out of the slow denormal range.
+const DENORMAL_GUARD: f32 = 1e-18;
 
 /// Where a drop lands, as each ear hears it.
 #[derive(Clone, Copy)]
@@ -58,8 +60,9 @@ pub(crate) struct Impact {
     pub(crate) attack: f32,
     /// Seconds until the noisy part falls by `1/e`.
     pub(crate) decay: f32,
-    /// Lower edge of the noisy part.
+    /// Lower and upper edge of the noisy part.
     pub(crate) body: f32,
+    pub(crate) top: f32,
 }
 
 /// An air bubble that a drop traps under water.
@@ -100,20 +103,25 @@ impl Drops {
         }
     }
 
-    fn limit(frames: f32) -> usize {
-        (frames as usize).min(RING_FRAMES - BLOCK_FRAMES - EAR_DELAY_FRAMES as usize - 1)
+    /// Frames a sound that starts at `offset` may take before it runs into the block that is due.
+    fn limit(offset: usize, frames: f32) -> usize {
+        let room = RING_FRAMES - EAR_DELAY_FRAMES as usize - 1;
+        (frames as usize).min(room.saturating_sub(offset))
     }
 
     /// Adds an impact that starts `offset` frames into the block rendered next.
     pub(crate) fn impact(&mut self, offset: usize, place: Place, impact: Impact, tones: &[Tone]) {
-        let longest = tones
+        let audible =
+            |decay: f32| Self::limit(offset, (decay * TAIL_DECAYS + impact.attack) * RATE);
+        let burst = audible(impact.decay);
+        let frames = tones
             .iter()
-            .map(|tone| tone.decay)
-            .fold(impact.decay, f32::max);
-        let frames = Self::limit((longest * TAIL_DECAYS + impact.attack) * RATE);
+            .map(|tone| audible(tone.decay))
+            .fold(burst, usize::max);
         let rise = decay_per_frame(impact.attack);
         let fall = decay_per_frame(impact.decay);
         let mut body = OnePole::low_pass(impact.body);
+        let mut top = [OnePole::low_pass(impact.top), OnePole::low_pass(impact.top)];
         let mut far = OnePole::low_pass(place.brightness);
         let mut closed = 1.0;
         let mut envelope = impact.level;
@@ -123,12 +131,16 @@ impl Drops {
         }
         let voices = &mut voices[..tones.len().min(4)];
         for index in 0..frames {
-            let mut sample = body.high(self.random.noise()) * envelope;
+            let mut sample = 0.0;
+            if index < burst {
+                let [first, second] = &mut top;
+                sample = second.low(first.low(body.high(self.random.noise()))) * envelope;
+                envelope *= fall;
+            }
             for voice in &mut *voices {
                 sample += voice.next();
             }
-            envelope *= fall;
-            closed *= rise;
+            closed = closed * rise + DENORMAL_GUARD;
             self.add(offset + index, place, far.low(sample * (1.0 - closed)));
         }
     }
@@ -140,7 +152,7 @@ impl Drops {
     pub(crate) fn bubble(&mut self, offset: usize, place: Place, bubble: Bubble) {
         let frequency = bubble.frequency;
         let damping = (0.043 * frequency + 0.0014 * frequency.powf(1.5)) / bubble.length;
-        let frames = Self::limit(TAIL_DECAYS / damping * RATE);
+        let frames = Self::limit(offset, TAIL_DECAYS / damping * RATE);
         let fall = decay_per_frame(1.0 / damping);
         // A bubble closes within about one cycle, which is what keeps it from clicking.
         let rise = decay_per_frame(0.6 / frequency);
@@ -150,7 +162,7 @@ impl Drops {
         let mut envelope = bubble.level;
         let mut closed = 1.0;
         for index in 0..frames {
-            closed *= rise;
+            closed = closed * rise + DENORMAL_GUARD;
             self.add(
                 offset + index,
                 place,

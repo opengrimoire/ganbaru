@@ -3,15 +3,19 @@ use std::f64::consts::TAU;
 use super::*;
 
 const SEED: u64 = 0x5eed;
-/// Rain that never stops, as opposed to single drips.
-const STEADY_RAIN: [LayerKind; 7] = [
+/// The rain itself, near and far.
+const RAIN: [LayerKind; 3] = [
     LayerKind::RainDistant,
     LayerKind::RainSteady,
     LayerKind::RainHeavy,
+];
+/// Drops on something near the listener, without the rain around it.
+const SURFACES: [LayerKind; 5] = [
     LayerKind::RainLeaves,
     LayerKind::RainWindow,
     LayerKind::RainRoof,
     LayerKind::RainPuddles,
+    LayerKind::RainDripping,
 ];
 
 fn listen(kind: LayerKind, seed: u64, seconds: usize, strength: f32) -> Vec<Frame> {
@@ -105,16 +109,86 @@ fn every_kind_is_heard_in_both_ears_and_stays_in_range_at_its_strongest() {
 fn rain_is_made_of_drops_instead_of_even_noise() {
     let noise = listen(LayerKind::Pink, SEED, 20, 1.0);
     assert!((kurtosis(&band(&noise, 0, 2_000.0)) - 3.0).abs() < 0.3);
-    for kind in STEADY_RAIN {
+    for kind in RAIN {
         let sparseness = kurtosis(&band(&listen(kind, SEED, 20, 1.0), 0, 2_000.0));
         assert!(sparseness > 3.5, "{}: {sparseness}", kind.as_str());
+    }
+}
+
+/// How much a sound rises above the pauses between its events, in decibels.
+fn contrast(frames: &[Frame], frequency: f64) -> f64 {
+    let mut levels = envelope(frames, frequency);
+    levels.sort_by(f64::total_cmp);
+    decibels(levels[levels.len() * 99 / 100]) - decibels(levels[levels.len() / 5])
+}
+
+#[test]
+fn a_surface_is_only_the_drops_on_it_and_not_the_rain_around_it() {
+    let contrast_of = |kind| contrast(&listen(kind, SEED, 20, 1.0), 1_000.0);
+    let rain = RAIN.map(contrast_of).into_iter().fold(0.0, f64::max);
+    for kind in SURFACES {
+        let surface = contrast_of(kind);
+        assert!(surface > rain + 2.5, "{}: {surface} {rain}", kind.as_str());
+    }
+}
+
+#[test]
+fn drips_on_pavement_are_dull_pats() {
+    let frames = listen(LayerKind::RainDripping, SEED, 60, 1.0);
+    let level = |frequency| decibels(power(&band(&frames, 0, frequency)));
+    // Sharp highs, or a note above the pat, make a drip sound like water that falls into water.
+    assert!(
+        level(500.0) > level(2_000.0) + 1.0,
+        "{} {}",
+        level(500.0),
+        level(2_000.0)
+    );
+    assert!(
+        level(500.0) > level(5_000.0) + 6.0,
+        "{} {}",
+        level(500.0),
+        level(5_000.0)
+    );
+}
+
+#[test]
+fn no_two_layers_sound_alike() {
+    // Color, as the level of each octave against the whole, and how separate its events are.
+    let portrait = |kind| {
+        let frames = listen(kind, SEED, 30, 1.0);
+        let octaves = [125.0, 250.0, 500.0, 1_000.0, 2_000.0, 4_000.0, 8_000.0]
+            .map(|frequency| decibels(power(&band(&frames, 0, frequency))));
+        let middle = mean(&octaves);
+        let mut portrait: Vec<f64> = octaves.iter().map(|level| level - middle).collect();
+        portrait.push(contrast(&frames, 1_000.0));
+        portrait
+    };
+    let portraits: Vec<(LayerKind, Vec<f64>)> = LayerKind::ALL
+        .into_iter()
+        .map(|kind| (kind, portrait(kind)))
+        .collect();
+    for (index, (kind, first)) in portraits.iter().enumerate() {
+        for (other, second) in &portraits[index + 1..] {
+            let differences: Vec<f64> = first
+                .iter()
+                .zip(second)
+                .map(|(a, b)| (a - b).powi(2))
+                .collect();
+            let difference = mean(&differences).sqrt();
+            assert!(
+                difference > 1.8,
+                "{} and {}: {difference} dB",
+                kind.as_str(),
+                other.as_str()
+            );
+        }
     }
 }
 
 #[test]
 fn rain_has_a_body_under_its_hiss() {
     // Sharp highs without a body are what makes noise sound like frying.
-    for kind in STEADY_RAIN {
+    for kind in RAIN.into_iter().chain(SURFACES) {
         let frames = listen(kind, SEED, 20, 1.0);
         let body = power(&band(&frames, 0, 900.0));
         let hiss = power(&band(&frames, 0, 9_000.0));
@@ -124,7 +198,7 @@ fn rain_has_a_body_under_its_hiss() {
 
 #[test]
 fn rain_surrounds_the_listener() {
-    for kind in STEADY_RAIN {
+    for kind in RAIN.into_iter().chain(SURFACES) {
         let frames = listen(kind, SEED, 20, 1.0);
         let highs = correlation(&band(&frames, 0, 5_000.0), &band(&frames, 1, 5_000.0));
         assert!(highs.abs() < 0.3, "{}: {highs}", kind.as_str());
@@ -132,19 +206,20 @@ fn rain_surrounds_the_listener() {
 }
 
 #[test]
-fn steady_layers_are_about_equally_loud() {
+fn layers_are_about_as_loud_as_others_of_their_kind() {
     let loudness = |kind| {
         let frames = listen(kind, SEED, 20, 1.0);
         let samples: Vec<f64> = frames.iter().map(|frame| f64::from(frame[0])).collect();
         10.0 * power(&samples).log10()
     };
-    for kind in STEADY_RAIN.into_iter().chain([LayerKind::Stream]) {
+    let steady = RAIN.into_iter().chain([LayerKind::Stream]);
+    // Separate drops with rests between them are less on average, with peaks as high.
+    let limits = steady
+        .map(|kind| (kind, -24.0..=-17.0))
+        .chain(SURFACES.map(|kind| (kind, -39.0..=-22.0)));
+    for (kind, limits) in limits {
         let level = loudness(kind);
-        assert!(
-            (-24.0..=-17.0).contains(&level),
-            "{}: {level} dB",
-            kind.as_str()
-        );
+        assert!(limits.contains(&level), "{}: {level} dB", kind.as_str());
     }
 }
 

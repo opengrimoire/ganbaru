@@ -31,13 +31,18 @@ One volume control and soundscape-only playback are deliberate. Listeners never 
 
 The app generates its own layers while they play, so they need no audio files and never repeat like a recorded loop:
 
-- Rain (distant), Rain (steady), and Rain (downpour) are the body of a rain, from light to heavy.
-- Rain (leaves), Rain (window), Rain (roof), and Rain (puddles) are rain on a surface near the listener.
-- Rain (drips) is single drops of water.
-- Thunder, Wind, Stream, and Ocean waves are other weather and water.
+- Distant rain, Nearby rain, and Downpour are the rain itself. Distant rain is a dark hush, Nearby rain has clear drops, and Downpour is full and heavy.
+- Drops on leaves, Drops on glass, Drops on a tin roof, Drops in puddles, and Drips on pavement are only the drops that hit that surface.
+- Thunder, Wind, Running water, and Breaking waves are other weather and water.
 - Noise (brown), Noise (pink), and Noise (white) are plain noise, named for what they are.
 
-Rain is never only noise. Plain noise sounds like frying, because real rain is thousands of separate impacts over a low, steady body. Each rain layer therefore combines a rolled-off body with random drops of different size, pitch, distance, and direction.
+A layer is one thing that the listener can point at, and a soundscape is a scene made of layers.
+
+- A layer never has the name of a soundscape, because the same name for both is confusing.
+- No two layers sound alike. A surface layer never contains the rain around it, because the mix adds that rain.
+- The surface is in the foreground of its soundscape, and the rain behind it is quieter.
+
+Rain is never only noise. Plain noise sounds like frying, because real rain is thousands of separate impacts over a low, steady body. Each rain layer therefore combines a rolled-off body with random drops of different size, pitch, distance, and direction. Drips land on wet pavement with a dull pat. They do not ring like water that falls into water, except in Drops in puddles.
 
 Thunder is built from the shape of a lightning channel, because that shape makes the claps and the rolls. Every strike is different, gets duller as it rolls away, and rests in silence before the next one. Strikes stay kilometers away and swell from a murmur, so that thunder never startles a person who works or sleeps.
 
@@ -67,7 +72,7 @@ Variation makes a layer drift, swell, and calm down by itself at random moments 
 - A layer from a file changes only in volume, and never beyond full scale.
 - A layer that plays on its own from the builder has no variation, so the user hears the plain layer.
 
-New vaults start with nine soundscapes, each a mix of three or four layers with some variation, apart from the two water ones with two: Rain (soft), Rain (moderate), Rain (heavy), Rain (window), Rain (roof), Rain (forest), Thunderstorm, Stream, and Ocean waves.
+New vaults start with nine soundscapes, each a mix of two or three layers with some variation: Rain (soft), Rain (moderate), Rain (heavy), Rain (window), Rain (roof), Rain (forest), Thunderstorm, Stream, and Ocean waves.
 
 The builder creates and edits soundscapes in a modal editor, which asks before it discards unsaved changes.
 

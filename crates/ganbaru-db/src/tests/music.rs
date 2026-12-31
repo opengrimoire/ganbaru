@@ -2,6 +2,30 @@ use super::helpers::{migrated_memory_pool, unseeded_memory_pool};
 use crate::run_migrations;
 use sqlx::Row;
 
+/// A vault before its first migration.
+async fn empty_memory_pool() -> sqlx::SqlitePool {
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    sqlx::raw_sql("PRAGMA foreign_keys=ON")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool
+}
+
+/// The migrations that a vault at version `last` has.
+fn up_to(last: i64) -> sqlx::migrate::Migrator {
+    sqlx::migrate::Migrator::with_migrations(
+        crate::up_migrations()
+            .filter(|migration| migration.version <= last)
+            .cloned()
+            .collect(),
+    )
+}
+
 #[test]
 fn repeated_migration_startup_preserves_music_data() {
     super::block_on(async {
@@ -183,6 +207,8 @@ fn fresh_vaults_have_no_playlists() {
 
 /// Version of the migration that layers the seeded soundscapes.
 const SOUNDSCAPE_LAYERS_VERSION: i64 = 20_261_230_200_000;
+/// Version of the migration that tells the layers of the seeded soundscapes apart.
+const DISTINCT_LAYERS_VERSION: i64 = 20_261_230_235_500;
 
 /// The layers of a seeded soundscape as `(soundscape, level, variation)`, in order.
 async fn layers_of(pool: &sqlx::SqlitePool, preset: &str) -> Vec<(String, i64, i64)> {
@@ -213,14 +239,14 @@ fn fresh_vaults_seed_layered_soundscapes_over_every_generated_layer() {
             presets,
             [
                 ("Ocean waves", 700, 2),
-                ("Rain (forest)", 900, 4),
-                ("Rain (heavy)", 1250, 4),
-                ("Rain (moderate)", 800, 4),
-                ("Rain (roof)", 650, 3),
-                ("Rain (soft)", 650, 3),
-                ("Rain (window)", 950, 4),
+                ("Rain (forest)", 1250, 3),
+                ("Rain (heavy)", 1000, 2),
+                ("Rain (moderate)", 1000, 3),
+                ("Rain (roof)", 800, 2),
+                ("Rain (soft)", 1000, 2),
+                ("Rain (window)", 1250, 3),
                 ("Stream", 650, 2),
-                ("Thunderstorm", 1200, 4),
+                ("Thunderstorm", 1200, 3),
             ]
             .map(|(name, level, layers)| (name.to_owned(), level, layers))
         );
@@ -229,8 +255,7 @@ fn fresh_vaults_seed_layered_soundscapes_over_every_generated_layer() {
             [
                 ("generated-rain-steady-noise".into(), 1000, 300),
                 ("generated-rain-distant-noise".into(), 500, 200),
-                ("generated-rain-puddles-noise".into(), 350, 350),
-                ("generated-rain-dripping-noise".into(), 200, 300),
+                ("generated-rain-dripping-noise".into(), 600, 300),
             ]
         );
         let state: (Option<String>, i64) = sqlx::query_as(
@@ -253,6 +278,13 @@ fn fresh_vaults_seed_layered_soundscapes_over_every_generated_layer() {
             .await
             .unwrap();
         assert_eq!(layers, 15);
+        let shared_names: Vec<String> = sqlx::query_scalar(
+            "SELECT s.name FROM music_soundscapes s JOIN music_soundscape_presets p ON p.name = s.name",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(shared_names, Vec::<String>::new());
         let captured: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_capture")
             .fetch_one(&pool)
             .await
@@ -278,23 +310,7 @@ fn fresh_vaults_seed_layered_soundscapes_over_every_generated_layer() {
 #[test]
 fn layered_seeds_replace_only_the_plain_rains_nobody_changed() {
     super::block_on(async {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::raw_sql("PRAGMA foreign_keys=ON")
-            .execute(&pool)
-            .await
-            .unwrap();
-        let up_to = |last: i64| {
-            sqlx::migrate::Migrator::with_migrations(
-                crate::up_migrations()
-                    .filter(|migration| migration.version <= last)
-                    .cloned()
-                    .collect(),
-            )
-        };
+        let pool = empty_memory_pool().await;
         up_to(SOUNDSCAPE_LAYERS_VERSION - 1)
             .run(&pool)
             .await
@@ -404,6 +420,88 @@ fn layered_seeds_replace_only_the_plain_rains_nobody_changed() {
             .await
             .unwrap();
         assert!(violations.is_empty());
+    });
+}
+
+#[test]
+fn distinct_layers_change_only_the_seeded_mixes_and_names_nobody_changed() {
+    super::block_on(async {
+        let pool = empty_memory_pool().await;
+        up_to(DISTINCT_LAYERS_VERSION - 1).run(&pool).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms) VALUES (zeroblob(16), 'vault', 0);
+             INSERT INTO sync_seeded_tables (table_id) VALUES (59), (60), (61);
+             UPDATE music_soundscapes SET name = 'Drip' WHERE generated_kind = 'rain-dripping';
+             UPDATE music_soundscape_presets SET level_milli = 325, name = 'My rain'
+             WHERE id = 'preset-generated-brown-noise';
+             UPDATE music_soundscape_preset_sounds SET variation_milli = 0
+             WHERE preset_id = 'preset-generated-pink-noise'
+               AND soundscape_id = 'generated-rain-steady-noise';
+             DELETE FROM music_soundscape_preset_sounds
+             WHERE preset_id = 'preset-generated-white-noise' AND soundscape_id = 'generated-wind-noise';
+             INSERT INTO music_soundscape_preset_sounds
+                 (preset_id, soundscape_id, order_key, level_milli, sync_key)
+             VALUES ('preset-generated-rain-forest', 'generated-stream-noise', 'c005', 400, 'forest-stream');
+             DELETE FROM music_soundscape_presets WHERE id = 'preset-generated-rain-roof';
+             DELETE FROM sync_capture;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        up_to(DISTINCT_LAYERS_VERSION).run(&pool).await.unwrap();
+
+        // An untouched mix moves on, at the same distance from its default level.
+        let soft = "preset-generated-brown-noise";
+        assert_eq!(
+            layers_of(&pool, soft).await,
+            [
+                ("generated-rain-distant-noise".into(), 700, 250),
+                ("generated-rain-dripping-noise".into(), 1000, 300),
+            ]
+        );
+        let upgraded: (String, i64, i64) = sqlx::query_as(
+            "SELECT name, level_milli, version FROM music_soundscape_presets WHERE id = ?",
+        )
+        .bind(soft)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(upgraded, ("My rain".into(), 500, 3));
+
+        // A mix with another variation, one layer less, or one layer more belongs to the listener.
+        for (preset, layers, level) in [
+            ("preset-generated-pink-noise", 4, 800),
+            ("preset-generated-white-noise", 3, 1250),
+            ("preset-generated-rain-forest", 5, 900),
+        ] {
+            assert_eq!(layers_of(&pool, preset).await.len(), layers, "{preset}");
+            let kept: i64 =
+                sqlx::query_scalar("SELECT level_milli FROM music_soundscape_presets WHERE id = ?")
+                    .bind(preset)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(kept, level, "{preset}");
+        }
+        let names: Vec<String> = sqlx::query_scalar(
+            "SELECT name FROM music_soundscapes
+             WHERE generated_kind IN ('rain-dripping', 'rain-leaves', 'thunder') ORDER BY name",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(names, ["Drip", "Drops on leaves", "Thunder"]);
+
+        // 9 of the 10 new names, the 3 untouched mixes, and their layers that changed or left:
+        // 3 in the soft rain, 3 at the window, and 1 in the thunderstorm.
+        let captured: Vec<(i64, i64)> = sqlx::query_as(
+            "SELECT table_id, COUNT(*) FROM sync_capture GROUP BY table_id ORDER BY table_id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(captured, [(59, 9), (60, 3), (61, 3 + 3 + 1)]);
     });
 }
 
@@ -690,23 +788,7 @@ pub(super) async fn table_rows(
 #[test]
 fn spotify_migration_keeps_every_music_row_and_what_references_it() {
     super::block_on(async {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::raw_sql("PRAGMA foreign_keys=ON")
-            .execute(&pool)
-            .await
-            .unwrap();
-        let up_to = |last: i64| {
-            sqlx::migrate::Migrator::with_migrations(
-                crate::up_migrations()
-                    .filter(|migration| migration.version <= last)
-                    .cloned()
-                    .collect(),
-            )
-        };
+        let pool = empty_memory_pool().await;
         up_to(SPOTIFY_SOURCES_VERSION - 1).run(&pool).await.unwrap();
         sqlx::raw_sql(
             "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms) VALUES (zeroblob(16), 'vault', 0);
@@ -871,23 +953,7 @@ const ITEM_SKIP_RANGES_VERSION: i64 = 20_261_230_183_500;
 #[test]
 fn skip_ranges_of_one_membership_move_to_their_item_and_leave_no_sync_state() {
     super::block_on(async {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::raw_sql("PRAGMA foreign_keys=ON")
-            .execute(&pool)
-            .await
-            .unwrap();
-        let up_to = |last: i64| {
-            sqlx::migrate::Migrator::with_migrations(
-                crate::up_migrations()
-                    .filter(|migration| migration.version <= last)
-                    .cloned()
-                    .collect(),
-            )
-        };
+        let pool = empty_memory_pool().await;
         up_to(ITEM_SKIP_RANGES_VERSION - 1)
             .run(&pool)
             .await

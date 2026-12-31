@@ -26,9 +26,9 @@ async fn native_music_background_assignment_and_selection_roll_back_with_the_sou
     let request = prepared.action.as_ref().unwrap().as_ref().unwrap();
     assert_eq!(request.source_id, "generated-rain-distant-noise");
     assert_eq!(request.generated_kind, Some(LayerKind::RainDistant));
-    assert_eq!((request.level, request.variation), (1.0, 0.25));
-    assert_eq!(request.extra_sources.len(), 2);
-    assert_eq!(request.preset_level, 0.65);
+    assert_eq!((request.level, request.variation), (0.7, 0.25));
+    assert_eq!(request.extra_sources.len(), 1);
+    assert_eq!(request.preset_level, 1.0);
     assert!(
         sqlx::query_scalar::<_, bool>("SELECT automatic_intent FROM music_soundscape_state")
             .fetch_one(&mut *transaction)

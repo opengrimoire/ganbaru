@@ -1,8 +1,9 @@
 //! Procedural soundscape layers, rendered block by block without any recording.
 //!
-//! Each [`LayerKind`] has a voice that adds its sound to a stereo block. Rain voices combine a
-//! field of far drops, whose cost does not depend on how many fall, with near drops that are written
-//! ahead one at a time. [`Variation`] moves the level of any layer the way weather does.
+//! Each [`LayerKind`] has a voice that adds its sound to a stereo block. A layer is one thing, so that
+//! a mix is made of parts the listener can tell apart: rain itself is a field of drops, whose cost does
+//! not depend on how many fall, and each surface is only the drops that land on it, written ahead one
+//! at a time. [`Variation`] moves the level of any layer the way weather does.
 
 mod drops;
 mod dsp;
@@ -12,6 +13,8 @@ mod nature;
 mod noise;
 mod rain;
 mod room;
+mod shower;
+mod surfaces;
 mod thunder;
 mod variation;
 
@@ -21,8 +24,9 @@ mod tests;
 use dsp::{Random, from_decibels, soften_peak};
 use nature::{Stream, Waves, Wind};
 use noise::{Noise, NoiseColor};
-use rain::{DistantRain, Dripping, LeafRain, OpenRain, PuddleRain, RoofRain, WindowRain};
+use rain::{DistantRain, OpenRain};
 use serde::{Deserialize, Serialize};
+use surfaces::{GlassDrops, LeafDrops, PavementDrips, PuddleDrops, RoofDrops};
 use thunder::Thunder;
 
 pub use dsp::{BLOCK_FRAMES, Block, Frame, SAMPLE_RATE};
@@ -101,19 +105,24 @@ impl LayerKind {
         Self::ALL.into_iter().find(|kind| kind.as_str() == name)
     }
 
-    /// Correction that brings every voice to a similar loudness, in decibels.
+    /// Correction that brings every voice to a loudness that suits a mix, in decibels.
     const fn trim(self) -> f32 {
         match self {
-            Self::White | Self::Pink | Self::Brown | Self::Thunder | Self::Wind | Self::Waves => {
-                0.0
-            }
-            Self::RainRoof => 1.0,
+            Self::White
+            | Self::Pink
+            | Self::Brown
+            | Self::RainSteady
+            | Self::RainRoof
+            | Self::Thunder
+            | Self::Wind
+            | Self::Waves => 0.0,
             Self::RainPuddles => 2.0,
-            Self::RainWindow | Self::RainDripping => 3.0,
+            Self::RainWindow => 4.5,
+            Self::RainDripping => 5.0,
             Self::Stream => 4.0,
-            Self::RainLeaves => -1.0,
-            Self::RainSteady => -2.0,
-            Self::RainHeavy | Self::RainDistant => -2.5,
+            Self::RainLeaves => 3.0,
+            Self::RainDistant => -2.5,
+            Self::RainHeavy => -4.5,
         }
     }
 
@@ -125,11 +134,11 @@ impl LayerKind {
             Self::RainDistant => Box::new(DistantRain::new(random)),
             Self::RainSteady => Box::new(OpenRain::steady(random)),
             Self::RainHeavy => Box::new(OpenRain::heavy(random)),
-            Self::RainLeaves => Box::new(LeafRain::new(random)),
-            Self::RainWindow => Box::new(WindowRain::new(random)),
-            Self::RainRoof => Box::new(RoofRain::new(random)),
-            Self::RainPuddles => Box::new(PuddleRain::new(random)),
-            Self::RainDripping => Box::new(Dripping::new(random)),
+            Self::RainLeaves => Box::new(LeafDrops::new(random)),
+            Self::RainWindow => Box::new(GlassDrops::new(random)),
+            Self::RainRoof => Box::new(RoofDrops::new(random)),
+            Self::RainPuddles => Box::new(PuddleDrops::new(random)),
+            Self::RainDripping => Box::new(PavementDrips::new(random)),
             Self::Thunder => Box::new(Thunder::new(random)),
             Self::Wind => Box::new(Wind::new(random)),
             Self::Stream => Box::new(Stream::new(random)),

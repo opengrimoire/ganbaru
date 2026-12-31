@@ -17,11 +17,11 @@ use ganbaru_dictation::{
 use ganbaru_quick_notes::{QuickNoteRecordingError, QuickNoteRecordingFile};
 use serde::Serialize;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tauri::ipc::Channel;
 use tauri::plugin::TauriPlugin;
 use tauri::webview::PageLoadEvent;
-use tauri::{AppHandle, Emitter, Manager, Runtime, State, Webview};
+use tauri::{AppHandle, Manager, Runtime, State, Webview};
 
 #[cfg(desktop)]
 pub mod anywhere;
@@ -32,8 +32,6 @@ use source::Source;
 /// Most audio one push carries, ten seconds.
 const MAX_PUSH_BYTES: usize = BYTES_PER_SECOND * 10;
 
-/// Tells every page how far the wanted speech models are.
-const MODELS_EVENT: &str = "dictation-models";
 /// Folder of the downloaded speech models in the local data of the app.
 const MODELS_FOLDER_NAME: &str = "speech-models";
 
@@ -75,19 +73,48 @@ impl DictationSessions {
     }
 }
 
+/// The page of each webview that follows the wanted speech models. A channel reaches the page on
+/// every platform; the Android page cannot hear global events.
+#[derive(Clone, Default)]
+pub struct ModelPages(Arc<Mutex<HashMap<String, Channel<Vec<WantedModel>>>>>);
+
+impl ModelPages {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Channel<Vec<WantedModel>>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Reports to the page that `webview` shows now, in place of an earlier one.
+    fn follow(&self, webview: String, page: Channel<Vec<WantedModel>>) {
+        self.lock().insert(webview, page);
+    }
+
+    fn forget(&self, webview: &str) {
+        self.lock().remove(webview);
+    }
+
+    /// Tells every page how far the wanted models are, and forgets the pages that cannot hear it.
+    fn tell(&self, models: &[WantedModel]) {
+        self.lock()
+            .retain(|webview, page| match page.send(models.to_vec()) {
+                Ok(()) => true,
+                Err(error) => {
+                    eprintln!("[dictation] telling {webview} about the models: {error}");
+                    false
+                }
+            });
+    }
+}
+
 /// Keeps the sessions, and ends the ones of a webview that loads another page or closes.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     tauri::plugin::Builder::new("app-dictation")
         .setup(|app, _api| {
             app.manage(DictationSessions::default());
-            let pages = app.clone();
+            let pages = ModelPages::default();
+            app.manage(pages.clone());
             app.manage(SpeechModels::new(
                 app.path().app_local_data_dir()?.join(MODELS_FOLDER_NAME),
-                Box::new(move |models| {
-                    if let Err(error) = pages.emit(MODELS_EVENT, models) {
-                        eprintln!("[dictation] telling the pages about the models: {error}");
-                    }
-                }),
+                Box::new(move |models| pages.tell(&models)),
             ));
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             app.manage(anywhere::AnywhereDictation::default());
@@ -118,6 +145,9 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 }
 
 fn release<R: Runtime>(app: &AppHandle<R>, label: &str) {
+    if let Some(pages) = app.try_state::<ModelPages>() {
+        pages.forget(label);
+    }
     if let Some(sessions) = app.try_state::<DictationSessions>() {
         let (sessions, label) = (sessions.inner().clone(), label.to_owned());
         // Stopping a microphone can wait for its audio thread.
@@ -206,11 +236,16 @@ pub struct OfferedModel {
     state: Option<DownloadState>,
 }
 
-/// Every speech model, the one that comes with the app first.
+/// Every speech model, the one that comes with the app first. From now on, `on_change` hears the
+/// wanted models whenever one of them changes.
 #[tauri::command]
-pub async fn dictation_models(
+pub async fn dictation_models<R: Runtime>(
+    webview: Webview<R>,
+    pages: State<'_, ModelPages>,
     models: State<'_, SpeechModels>,
+    on_change: Channel<Vec<WantedModel>>,
 ) -> Result<Vec<OfferedModel>, DictationCommandError> {
+    pages.follow(webview.label().to_owned(), on_change);
     let models = models.inner().clone();
     blocking(move || Ok(offered_models(&models.wanted()))).await
 }
@@ -232,7 +267,7 @@ fn offered_models(wanted: &[WantedModel]) -> Vec<OfferedModel> {
 }
 
 /// Downloads the speech models of `languages` that this device misses, and removes the other
-/// downloaded ones. A `dictation-models` event follows, also when nothing changes.
+/// downloaded ones. The pages hear the result, also when nothing changes.
 #[tauri::command]
 pub async fn dictation_want_languages(
     models: State<'_, SpeechModels>,
@@ -532,6 +567,35 @@ mod tests {
             };
             assert_eq!(model["state"], state);
         }
+    }
+
+    #[test]
+    fn only_the_latest_page_of_an_open_webview_hears_about_the_models() {
+        fn page(
+            heard: &Arc<Mutex<Vec<&'static str>>>,
+            name: &'static str,
+        ) -> Channel<Vec<WantedModel>> {
+            let heard = heard.clone();
+            Channel::new(move |_| {
+                heard.lock().expect("is not poisoned").push(name);
+                if name == "gone" {
+                    return Err(tauri::Error::WebviewNotFound);
+                }
+                Ok(())
+            })
+        }
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let pages = ModelPages::default();
+        pages.follow("main".into(), page(&heard, "earlier"));
+        pages.follow("main".into(), page(&heard, "latest"));
+        pages.follow("closed".into(), page(&heard, "closed"));
+        pages.follow("gone".into(), page(&heard, "gone"));
+        pages.forget("closed");
+        pages.tell(&[]);
+        pages.tell(&[]);
+        let mut heard = heard.lock().expect("is not poisoned").clone();
+        heard.sort_unstable();
+        assert_eq!(heard, ["gone", "latest", "latest"]);
     }
 
     #[test]

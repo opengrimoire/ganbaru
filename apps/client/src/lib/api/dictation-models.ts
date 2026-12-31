@@ -1,11 +1,7 @@
 /** Speech models of the dictation languages: what the recognizer offers, and the downloads of this device. */
 
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { isDictationLanguage, type DictationLanguage } from "$lib/dictation/languages";
-
-/** Emitted by Rust with every wanted model whenever one of them changes. */
-export const DICTATION_MODELS_EVENT = "dictation-models";
 
 /** How far the download of a speech model is. */
 export type DictationModelState =
@@ -80,26 +76,30 @@ export function mapDictationModels(value: unknown): DictationModel[] {
   });
 }
 
-/** Every speech model, with the state of the wanted ones. */
-export async function readDictationModels(): Promise<DictationModel[]> {
-  return mapDictationModels(await invoke<unknown>("dictation_models"));
+/**
+ * Reads every speech model, with the state of the wanted ones, and calls `onChange` with every wanted model whenever
+ * one of them changes. A later call in the same window takes over the changes.
+ *
+ * @param onChange - Can already be called before the models are read.
+ */
+export async function followDictationModels(
+  onChange: (models: WantedDictationModel[]) => void,
+): Promise<DictationModel[]> {
+  const changes = new Channel<unknown>();
+  changes.onmessage = (value) => {
+    try {
+      onChange(mapWantedDictationModels(value));
+    } catch (error: unknown) {
+      console.error("a change of the dictation models was refused", error);
+    }
+  };
+  return mapDictationModels(await invoke<unknown>("dictation_models", { onChange: changes }));
 }
 
 /**
  * Downloads the missing speech models of `languages`, again after a failure, and removes every other downloaded one.
- * Resolves before the downloads end; their progress arrives as events.
+ * Resolves before the downloads end; `followDictationModels` hears their progress.
  */
 export async function wantDictationLanguages(languages: readonly DictationLanguage[]): Promise<void> {
   await invoke("dictation_want_languages", { languages });
-}
-
-/** Calls `handler` with every wanted model whenever one of them changes. */
-export function onDictationModelsChanged(handler: (models: WantedDictationModel[]) => void): Promise<() => void> {
-  return listen<unknown>(DICTATION_MODELS_EVENT, (event) => {
-    try {
-      handler(mapWantedDictationModels(event.payload));
-    } catch (error: unknown) {
-      console.error("dictation models event was refused", error);
-    }
-  });
 }

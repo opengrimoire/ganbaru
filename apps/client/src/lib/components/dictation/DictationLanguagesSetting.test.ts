@@ -10,14 +10,13 @@ const api = vi.hoisted(() => ({
 const FRENCH_AND_GERMAN: DictationModel = { languages: ["fr", "de"], downloadBytes: 33_000_000, state: null };
 
 vi.mock("$lib/api/dictation-models", () => ({
-  readDictationModels: async (): Promise<DictationModel[]> => [
-    { languages: ["en", "es", "it", "pt"], downloadBytes: null, state: null },
-    FRENCH_AND_GERMAN,
-  ],
   wantDictationLanguages: api.want,
-  onDictationModelsChanged: async (handler: (models: WantedDictationModel[]) => void) => {
-    api.send.current = handler;
-    return () => undefined;
+  followDictationModels: async (onChange: (models: WantedDictationModel[]) => void): Promise<DictationModel[]> => {
+    api.send.current = onChange;
+    return [
+      { languages: ["en", "es", "it", "pt"], downloadBytes: null, state: null },
+      FRENCH_AND_GERMAN,
+    ];
   },
 }));
 vi.mock("$lib/vault/config", async (original) => ({

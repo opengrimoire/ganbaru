@@ -1,6 +1,5 @@
 import {
-  onDictationModelsChanged,
-  readDictationModels,
+  followDictationModels,
   wantDictationLanguages,
   type DictationModel,
   type WantedDictationModel,
@@ -43,20 +42,14 @@ function applyWanted(offered: readonly DictationModel[], wanted: readonly Wanted
   }));
 }
 
-/** Reads the models after the events are on their way, so no change falls between the two. */
+/** Reads the models and keeps the changes that arrive before them, so no change falls between the two. */
 async function follow(): Promise<void> {
   let latest: readonly WantedDictationModel[] | null = null;
-  const stop = await onDictationModelsChanged((wanted) => {
+  const offered = await followDictationModels((wanted) => {
     latest = wanted;
     if (models !== null) models = applyWanted(models, wanted);
   });
-  try {
-    const offered = await readDictationModels();
-    models = latest === null ? offered : applyWanted(offered, latest);
-  } catch (error: unknown) {
-    stop();
-    throw error;
-  }
+  models = latest === null ? offered : applyWanted(offered, latest);
 }
 
 /** The languages the user dictates in, and the speech models they need on this device. */

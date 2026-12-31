@@ -3,8 +3,8 @@ import { voiceRecorderFailureFrom } from "$lib/quick-notes/web-voice-capture";
 import { DICTATION_SAMPLE_RATE, pcmFromSamples } from "./audio";
 import { DictationError } from "./types";
 
-/** The worklet that hands over microphone samples, served as a static file because the CSP allows no inline scripts. */
-const CAPTURE_WORKLET_URL = "/dictation-capture.js";
+/** The worklet that hands over microphone samples, bundled as a file of its own because the CSP allows no inline scripts. */
+const CAPTURE_WORKLET_URL = new URL("../../../static/dictation-capture.js?no-inline", import.meta.url).href;
 const CAPTURE_WORKLET_NAME = "ganbaru-dictation-capture";
 
 /** What an open microphone delivers. */

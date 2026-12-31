@@ -1,3 +1,6 @@
+/** How long a tap shows an explanation, long enough to read a sentence. */
+export const TAP_EXPLANATION_VISIBLE_MS = 8000;
+
 export type TooltipPlacement = "top" | "bottom";
 
 export interface TooltipRect {

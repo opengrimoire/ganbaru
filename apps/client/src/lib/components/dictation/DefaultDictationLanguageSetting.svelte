@@ -11,7 +11,7 @@
 
   const options = $derived([
     { value: "display", label: t("dictation.defaultLanguage.display") },
-    { value: "automatic", label: t("dictation.automaticLanguage"), summary: t("dictation.defaultLanguage.automaticSummary") },
+    { value: "automatic", label: t("dictation.automaticLanguage"), help: t("dictation.automaticLanguageHelp") },
     ...languages.enabled.map((language) => {
       const { label, nativeLabel } = dictationLanguageName(language);
       return { value: language, label, summary: nativeLabel };

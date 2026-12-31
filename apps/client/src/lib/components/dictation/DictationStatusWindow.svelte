@@ -8,16 +8,16 @@
   import MicOff from "@lucide/svelte/icons/mic-off";
   import { onMount } from "svelte";
   import { onDictationStatus, type DictationStatus } from "$lib/api/dictation-shortcut";
-  import { easedVoiceLevel } from "$lib/dictation/voice-level";
-  import VoiceBars from "./VoiceBars.svelte";
+  import { nextVoiceWave, RESTING_VOICE_WAVE, type VoiceWave as Wave } from "$lib/dictation/voice-level";
+  import VoiceWave from "./VoiceWave.svelte";
 
   let status = $state.raw<DictationStatus | null>(null);
-  let level = $state(0);
+  let wave = $state.raw<Wave>(RESTING_VOICE_WAVE);
 
   onMount(() => {
     const listening = onDictationStatus((next) => {
       status = next;
-      level = easedVoiceLevel(level, next.level);
+      wave = nextVoiceWave(wave, next.level);
     });
     listening.catch((error: unknown) => console.error("the dictation status is not heard", error));
     return () => void listening.then((stop) => stop(), () => undefined);
@@ -26,13 +26,13 @@
 
 <div class="flex h-dvh items-center gap-3 overflow-hidden bg-popover px-4 text-popover-foreground" role="status">
   {#if status !== null}
-    <span class="grid size-5 shrink-0 place-items-center text-primary">
+    <span class="grid h-5 w-7 shrink-0 place-items-center text-primary">
       {#if status.listening === "finishing"}
         <LoaderCircle size={16} strokeWidth={2} class="animate-spin motion-reduce:animate-none" aria-hidden="true" />
       {:else if status.listening === "silent"}
         <MicOff size={16} strokeWidth={2} aria-hidden="true" />
       {:else}
-        <VoiceBars {level} />
+        <VoiceWave {wave} />
       {/if}
     </span>
     <div class="min-w-0 flex-1">

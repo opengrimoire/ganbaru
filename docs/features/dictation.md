@@ -11,7 +11,7 @@ Partial. Dictation in Chat, Notes, and Quick notes, the transcription of recordi
 Every dictation starts in the default language, which is the display language until the user sets another one. A known language gives better words than detection, above all for people who speak a second language.
 
 - The user sets the default in Settings > Appearance, under the display language. The choice is the portable vault preference `preferences.dictationLanguage`.
-- The default can also be automatic. Then dictation finds the spoken language among the enabled languages.
+- The default can also be automatic. Then dictation finds the spoken language among the enabled languages. A help mark on that option recommends it only to people who switch between languages all the time.
 - The user can pick another language, or automatic, in the pill. That choice counts only for the running dictation, and the open sentence changes to it too.
 - Dictation in other apps and the transcription of recordings use the default.
 - While the device cannot hear the chosen language, dictation uses the display language, or else finds the language.
@@ -47,7 +47,7 @@ The microphone button is in the composer of Chat, beside the schedule button, in
 - An empty Chat composer also has a dictation button in the place of Send. Send returns when there is text. Only the user sends the message.
 - Words go to the caret, in the text the user was in last. The user can move the caret during a dictation.
 - Words appear while the user speaks. The last few can still change until the recognizer is sure of them.
-- The button becomes a pill with the voice level, the language, and a stop button. The pill shows when the microphone delivers no sound.
+- The button becomes a pill with a wave of the voice, the language, and a stop button. The wave moves with ordinary speech and rests in silence. The pill shows when the microphone delivers no sound.
 - In a Quick note on desktop, the pill floats in the middle above the footer instead, so the footer buttons do not move. The microphone button stays and also stops the dictation.
 - Escape stops the dictation and keeps the text.
 - One Undo removes one dictated run. A run ends when the user types, moves the caret, or stops.
@@ -88,7 +88,7 @@ Ganbaru is the input method of the session during such a dictation, and gives th
 - Ganbaru holds the shortcut while it runs, also in the tray. When Ganbaru does not run, the shortcut does nothing.
 - Ganbaru refuses a shortcut that another app holds. The device stores the choice.
 - Ganbaru types the words as characters, so they work with every keyboard layout. It waits while the user holds Ctrl, Alt, or the Windows key.
-- A small window at the bottom of the screen shows the voice level and the words that can still change. It never takes the focus or a click.
+- A small window at the bottom of the screen shows the wave of the voice and the words that can still change. It never takes the focus or a click.
 - Windows does not let Ganbaru type into an app that runs as administrator.
 
 ## Transcribing a recording

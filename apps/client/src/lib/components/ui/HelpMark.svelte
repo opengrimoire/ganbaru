@@ -3,6 +3,7 @@
   import CircleQuestionMark from "@lucide/svelte/icons/circle-question-mark";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import TapTooltip from "./TapTooltip.svelte";
+  import { TAP_EXPLANATION_VISIBLE_MS } from "./tooltip";
 
   /**
    * The question mark after a term that may be new, or another `icon` after a name with something to say about it. Its
@@ -16,8 +17,6 @@
     icon?: Component<{ size?: number; strokeWidth?: number; "aria-hidden"?: "true" }>;
   } = $props();
 
-  /** How long a tap shows the explanation, long enough to read a sentence. */
-  const TAP_VISIBLE_MS = 8000;
   const touch = BUILD_PLATFORM_PROFILE.shell === "mobile";
   let button = $state<HTMLButtonElement | null>(null);
   let explained = $state(false);
@@ -34,7 +33,7 @@
     onclick={() => { explained = true; }}
   ><Icon size={16} strokeWidth={1.8} aria-hidden="true" /></button>
   {#if explained && button}
-    <TapTooltip anchor={button} {text} visibleMs={TAP_VISIBLE_MS} onClose={() => { explained = false; }} />
+    <TapTooltip anchor={button} {text} visibleMs={TAP_EXPLANATION_VISIBLE_MS} onClose={() => { explained = false; }} />
   {/if}
 {:else}
   <span class="ms-1.5 inline-flex shrink-0 align-middle text-muted-foreground" role="img" aria-label={text} data-app-tooltip={text}><Icon size={14} strokeWidth={1.8} aria-hidden="true" /></span>

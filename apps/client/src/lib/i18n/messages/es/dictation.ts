@@ -9,10 +9,10 @@ export const dictation = {
   language: "Idioma del dictado",
   automaticLanguage: "Automático",
   automaticLanguageShort: "AUTO",
+  automaticLanguageHelp: "Recomendado solo si cambias de idioma constantemente",
   defaultLanguage: {
     description: "Idioma en el que empieza cada dictado",
     display: "Igual que el idioma de la interfaz",
-    automaticSummary: "Se detecta mientras hablas",
   },
   languages: {
     label: "Idiomas de dictado activados",

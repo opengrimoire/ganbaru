@@ -15,6 +15,7 @@
   import ResetButton from "./ResetButton.svelte";
   import ShortcutDescription from "./ShortcutDescription.svelte";
   import TapTooltip from "./TapTooltip.svelte";
+  import { TAP_EXPLANATION_VISIBLE_MS } from "./tooltip";
   import {
     measureNaturalWidth,
     type SelectPopoverGeometry,
@@ -26,7 +27,7 @@
     value: string;
     label: string;
     summary?: string;
-    /** Explains the option in a tooltip on a small help icon after its label, for a choice whose name alone is not enough. */
+    /** Explains the option in a tooltip on a small help icon after its label, for a choice whose name alone is not enough. On a phone, a tap on the icon shows it and chooses nothing. */
     help?: string;
     /** Says what choosing the option does, on its own wrapping line under the label in the menu. */
     description?: string;
@@ -152,8 +153,8 @@
   let scrollEl: HTMLDivElement | undefined = $state();
   let popoverGeometry = $state<SelectPopoverGeometry>(DEFAULT_POPOVER_GEOMETRY);
   let popoverReady = $state(false);
-  /** The unavailable option a tap asked about, with its reason. */
-  let explained = $state<{ anchor: HTMLElement; reason: string } | null>(null);
+  /** What a tap asked about: the reason of an unavailable option, or the help of any option. */
+  let explained = $state<{ anchor: HTMLElement; text: string; visibleMs?: number } | null>(null);
 
   const menuId = $props.id();
   let localSearch = $state("");
@@ -217,10 +218,15 @@
     triggerEl?.focus({ preventScroll: true });
   }
 
-  /** Select a pressed option, or on touch explain one that cannot be selected. */
-  function press(option: Option, anchor: HTMLElement): void {
+  /** Select a pressed option. On touch, a press on its help icon or on an option that cannot be selected explains it. */
+  function press(option: Option, anchor: HTMLElement, target: EventTarget | null): void {
+    const helpIcon = touch && target instanceof Element ? target.closest<HTMLElement>("[data-option-help]") : null;
+    if (helpIcon && option.help) {
+      explained = { anchor: helpIcon, text: option.help, visibleMs: TAP_EXPLANATION_VISIBLE_MS };
+      return;
+    }
     if (option.unavailableReason) {
-      if (touch) explained = { anchor, reason: option.unavailableReason };
+      if (touch) explained = { anchor, text: option.unavailableReason };
       return;
     }
     select(option.value);
@@ -415,7 +421,7 @@
             data-app-tooltip={touch ? undefined : reason}
             data-app-tooltip-disabled={touch && reason ? "true" : undefined}
             data-app-tooltip-keep-on-click={reason ? "true" : undefined}
-            onclick={(event) => press(option, event.currentTarget)}
+            onclick={(event) => press(option, event.currentTarget, event.target)}
             class={cn("menu-item justify-between gap-3", reason && "focus-visible:bg-accent")}
           >
             <span
@@ -430,7 +436,7 @@
             >
               <span class="flex min-w-0 items-center gap-1.5">
                 {#if leading}{@render leading(option.value)}{/if}
-                <span class="truncate" style={option.style}>{option.label}</span>{#if option.help}<span class="inline-flex shrink-0 text-muted-foreground" role="img" aria-label={option.help} data-app-tooltip={option.help}><CircleQuestionMark size={13} strokeWidth={1.8} aria-hidden="true" /></span>{/if}{#if option.badge}{@render optionBadge(option.badge)}{/if}
+                <span class="truncate" style={option.style}>{option.label}</span>{#if option.help}<span class={cn("shrink-0 text-muted-foreground", touch ? "-my-3 -ms-3 grid size-11 place-items-center" : "inline-flex")} role="img" aria-label={option.help} data-option-help data-app-tooltip={touch ? undefined : option.help} data-app-tooltip-disabled={touch ? "true" : undefined}><CircleQuestionMark size={13} strokeWidth={1.8} aria-hidden="true" /></span>{/if}{#if option.badge}{@render optionBadge(option.badge)}{/if}
               </span>
               {#if option.summary && alignOptionSummaryEnd}
                 <!-- The active check sits just before an end-aligned summary, which stays flush with the edge. -->
@@ -456,7 +462,7 @@
       </div>
     {/if}
     {#if explained}
-      <TapTooltip anchor={explained.anchor} text={explained.reason} onClose={() => { explained = null; }} />
+      <TapTooltip anchor={explained.anchor} text={explained.text} visibleMs={explained.visibleMs} onClose={() => { explained = null; }} />
     {/if}
   </div>
 {/snippet}

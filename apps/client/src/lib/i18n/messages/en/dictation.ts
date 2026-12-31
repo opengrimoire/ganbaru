@@ -7,10 +7,10 @@ export const dictation = {
   language: "Dictation language",
   automaticLanguage: "Automatic",
   automaticLanguageShort: "AUTO",
+  automaticLanguageHelp: "Recommended only if you constantly switch between languages",
   defaultLanguage: {
     description: "Language that every dictation starts in",
     display: "Same as display language",
-    automaticSummary: "Detected as you speak",
   },
   languages: {
     label: "Enabled dictation languages",

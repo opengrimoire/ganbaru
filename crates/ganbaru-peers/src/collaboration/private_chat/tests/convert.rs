@@ -1,8 +1,11 @@
 //! Making an open channel of the shared project private, by its owner on the desktop that
-//! anchors it.
+//! anchors it, and opening a private one for its admins.
 
 use super::*;
-use crate::collaboration::private_chat::convert::{ChannelPrivacyRequest, make_channel_private};
+use crate::collaboration::private_chat::convert::{
+    ChannelOpenRequest, ChannelOpened, ChannelPrivacyRequest, keep_waiting, make_channel_open,
+    make_channel_private,
+};
 use crate::collaboration::scoped::{ShareBlock, access_view, set_restricted};
 use ganbaru_collaboration::PeopleSources;
 
@@ -77,8 +80,46 @@ impl Anchor {
         .await
     }
 
+    /// Opens the private channel `channel_id` for `own` while sync passes run.
+    async fn open_to_project(
+        &self,
+        channel_id: &str,
+        own: &PersonPublicKey,
+    ) -> Result<ChannelOpened, CollaborationError> {
+        let request = ChannelOpenRequest {
+            project_id: "shared".to_string(),
+            channel_id: channel_id.to_string(),
+        };
+        with_passes(
+            &self.host,
+            &self.runtime,
+            make_channel_open(&self.pool, &self.runtime, &request, own),
+        )
+        .await
+    }
+
+    /// The active people of the space of `channel_id`.
+    async fn people_of(&self, channel_id: &str) -> HashSet<PersonPublicKey> {
+        let child = space_of_scope(&self.pool, ScopeKind::ChatChannel, channel_id)
+            .await
+            .expect("read the channel's space")
+            .expect("the channel has a space");
+        active_members(
+            &self.pool,
+            &child.space,
+            super::super::super::scoped::now_ms(),
+        )
+        .await
+        .expect("read the channel's people")
+    }
+
     /// Why `caller` cannot make `channel_id` private here, as the access view reports it.
     async fn private_block(&self, channel_id: &str, caller: &PersonPublicKey) -> serde_json::Value {
+        self.access(channel_id, caller).await["privateBlock"].clone()
+    }
+
+    /// The access view of `channel_id` as `caller` reads it.
+    async fn access(&self, channel_id: &str, caller: &PersonPublicKey) -> serde_json::Value {
         let view = access_view(
             &self.pool,
             &channel_target(channel_id),
@@ -90,7 +131,7 @@ impl Anchor {
         )
         .await
         .expect("read the channel's access");
-        serde_json::to_value(view).expect("serialize the access")["privateBlock"].clone()
+        serde_json::to_value(view).expect("serialize the access")
     }
 
     /// Whether a space claims `channel_id`.
@@ -251,4 +292,176 @@ async fn a_change_to_private_is_refused_before_anything_is_written() {
     assert_eq!(waiting_count(&anchor.pool, conversation).await, 0);
     assert!(!anchor.has_space(&channel.channel_id).await);
     assert!(!anchor.has_space(&default_channel).await);
+}
+
+#[tokio::test]
+async fn a_private_channel_opens_to_the_project_and_closes_to_the_people_chosen_then() {
+    let anchor = Anchor::sharing("private-open-flow").await;
+    let bob = PersonKeyPair::generate().expect("bob").1.public_key();
+    let carol = PersonKeyPair::generate().expect("carol").1.public_key();
+    let dave = PersonKeyPair::generate().expect("dave").1.public_key();
+    for person in [bob, carol, dave] {
+        anchor.invite(person).await;
+    }
+    let alice = anchor.alice.public_key();
+    let channel = anchor.open_channel("roadmap").await;
+    let id = channel.channel_id.as_str();
+    assert_eq!(
+        anchor.access(id, &alice).await["channelPrivacy"],
+        serde_json::Value::Null,
+        "a channel that never was private has nobody of its own"
+    );
+    anchor
+        .make_private(id, &[bob, dave], &open_scopes())
+        .await
+        .expect("make the channel private");
+    anchor
+        .settle(|| async { anchor.people_of(id).await == HashSet::from([alice, bob, dave]) })
+        .await;
+    assert_eq!(
+        anchor.access(id, &alice).await["channelPrivacy"],
+        serde_json::json!({ "opened": false, "block": null })
+    );
+
+    // Someone a setup still waits to admit is forgotten, so they never join a later private
+    // channel that nobody chose them for.
+    keep_waiting(&anchor.pool, &channel.conversation_id, &[carol], 1)
+        .await
+        .expect("wait for a person");
+    let opened = anchor
+        .open_to_project(id, &alice)
+        .await
+        .expect("open the channel");
+    assert_eq!(opened, ChannelOpened { opened: true });
+    assert_eq!(
+        waiting_count(&anchor.pool, &channel.conversation_id).await,
+        0
+    );
+    anchor
+        .settle(|| async { anchor.people_of(id).await == HashSet::from([alice, bob, carol, dave]) })
+        .await;
+    assert_eq!(
+        anchor.access(id, &alice).await["channelPrivacy"],
+        serde_json::json!({ "opened": true, "block": null })
+    );
+    assert_eq!(
+        anchor.access(id, &carol).await["channelPrivacy"],
+        serde_json::json!({ "opened": true, "block": "not_owner" })
+    );
+    assert_eq!(
+        anchor
+            .open_to_project(id, &alice)
+            .await
+            .expect("opening an open channel changes nothing"),
+        ChannelOpened { opened: true }
+    );
+
+    // Bob keeps the access he was given, Carol only followed the project until now, and Dave
+    // was given access that ends here.
+    let settled = anchor
+        .make_private(id, &[bob, carol], &open_scopes())
+        .await
+        .expect("make the channel private again");
+    assert_eq!(settled.stopped, None);
+    assert!(settled.not_added.is_empty(), "{:?}", settled.not_added);
+    anchor
+        .settle(|| async { anchor.people_of(id).await == HashSet::from([alice, bob, carol]) })
+        .await;
+    assert_eq!(
+        anchor.access(id, &alice).await["channelPrivacy"],
+        serde_json::json!({ "opened": false, "block": null })
+    );
+    assert!(
+        super::super::super::scoped::require_capability(
+            &anchor.pool,
+            &channel_target(id),
+            &dave,
+            Capabilities::NONE,
+            super::super::super::scoped::now_ms(),
+        )
+        .await
+        .is_err(),
+        "a person left out holds nothing in the channel"
+    );
+}
+
+#[tokio::test]
+async fn only_an_admin_opens_a_private_channel_and_only_its_owner_closes_it() {
+    let anchor = Anchor::sharing("private-open-refusals-flow").await;
+    let bob = PersonKeyPair::generate().expect("bob").1.public_key();
+    let carol = PersonKeyPair::generate().expect("carol").1.public_key();
+    anchor.invite(bob).await;
+    anchor.invite(carol).await;
+    let alice = anchor.alice.public_key();
+    let channel = anchor.open_channel("roadmap").await;
+    let id = channel.channel_id.as_str();
+    let never_private = anchor.open_to_project(id, &alice).await;
+    assert!(
+        matches!(never_private, Err(CollaborationError::NotShared(_))),
+        "{never_private:?}"
+    );
+    anchor
+        .make_private(id, &[bob], &open_scopes())
+        .await
+        .expect("make the channel private");
+    anchor
+        .settle(|| async { anchor.people_of(id).await == HashSet::from([alice, bob]) })
+        .await;
+
+    // A person of the channel who is no admin, and a project member it left out.
+    assert_eq!(
+        anchor.access(id, &bob).await["channelPrivacy"],
+        serde_json::json!({ "opened": false, "block": "not_admin" })
+    );
+    for person in [bob, carol] {
+        let refused = anchor.open_to_project(id, &person).await;
+        assert!(
+            matches!(refused, Err(CollaborationError::NotPermitted(_))),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(
+        anchor.people_of(id).await,
+        HashSet::from([alice, bob]),
+        "a refused change opens nothing"
+    );
+
+    anchor
+        .open_to_project(id, &alice)
+        .await
+        .expect("open the channel");
+    let request = ChannelPrivacyRequest {
+        project_id: "shared".to_string(),
+        channel_id: id.to_string(),
+        member_keys: vec![bob.to_text()],
+    };
+    let closed = make_channel_private(
+        &anchor.pool,
+        &anchor.runtime,
+        &anchor.signer,
+        &request,
+        &[bob],
+        &bob,
+        &open_scopes(),
+        ChildSpaces::released(),
+    )
+    .await;
+    assert!(
+        matches!(closed, Err(CollaborationError::NotPermitted(_))),
+        "{closed:?}"
+    );
+    let switched = set_restricted(
+        &anchor.pool,
+        &anchor.runtime,
+        &channel_target(id),
+        true,
+        &alice,
+        &open_scopes(),
+        ChildSpaces::released(),
+    )
+    .await;
+    assert!(
+        matches!(switched, Err(CollaborationError::Refused(_))),
+        "the switch that names nobody who stays never closes it: {switched:?}"
+    );
 }

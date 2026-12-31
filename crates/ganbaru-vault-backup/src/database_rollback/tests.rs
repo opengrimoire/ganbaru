@@ -108,6 +108,7 @@ fn enrolled(device_id: &str, removed_revision: Option<u64>) -> ganbaru_sync::Enr
         role: ganbaru_sync_contracts::DeviceRole::Member,
         enrolled_revision: 1,
         removed_revision,
+        may_return: false,
         held: false,
         encryption_key: None,
     }

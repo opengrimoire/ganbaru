@@ -242,6 +242,7 @@ mod tests {
             role: DeviceRole::Admin(enrollment.admin_key),
             enrolled_revision: 2,
             removed_revision: None,
+            may_return: false,
             held: false,
             encryption_key: None,
         };

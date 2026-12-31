@@ -124,16 +124,19 @@ pub(crate) async fn admit(
         .iter()
         .find(|enrolled| enrolled.device_id == certificate.device_id)
     {
-        let outcome = if enrolled.removed_revision.is_some() {
-            Err(ProposalRejection::DeviceRemoved)
-        } else if enrolled.device_key == certificate.device_key
-            && enrolled.tls_fingerprint == certificate.tls_fingerprint
-        {
-            Ok(enrolled.enrolled_revision)
-        } else {
-            Err(ProposalRejection::AlreadyEnrolled)
+        let same = enrolled.device_key == certificate.device_key
+            && enrolled.tls_fingerprint == certificate.tls_fingerprint;
+        let outcome = match enrolled.removed_revision {
+            // A device that left with its person enrolls again once the child lists the person,
+            // which the member check below answers.
+            Some(_) if same && enrolled.may_return => None,
+            Some(_) => Some(Err(ProposalRejection::DeviceRemoved)),
+            None if same => Some(Ok(enrolled.enrolled_revision)),
+            None => Some(Err(ProposalRejection::AlreadyEnrolled)),
         };
-        return Ok(ChildEnrollment::Answered(outcome));
+        if let Some(outcome) = outcome {
+            return Ok(ChildEnrollment::Answered(outcome));
+        }
     }
     let child_member = engine
         .person_access(conn, child_ctx, &certificate.person_key)

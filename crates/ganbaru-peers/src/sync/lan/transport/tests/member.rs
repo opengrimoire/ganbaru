@@ -233,6 +233,7 @@ fn enrolling_view(fingerprint: &str, removed: bool) -> AuthorizationView {
             role: ganbaru_sync_contracts::DeviceRole::Member,
             enrolled_revision: 2,
             removed_revision: removed.then_some(3),
+            may_return: false,
             held: false,
             encryption_key: None,
         }],

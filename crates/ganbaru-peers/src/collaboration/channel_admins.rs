@@ -1,6 +1,8 @@
 //! Admins of the private channels of a shared project.
 //!
-//! An admin of a private channel is its owner or a person whose grant holds
+//! A private channel that its admins opened to the project keeps them, see
+//! [`super::private_chat::convert`], so everything below holds for it too. An admin of a private
+//! channel is its owner or a person whose grant holds
 //! [`Capabilities::CHANNEL_ADMIN`], which only a current admin grants or takes away. Admins
 //! manage the channel's people and settings, and an admin whose grant never ends may take the
 //! channel's anchor once its owner steps down or leaves the project. The last such admin names
@@ -106,12 +108,13 @@ pub(super) fn admin_admission(candidate: &Member) -> PrivateAdmission {
 pub(super) enum Succession {
     /// A person of the channel, whose grant becomes an admin grant.
     Grant(Box<Entry>),
-    /// A project member the channel does not list, admitted as an admin.
+    /// A project member the channel does not list itself, admitted as an admin.
     Admit(PrivateAdmission),
 }
 
-/// How `person` succeeds as admin: a grant for an active person of `channel`, an admission for
-/// one of `candidates`, refused for anyone else.
+/// How `person` succeeds as admin: a grant for an active person `channel` lists itself, an
+/// admission for one who only follows the project into it or is one of `candidates`, refused for
+/// anyone else.
 fn succession(
     channel: &[Member],
     candidates: &[Member],
@@ -121,7 +124,11 @@ fn succession(
         .iter()
         .find(|member| member.person == *person && member.status == MemberStatus::Active)
     {
-        return Ok(Succession::Grant(Box::new(admin_grant(member))));
+        return Ok(if member.direct || member.source == GrantSource::Owner {
+            Succession::Grant(Box::new(admin_grant(member)))
+        } else {
+            Succession::Admit(admin_admission(member))
+        });
     }
     candidates
         .iter()
@@ -160,6 +167,11 @@ pub(super) fn plan_admin_change(
     if member.source == GrantSource::Owner {
         return Err(CollaborationError::NotPermitted(
             "the owner's access changes only by a transfer".to_string(),
+        ));
+    }
+    if !member.direct {
+        return Err(CollaborationError::Refused(
+            "the person follows the project into the channel".to_string(),
         ));
     }
     if admin {
@@ -255,8 +267,8 @@ pub(super) fn plan_channel_leave(
     Ok(ChannelLeave { grant, exit })
 }
 
-/// One private channel the parent's log binds under a project space, by its child space and
-/// channel id.
+/// One private channel, opened to its project or not, that the project's log binds, by its child
+/// space and channel id.
 struct BoundChannel {
     space: SpaceId,
     channel_id: String,
@@ -273,7 +285,7 @@ async fn bound_channels(
          JOIN sync_spaces space ON space.space_id = bind.child_space_id
          WHERE bind.space_id = ? AND bind.scope_kind = 'chat_channel'
            AND bind.charter_digest IS NOT NULL AND bind.outcome <> 'void'
-           AND space.membership = 'explicit'
+           AND (space.membership = 'explicit' OR space.membership_revision IS NOT NULL)
          ORDER BY bind.revision",
     )
     .bind(project.as_bytes().as_slice())
@@ -483,8 +495,8 @@ fn channel_scope(channel_id: &str) -> Result<ScopeTarget, CollaborationError> {
 }
 
 /// The caller's standing in the private channel `channel_id`, refused for a channel that is
-/// not a private child space.
-async fn private_channel_caller(
+/// not a private child space. A private channel opened to its project still stands.
+pub(super) async fn private_channel_caller(
     pool: &SqlitePool,
     channel_id: &str,
     own: &PersonPublicKey,
@@ -495,7 +507,7 @@ async fn private_channel_caller(
         super::scoped::require_capability(pool, &scope, own, Capabilities::NONE, now_ms).await?;
     let standing =
         ganbaru_chat_services::private_standing::space_standing(pool, &caller.space).await?;
-    if standing.child_membership != Some(ganbaru_sync_contracts::SpaceMembership::Explicit) {
+    if !standing.keeps_admins() {
         return Err(CollaborationError::NotChildSpace(
             "the channel is not private".to_string(),
         ));
@@ -608,7 +620,7 @@ pub(super) async fn leave_channel(
         Some(person)
             if caller
                 .member_of(person)
-                .is_none_or(|member| member.status != MemberStatus::Active) =>
+                .is_none_or(|member| member.status != MemberStatus::Active || !member.direct) =>
         {
             if !administers(&caller.member) {
                 return Err(CollaborationError::NotPermitted(
@@ -632,9 +644,17 @@ pub(super) async fn leave_channel(
             );
             let admission = succession(&caller.members, &candidates, person)?;
             place_succession(peers, &pool, caller.space, admission).await?;
-            let members = members_of_space(&pool, &caller.space, super::scoped::now_ms())
-                .await
-                .map_err(|error| CollaborationError::Failed(error.to_string()))?;
+            let members = super::scoped::await_members(
+                &pool,
+                &caller.space,
+                "make the successor an admin of the channel",
+                |members| {
+                    members
+                        .iter()
+                        .any(|member| member.person == *person && takes_over(member))
+                },
+            )
+            .await?;
             Some(Caller {
                 space: caller.space,
                 member: caller.member,

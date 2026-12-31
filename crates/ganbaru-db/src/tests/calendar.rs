@@ -246,13 +246,15 @@ fn event_group_migration_keeps_events_archives_and_music_assignments_uncaptured(
             .execute(&pool)
             .await
             .unwrap();
-        let earlier = sqlx::migrate::Migrator::with_migrations(
-            crate::up_migrations()
-                .filter(|migration| migration.version < EVENT_GROUPS_VERSION)
-                .cloned()
-                .collect(),
-        );
-        earlier.run(&pool).await.unwrap();
+        let up_to = |version: i64| {
+            sqlx::migrate::Migrator::with_migrations(
+                crate::up_migrations()
+                    .filter(|migration| migration.version <= version)
+                    .cloned()
+                    .collect(),
+            )
+        };
+        up_to(EVENT_GROUPS_VERSION - 1).run(&pool).await.unwrap();
         sqlx::raw_sql(
             "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms) VALUES (zeroblob(16), 'vault', 0);
              INSERT INTO projects (id, name) VALUES ('project', 'Project');",
@@ -277,7 +279,7 @@ fn event_group_migration_keeps_events_archives_and_music_assignments_uncaptured(
             table_rows(&pool, "sync_").await,
         );
 
-        crate::run_migrations(&pool).await.unwrap();
+        up_to(EVENT_GROUPS_VERSION).run(&pool).await.unwrap();
 
         // Every device runs the migration itself, so none of it is captured as a change.
         let after = (
@@ -285,6 +287,7 @@ fn event_group_migration_keeps_events_archives_and_music_assignments_uncaptured(
             table_rows(&pool, "sync_").await,
         );
         assert_eq!(after, before);
+        crate::run_migrations(&pool).await.unwrap();
         let event: (Option<String>, Option<String>) = sqlx::query_as(
             "SELECT project_id, project_group_id FROM calendar_events WHERE id = 'event-1'",
         )

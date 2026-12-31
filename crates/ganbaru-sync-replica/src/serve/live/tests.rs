@@ -22,6 +22,7 @@ fn enrolled(device_id: &str, certificate: &[u8], removed: bool, held: bool) -> E
         role: DeviceRole::Member,
         enrolled_revision: 2,
         removed_revision: removed.then_some(5),
+        may_return: false,
         held,
         encryption_key: None,
     }

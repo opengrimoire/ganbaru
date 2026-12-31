@@ -117,6 +117,15 @@ A space parent entry makes a top-level shared space the child of another shared 
 - The anchor repeats those checks on every mirror pass, because the parent can change hands or close later. A parent that fails them gives no inherited grants.
 - The entry changes only whose people the space follows, not where its rows live.
 
+A space membership entry changes who belongs to a private Chat channel. `inherit` opens the channel to its whole project, and `explicit` closes it again. A device of a channel admin signs it.
+
+- It is valid only in a channel that a bind of its project made private, and only when it changes who belongs. A direct conversation, a page, a project, and an adopted space refuse it.
+- The anchor sequences `inherit` only while it holds the project's log, the bind is still there, and the project is open.
+- The entry changes only whose people the channel follows, not its rows, its log, its key history, or its anchor.
+- While the channel is open, its anchor mirrors the project's people, without `invite`, `manage_members`, and `manage_space`. So only the channel's own admins run it, before and after it opens.
+- An opened channel admits no person from outside the project.
+- After the channel closes, the next mirror pass removes every inherited grant, and the channel gets a new key.
+
 A device live in the parent enrolls in an adopted space through the same child enrollment, after it asks the parent's anchor over the LAN. Asking through the relay is planned.
 
 An adopted space has two parents: the one its charter names and the one its parent entry names. Its anchor removes any device that the charter's parent removed. It removes a device that the entry's parent removed only when that person holds no direct grant in the space. So a guest of the earlier share keeps their own grant when the project removes them. The anchor serves its checkpoint to no device that either parent lets go by these rules. A device of the owner enrolls only when both parents vouch for it.
@@ -191,7 +200,7 @@ Every operation past the cutoff becomes a late change. Someone who still holds t
 An authorization log entry is a signed operation for the [anchored authority](../sync.md#topology-and-authority). It holds a signed proposal and what the anchor adds when it orders it. Entries chain by hash from a space charter that the person key signs, and every replica verifies and applies the chain.
 
 - Admin proposals enroll, remove, set a role, resolve late rows, and hand over the anchor. [Sync authority](authority.md) owns them.
-- Person and space entries admit, change access, remove, add or remove a person's device, set a space parent, and close a space. The proposing device signs them.
+- Person and space entries admit, change access, remove, add or remove a person's device, set a space parent, change who belongs to a channel, and close a space. The proposing device signs them.
 - Entry kinds that a build does not know pass through unchanged.
 
 ## Contacts and contact requests

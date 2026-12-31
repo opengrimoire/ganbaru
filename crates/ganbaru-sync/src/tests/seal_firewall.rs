@@ -56,12 +56,20 @@ impl Shared {
 
     /// Founds the space of `root`, records it, and enrolls the replica's device.
     pub(super) async fn found_root(replica: &mut Replica, root: ScopeRoot, salt: u8) -> Self {
+        let parent = replica.ctx.space;
+        Self::found_under(replica, parent, root, salt).await
+    }
+
+    /// As [`Self::found_root`], with `parent` in place of the replica's own space.
+    pub(super) async fn found_under(
+        replica: &mut Replica,
+        parent: SpaceId,
+        root: ScopeRoot,
+        salt: u8,
+    ) -> Self {
         let person: &PersonKeyPair = &replica.person;
         let mut charter = test_charter(person, replica.ctx.space).charter;
-        charter.kind = SpaceKind::Shared {
-            parent: replica.ctx.space,
-            root,
-        };
+        charter.kind = SpaceKind::Shared { parent, root };
         charter.space = charter.shared_space_id().unwrap();
         let charter = sign_charter(&charter, person).unwrap();
         let ctx = SpaceContext {
@@ -74,7 +82,7 @@ impl Shared {
         )
         .bind(ctx.space.as_bytes().as_slice())
         .bind(VAULT_ID)
-        .bind(replica.ctx.space.as_bytes().as_slice())
+        .bind(parent.as_bytes().as_slice())
         .execute(&mut replica.conn)
         .await
         .unwrap();
@@ -145,6 +153,35 @@ impl Shared {
         replica.hold(self.ctx.clone(), writer);
     }
 
+    /// Sequences `entry` in the space, signed by the admin key of its owner.
+    pub(super) async fn sequence_as_admin(&mut self, replica: &mut Replica, entry: Entry) {
+        let admin = anchor_admin(&replica.person);
+        let proposal = sign_proposal(
+            &Proposal {
+                space: self.ctx.space,
+                charter: self.charter,
+                author: admin.public_key(),
+                created_at_ms: replica.now_ms as i64,
+                entry,
+            },
+            &admin,
+        )
+        .unwrap();
+        replica
+            .engine
+            .sequence_proposal(
+                &mut replica.conn,
+                &self.ctx,
+                &proposal,
+                [0; 32],
+                &mut self.anchor.local(),
+                replica.now_ms,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
     /// Enrolls device `index` as a member of the space and returns a writer of that device.
     pub(super) async fn enroll(
         &mut self,
@@ -164,31 +201,8 @@ impl Shared {
         seed: u8,
         role: DeviceRole,
     ) -> Identity {
-        let admin = anchor_admin(&replica.person);
-        let proposal = sign_proposal(
-            &Proposal {
-                space: self.ctx.space,
-                charter: self.charter,
-                author: admin.public_key(),
-                created_at_ms: replica.now_ms as i64,
-                entry: enroll_entry(&replica.person, index, role),
-            },
-            &admin,
-        )
-        .unwrap();
-        replica
-            .engine
-            .sequence_proposal(
-                &mut replica.conn,
-                &self.ctx,
-                &proposal,
-                [0; 32],
-                &mut self.anchor.local(),
-                replica.now_ms,
-            )
-            .await
-            .unwrap()
-            .unwrap();
+        let entry = enroll_entry(&replica.person, index, role);
+        self.sequence_as_admin(replica, entry).await;
         Identity::new(
             [seed; 32],
             &device_key(&replica.person, index),

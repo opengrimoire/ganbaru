@@ -166,12 +166,16 @@ fn carried(
 }
 
 /// Whether `view` names `device_id` and the space no longer waits to deliver to it: the device
-/// is removed there, or it published its encryption key, which it does only once it holds the
-/// charter.
+/// is removed there for good, or it published its encryption key, which it does only once it
+/// holds the charter. A device that left with its person is delivered to again once the person
+/// is back.
 fn delivered(view: &AuthorizationView, device_id: &str) -> bool {
     view.devices.iter().any(|device| {
         device.device_id == device_id
-            && (device.removed_revision.is_some() || device.encryption_key.is_some())
+            && match device.removed_revision {
+                Some(_) => !device.may_return,
+                None => device.encryption_key.is_some(),
+            }
     })
 }
 

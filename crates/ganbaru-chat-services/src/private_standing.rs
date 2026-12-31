@@ -358,8 +358,19 @@ pub async fn shared_home(
 pub struct SpaceStanding {
     /// The membership of a child space, `None` for a top-level space.
     pub child_membership: Option<SpaceMembership>,
+    /// Whether the space was founded as a private channel and its log now opens it to the
+    /// members of its parent.
+    pub opened: bool,
     /// Whether this device anchors the space.
     pub anchored_here: bool,
+}
+
+impl SpaceStanding {
+    /// Whether the space keeps admins of its own: a child founded with its own member list,
+    /// open to its parent now or not.
+    pub fn keeps_admins(&self) -> bool {
+        self.opened || self.child_membership == Some(SpaceMembership::Explicit)
+    }
 }
 
 /// The standing of `space` in this vault: whether its parent is itself a shared space, or its
@@ -371,6 +382,7 @@ pub async fn space_standing(
 ) -> Result<SpaceStanding, StandingError> {
     let row = sqlx::query(
         "SELECT s.membership,
+                s.membership = 'inherit' AND s.membership_revision IS NOT NULL AS opened,
                 parent.kind = 'shared' AS nested,
                 s.state = 'active' AS active,
                 s.state = 'active' AND s.anchor_device_id IS NOT NULL
@@ -386,6 +398,7 @@ pub async fn space_standing(
     let Some(row) = row else {
         return Ok(SpaceStanding {
             child_membership: None,
+            opened: false,
             anchored_here: false,
         });
     };
@@ -405,6 +418,7 @@ pub async fn space_standing(
     };
     Ok(SpaceStanding {
         child_membership,
+        opened: nested && row.get::<bool, _>("opened"),
         anchored_here: row.get("anchors"),
     })
 }

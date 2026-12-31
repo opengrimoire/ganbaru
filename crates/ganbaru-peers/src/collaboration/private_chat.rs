@@ -19,7 +19,8 @@
 //! until the setup settles, and discarding a held conversation deletes its rows and releases
 //! the hold before anything of it sealed.
 //!
-//! An open channel is made private in place, see [`convert`], which needs the project's owner.
+//! An open channel is made private in place, which needs the project's owner, and a private one
+//! is opened to the project by its admins, see [`convert`].
 //!
 //! A phone founds nothing itself: it records a start that one of the person's desktops founds,
 //! see [`starts`]. Finishing and discarding a held setup run on the desktop that holds it.

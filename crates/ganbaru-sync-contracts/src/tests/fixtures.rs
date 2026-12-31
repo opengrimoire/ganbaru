@@ -646,6 +646,11 @@ pub fn golden_person_entries() -> Vec<(&'static str, Entry, Sequencing)> {
             Entry::SpaceClose,
             Sequencing::Empty,
         ),
+        (
+            "authorization-space-membership",
+            Entry::SpaceMembership(SpaceMembership::Inherit),
+            Sequencing::Empty,
+        ),
     ]
 }
 

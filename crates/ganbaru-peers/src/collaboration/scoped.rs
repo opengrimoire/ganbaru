@@ -20,7 +20,9 @@ use crate::{Collaboration, PeersStore, SyncServices};
 use delivery::{ScopeDeliveryView, with_delivery};
 use ganbaru_chat_contracts::models::ChatProjectPictureRead;
 use ganbaru_chat_services::organization::review_queue::project_picture_from_row;
-use ganbaru_chat_services::private_standing::{shared_home, space_parent_link, space_standing};
+use ganbaru_chat_services::private_standing::{
+    SpaceStanding, shared_home, space_parent_link, space_standing,
+};
 use ganbaru_collaboration::limits::{MAX_ANCHOR_ENDPOINTS, MAX_INVITATION_LIFETIME_MS};
 use ganbaru_collaboration::{
     Adoption, AnchorAddress, ChildSpaces, CollaborationRecords, EarlierShare, GrantSource,
@@ -340,6 +342,93 @@ pub(super) async fn has_child_spaces(pool: &SqlitePool, space: &SpaceId) -> Resu
         .map_err(|error| format!("read the adopted spaces: {error}"))
 }
 
+/// Who a private channel is open to and why this person or device cannot change it.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelPrivacyView {
+    /// Whether the channel's admins opened it to the whole project, whose people then follow
+    /// the project into it, rather than keeping it to the people it lists.
+    opened: bool,
+    /// Why the caller cannot open the channel, or make an opened one private again, from this
+    /// device. `None` when they can.
+    block: Option<ChannelPrivacyBlock>,
+}
+
+impl ChannelPrivacyView {
+    /// Why the caller cannot change who the channel is open to from this device.
+    pub(super) fn block(&self) -> Option<ChannelPrivacyBlock> {
+        self.block
+    }
+}
+
+/// Why a person cannot change who a private channel is open to from this device. The commands
+/// refuse for the same reasons, see [`super::private_chat`].
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelPrivacyBlock {
+    /// The change starts on a computer.
+    DesktopOnly,
+    /// Only an admin of the channel opens it.
+    NotAdmin,
+    /// Only the channel's owner makes an opened channel private again.
+    NotOwner,
+    /// The channel becomes private again on the computer that anchors it.
+    AnchoredElsewhere,
+    /// The channel's owner left and no admin remains to take its anchor.
+    Frozen,
+}
+
+impl ChannelPrivacyBlock {
+    /// The error the commands answer with for this reason.
+    pub(super) fn refusal(self) -> CollaborationError {
+        match self {
+            Self::DesktopOnly => CollaborationError::DesktopOnly(
+                "who a channel is open to changes on a computer".to_string(),
+            ),
+            Self::NotAdmin => CollaborationError::NotPermitted(
+                "only an admin of the channel opens it to the project".to_string(),
+            ),
+            Self::NotOwner => CollaborationError::NotPermitted(
+                "only the channel's owner makes it private again".to_string(),
+            ),
+            Self::AnchoredElsewhere => CollaborationError::Refused(
+                "the channel becomes private again on the computer that anchors it".to_string(),
+            ),
+            Self::Frozen => CollaborationError::Refused(
+                "the channel's owner left it without an admin to take it over".to_string(),
+            ),
+        }
+    }
+}
+
+/// Who the private channel `caller` stands in is open to, and why they cannot change it from
+/// this device. Opening shows the channel's whole history, which its admins alone decide. Making
+/// it private again takes the grants of the people left out, so its owner does it where the
+/// channel's log is sequenced.
+pub(super) async fn channel_privacy(
+    pool: &SqlitePool,
+    caller: &Caller,
+    standing: &SpaceStanding,
+) -> Result<ChannelPrivacyView, CollaborationError> {
+    let block = if cfg!(mobile) {
+        Some(ChannelPrivacyBlock::DesktopOnly)
+    } else if standing.opened && !caller.is_owner() {
+        Some(ChannelPrivacyBlock::NotOwner)
+    } else if !super::channel_admins::administers(&caller.member) {
+        Some(ChannelPrivacyBlock::NotAdmin)
+    } else if channel_frozen(pool, caller.space).await? {
+        Some(ChannelPrivacyBlock::Frozen)
+    } else if standing.opened && !standing.anchored_here {
+        Some(ChannelPrivacyBlock::AnchoredElsewhere)
+    } else {
+        None
+    };
+    Ok(ChannelPrivacyView {
+        opened: standing.opened,
+        block,
+    })
+}
+
 /// How a scope is shared, as the interface shows it.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -366,9 +455,11 @@ pub struct ScopeAccessView {
     /// share can start here, and for a pending or shared scope.
     share_block: Option<ShareBlock>,
     /// Why this build or device cannot make the scope private to some of its project's people,
-    /// for a chat channel the whole project reads only. `None` when that can start here, and
+    /// for a chat channel that never was private only. `None` when that can start here, and
     /// for anything else.
     private_block: Option<ShareBlock>,
+    /// Who a private channel is open to, `None` for any other scope.
+    channel_privacy: Option<ChannelPrivacyView>,
     members: Vec<ScopeMemberView>,
     invitations: Vec<ScopeInvitationView>,
     /// For a shared project read by its owner, the shares made earlier inside it with what the
@@ -601,6 +692,7 @@ pub(super) async fn access_view(
             child_spaces_open: child_spaces.is_open(),
             share_block,
             private_block,
+            channel_privacy: None,
             members: Vec::new(),
             invitations: Vec::new(),
             earlier_shares: Vec::new(),
@@ -622,8 +714,7 @@ pub(super) async fn access_view(
             parent_titles.insert(parent, title);
         }
     }
-    let private_channel = scope.kind == ScopeKind::ChatChannel
-        && tree.child_membership == Some(SpaceMembership::Explicit);
+    let private_channel = scope.kind == ScopeKind::ChatChannel && tree.keeps_admins();
     let counts_founders = scope.kind == ScopeKind::Project
         && standing
             .member
@@ -640,6 +731,11 @@ pub(super) async fn access_view(
         }
         members.push(view);
     }
+    let channel_privacy = if private_channel {
+        Some(channel_privacy(pool, &standing, &tree).await?)
+    } else {
+        None
+    };
     let channel_frozen = private_channel && channel_frozen(pool, standing.space).await?;
     let sees_invitations = standing.member.capabilities.grants(Capabilities::INVITE)
         || standing
@@ -692,6 +788,7 @@ pub(super) async fn access_view(
         child_spaces_open: child_spaces.is_open(),
         share_block: None,
         private_block: None,
+        channel_privacy,
         members,
         invitations,
         earlier_shares,
@@ -1117,8 +1214,7 @@ pub(super) async fn remove_person(
     let caller = require_capability(&pool, target, &own, Capabilities::NONE, now_ms).await?;
     if *person == own {
         if target.kind == ScopeKind::ChatChannel
-            && space_standing(&pool, &caller.space).await?.child_membership
-                == Some(SpaceMembership::Explicit)
+            && space_standing(&pool, &caller.space).await?.keeps_admins()
         {
             return super::channel_admins::leave_channel(peers, &caller, None).await;
         }
@@ -1854,11 +1950,56 @@ pub(super) async fn await_bound(
     }
 }
 
-/// How long a founding command waits for the bind of its root to apply.
+/// The people of `space` once `settled` holds for them, so a command whose next step depends on
+/// a person entry it placed takes it only after the log holds that entry: a pass answers when it
+/// placed one, and the space's anchor sequences it afterwards. Gives up after [`BIND_WAIT`].
+#[cfg(desktop)]
+pub(super) async fn await_members(
+    pool: &SqlitePool,
+    space: &SpaceId,
+    what: &str,
+    settled: impl Fn(&[Member]) -> bool,
+) -> Result<Vec<Member>, CollaborationError> {
+    let deadline = tokio::time::Instant::now() + BIND_WAIT;
+    loop {
+        let members = members_of_space(pool, space, now_ms())
+            .await
+            .map_err(|error| CollaborationError::Failed(error.to_string()))?;
+        if settled(&members) {
+            return Ok(members);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(not_answered(what));
+        }
+        tokio::time::sleep(BIND_POLL).await;
+    }
+}
+
+/// Waits until the log of the private channel `space` says that it is `opened` to its project or
+/// not, see [`await_members`].
+#[cfg(desktop)]
+pub(super) async fn await_opened(
+    pool: &SqlitePool,
+    space: &SpaceId,
+    opened: bool,
+    what: &str,
+) -> Result<(), CollaborationError> {
+    let deadline = tokio::time::Instant::now() + BIND_WAIT;
+    while space_standing(pool, space).await?.opened != opened {
+        if tokio::time::Instant::now() >= deadline {
+            return Err(not_answered(what));
+        }
+        tokio::time::sleep(BIND_POLL).await;
+    }
+    Ok(())
+}
+
+/// How long a command waits for the entry it placed, such as the bind of a root it founded, to
+/// apply here.
 #[cfg(desktop)]
 const BIND_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// How often a founding command reads the scope while it waits for the bind.
+/// How often a command reads the scope while it waits for its entry.
 #[cfg(desktop)]
 const BIND_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 
@@ -1962,6 +2103,11 @@ pub(super) async fn set_restricted(
         }
         require_capability(pool, target, caller, Capabilities::MANAGE_SPACE, now_ms()).await?;
         let standing = space_standing(pool, &found.space).await?;
+        if target.kind == ScopeKind::ChatChannel && standing.keeps_admins() {
+            return Err(CollaborationError::Refused(
+                "a private channel opens and closes with commands of its own".to_string(),
+            ));
+        }
         let Some(membership) = standing.child_membership else {
             return Err(CollaborationError::NotChildSpace(
                 "a top-level shared space has no parent to follow".to_string(),
@@ -1971,8 +2117,8 @@ pub(super) async fn set_restricted(
             return Ok(());
         }
         // `check_parent` in crates/ganbaru-sync/src/authorization.rs refuses a second parent
-        // entry and a second bind of a root is refused as taken, so a child space keeps the
-        // membership its founding entry carries.
+        // entry, a second bind of a root is refused as taken, and only a private channel follows
+        // a membership entry, so any other child space keeps the membership it was founded with.
         return Err(CollaborationError::MembershipFixed(
             "a space inside a shared space keeps the membership it was founded with".to_string(),
         ));

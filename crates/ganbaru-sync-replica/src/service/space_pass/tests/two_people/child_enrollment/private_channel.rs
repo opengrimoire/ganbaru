@@ -692,3 +692,4 @@ fn a_private_channel_reaches_a_device_enrolled_later_without_the_person_key() {
 mod converted;
 mod joined_siblings;
 mod member_founded;
+mod opened;

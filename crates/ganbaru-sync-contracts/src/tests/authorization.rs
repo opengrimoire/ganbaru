@@ -796,12 +796,12 @@ fn bind_authorization_entries_take_bind_sequencing_only() {
 }
 
 #[test]
-fn authorization_kinds_above_child_anchor_claim_decode_as_unknown() {
-    let signed = resigned(22, b"later").unwrap();
+fn authorization_kinds_above_space_membership_decode_as_unknown() {
+    let signed = resigned(23, b"later").unwrap();
     assert_eq!(
         signed.proposal.entry,
         Entry::Unknown {
-            kind: 22,
+            kind: 23,
             bytes: b"later".to_vec(),
         }
     );

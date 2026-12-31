@@ -167,6 +167,9 @@ pub struct Member {
     pub status: MemberStatus,
     /// Where the effective access comes from.
     pub source: GrantSource,
+    /// Whether the space's own log records a grant to the person, live or not, whatever they
+    /// also inherit. The owner holds none.
+    pub direct: bool,
     /// The capabilities held now, none unless the status is active.
     pub capabilities: Capabilities,
     /// The preset level of the capabilities, `None` for a custom mask or an inactive member.
@@ -340,6 +343,7 @@ pub async fn members_of_space_on(
             person,
             status: standing.status,
             source: standing.source,
+            direct: direct.is_some(),
             capabilities: standing.capabilities,
             level,
             access_end_ms: standing.access_end_ms,

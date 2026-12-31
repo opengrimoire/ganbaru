@@ -7,7 +7,7 @@ use super::*;
 use crate::service::ChildEnrollAnswer;
 
 /// `author` writes the message `unique` in the conversation of `rows`, and returns its id.
-async fn write_message(author: &Person, rows: &PrivateRows, unique: &str) -> String {
+pub(super) async fn write_message(author: &Person, rows: &PrivateRows, unique: &str) -> String {
     let person = author.key().public_key().contact_id();
     let item = creator_key("conversation-item", &person, unique)
         .expect("item key")
@@ -66,7 +66,7 @@ async fn wait_to_admit(alice: &Person, rows: &PrivateRows, person: &Person) {
 
 /// Whether `person` holds the channel of `rows`, its conversation, and exactly `messages` of
 /// its messages.
-fn reads_exactly<'a>(
+pub(super) fn reads_exactly<'a>(
     person: &'a Person,
     rows: &'a PrivateRows,
     messages: &[&str],
@@ -92,7 +92,7 @@ fn reads_exactly<'a>(
 }
 
 /// Whether `person` holds no row of the channel of `rows`.
-async fn reads_nothing(person: &Person, rows: &PrivateRows) -> bool {
+pub(super) async fn reads_nothing(person: &Person, rows: &PrivateRows) -> bool {
     let items: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM chat_conversation_items WHERE conversation_id = ?",
     )

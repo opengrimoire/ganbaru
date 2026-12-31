@@ -31,11 +31,13 @@
 //! answered with the revision that already enrolls the device. A child the anchor cannot be
 //! asked for yet, or that failed, waits briefly, as does one whose anchor is still to admit the
 //! person. A child whose own member list leaves the person out is asked for at least every ten
-//! minutes, since its admins can add the person later. Rows of it that the device still holds from
-//! when the whole parent had the child are removed at that answer. Any other refusal waits longer.
-//! Each wait doubles with every attempt in a row that does not succeed, up to a bound. A child
-//! the person was removed from or left is never asked for again, while a refused or lapsed
-//! invitation to a child changes nothing here, since the parent's log gives the access.
+//! minutes, since its admins can add the person later or open it to the whole parent. Rows of it
+//! that the device still holds from when the whole parent had the child are removed at that answer.
+//! Any other refusal waits longer. Each wait doubles with every attempt in a row that does not
+//! succeed, up to a bound. A child whose log removes this device is deleted here and then asked for
+//! as one that leaves the person out. Its anchor lets the device back only into a chat channel that
+//! admits the person again, so any other child the person was removed from stays refused. A refused
+//! or lapsed invitation to a child changes nothing here, since the parent's log gives the access.
 
 use super::{SpaceLink, shared_session};
 use crate::client::{PeerIds, SyncTransport, adopted_children, child_enroll};
@@ -378,7 +380,7 @@ async fn enroll_children<H: SyncHost>(
         let outcome =
             match held.get(&child.space) {
                 Some(child_ctx) if child.chartered => {
-                    match purge_removed(personal, &own, child_ctx).await {
+                    match purge_removed(personal, &own, &parent, child_ctx).await {
                         Ok(false) => confirm(personal, links, records, &own, child_ctx).await,
                         purged => purged,
                     }
@@ -837,11 +839,13 @@ async fn import<H: SyncHost>(
 
 /// Purges the held child `ctx` once its selected log removed this device, as when an admin of a
 /// private channel removes its person while they stay in the parent: the device keeps no copy
-/// of a space it was let go from. A child this device anchors stays, as the engine requires.
-/// Returns whether the child was purged.
+/// of a space it was let go from, and `parent` still names the child, so the device asks for it
+/// again as a child that does not list its person. A child this device anchors stays, as the
+/// engine requires. Returns whether the child was purged.
 async fn purge_removed<H: SyncHost>(
     personal: &Session<'_, H>,
     own: &OwnDevice,
+    parent: &SpaceContext,
     ctx: &SpaceContext,
 ) -> Result<bool, String> {
     let view = {
@@ -876,6 +880,14 @@ async fn purge_removed<H: SyncHost>(
             purge_refusal_message(refusal)
         )
     })?;
+    {
+        let mut conn = acquire(&personal.pool).await?;
+        personal
+            .engine
+            .record_bound_child(&mut conn, parent.space, ctx.space)
+            .await
+            .map_err(|error| format!("record a child space again: {error}"))?;
+    }
     eprintln!(
         "sync: purged child space {}, whose log removed this device",
         ctx.space.to_hex()

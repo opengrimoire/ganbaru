@@ -17,6 +17,7 @@ fn member(seed: u8, source: GrantSource, capabilities: Capabilities, end: Option
         person: person(seed),
         status: MemberStatus::Active,
         source,
+        direct: source == GrantSource::Direct,
         capabilities,
         level: None,
         access_end_ms: end,
@@ -114,6 +115,35 @@ fn only_an_admin_changes_admins_and_never_for_themselves_or_the_owner() {
         plan_admin_change(&channel, &person(8), true).map_err(code),
         Err("refused")
     );
+}
+
+#[test]
+fn a_person_who_only_follows_the_project_into_an_opened_channel_is_admitted_as_its_admin() {
+    let follower = member(
+        5,
+        GrantSource::Inherited { parent: space(1) },
+        Capabilities::COMMENT,
+        None,
+    );
+    let members = vec![owner(1), admin(2), plain(3), follower];
+    let admits = Succession::Admit(PrivateAdmission {
+        person: person(5),
+        capabilities: Capabilities::COMMENT.union(Capabilities::CHANNEL_ADMIN),
+        expires_at_ms: None,
+    });
+    assert_eq!(succession(&members, &[], &person(5)).unwrap(), admits);
+    assert!(matches!(
+        succession(&members, &[], &person(3)).unwrap(),
+        Succession::Grant(_)
+    ));
+
+    let channel = caller(2, members);
+    for admin in [true, false] {
+        assert_eq!(
+            plan_admin_change(&channel, &person(5), admin).map_err(code),
+            Err("refused")
+        );
+    }
 }
 
 #[test]

@@ -44,6 +44,7 @@ fn device(index: u8, removed: bool) -> EnrolledDevice {
         role: DeviceRole::Member,
         enrolled_revision: u64::from(index),
         removed_revision: removed.then_some(u64::from(index) + 10),
+        may_return: false,
         held: false,
         encryption_key: None,
     }

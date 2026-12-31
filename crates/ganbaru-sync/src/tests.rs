@@ -8,6 +8,7 @@ mod capture;
 mod chains;
 mod change_mark;
 mod channel_admins;
+mod channel_opening;
 mod chat;
 mod chat_scope_rules;
 mod checkpoint;

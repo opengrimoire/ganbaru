@@ -46,7 +46,7 @@ pub(crate) use base::{
     uncharted_kept,
 };
 
-use crate::authorization::{AuthState, BindFounder, load_charter};
+use crate::authorization::{AuthState, BindFounder, BindState, load_charter, select};
 use crate::error::{SyncError, SyncResult, corrupt};
 use crate::log::{self, seq_i64, stored_u64};
 use crate::manifest::scopes::ScopeRule;
@@ -410,6 +410,57 @@ pub(crate) async fn suspended(conn: &mut SqliteConnection, space: SpaceId) -> Sy
     Ok(false)
 }
 
+/// Records the child space `bind` founds under `space`, unless this vault already records it. A
+/// scope bind records none.
+async fn record_child(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    bind: &BindState,
+) -> SyncResult<()> {
+    if bind.charter_digest.is_none() {
+        return Ok(());
+    }
+    let membership = bind.membership.unwrap_or(SpaceMembership::Explicit);
+    sqlx::query(
+        "INSERT OR IGNORE INTO sync_spaces
+            (space_id, vault_id, kind, parent_space_id, membership, created_at_ms)
+         SELECT ?, vault_id, 'shared', space_id, ?, ? FROM sync_spaces WHERE space_id = ?",
+    )
+    .bind(bind.space.as_bytes().as_slice())
+    .bind(membership.as_str())
+    .bind(bind.created_at_ms.max(0))
+    .bind(space.as_bytes().as_slice())
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+impl Engine {
+    /// Records the child space `child` of `parent` again after a purge took it off this vault, as
+    /// the bind in the parent's selected log recorded it first. A person a private channel let go
+    /// stays in the parent, so their device keeps knowing the channel and can ask for it once it
+    /// lists the person again or opens. Records nothing while the parent binds no such child.
+    pub async fn record_bound_child(
+        &self,
+        conn: &mut SqliteConnection,
+        parent: SpaceId,
+        child: SpaceId,
+    ) -> SyncResult<()> {
+        let Some(selection) = select(conn, parent).await? else {
+            return Ok(());
+        };
+        let bind = selection
+            .state
+            .binds()
+            .values()
+            .find(|bind| bind.space == child && bind.charter_digest.is_some());
+        match bind {
+            Some(bind) => record_child(conn, parent, bind).await,
+            None => Ok(()),
+        }
+    }
+}
+
 /// Rewrites `sync_binds` and `sync_bind_cutoffs` of `space` from the binds of `state`, and the
 /// pending scopes, see [`refresh_scopes`]. A bind the rewrite leaves unchanged keeps its outcome;
 /// a bind of a superseded chain disappears with its pending scope, and one that had applied is
@@ -446,20 +497,7 @@ pub(crate) async fn write_binds(
         }
     }
     for (revision, bind) in &wanted {
-        if bind.charter_digest.is_some() {
-            let membership = bind.membership.unwrap_or(SpaceMembership::Explicit);
-            sqlx::query(
-                "INSERT OR IGNORE INTO sync_spaces
-                    (space_id, vault_id, kind, parent_space_id, membership, created_at_ms)
-                 SELECT ?, vault_id, 'shared', space_id, ?, ? FROM sync_spaces WHERE space_id = ?",
-            )
-            .bind(bind.space.as_bytes().as_slice())
-            .bind(membership.as_str())
-            .bind(bind.created_at_ms.max(0))
-            .bind(space.as_bytes().as_slice())
-            .execute(&mut *conn)
-            .await?;
-        }
+        record_child(conn, space, bind).await?;
         let inserted = sqlx::query(
             "INSERT OR IGNORE INTO sync_binds
                 (space_id, revision, child_space_id, scope_kind, root_key, charter_digest,

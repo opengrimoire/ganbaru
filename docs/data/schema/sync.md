@@ -10,7 +10,7 @@ The tables fall into five groups. "Derived" means the engine rebuilds the table 
 
 | Table | Holds |
 | --- | --- |
-| `sync_spaces` | The spaces the vault takes part in: exactly one personal space, whose id derives from the vault id, and shared spaces. A shared space names its parent space, but not as a foreign key, because a guest holds a child space without its parent. `charter` holds the person-signed charter, revision 0 of the authorization log. Sync refuses to start while the database holds another vault's space, until Reset sync state clears it. |
+| `sync_spaces` | The spaces the vault takes part in: exactly one personal space, whose id derives from the vault id, and shared spaces. A shared space names its parent space, but not as a foreign key, because a guest holds a child space without its parent. `membership` says whether a child follows the people of its parent (`inherit`) or keeps its own list (`explicit`). The bind in the parent's log sets it, and `membership_revision` is null then. An entry in the child's own log can replace it, and `membership_revision` holds the revision of that entry. `charter` holds the person-signed charter, revision 0 of the authorization log. Sync refuses to start while the database holds another vault's space, until Reset sync state clears it. |
 | `sync_apply_state` | A singleton `applying` flag that suppresses capture while the engine materializes remote changes. |
 | `sync_capture` | Local changes not yet sealed, one row per changed domain row. A [deletion hold](../../algorithms/sync/README.md#deletion-holds) keeps a delete and its cascade unsealed until it ends. |
 | `sync_seeded_tables` | Replicated tables whose existing rows capture has already seeded. |

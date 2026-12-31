@@ -613,4 +613,34 @@ describe("QuickNoteEditorModal voice", () => {
     expect(onClose).not.toHaveBeenCalled();
     send({ kind: "level", level: 0 });
   });
+
+  it("keeps the footer buttons in place while it dictates, with the pill above them", async () => {
+    vi.mocked(startDictation).mockImplementation(async (_languages, _web, onMessage) => ({
+      setLanguage: async () => undefined,
+      finish: async () => { onMessage({ kind: "finished" }); },
+      cancel: () => undefined,
+    }));
+    mountEditor({ note });
+    const footer = document.querySelector("footer");
+    const buttons = [...footer?.querySelectorAll("button") ?? []];
+    const microphone = buttonWithLabel("Dictate");
+    expect(buttons).toContain(microphone);
+    microphone.click();
+    await settle();
+    await vi.advanceTimersByTimeAsync(300);
+    flushSync();
+
+    expect(getDictation().phase.kind).toBe("listening");
+    expect([...footer?.querySelectorAll("button") ?? []]).toEqual(buttons);
+    expect(microphone.getAttribute("aria-pressed")).toBe("true");
+    const pill = document.querySelector("[role='group'][data-dictation-control]");
+    expect(pill).not.toBeNull();
+    expect(footer?.contains(pill)).toBe(false);
+
+    microphone.click();
+    await vi.advanceTimersByTimeAsync(300);
+    flushSync();
+    expect(getDictation().phase.kind).toBe("idle");
+    expect(document.querySelector("[role='group'][data-dictation-control]")).toBeNull();
+  });
 });

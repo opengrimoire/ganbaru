@@ -18,6 +18,7 @@
     disabled = false,
     disabledReason,
     chooseText,
+    pillElsewhere = false,
   }: {
     /** The element whose texts take the words. */
     place: HTMLElement | null | undefined;
@@ -29,12 +30,15 @@
     disabledReason?: string;
     /** Picks or makes the text a new dictation writes in. Without one, it is the text of `place` the user was in last. */
     chooseText?: () => Promise<HTMLElement | null>;
+    /** Whether the owner shows the pill in another spot. The microphone then stays, and stops the dictation too. */
+    pillElsewhere?: boolean;
   } = $props();
 
   const { t } = getLocalization();
   const dictation = getDictation();
 
   const running = $derived(place != null && dictation.runsAt(place));
+  const label = $derived(running ? t("dictation.stop") : t("dictation.start"));
 
   onMount(() => dictation.follow());
 
@@ -64,14 +68,15 @@
   }
 </script>
 
-{#if running}
+{#if running && !pillElsewhere}
   <DictationPill />
 {:else}
   <button
     type="button"
     class={buttonClass}
-    aria-label={t("dictation.start")}
-    data-app-tooltip={disabledReason ?? t("dictation.start")}
+    aria-label={label}
+    aria-pressed={pillElsewhere ? running : undefined}
+    data-app-tooltip={disabledReason ?? label}
     disabled={disabled || place == null}
     data-dictation-control
     onmousedown={keepFocus}

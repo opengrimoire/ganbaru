@@ -135,6 +135,7 @@
   import { listenForQuickNotesChanges, publishQuickNotesChanged } from "$lib/quick-notes/window-sync";
   import type { NativeFileDrag } from "$lib/windows/native-file-drops";
   import DictationControl from "$lib/components/dictation/DictationControl.svelte";
+  import DictationPill from "$lib/components/dictation/DictationPill.svelte";
   import { dictationTargetOf } from "$lib/dictation/page";
   import { appendTranscript, withTranscriptItems } from "$lib/quick-notes/transcript";
   import { getDictation } from "$lib/stores/dictation.svelte";
@@ -323,6 +324,8 @@
   const formattingSurfaceStyle = $derived(sheetSurfaceStyle({ background: colors.bg, foreground: colors.text }));
   /** Whether the desktop formatting panel shows. */
   let formattingOpen = $state(false);
+  /** The desktop dictation pill, whose presses leave the formatting row open. */
+  let dictationPill = $state<HTMLDivElement | null>(null);
   /** Desktop footer buttons. */
   const toolbarButton = "flex size-8 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-current/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-35 aria-expanded:bg-current/10";
   /** Phone buttons: tonal squares in the top bar and tonal circles in the bottom toolbar, dimming only the icon when disabled. */
@@ -1551,9 +1554,9 @@
   <button class={buttonClass} type="button" aria-label={t("quickNotes.formatting.clear")} title={t("quickNotes.formatting.clear")} onpointerdown={(event) => event.preventDefault()} onclick={clearFormatting}><RemoveFormatting class="size-4" strokeWidth={1.5} /></button>
 {/snippet}
 
-{#snippet dictationButton(buttonClass: string)}
+{#snippet dictationButton(buttonClass: string, pillElsewhere = false)}
   <span class="contents [--primary:var(--quick-editor-fg)]">
-    <DictationControl place={dialog} {buttonClass} iconStrokeWidth={1.5} disabled={covered} chooseText={dictationText} />
+    <DictationControl place={dialog} {buttonClass} iconStrokeWidth={1.5} disabled={covered} chooseText={dictationText} {pillElsewhere} />
   </span>
 {/snippet}
 
@@ -1737,6 +1740,16 @@
                press here continues the text. -->
           <div bind:this={endSpace} class="h-8 shrink-0" aria-hidden="true" onpointerdown={continueBodyAtEnd}></div>
         </div>
+        {#if dictating && !mobileLayout}
+          <!-- The pill floats above the footer, so the footer buttons keep their places. It makes room for the formatting row. -->
+          <div
+            bind:this={dictationPill}
+            class={["absolute inset-x-0 z-10 mx-auto w-fit rounded-full border border-border bg-popover text-popover-foreground shadow-floating [--primary:var(--quick-editor-fg)]", formattingOpen ? "bottom-13" : "bottom-1"]}
+            style={formattingSurfaceStyle}
+          >
+            <DictationPill />
+          </div>
+        {/if}
       </div>
       <div class={mobileLayout ? "mx-auto max-h-1/2 w-full max-w-3xl shrink-0 overflow-y-auto px-5" : "max-h-1/2 shrink-0 overflow-y-auto px-4 sm:px-5"}>
         {#if limitError}<p class="pb-2 text-xs text-destructive" role="alert">{limitError}</p>{/if}
@@ -1856,13 +1869,13 @@
     {:else}
       <footer class="flex min-h-12 shrink-0 flex-wrap items-center gap-0.5 border-t border-current/10 px-2.5 py-2 sm:px-4">
         {#if !readOnly}
-          <QuickNoteFormattingPanel buttonClass={toolbarButton} surfaceStyle={formattingSurfaceStyle} host={scrollArea} inside={[editor]} bind:open={formattingOpen}>{@render formattingButtons(toolbarButton, "bg-current/15", "mx-1 h-5 w-px shrink-0 bg-current/15")}</QuickNoteFormattingPanel>
+          <QuickNoteFormattingPanel buttonClass={toolbarButton} surfaceStyle={formattingSurfaceStyle} host={scrollArea} inside={[editor, dictationPill]} bind:open={formattingOpen}>{@render formattingButtons(toolbarButton, "bg-current/15", "mx-1 h-5 w-px shrink-0 bg-current/15")}</QuickNoteFormattingPanel>
           <QuickNoteColorPicker bind:this={colorPicker} shortcut={QUICK_NOTE_SHORTCUTS.color} {color} {background} {theme} onSelect={updateColor} onSelectBackground={updateBackground} buttonClass={toolbarButton} side="above" />
           <QuickNoteTagPicker bind:this={tagPicker} shortcut={QUICK_NOTE_SHORTCUTS.tag} {tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={updateTag} onCreate={onCreateTag} onPreview={(next) => { newTagLook = next; }} buttonClass={toolbarButton} side="above" />
           <QuickNoteReminderPicker bind:this={reminderPicker} shortcut={QUICK_NOTE_SHORTCUTS.reminder} {reminders} onAdd={addReminder} onRemove={removeReminder} buttonClass={toolbarButton} side="above" />
           <button class={toolbarButton} type="button" aria-label={t("quickNotes.images.add")} title={t("quickNotes.images.add")} onclick={addImages}><ImagePlus class="size-4" strokeWidth={1.5} /></button>
           <button class={toolbarButton} type="button" aria-label={t("quickNotes.drawing.addLabel")} title={t("quickNotes.drawing.addLabel")} onclick={addDrawing}><Brush class="size-4" strokeWidth={1.5} /></button>
-          {@render dictationButton(toolbarButton)}
+          {@render dictationButton(`${toolbarButton} aria-pressed:bg-current/10`, true)}
           <button class={toolbarButton} type="button" aria-label={t("quickNotes.recordings.addLabel")} title={t("quickNotes.recordings.addLabel")} onclick={addRecording}><AudioLines class="size-4" strokeWidth={1.5} /></button>
           {@render checklistButton(toolbarButton)}
           {@render archiveButton(toolbarButton)}

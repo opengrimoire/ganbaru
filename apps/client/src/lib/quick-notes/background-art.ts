@@ -932,12 +932,10 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
       { d: ellipse(227, 161, 5, 3) + ellipse(271, 161, 5, 3), tone: 0.195 },
       { d: "M236 128C225 125 225 111 237 111C240 101 258 101 261 111C273 111 273 125 262 128Z", tone: 0.01 },
       { d: "M236 126Q249 122 262 126V133Q249 129 236 133Z", tone: 0.2 },
-      // The pot, with the chef's paw on its ladle.
+      // The pot, with a ladle in it.
       { d: "M314 178L320 146", tone: 0.21, stroke: 3.6 },
       { d: roundRect(300, 178, 44, 28, 6), tone: 0.19 },
       { d: roundRect(296, 173, 52, 7, 3), tone: 0.24 },
-      { d: "M286 186C294 184 303 174 309 163", tone: 0.155, stroke: 13 },
-      { d: ellipse(315, 160, 9, 8), tone: 0.13 },
       // The stall.
       { d: rect(144, 84, 7, 192) + rect(351, 84, 7, 192), tone: 0.2 },
       { d: rect(144, 214, 214, 62), tone: 0.12 },

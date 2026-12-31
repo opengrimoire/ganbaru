@@ -359,41 +359,43 @@ async fn native_music_every_seeded_generated_sound_has_a_voice() {
 }
 
 #[tokio::test]
-async fn native_music_recorded_places_play_their_bundled_recording() {
+async fn native_music_background_skips_a_recording_from_an_older_version() {
     let pool = super::super::context::test_pool().await;
-    let seeded = ganbaru_music_library::soundscapes::definitions(&pool, &BTreeMap::new())
-        .await
-        .unwrap();
-    let recordings = seeded
-        .iter()
-        .filter_map(|definition| definition.bundled_identity.as_deref())
-        .count();
-    assert_eq!(recordings, 2);
+    sqlx::raw_sql(
+        "INSERT INTO music_soundscapes
+            (id, source_kind, bundled_identity, name, availability, created_at_ms, updated_at_ms)
+         VALUES ('bundled-cafe', 'bundled-loop', 'cafe', 'Café', 'available', 1, 1);
+         INSERT INTO music_soundscape_presets (id, name, icon, created_at_ms, updated_at_ms)
+         VALUES ('desk', 'Desk', 'lucide:cloud', 1, 1), ('talk', 'Talk', 'lucide:cloud', 1, 1);
+         INSERT INTO music_soundscape_preset_sounds
+            (preset_id, order_key, soundscape_id, level_milli, sync_key)
+         VALUES ('desk', 'a0', 'bundled-cafe', 1000, 'k0'),
+                ('desk', 'a1', 'generated-wind-noise', 700, 'k1'),
+                ('talk', 'a0', 'bundled-cafe', 1000, 'k2');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let mut transaction = pool.begin().await.unwrap();
-    for (preset, recording, layers) in [
-        (
-            "preset-generated-coffee-shop",
-            MusicBundledRecording::Cafe,
-            1,
-        ),
-        (
-            "preset-generated-library",
-            MusicBundledRecording::ReadingRoom,
-            2,
-        ),
-    ] {
-        let prepared = prepare(
-            &mut transaction,
-            &BTreeMap::new(),
-            "play-selected",
-            Some(preset),
-        )
-        .await
-        .unwrap();
-        let request = prepared.action.unwrap().unwrap();
-        assert_eq!(request.bundled_identity, Some(recording), "{preset}");
-        assert_eq!(request.generated_kind, None, "{preset}");
-        assert_eq!(1 + request.extra_sources.len(), layers, "{preset}");
-    }
+    let desk = prepare(
+        &mut transaction,
+        &BTreeMap::new(),
+        "play-selected",
+        Some("desk"),
+    )
+    .await
+    .unwrap();
+    let request = desk.action.unwrap().unwrap();
+    assert_eq!(request.source_id, "generated-wind-noise");
+    assert!(request.extra_sources.is_empty());
+    let talk = prepare(
+        &mut transaction,
+        &BTreeMap::new(),
+        "play-selected",
+        Some("talk"),
+    )
+    .await
+    .unwrap();
+    assert!(talk.missing);
 }

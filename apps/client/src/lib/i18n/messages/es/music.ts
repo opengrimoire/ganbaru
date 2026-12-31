@@ -155,7 +155,6 @@ export const music = {
       summerNight: "Noche de verano",
       fireplace: "Chimenea",
       campfire: "Fogata",
-      coffeeShop: "Cafetería",
       library: "Biblioteca",
       nightTrain: "Tren nocturno",
     },
@@ -179,10 +178,6 @@ export const music = {
       brown: "Ruido (café)",
       pink: "Ruido (rosa)",
       white: "Ruido (blanco)",
-    },
-    bundledName: {
-      cafe: "Gente en un café",
-      "reading-room": "Sala de lectura",
     },
     rename: "Cambiar nombre",
     localLoop: "Capa local",

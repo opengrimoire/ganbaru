@@ -3,10 +3,7 @@
 use super::context::ContextActivation;
 use super::*;
 use crate::soundscape::{LayerKind, SoundscapeLayer, SoundscapeStartRequest};
-use ganbaru_music_library::{
-    MusicBundledRecording,
-    soundscapes::{MAX_SOUNDSCAPE_LAYERS, is_retired_generated_kind},
-};
+use ganbaru_music_library::soundscapes::{MAX_SOUNDSCAPE_LAYERS, is_retired_sound};
 use std::sync::{Arc, LazyLock, atomic::AtomicBool};
 use std::time::Instant;
 
@@ -23,7 +20,6 @@ struct AcceptedPresetSound {
     variation_milli: i64,
     pause_seconds: i64,
     generated_kind: Option<String>,
-    bundled_identity: Option<String>,
     source_kind: String,
 }
 
@@ -170,7 +166,7 @@ async fn read_preset(
     // A preset holds at most MAX_SOUNDSCAPE_LAYERS sounds, so the limit never hides a playable one.
     let sounds: Vec<AcceptedPresetSound> = sqlx::query_as(
         "SELECT ps.soundscape_id, ps.level_milli, ps.variation_milli, ps.pause_seconds,
-                s.generated_kind, s.bundled_identity, s.source_kind
+                s.generated_kind, s.source_kind
          FROM music_soundscape_preset_sounds ps
          JOIN music_soundscapes s ON s.id = ps.soundscape_id
          WHERE ps.preset_id = ? AND length(CAST(s.id AS BLOB)) <= ?
@@ -185,7 +181,7 @@ async fn read_preset(
     .map_err(|error| MusicLibraryError::database("read accepted soundscape sounds", error))?;
     let mut layers = sounds
         .into_iter()
-        .filter(is_playable_here)
+        .filter(|sound| !is_retired_sound(&sound.source_kind, sound.generated_kind.as_deref()))
         .filter_map(|sound| with_local_path(sound, local_paths))
         .map(layer)
         .collect::<MusicLibraryResult<Vec<_>>>()?
@@ -196,7 +192,6 @@ async fn read_preset(
     Ok(Some(SoundscapeStartRequest {
         source_id: first.source_id,
         generated_kind: first.generated_kind,
-        bundled_identity: first.bundled_identity,
         local_path: first.local_path,
         level: first.level,
         variation: first.variation,
@@ -205,15 +200,6 @@ async fn read_preset(
         preset_level: ganbaru_music_library::from_thousandths(preset_level_milli),
         keep_playing_layers: false,
     }))
-}
-
-/// Whether this version makes or ships a sound. Another version of the app can sync one that it does not.
-fn is_playable_here(sound: &AcceptedPresetSound) -> bool {
-    !is_retired_generated_kind(sound.generated_kind.as_deref())
-        && sound
-            .bundled_identity
-            .as_deref()
-            .is_none_or(|identity| MusicBundledRecording::try_from(identity).is_ok())
 }
 
 /// Pairs a sound with the file it plays on this device. A local loop with no file recorded here,
@@ -242,19 +228,9 @@ fn layer(
             })
         })
         .transpose()?;
-    let bundled_identity = sound
-        .bundled_identity
-        .as_deref()
-        .map(|identity| {
-            MusicBundledRecording::try_from(identity).map_err(|message| {
-                MusicLibraryError::validation("soundscape.bundledIdentity", message)
-            })
-        })
-        .transpose()?;
     Ok(SoundscapeLayer {
         source_id: sound.soundscape_id,
         generated_kind,
-        bundled_identity,
         local_path,
         level: ganbaru_music_library::from_thousandths(sound.level_milli),
         variation: ganbaru_music_library::from_thousandths(sound.variation_milli),

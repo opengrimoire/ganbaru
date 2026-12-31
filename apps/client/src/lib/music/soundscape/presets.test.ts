@@ -112,7 +112,7 @@ describe("soundscape preset names", () => {
   it("localizes seeded presets until the listener renames them", () => {
     expect(presetDisplayName({ id: "preset-generated-pink-noise", name: "Rain (moderate)" }, t)).toBe("translated:music.soundscape.seededName.rainModerate");
     expect(presetDisplayName({ id: "preset-generated-rain-forest", name: "Rain (forest)" }, t)).toBe("translated:music.soundscape.seededName.rainForest");
-    expect(presetDisplayName({ id: "preset-generated-coffee-shop", name: "Coffee shop" }, t)).toBe("translated:music.soundscape.seededName.coffeeShop");
+    expect(presetDisplayName({ id: "preset-generated-library", name: "Library" }, t)).toBe("translated:music.soundscape.seededName.library");
     expect(presetDisplayName({ id: "preset-generated-pink-noise", name: "Desk rain" }, t)).toBe("Desk rain");
     expect(presetDisplayName({ id: "evening", name: "Rain (moderate)" }, t)).toBe("Rain (moderate)");
   });
@@ -121,11 +121,8 @@ describe("soundscape preset names", () => {
 describe("soundscape layer names", () => {
   const t = ((key: string) => `translated:${key}`) as Translate;
 
-  it("names the sounds that come with the app in the current language and other layers by their stored name", () => {
+  it("names generated layers in the current language and local layers by their stored name", () => {
     expect(soundDisplayName({ ...sound("generated-brown-noise", "Brown noise"), sourceKind: "generated-noise", generatedKind: "brown", localPath: null }, t)).toBe("translated:music.soundscape.generatedName.brown");
-    const recording = { ...sound("bundled-cafe", "People in a café"), sourceKind: "bundled-loop" as const, localPath: null };
-    expect(soundDisplayName({ ...recording, bundledIdentity: "cafe" }, t)).toBe("translated:music.soundscape.bundledName.cafe");
-    expect(soundDisplayName({ ...recording, name: "Harbor", bundledIdentity: "harbor" }, t)).toBe("Harbor");
     expect(soundDisplayName(sound("thunder", "Thunder"), t)).toBe("Thunder");
   });
 

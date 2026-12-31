@@ -240,6 +240,8 @@ mod allowed {
         "more-often",
         "much-more-often",
     ];
+    /// `bundled-loop` is retired: no device ships a recording, and stored rows and operations that carry
+    /// it stay valid.
     pub const SOUNDSCAPE_SOURCE_KINDS: &[&str] = &["generated-noise", "local-loop", "bundled-loop"];
     /// `rain-roof`, `rain-puddles`, `voices`, `cups`, `espresso`, `pages`, and `pencil` are retired: no
     /// device makes those sounds, and stored rows and operations that carry them stay valid.

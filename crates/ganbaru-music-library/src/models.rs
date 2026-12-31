@@ -151,11 +151,6 @@ string_enum!(MusicSoundscapeSourceKind {
     BundledLoop => "bundled-loop",
 });
 #[cfg(not(target_os = "ios"))]
-string_enum!(MusicBundledRecording {
-    Cafe => "cafe",
-    ReadingRoom => "reading-room",
-});
-#[cfg(not(target_os = "ios"))]
 string_enum!(MusicGeneratedNoiseKind {
     White => "white",
     Pink => "pink",

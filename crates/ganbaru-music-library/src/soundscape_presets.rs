@@ -1,4 +1,4 @@
-use super::soundscapes::{MAX_SOUNDSCAPE_LAYERS, is_retired_generated_kind};
+use super::soundscapes::{MAX_SOUNDSCAPE_LAYERS, is_retired_sound};
 use super::*;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
@@ -23,19 +23,26 @@ pub async fn presets(pool: &SqlitePool) -> MusicLibraryResult<Vec<MusicSoundscap
     .await
     .map_err(|error| MusicLibraryError::database("load soundscape presets", error))?;
     let mut sounds = HashMap::<String, Vec<MusicSoundscapePresetSound>>::new();
-    for (preset_id, soundscape_id, level_milli, variation_milli, pause_seconds, generated_kind) in
-        sqlx::query_as::<_, (String, String, i64, i64, i64, Option<String>)>(
-            "SELECT ps.preset_id, ps.soundscape_id, ps.level_milli, ps.variation_milli,
-                ps.pause_seconds, s.generated_kind
+    for (
+        preset_id,
+        soundscape_id,
+        level_milli,
+        variation_milli,
+        pause_seconds,
+        source_kind,
+        generated_kind,
+    ) in sqlx::query_as::<_, (String, String, i64, i64, i64, String, Option<String>)>(
+        "SELECT ps.preset_id, ps.soundscape_id, ps.level_milli, ps.variation_milli,
+                ps.pause_seconds, s.source_kind, s.generated_kind
          FROM music_soundscape_preset_sounds ps
          JOIN music_soundscapes s ON s.id = ps.soundscape_id
          ORDER BY ps.preset_id, ps.order_key, ps.soundscape_id",
-        )
-        .fetch_all(pool)
-        .await
-        .map_err(|error| MusicLibraryError::database("load soundscape preset sounds", error))?
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|error| MusicLibraryError::database("load soundscape preset sounds", error))?
     {
-        if is_retired_generated_kind(generated_kind.as_deref()) {
+        if is_retired_sound(&source_kind, generated_kind.as_deref()) {
             continue;
         }
         sounds
@@ -540,11 +547,10 @@ mod tests {
         crate::test_support::block_on(async {
             let pool = pool().await;
             let seeded = presets(&pool).await.unwrap();
-            assert_eq!(seeded.len(), 15);
+            assert_eq!(seeded.len(), 14);
             for preset in &seeded {
                 assert!(preset.id.starts_with("preset-generated-"));
-                let recorded = preset.sounds[0].soundscape_id.starts_with("bundled-");
-                assert!(preset.sounds.len() > 1 || recorded, "{}", preset.name);
+                assert!(!preset.sounds.is_empty(), "{}", preset.name);
                 assert!(
                     preset.sounds.iter().all(|sound| sound.variation_milli > 0),
                     "{}",
@@ -627,7 +633,7 @@ mod tests {
     }
 
     #[test]
-    fn a_retired_sound_from_an_older_device_stays_out_of_every_list() {
+    fn retired_sounds_from_an_older_device_stay_out_of_every_list() {
         crate::test_support::block_on(async {
             let pool = pool().await;
             upsert(&pool, write("desk", &[("generated-pink-noise", 800)], None))
@@ -637,10 +643,15 @@ mod tests {
                 "INSERT INTO music_soundscapes
                     (id, source_kind, generated_kind, name, availability, created_at_ms, updated_at_ms)
                  VALUES ('generated-rain-roof-noise', 'generated-noise', 'rain-roof', 'Roof', 'available', 1, 1)",
+                "INSERT INTO music_soundscapes
+                    (id, source_kind, bundled_identity, name, availability, created_at_ms, updated_at_ms)
+                 VALUES ('bundled-cafe', 'bundled-loop', 'cafe', 'Café', 'available', 1, 1)",
                 "INSERT INTO music_soundscape_preset_sounds
                     (preset_id, soundscape_id, order_key, level_milli, sync_key)
-                 SELECT preset_id, 'generated-rain-roof-noise', order_key || '5', 1000, 'roof'
-                 FROM music_soundscape_preset_sounds WHERE preset_id = 'desk'",
+                 SELECT preset_id, column1, order_key || column2, 1000, column1
+                 FROM music_soundscape_preset_sounds,
+                     (VALUES ('generated-rain-roof-noise', '5'), ('bundled-cafe', '6'))
+                 WHERE preset_id = 'desk'",
             ] {
                 sqlx::query(sql).execute(&pool).await.unwrap();
             }
@@ -648,7 +659,11 @@ mod tests {
                 super::super::soundscapes::definitions(&pool, &std::collections::BTreeMap::new())
                     .await
                     .unwrap();
-            assert!(listed.iter().all(|sound| sound.name != "Roof"));
+            assert!(
+                listed
+                    .iter()
+                    .all(|sound| !["Roof", "Café"].contains(&sound.name.as_str()))
+            );
             let desk = presets(&pool)
                 .await
                 .unwrap()

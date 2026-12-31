@@ -29,7 +29,7 @@ One volume control and soundscape-only playback are deliberate. Listeners never 
 
 ## Layers
 
-The app generates almost all of its layers while they play, so they need no audio files and never repeat like a recorded loop:
+The app generates all of its layers while they play, so they need no audio files and never repeat like a recorded loop:
 
 - Distant rain, Nearby rain, and Downpour are the rain itself. Distant rain is a dark hush, Nearby rain has clear drops, and Downpour is full and heavy.
 - Drops on leaves, Drops on glass, and Drips on pavement are only the drops that hit that surface.
@@ -40,14 +40,7 @@ The app generates almost all of its layers while they play, so they need no audi
 - Train wheels is the ride as heard from a seat.
 - Noise (brown), Noise (pink), and Noise (white) are plain noise, named for what they are.
 
-Two layers are recordings of real places that ship with the app: People in a café and Reading room.
-
-- Generated voices, cups, and paper sound artificial and even disturbing, so a place with people is always a recording.
-- Each recording is public domain, and a loop of about two minutes with no audible seam. The [recordings README](../../../crates/ganbaru-music-services/assets/soundscapes/README.md) names the source and the requirements for a new one.
-- A recording starts at a random moment each time, so that it does not always open the same way.
-- A device with an older version of the app shows a newer recording as unavailable and plays the rest of the soundscape.
-
-A layer is one thing or one place that the listener can point at, and a soundscape is a scene made of layers.
+A layer is one thing that the listener can point at, and a soundscape is a scene made of layers.
 
 - A layer never has the name of a soundscape, because the same name for both is confusing.
 - No two layers sound alike. A surface layer never contains the rain around it, because the mix adds that rain.
@@ -66,10 +59,10 @@ Thunder is built from the shape of a lightning channel, because that shape makes
 
 The other sounds also exist to help a person concentrate, so none of them asks for attention.
 
-- No word of the people in a recording is understandable, because speech is what distracts most.
 - Animals sing at different distances, and no phrase repeats exactly.
 - Snaps of a fire and rail joints stay close to the level of the sound around them.
 - Keyboard typing and clocks are not included, because many people find them irritating.
+- Places with people, such as a café, are not included. Generated voices, cups, and paper sound artificial, and recordings of real places are too busy to work next to.
 
 Users can add their own local audio loops as layers, with a chosen name and icon from the playlist icon picker.
 
@@ -94,17 +87,17 @@ Variation makes a layer drift, swell, and calm down by itself at random moments 
 - It works on every layer, including the user's own files, and each layer moves independently of the others.
 - 0% keeps the layer steady, and a layer that the user adds starts there.
 - A generated layer also changes character with it: a stronger moment of rain has more drops, not only more volume.
-- A recording or a layer from a file changes only in volume, and never beyond full scale.
+- A layer from a file changes only in volume, and never beyond full scale.
 - A layer that plays on its own from the builder has no variation, so the user hears the plain layer.
 
 Thunder and Owl come now and then, so they also have a usual pause, from 15 seconds to 30 minutes. The pause is an average, and each rest is random around it, so the next sound is never predictable. A layer that the user adds starts at 30 seconds.
 
-New vaults start with fifteen soundscapes with some variation. Coffee shop is one recording, and each of the others is a mix of two to five layers:
+New vaults start with fourteen soundscapes with some variation. Library is only the ventilation of a quiet room, and each of the others is a mix of two to five layers:
 
 - Rain: Rain (soft), Rain (moderate), Rain (heavy), Rain (window), Rain (forest), and Thunderstorm.
 - Water: Stream and Ocean waves.
 - Outdoors: Forest morning, Summer night, and Campfire.
-- Indoors: Fireplace, Coffee shop, Library, and Night train.
+- Indoors: Fireplace, Library, and Night train.
 
 Thunder in the forest is quiet and very rare, with a usual pause of ten minutes, and thunder in the thunderstorm rests about half a minute.
 

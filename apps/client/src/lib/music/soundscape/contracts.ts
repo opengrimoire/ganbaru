@@ -25,9 +25,6 @@ export const GENERATED_SOUND_KINDS = [
   "white",
 ] as const;
 export type MusicGeneratedNoiseKind = (typeof GENERATED_SOUND_KINDS)[number];
-/** Recordings of real places that ship with the app, for sounds that generation cannot make real. */
-export const BUNDLED_RECORDINGS = ["cafe", "reading-room"] as const;
-export type MusicBundledRecording = (typeof BUNDLED_RECORDINGS)[number];
 export type MusicSoundscapeAvailability = "available" | "missing" | "unsupported";
 export type MusicSoundscapeStatus = "idle" | "playing" | "paused" | "error";
 export const MAX_SOUNDSCAPE_LAYERS = 16;
@@ -172,7 +169,6 @@ export interface MusicSoundscapeLayerLevel {
 export interface MusicSoundscapeStartLayer extends MusicSoundscapeLayerLevel {
   sourceId: string;
   generatedKind: MusicGeneratedNoiseKind | null;
-  bundledIdentity: string | null;
   localPath: string | null;
 }
 

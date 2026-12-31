@@ -152,7 +152,6 @@ export const music = {
       summerNight: "Summer night",
       fireplace: "Fireplace",
       campfire: "Campfire",
-      coffeeShop: "Coffee shop",
       library: "Library",
       nightTrain: "Night train",
     },
@@ -176,10 +175,6 @@ export const music = {
       brown: "Noise (brown)",
       pink: "Noise (pink)",
       white: "Noise (white)",
-    },
-    bundledName: {
-      cafe: "People in a café",
-      "reading-room": "Reading room",
     },
     rename: "Rename",
     localLoop: "Local layer",

@@ -580,7 +580,7 @@ class SoundscapeStore {
 }
 
 function startLayer({ definition, level, variation, pauseSeconds }: MixLayer): MusicSoundscapeStartLayer {
-  return { sourceId: definition.id, generatedKind: definition.generatedKind, bundledIdentity: definition.bundledIdentity, localPath: definition.localPath, level, variation, pauseSeconds };
+  return { sourceId: definition.id, generatedKind: definition.generatedKind, localPath: definition.localPath, level, variation, pauseSeconds };
 }
 
 function presetSource(presetId: string | null): OutputSource | null {

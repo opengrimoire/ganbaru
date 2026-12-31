@@ -2,7 +2,6 @@ import { formatNumber } from "$lib/i18n/formatters";
 import type { AppLocale } from "$lib/i18n/locales";
 import type { Translate } from "$lib/i18n/translator.svelte";
 import {
-  BUNDLED_RECORDINGS,
   MAX_SOUNDSCAPE_LAYERS,
   MAX_SOUNDSCAPE_PRESET_LEVEL,
   SOUNDSCAPE_PAUSE_SECONDS,
@@ -25,7 +24,6 @@ type SeededPresetName =
   | "summerNight"
   | "fireplace"
   | "campfire"
-  | "coffeeShop"
   | "library"
   | "nightTrain";
 
@@ -43,7 +41,6 @@ const SEEDED_PRESETS: Readonly<Record<string, { name: SeededPresetName; storedNa
   "preset-generated-summer-night": { name: "summerNight", storedName: "Summer night" },
   "preset-generated-fireplace": { name: "fireplace", storedName: "Fireplace" },
   "preset-generated-campfire": { name: "campfire", storedName: "Campfire" },
-  "preset-generated-coffee-shop": { name: "coffeeShop", storedName: "Coffee shop" },
   "preset-generated-library": { name: "library", storedName: "Library" },
   "preset-generated-night-train": { name: "nightTrain", storedName: "Night train" },
 };
@@ -82,11 +79,9 @@ export function presetDisplayName(preset: Pick<MusicSoundscapePreset, "id" | "na
   return seeded && preset.name === seeded.storedName ? t(`music.soundscape.seededName.${seeded.name}`) : preset.name;
 }
 
-/** Display name of a layer: a sound that comes with the app uses its localized name. */
+/** Display name of a layer: a generated sound uses its localized name. */
 export function soundDisplayName(definition: MusicSoundscapeDefinition, t: Translate): string {
-  if (definition.generatedKind) return t(`music.soundscape.generatedName.${definition.generatedKind}`);
-  const recording = BUNDLED_RECORDINGS.find((identity) => identity === definition.bundledIdentity);
-  return recording ? t(`music.soundscape.bundledName.${recording}`) : definition.name;
+  return definition.generatedKind ? t(`music.soundscape.generatedName.${definition.generatedKind}`) : definition.name;
 }
 
 /** Add or remove one sound from a preset draft, keeping order and never growing past the layer limit. */

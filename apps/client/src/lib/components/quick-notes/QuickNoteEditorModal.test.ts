@@ -582,7 +582,7 @@ describe("QuickNoteEditorModal voice", () => {
     mountEditor({ note: { ...note, recordings: [recording], runs: [{ content: "Hoy", bold: false, italic: false, underline: false }] } });
     expect(transcribeRecording).not.toHaveBeenCalled();
     await press("Show transcription");
-    expect(vi.mocked(transcribeRecording).mock.calls[0]?.slice(0, 2)).toEqual([recording, ["en", "es", "it", "pt"]]);
+    expect(vi.mocked(transcribeRecording).mock.calls[0]?.slice(0, 2)).toEqual([recording, ["en"]]);
     expect(saveRecordingTranscript).toHaveBeenCalledWith(recording.sha256, words("Comprar", "pan."));
     expect(transcript()?.textContent).toBe("Comprar pan.");
     expect(body().textContent).not.toContain("Comprar");

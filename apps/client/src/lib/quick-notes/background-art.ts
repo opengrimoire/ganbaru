@@ -83,69 +83,6 @@ function polyline(points: readonly Point[]): string {
   return `M${points.map(([x, y]) => `${fixed(x)} ${fixed(y)}`).join("L")}`;
 }
 
-const PATH_COMMAND = /([MLHVQCSTAZmlhvqcstaz])([^MLHVQCSTAZmlhvqcstaz]*)/g;
-const PATH_NUMBER = /-?\d*\.?\d+/g;
-/** How many numbers one segment of each path command takes. */
-const SEGMENT_SIZE: Readonly<Record<string, number>> = { m: 2, l: 2, t: 2, h: 1, v: 1, q: 4, s: 4, c: 6, a: 7 };
-
-/**
- * Path data drawn around its own origin, placed in the scene: scaled, turned clockwise by `angle`
- * degrees, then moved so its origin lands on the given point. An object is drawn upright once and
- * placed leaning wherever a scene needs it.
- */
-function place(d: string, x: number, y: number, angle = 0, scale = 1): string {
-  const cos = Math.cos(radians(angle)) * scale;
-  const sin = Math.sin(radians(angle)) * scale;
-  const turned = (px: number, py: number): string => `${fixed(px * cos - py * sin)} ${fixed(px * sin + py * cos)}`;
-  const moved = (px: number, py: number): string => `${fixed(x + px * cos - py * sin)} ${fixed(y + px * sin + py * cos)}`;
-  let currentX = 0;
-  let currentY = 0;
-  let startX = 0;
-  let startY = 0;
-  let placed = "";
-  for (const [, command, body] of d.matchAll(PATH_COMMAND)) {
-    const key = command.toLowerCase();
-    const absolute = command !== key;
-    if (key === "z") {
-      placed += "Z";
-      currentX = startX;
-      currentY = startY;
-      continue;
-    }
-    const numbers = (body.match(PATH_NUMBER) ?? []).map(Number);
-    const size = SEGMENT_SIZE[key];
-    const point = absolute ? moved : turned;
-    for (let index = 0; index + size <= numbers.length; index += size) {
-      const segment = numbers.slice(index, index + size);
-      let endX = segment[size - 2];
-      let endY = segment[size - 1];
-      if (key === "h") {
-        endX = segment[0];
-        endY = absolute ? currentY : 0;
-        placed += `${absolute ? "L" : "l"}${point(endX, endY)}`;
-      } else if (key === "v") {
-        endX = absolute ? currentX : 0;
-        endY = segment[0];
-        placed += `${absolute ? "L" : "l"}${point(endX, endY)}`;
-      } else if (key === "a") {
-        placed += `${command}${fixed(segment[0] * scale)} ${fixed(segment[1] * scale)} ${fixed(segment[2] + angle)} ${segment[3]} ${segment[4]} ${point(endX, endY)}`;
-      } else {
-        const pairs: string[] = [];
-        for (let pair = 0; pair < size; pair += 2) pairs.push(point(segment[pair], segment[pair + 1]));
-        const letter = key === "m" && index > 0 ? (absolute ? "L" : "l") : command;
-        placed += `${letter}${pairs.join(" ")}`;
-      }
-      currentX = absolute ? endX : currentX + endX;
-      currentY = absolute ? endY : currentY + endY;
-      if (key === "m" && index === 0) {
-        startX = currentX;
-        startY = currentY;
-      }
-    }
-  }
-  return placed;
-}
-
 /** A pointed leaf from its base toward an angle in degrees, as wide as `width` at the middle. */
 function leaf(x: number, y: number, angle: number, length: number, width: number): string {
   const cos = Math.cos(radians(angle));
@@ -950,135 +887,48 @@ function bookShelf(): QuickNoteBackgroundShape[] {
   return [...covers.map((d, index) => ({ d, tone: BOOK_TONES[index] })), { d: marks, tone: 0.09 }];
 }
 
-/** The height at which the liquid stands in every glass of the science scene, since one tube joins them all. */
-const LIQUID_LEVEL = 200;
-/** The middle of the wide glass that the axolotl soaks in. */
-const AXOLOTL_MIDDLE = 254;
+/** The middle and the radius of the black hole in the science scene. */
+const HOLE_X = 236;
+const HOLE_Y = 194;
+const HOLE_RADIUS = 56;
+/** How far to the side of the hole its light is drawn bent. Beyond that, it runs straight. */
+const BENT_LIGHT = [15, 30, 44, 56, 66, 75, 83, 91, 99, 108, 118, 130, 145, 165, 200, 250, 320, 430, 600, 900];
 
 /**
- * A glass standing on the tube. A round one is as wide to both sides of its middle as `wall` says from
- * the tube up, and a coil is a narrow pipe that winds along `wall`. Each has a point at the liquid level.
+ * A ray of light that the hole bends around itself: it runs `far` from the level of the hole, and
+ * rises to `near` from its middle where it passes it.
  */
-interface Glass {
-  kind: "round" | "coil";
-  /** Half of the room that the glass takes. */
-  reach: number;
-  wall: readonly Point[];
-  bubbles: readonly { x: number; y: number; radius: number }[];
+interface BentRay {
+  near: number;
+  far: number;
 }
 
-const FLASK: Glass = {
-  kind: "round",
-  reach: 34,
-  wall: [[8, 272], [8, 266], [33, 248], [15, LIQUID_LEVEL], [10, 176], [10, 126], [13, 116]],
-  bubbles: [{ x: -10, y: 246, radius: 3.4 }, { x: 9, y: 238, radius: 2.4 }, { x: -2, y: 222, radius: 2 }],
-};
-const BULB: Glass = {
-  kind: "round",
-  reach: 34,
-  wall: [[8, 272], [8, 262], [33, 228], [10, LIQUID_LEVEL], [10, 142], [13, 132]],
-  bubbles: [{ x: -9, y: 232, radius: 3.2 }, { x: 8, y: 220, radius: 2.2 }],
-};
-const PEARLS: Glass = {
-  kind: "round",
-  reach: 21,
-  wall: [[8, 272], [8, 264], [20, 248], [8, 232], [20, 216], [8, LIQUID_LEVEL], [20, 184], [8, 168], [20, 152], [8, 136], [10, 122]],
-  bubbles: [],
-};
-const JAR: Glass = {
-  kind: "round",
-  reach: 19,
-  wall: [[8, 272], [8, 266], [18, 254], [18, LIQUID_LEVEL], [18, 174]],
-  bubbles: [{ x: -6, y: 236, radius: 2.8 }, { x: 5, y: 218, radius: 2 }],
-};
-const FUNNEL: Glass = {
-  kind: "round",
-  reach: 32,
-  wall: [[8, 272], [8, 246], [21, LIQUID_LEVEL], [31, 166]],
-  bubbles: [],
-};
-const COIL: Glass = {
-  kind: "coil",
-  reach: 24,
-  wall: [[0, 272], [0, 264], [15, 252], [-15, 235], [15, 218], [-15, LIQUID_LEVEL], [15, 182], [-15, 165], [0, 150], [0, 128]],
-  bubbles: [],
-};
-const TUB: Glass = {
-  kind: "round",
-  reach: 58,
-  wall: [[8, 272], [8, 268], [55, 246], [57, LIQUID_LEVEL], [55, 181]],
-  bubbles: [{ x: -43, y: 212, radius: 4 }, { x: 44, y: 206, radius: 2.6 }, { x: -40, y: 228, radius: 2.4 }],
-};
-
-/** The glasses in the box with their middles, and the ones that repeat to the far left, both from right to left. */
-const GLASSES_NEAR: readonly (readonly [glass: Glass, middle: number])[] = [
-  [JAR, 393], [COIL, 343], [TUB, AXOLOTL_MIDDLE], [FLASK, 155], [PEARLS, 93], [FUNNEL, 33],
-];
-const GLASSES_FAR: readonly Glass[] = [BULB, JAR, COIL, FLASK, FUNNEL, PEARLS];
-const GLASS_GAP = 7;
-/** The widths of the pipe of a coil and of the liquid in it. */
-const COIL_PIPE = 15;
-const COIL_LIQUID = 9;
-
-/** A smooth line through `points` that runs straight up or down at each of them, continued from the first one. */
-function upright(points: readonly Point[]): string {
-  return points.slice(1).map(([x, y], index) => {
-    const [fromX, fromY] = points[index];
-    const half = fixed((fromY + y) / 2);
-    return `C${fixed(fromX)} ${half} ${fixed(x)} ${half} ${fixed(x)} ${fixed(y)}`;
-  }).join("");
-}
-
-/** The outline of a round glass, or of what fills it when it is drawn `inset` from the wall. */
-function roundGlass(middle: number, wall: readonly Point[], inset = 0): string {
-  const right = wall.map(([out, y]): Point => [middle + out - inset, y]);
-  const left = wall.map(([out, y]): Point => [middle - out + inset, y]).reverse();
-  return `M${fixed(right[0][0])} ${right[0][1]}${upright(right)}L${fixed(left[0][0])} ${left[0][1]}${upright(left)}Z`;
-}
-
-/** The path that a coil winds along. */
-function coilPath(middle: number, wall: readonly Point[]): string {
-  const path = wall.map(([out, y]): Point => [middle + out, y]);
-  return `M${fixed(path[0][0])} ${path[0][1]}${upright(path)}`;
-}
-
-/** All glasses across the whole width, split into the parts that share a tone. */
-const glassware = (() => {
-  const placed = [...GLASSES_NEAR];
-  const [leftmost, leftmostMiddle] = placed[placed.length - 1];
-  let right = leftmostMiddle - leftmost.reach - GLASS_GAP;
-  for (let index = 0; right > FAR_LEFT; index++) {
-    const glass = GLASSES_FAR[index % GLASSES_FAR.length];
-    placed.push([glass, right - glass.reach]);
-    right -= 2 * glass.reach + GLASS_GAP;
+/**
+ * How far from the level of the hole a ray is at `across` from its middle. The ray follows a streamline
+ * around a cylinder, with a pull that fades faster than in a real flow, so the light closes into a ring.
+ */
+function rayHeight(across: number, { near, far }: BentRay): number {
+  const pull = near ** 3 * (near - far);
+  let low = Math.sqrt(Math.max(0, Math.sqrt(pull) - across ** 2));
+  let high = near + 1;
+  for (let step = 0; step < 24; step++) {
+    const height = (low + high) / 2;
+    if (height * (1 - pull / (across ** 2 + height ** 2) ** 2) < far) low = height;
+    else high = height;
   }
-  const parts = { glass: "", liquid: "", coils: "", coilLiquid: "", coilAir: "", rims: "", bubbles: "" };
-  for (const [{ kind, wall, bubbles }, middle] of placed) {
-    const wet = wall.filter(([, y]) => y >= LIQUID_LEVEL);
-    const [mouth, top] = wall[wall.length - 1];
-    if (kind === "coil") {
-      parts.coils += coilPath(middle, wall);
-      parts.coilLiquid += coilPath(middle, wet);
-      // The liquid ends in a round cap, so the empty pipe above it cuts it level.
-      parts.coilAir += rect(middle + wet[wet.length - 1][0] - COIL_PIPE / 2, LIQUID_LEVEL - 7, COIL_PIPE, 7);
-      parts.rims += roundRect(middle + mouth - 11, top - 9, 22, 5, 2.5);
-    } else {
-      parts.glass += roundGlass(middle, wall);
-      parts.liquid += roundGlass(middle, wet, 3);
-      parts.rims += roundRect(middle - mouth - 3, top - 4, 2 * mouth + 6, 5, 2.5);
-    }
-    parts.bubbles += bubbles.map(({ x, y, radius }) => circle(middle + x, y, radius)).join("");
-  }
-  return parts;
-})();
+  return (low + high) / 2;
+}
 
-/** A feathery gill that points to the right from its root. */
-const GILL = "M0 -5Q6.3 -11.5 8.5 -5Q14.8 -11 17 -4.5Q23.3 -10.5 25.5 -4Q31.8 -10 34 0Q31.8 10 25.5 3.5Q23.3 10.5 17 4Q14.8 11 8.5 4.5Q6.3 11.5 0 5Z";
-
-/** The gills on both sides of the axolotl's head. */
-const axolotlGills = ([[138, 46, 1], [149, 14, 1.09], [160, -16, 0.94]] as const)
-  .map(([y, rise, scale]) => place(GILL, AXOLOTL_MIDDLE + 36, y, -rise, scale) + place(GILL, AXOLOTL_MIDDLE - 36, y, 180 + rise, scale))
-  .join("");
+/** The light between the hole and a ray over it, and between the hole and a ray under it, across the whole width. */
+function lightAround(over: BentRay, under: BentRay): string {
+  const half = (ray: BentRay, side: 1 | -1): string => {
+    const right = BENT_LIGHT.map((across): Point => [across, rayHeight(across, ray)]);
+    const left = right.map(([across, height]): Point => [-across, height]).reverse();
+    const line = [...left, [0, ray.near] as const, ...right].map(([across, height]): Point => [HOLE_X + across, HOLE_Y - side * height]);
+    return `${smoothLine([[FAR_LEFT, HOLE_Y - side * ray.far], ...line])}V${HOLE_Y}H${HOLE_X + HOLE_RADIUS}A${HOLE_RADIUS} ${HOLE_RADIUS} 0 0 ${side === 1 ? 0 : 1} ${HOLE_X - HOLE_RADIUS} ${HOLE_Y}H${FAR_LEFT}Z`;
+  };
+  return half(over, 1) + half(under, -1);
+}
 
 export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, QuickNoteBackgroundScene>> = Object.freeze({
   clouds: {
@@ -1236,27 +1086,17 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
     ],
   },
   science: {
-    focus: { x: 154, y: 92, size: 200 },
+    focus: { x: 130, y: 86, size: 212 },
     shapes: [
-      { d: surface(284), tone: 0.12 },
-      // The glasses on the tube that joins them.
-      { d: glassware.coils, tone: 0.075, stroke: COIL_PIPE },
-      { d: glassware.glass, tone: 0.075 },
-      { d: rect(FAR_LEFT, 267, RIGHT - FAR_LEFT + 20, 18), tone: 0.075 },
-      { d: glassware.coilLiquid, tone: 0.17, stroke: COIL_LIQUID },
-      { d: glassware.coilAir, tone: 0.075 },
-      { d: glassware.liquid, tone: 0.17 },
-      { d: rect(FAR_LEFT, 270, RIGHT - FAR_LEFT + 20, 12), tone: 0.17 },
-      // The axolotl, with its chin on the rim of its glass.
-      { d: place("M14 236C34 246 50 238 47 222C46 215 40 213 36 217C40 224 34 232 20 226Z", AXOLOTL_MIDDLE, 0), tone: 0.26 },
-      { d: place("M-22 168C-33 188 -38 216 -30 232C-22 248 22 248 30 232C38 216 33 188 22 168Z", AXOLOTL_MIDDLE, 0), tone: 0.23 },
-      { d: glassware.rims, tone: 0.24 },
-      { d: axolotlGills, tone: 0.28 },
-      { d: place("M0 113C27 113 47 127 47 149C47 168 28 176 0 176C-28 176 -47 168 -47 149C-47 127 -27 113 0 113Z", AXOLOTL_MIDDLE, 0), tone: 0.19 },
-      { d: circle(AXOLOTL_MIDDLE - 27, 145, 3.8) + circle(AXOLOTL_MIDDLE + 27, 145, 3.8), tone: 0.38 },
-      { d: place("M-11 153Q-5.5 160 0 154Q5.5 160 11 153", AXOLOTL_MIDDLE, 0), tone: 0.36, stroke: 2.5 },
-      { d: ellipse(AXOLOTL_MIDDLE - 33, 155, 5.6, 3.6) + ellipse(AXOLOTL_MIDDLE + 33, 155, 5.6, 3.6), tone: 0.27 },
-      { d: glassware.bubbles, tone: 0.06 },
+      // The light of the disk behind the black hole, bent over and under it.
+      { d: lightAround({ near: 150, far: 50 }, { near: 120, far: 44 }), tone: 0.04 },
+      { d: lightAround({ near: 125, far: 33 }, { near: 103, far: 29 }), tone: 0.08 },
+      { d: lightAround({ near: 104, far: 19 }, { near: 88, far: 17 }), tone: 0.13 },
+      { d: lightAround({ near: 87, far: 9.5 }, { near: 73, far: 9.5 }), tone: 0.05 },
+      { d: lightAround({ near: 83, far: 7 }, { near: 70, far: 7 }), tone: 0.23 },
+      { d: circle(HOLE_X, HOLE_Y, 51), tone: 0.15, stroke: 2 },
+      // The disk where it passes in front of the hole.
+      { d: "M172 194Q236 199 300 194V208Q236 218 172 208Z", tone: 0.23 },
     ],
   },
   art: {

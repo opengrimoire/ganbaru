@@ -1165,7 +1165,8 @@
   });
 
   // Pages, toasts, and panels end above the bar, or above a keyboard that covers it.
-  $effect(() => {
+  // Changing a root variable restyles the whole page, so this runs before the effects that measure the page.
+  $effect.pre(() => {
     const root = document.documentElement;
     root.style.setProperty("--mobile-bottom-chrome-h", !viewport.bottomChromeCovered ? "var(--mobile-bottom-nav-h)" : "0px");
     return () => root.style.removeProperty("--mobile-bottom-chrome-h");

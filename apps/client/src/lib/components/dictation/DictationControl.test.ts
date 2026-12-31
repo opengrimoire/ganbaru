@@ -8,6 +8,7 @@ interface OpenedSession {
   languages: DictationCandidates;
   send(message: DictationMessage): void;
   setLanguage: Mock<(language: DictationLanguage) => Promise<void>>;
+  finish: Mock<() => Promise<void>>;
 }
 
 const { startMock, sessions } = vi.hoisted(() => ({ startMock: vi.fn(), sessions: new Array<unknown>() }));
@@ -54,10 +55,11 @@ beforeEach(() => {
   opened.length = 0;
   startMock.mockReset().mockImplementation(async (languages: DictationCandidates, _web: boolean, send: OpenedSession["send"]) => {
     const setLanguage: OpenedSession["setLanguage"] = vi.fn(async () => undefined);
-    opened.push({ languages, send, setLanguage });
+    const finish: OpenedSession["finish"] = vi.fn(async () => { send({ kind: "finished" }); });
+    opened.push({ languages, send, setLanguage, finish });
     return {
       setLanguage,
-      finish: async () => { send({ kind: "finished" }); },
+      finish,
       cancel: () => undefined,
     };
   });
@@ -94,10 +96,23 @@ describe("DictationControl", () => {
     expect(document.activeElement).toBe(first);
     expect(first.value).toBe("Hello");
     button("Stop dictating").click();
-    await vi.waitFor(() => {
-      flushSync();
-      expect(host.querySelector("button[aria-label='Dictate']")).not.toBeNull();
-    });
+    flushSync();
+    expect(host.querySelector("button[aria-label='Dictate']")).not.toBeNull();
+  });
+
+  it("closes the pill at once when the user stops, and still writes the last words", async () => {
+    show();
+    button("Dictate").click();
+    const session = await heard(1);
+    session.finish.mockResolvedValueOnce(undefined);
+    button("Stop dictating").click();
+    flushSync();
+    expect(getDictation().phase.kind).toBe("finishing");
+    expect(button("Dictate").disabled).toBe(false);
+    say(session, "Goodbye");
+    session.send({ kind: "finished" });
+    expect(document.querySelector<HTMLTextAreaElement>("#last")?.value).toBe("Goodbye");
+    expect(getDictation().phase.kind).toBe("idle");
   });
 
   it("falls back to the last text of its place", async () => {

@@ -354,6 +354,7 @@
   const dictation = getDictation();
   /** Whether a dictation writes in this note. */
   const dictating = $derived(dialog !== null && dictation.runsAt(dialog));
+  const listening = $derived(dialog !== null && dictation.hearsAt(dialog));
 
   function meaningful(): boolean {
     return title.trim().length > 0
@@ -1396,10 +1397,10 @@
   export function handleEscape(event: KeyboardEvent): boolean {
     if (keyBelongsAbove(event)) return false;
     // The formatting panel closes on Escape before the note does.
-    if (formattingOpen && !dictating) return false;
+    if (formattingOpen && !listening) return false;
     event.preventDefault();
     event.stopPropagation();
-    if (dictating) void dictation.finish();
+    if (listening) void dictation.finish();
     else void requestClose();
     return true;
   }
@@ -1722,7 +1723,7 @@
                press here continues the text. -->
           <div bind:this={endSpace} class="h-8 shrink-0" aria-hidden="true" onpointerdown={continueBodyAtEnd}></div>
         </div>
-        {#if dictating && !mobileLayout}
+        {#if listening && !mobileLayout}
           <!-- The pill floats above the footer, so the footer buttons keep their places. It makes room for the formatting row. -->
           <div
             bind:this={dictationPill}
@@ -1835,7 +1836,7 @@
             {:else}
               <QuickNoteAddSheet buttonClass={mobileToolbarButton} checklistShown={checklist.length > 0} bind:open={addOpen} onTakePhoto={takePhoto} onAddImages={addImages} onAddDrawing={addDrawing} onAddRecording={addRecording} onToggleChecklist={toggleChecklist} />
               <!-- The dictation pill needs the room of these two. -->
-              {#if !dictating}
+              {#if !listening}
                 <QuickNoteColorPicker {color} {background} {theme} onSelect={updateColor} onSelectBackground={updateBackground} buttonClass={mobileToolbarButton} {mobileLayout} />
                 <button class={mobileToolbarButton} type="button" disabled={!bodyFocused} aria-label={t("quickNotes.editor.formatting")} title={t("quickNotes.editor.formatting")} onpointerdown={(event) => event.preventDefault()} onclick={() => { toolbar = "formatting"; }}><Baseline strokeWidth={1.5} aria-hidden="true" /></button>
               {/if}

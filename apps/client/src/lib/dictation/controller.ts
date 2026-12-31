@@ -8,10 +8,6 @@ import {
   type DictationSession,
 } from "./types";
 
-/** Loudness above which audio counts as sound rather than the noise floor of a muted or dead microphone. */
-export const DICTATION_SOUND_LEVEL = 0.004;
-/** How long a microphone stays silent before the control says it hears nothing. */
-export const DICTATION_SILENCE_HINT_MS = 3_000;
 /** A dictation without words for this long stops, so a forgotten microphone does not stay open. */
 export const DICTATION_IDLE_LIMIT_MS = 120_000;
 /** The longest wait for the last words. */
@@ -23,8 +19,8 @@ export type DictationPhase<Place> =
   | { kind: "idle" }
   /** The microphone and the recognizer open. */
   | { kind: "starting"; place: Place }
-  /** The user talks. `silent` tells that the microphone delivered nothing above the noise floor for a while. */
-  | { kind: "listening"; place: Place; silent: boolean }
+  /** The user talks. */
+  | { kind: "listening"; place: Place }
   /** The microphone is closed and the last words arrive. */
   | { kind: "finishing"; place: Place }
   | { kind: "failed"; place: Place; failure: DictationFailure };
@@ -64,7 +60,6 @@ interface ActiveDictation<Place> {
   session: DictationSession | null;
   /** Shown once the dictation ended, for a microphone that stopped by itself. */
   failure: DictationFailure | null;
-  lastSoundAt: number;
   lastWordAt: number;
   timer: ReturnType<typeof setTimeout> | null;
   ended: Promise<void>;
@@ -112,13 +107,10 @@ export function createDictationController<Place, Target>(
 
   function tick(dictation: ActiveDictation<Place>): void {
     if (active !== dictation || phase.kind !== "listening") return;
-    const now = clock.now();
-    if (now - dictation.lastWordAt >= DICTATION_IDLE_LIMIT_MS) {
+    if (clock.now() - dictation.lastWordAt >= DICTATION_IDLE_LIMIT_MS) {
       stop(dictation);
       return;
     }
-    const silent = now - dictation.lastSoundAt >= DICTATION_SILENCE_HINT_MS;
-    if (silent !== phase.silent) enter({ ...phase, silent });
     schedule(dictation, () => tick(dictation), TICK_MS);
   }
 
@@ -147,7 +139,6 @@ export function createDictationController<Place, Target>(
     if (active !== dictation) return;
     switch (message.kind) {
       case "level":
-        if (message.level >= DICTATION_SOUND_LEVEL) dictation.lastSoundAt = clock.now();
         if (phase.kind === "listening") onLevel(message.level);
         return;
       case "language":
@@ -206,7 +197,6 @@ export function createDictationController<Place, Target>(
         writer: createDictationWriter(page, clock, () => dictation.language),
         session: null,
         failure: null,
-        lastSoundAt: now,
         lastWordAt: now,
         timer: null,
         ended,
@@ -226,8 +216,8 @@ export function createDictationController<Place, Target>(
         return;
       }
       dictation.session = session;
-      dictation.lastSoundAt = dictation.lastWordAt = clock.now();
-      enter({ kind: "listening", place, silent: false });
+      dictation.lastWordAt = clock.now();
+      enter({ kind: "listening", place });
       if (dictation.chosen !== null) changeLanguage(dictation, session, dictation.chosen);
       schedule(dictation, () => tick(dictation), TICK_MS);
     },

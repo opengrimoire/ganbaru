@@ -83,7 +83,7 @@
   });
 </script>
 
-{#if dictation.runsAt(null)}
+{#if dictation.hearsAt(null)}
   <div class="fixed bottom-4 left-1/2 z-70 -translate-x-1/2 rounded-full border border-border bg-popover shadow-floating">
     <DictationPill />
   </div>

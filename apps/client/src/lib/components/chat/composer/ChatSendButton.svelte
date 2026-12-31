@@ -32,7 +32,7 @@
   const { t } = getLocalization();
   const dictation = getDictation();
 
-  const dictating = $derived(place !== undefined && dictation.runsAt(place));
+  const dictating = $derived(place !== undefined && dictation.hearsAt(place));
   const dictationLabel = $derived(dictating ? t("dictation.stop") : t("dictation.start"));
 
   /** Keeps the focus and the caret in the editor while the button dictates. */

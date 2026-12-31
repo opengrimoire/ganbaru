@@ -3,7 +3,6 @@ import {
   createDictationController,
   DICTATION_FINISH_LIMIT_MS,
   DICTATION_IDLE_LIMIT_MS,
-  DICTATION_SILENCE_HINT_MS,
   type DictationPhase,
 } from "./controller";
 import { createTestClock, createTestPage, dictatedWords, testText } from "./test-kit";
@@ -123,16 +122,6 @@ describe("dictation controller", () => {
     await started;
     expect(sessions[0]?.cancel).toHaveBeenCalledOnce();
     expect(controller.phase).toMatchObject({ kind: "failed", failure: "microphone_lost" });
-  });
-
-  it("tells when the microphone delivers nothing and when it does again", async () => {
-    const { controller, sessions, clock } = setup();
-    await controller.start("chat", ["en"]);
-    clock.advance(DICTATION_SILENCE_HINT_MS + 500);
-    expect(controller.phase).toMatchObject({ kind: "listening", silent: true });
-    sessions[0]?.send({ kind: "level", level: 0.2 });
-    clock.advance(500);
-    expect(controller.phase).toMatchObject({ kind: "listening", silent: false });
   });
 
   it("stops a forgotten dictation, and counts from the last word", async () => {

@@ -37,7 +37,7 @@
   const { t } = getLocalization();
   const dictation = getDictation();
 
-  const running = $derived(place != null && dictation.runsAt(place));
+  const running = $derived(place != null && dictation.hearsAt(place));
   const label = $derived(running ? t("dictation.stop") : t("dictation.start"));
 
   onMount(() => dictation.follow());

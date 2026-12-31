@@ -55,6 +55,10 @@ function hearing(): boolean {
   return phase.kind === "starting" || phase.kind === "listening";
 }
 
+function hearsAt(place: DictationPlace): boolean {
+  return (phase.kind === "starting" || phase.kind === "listening") && phase.place === place;
+}
+
 function createRuntime(root: Document): DictationRuntime {
   const page = createDocumentDictationPage(root);
   /** The text the user was in last, for a dictation without a place. */
@@ -191,14 +195,19 @@ export function getDictation() {
       places.add(place);
       return () => places.delete(place);
     },
-    /** Whether the control of `place` runs the dictation. */
+    /**
+     * Whether the control of `place` takes the voice. It ends as soon as the user stops, because the last words arrive
+     * by themselves and leave nothing to wait for on the screen.
+     */
+    hearsAt,
+    /** Whether a dictation of `place` runs, with its last words. A place that saves its text waits for them. */
     runsAt(place: DictationPlace): boolean {
       return phase.kind !== "idle" && phase.kind !== "failed" && phase.place === place;
     },
     /** Starts to dictate in `place`, in `text` when given, or stops when its control already does. */
     async toggle(place: DictationPlace, text: HTMLElement | null = null): Promise<void> {
       const { controller, focusText } = connect();
-      if (hearing() && phase.kind !== "idle" && phase.place === place) {
+      if (hearsAt(place)) {
         await controller.finish();
         return;
       }

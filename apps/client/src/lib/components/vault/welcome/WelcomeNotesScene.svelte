@@ -701,10 +701,8 @@
   /** Whether the table holds its hover feedback back, as it does while a cell menu is open or a cell's text field is focused. */
   const tableHoverHeld = $derived(menuOpen || nameFocused);
 
-  /** A block's row in the page, tinted while it is under the desktop pointer. */
-  function blockClass(name: string): string {
-    return cn("flex min-w-0 items-start gap-1 rounded-md py-0.5 pr-2", hovered(`block:${name}`) && "bg-accent/50");
-  }
+  /** A block's row in the page, which stays plain under the pointer. */
+  const BLOCK_CLASS = "flex min-w-0 items-start gap-1 rounded-md py-0.5 pr-2";
 
   /** Whether a table row is under the desktop pointer. */
   function rowHovered(key: NotesSceneCharacter): boolean {
@@ -976,7 +974,7 @@
           </div>
 
           <!-- The page's first line, a paragraph until Quote in its context menu turns it into a quote. -->
-          <div data-scene-hover="block:quote" class={blockClass("quote")}>
+          <div class={BLOCK_CLASS}>
             <div class="relative min-w-0 flex-1">
               <div class={cn(notesRichTextPreviewClass(quoteLineType), "overflow-visible")}>{quoteParts.before}<span bind:this={quoteWord} data-cursor="notes-quote-word" class={cn("relative", quoteWordSelected && "bg-(--selection-background)")}>{quoteParts.word}{#if quoteWordSelected}<span aria-hidden="true" class="pointer-events-none absolute top-full left-0 size-3 -translate-x-full rounded-full rounded-tr-none bg-(--selection-handle)"></span><span aria-hidden="true" class="pointer-events-none absolute top-full left-full size-3 rounded-full rounded-tl-none bg-(--selection-handle)"></span>{/if}</span>{quoteParts.after}</div>
             </div>
@@ -985,7 +983,7 @@
           <!-- The blocks below it, as the editor draws them while none is being edited. -->
           {#each PAGE_BLOCKS as block (block.text)}
             {@const marker = notesBlockMarker(block.type)}
-            <div data-scene-hover={`block:${block.text}`} class={blockClass(block.text)}>
+            <div class={BLOCK_CLASS}>
               {#if marker}
                 <div class="notes-editor-body-text min-w-5 shrink-0 select-none whitespace-nowrap py-1 text-right leading-normal text-muted-foreground">{marker}</div>
               {/if}
@@ -996,7 +994,7 @@
           {/each}
 
           <!-- The empty line below them, where the heading shortcut is typed, which turns into a heading once its space is. -->
-          <div data-scene-hover="block:line" class={blockClass("line")}>
+          <div class={BLOCK_CLASS}>
             <div class="relative min-w-0 flex-1" data-cursor="notes-line">
               <div class={notesRichTextPreviewClass(headingAdded ? NOTES_HEADING_TYPE : "paragraph")}>{ZERO_WIDTH_SPACE}{headingText}{#if headingCaretOn}<WelcomeCaret />{/if}</div>
             </div>
@@ -1004,7 +1002,7 @@
 
           <!-- The paragraph Enter starts below the heading. -->
           {#if paragraphShown}
-            <div data-scene-hover="block:paragraph" class={blockClass("paragraph")}>
+            <div class={BLOCK_CLASS}>
               <div class="relative min-w-0 flex-1">
                 <div class={notesRichTextPreviewClass("paragraph")}>{ZERO_WIDTH_SPACE}{paragraphText}{#if paragraphCaretOn}<WelcomeCaret />{/if}</div>
               </div>
@@ -1015,7 +1013,7 @@
           {#if slashLineShown && calloutAdded}
             <NotesCalloutEmbeddedRow layers={CALLOUT_LAYERS}>
               {#snippet body()}
-                <div data-scene-hover="block:slash" class={cn("notes-callout-surface flex min-w-0 items-start rounded-md pr-2", hovered("block:slash") && "bg-accent/50")}>
+                <div class="notes-callout-surface flex min-w-0 items-start rounded-md pr-2">
                   <span class="notes-callout-icon flex size-6 shrink-0 items-center justify-center rounded">
                     <NotesPageIcon icon={CALLOUT.icon} size={16} class="notes-callout-icon-glyph" />
                   </span>
@@ -1026,7 +1024,7 @@
               {/snippet}
             </NotesCalloutEmbeddedRow>
           {:else if slashLineShown}
-            <div data-scene-hover="block:slash" class={blockClass("slash")}>
+            <div class={BLOCK_CLASS}>
               <div class="relative min-w-0 flex-1">
                 <div class={notesRichTextPreviewClass("paragraph")}><span bind:this={slashAnchor}>{ZERO_WIDTH_SPACE}</span>{lineText}{#if lineCaretOn}<WelcomeCaret />{/if}</div>
               </div>

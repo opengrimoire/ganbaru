@@ -352,6 +352,31 @@ export interface MusicIssue {
   message: string;
   createdAtMs: number;
 }
+/** A library track that cannot play on this device, with what the user needs to decide about it. */
+export interface MusicAttentionTrack {
+  itemId: string;
+  title: string;
+  artist: string;
+  sourceKind: MusicLibrarySourceKind;
+  availability: MusicItemAvailability;
+  collectionId: string | null;
+  collectionName: string | null;
+  rootId: string | null;
+  /** Last known place of the file inside its source folder. */
+  relativePath: string | null;
+  playlistNames: string[];
+  /** Source folder of the found file, when it is another one. */
+  foundSourceName: string | null;
+  /** Place of a file that looks like the moved file of this track. */
+  foundPath: string | null;
+}
+export interface MusicAttentionRequest {
+  itemIds: string[];
+  requestedAtMs: number;
+}
+export interface MusicAttentionResult {
+  changedCount: number;
+}
 export interface MusicLibraryItem {
   id: string;
   identityKey: string;
@@ -790,6 +815,20 @@ function parseIssue(value: unknown, label: string): MusicIssue {
   const row = object(value, label); return { id: string(row.id, `${label}.id`), issueKind: string(row.issueKind, `${label}.issueKind`), itemId: nullable(row.itemId, string, `${label}.itemId`), playlistId: nullable(row.playlistId, string, `${label}.playlistId`), collectionId: nullable(row.collectionId, string, `${label}.collectionId`), rootId: nullable(row.rootId, string, `${label}.rootId`), relativePath: nullable(row.relativePath, string, `${label}.relativePath`), actionRequired: boolean(row.actionRequired, `${label}.actionRequired`), message: string(row.message, `${label}.message`), createdAtMs: number(row.createdAtMs, `${label}.createdAtMs`) };
 }
 export const parseIssues = (value: unknown): MusicIssue[] => array(value, parseIssue, "music issues");
+function parseAttentionTrack(value: unknown, label: string): MusicAttentionTrack {
+  const row = object(value, label); return {
+    itemId: string(row.itemId, `${label}.itemId`), title: string(row.title, `${label}.title`), artist: string(row.artist, `${label}.artist`),
+    sourceKind: enumeration(row.sourceKind, sourceKinds, `${label}.sourceKind`), availability: enumeration(row.availability, itemAvailability, `${label}.availability`),
+    collectionId: nullable(row.collectionId, string, `${label}.collectionId`), collectionName: nullable(row.collectionName, string, `${label}.collectionName`),
+    rootId: nullable(row.rootId, string, `${label}.rootId`), relativePath: nullable(row.relativePath, string, `${label}.relativePath`),
+    playlistNames: array(row.playlistNames, string, `${label}.playlistNames`),
+    foundSourceName: nullable(row.foundSourceName, string, `${label}.foundSourceName`), foundPath: nullable(row.foundPath, string, `${label}.foundPath`),
+  };
+}
+export const parseAttentionTracks = (value: unknown): MusicAttentionTrack[] => array(value, parseAttentionTrack, "music attention tracks");
+export function parseAttentionResult(value: unknown): MusicAttentionResult {
+  const row = object(value, "music attention result"); return { changedCount: number(row.changedCount, "music attention result.changedCount") };
+}
 function parseLibraryItem(value: unknown, label: string): MusicLibraryItem {
   const row = object(value, label); return {
     id: string(row.id, `${label}.id`), identityKey: string(row.identityKey, `${label}.identityKey`), sourceKind: enumeration(row.sourceKind, sourceKinds, `${label}.sourceKind`), mediaKind: enumeration(row.mediaKind, mediaKinds, `${label}.mediaKind`),

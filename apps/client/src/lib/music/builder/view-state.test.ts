@@ -19,8 +19,6 @@ describe("music builder view state", () => {
     });
     expect(createMusicBuilderContextViewState()).toMatchObject({
       selectedSourceId: null,
-      reviewPanel: "folders",
-      reviewIssueGroup: null,
     });
   });
 });

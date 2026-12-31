@@ -77,8 +77,7 @@
     onSkipParts,
     skipPartsOpen = false,
     issue = null,
-    repairAvailable = true,
-    onRepairIssue = () => undefined,
+    onResolveIssue = () => undefined,
     onChooseFolder = () => undefined,
     compact = false,
     browser,
@@ -110,13 +109,12 @@
     /** Whether that dialog is open. It plays the track whole and takes the keyboard. */
     skipPartsOpen?: boolean;
     issue?: MusicIssue | null;
-    repairAvailable?: boolean;
-    onRepairIssue?: (issue: MusicIssue) => void;
+    onResolveIssue?: (issue: MusicIssue) => void;
     /** Chooses the folder of a local root that has none on this device. */
     onChooseFolder?: (rootId: string) => void;
     /** Whether the workspace stacks for narrow builders: the browser takes the playlist list's place and playlists open in a bottom sheet. */
     compact?: boolean;
-    /** Folder tree or issues list shown in the compact workspace. */
+    /** Folder tree shown in the compact workspace. */
     browser?: Snippet;
     viewState: MusicReviewWorkspaceViewState;
   } = $props();
@@ -688,7 +686,7 @@
               <div class="mt-1 flex min-w-0 items-center gap-1.5 text-xs">
                 <TriangleAlert size={12} class="shrink-0 text-muted-foreground" />
                 <span class="min-w-0 truncate text-muted-foreground">{attentionLabel()}</span>
-                {#if unboundRootId}<button type="button" onclick={() => onChooseFolder(unboundRootId)} class="shrink-0 font-semibold text-primary hover:underline">{t("music.builder.chooseFolder")}</button>{:else if issue?.actionRequired && repairAvailable}<button type="button" onclick={() => onRepairIssue(issue)} class="shrink-0 font-semibold text-primary hover:underline">{t("music.builder.repair")}</button>{/if}
+                {#if unboundRootId}<button type="button" onclick={() => onChooseFolder(unboundRootId)} class="shrink-0 font-semibold text-primary hover:underline">{t("music.builder.chooseFolder")}</button>{:else if issue?.actionRequired}<button type="button" onclick={() => onResolveIssue(issue)} class="shrink-0 font-semibold text-primary hover:underline">{t("music.builder.attentionResolve")}</button>{/if}
               </div>
             {/if}
           </div>

@@ -1,41 +1,40 @@
 import { describe, expect, it } from "vitest";
 import { en } from "$lib/i18n/messages/en";
 import { es } from "$lib/i18n/messages/es";
-import { groupMusicIssues, MUSIC_ISSUE_MESSAGE_KEYS, musicIssueGroup, musicIssueMessageKey } from "./issue-presentation";
+import { MUSIC_ISSUE_MESSAGE_KEYS, musicAttentionCount, musicIssueMessageKey, musicSourceNotices } from "./issue-presentation";
 import type { MusicIssue } from "./contracts";
 
-function issue(issueKind: string): MusicIssue {
-  return { id: issueKind, issueKind, itemId: null, playlistId: null, collectionId: null, rootId: null, relativePath: null, actionRequired: true, message: issueKind, createdAtMs: 1 };
+function issue(id: string, overrides: Partial<MusicIssue> = {}): MusicIssue {
+  return { id, issueKind: "media-inspection-failed", itemId: null, playlistId: null, collectionId: "folder", rootId: "root", relativePath: null, actionRequired: true, message: id, createdAtMs: 1, ...overrides };
 }
 
-describe("music issue presentation", () => {
-  it.each([
-    ["missing-local-file", "missing-local-file"],
-    ["root-unavailable", "root-unavailable"],
-    ["ambiguous-match", "ambiguous-match"],
-    ["youtube-unavailable", "online-unavailable"],
-    ["spotify-unavailable", "online-unavailable"],
-    ["refresh-partial", "refresh-incomplete"],
-  ] as const)("maps %s to %s", (kind, expected) => {
-    expect(musicIssueGroup(issue(kind))).toBe(expected);
+describe("music source notices", () => {
+  it("merges the same problem of one source and lists its files", () => {
+    const notices = musicSourceNotices([
+      issue("1", { relativePath: "a.mp3" }),
+      issue("2", { relativePath: "b.mp3" }),
+      issue("3", { collectionId: "other", relativePath: "c.mp3" }),
+      issue("4", { issueKind: "refresh-incomplete" }),
+    ]);
+    expect(notices.map((notice) => [notice.issueKind, notice.collectionId, notice.paths])).toEqual([
+      ["media-inspection-failed", "folder", ["a.mp3", "b.mp3"]],
+      ["media-inspection-failed", "other", ["c.mp3"]],
+      ["refresh-incomplete", "folder", []],
+    ]);
   });
 
-  it("preserves stable issue order inside each group", () => {
-    const grouped = groupMusicIssues([issue("missing-first"), issue("missing-second")]);
-    expect(grouped.get("missing-local-file")?.map((entry) => entry.id)).toEqual(["missing-first", "missing-second"]);
+  it("leaves out issues that ask for nothing", () => {
+    expect(musicSourceNotices([issue("1", { issueKind: "metadata-fallback", actionRequired: false })])).toEqual([]);
   });
 
-  it("keeps categories stable when newer issues arrive in a different order", () => {
-    const grouped = groupMusicIssues([
-      issue("refresh-partial"),
-      issue("youtube-unavailable"),
-      issue("missing-local-file"),
-    ]);
-    expect([...grouped.keys()]).toEqual([
-      "missing-local-file",
-      "online-unavailable",
-      "refresh-incomplete",
-    ]);
+  it("leaves out a track that a relink missed when it is listed as a track", () => {
+    const issues = [
+      issue("availability:a", { issueKind: "item-missing", itemId: "a" }),
+      issue("1", { issueKind: "relink-missing", itemId: "a" }),
+      issue("2", { issueKind: "relink-missing", itemId: "b", relativePath: "b.mp3" }),
+    ];
+    expect(musicSourceNotices(issues).map((notice) => notice.paths)).toEqual([["b.mp3"]]);
+    expect(musicAttentionCount(issues)).toBe(2);
   });
 });
 

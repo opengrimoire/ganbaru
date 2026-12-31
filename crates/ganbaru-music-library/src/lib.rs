@@ -6,6 +6,7 @@
 
 #[cfg(desktop)]
 pub mod artwork;
+pub mod attention;
 pub mod document_tree_refresh;
 #[cfg(desktop)]
 pub mod fixtures;

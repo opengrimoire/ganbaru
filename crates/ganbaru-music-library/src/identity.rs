@@ -132,14 +132,48 @@ pub async fn creatable_key(
     table: RetirableTable,
     base: String,
 ) -> MusicLibraryResult<String> {
+    first_free_key(connection, table, base, None).await
+}
+
+/// Returns the key of a new item for the file at `relative_path` under `root_id`.
+///
+/// A track that moved keeps the key of its first path. Another file that appears at that path
+/// takes the first successor, so it does not become part of the track that left.
+pub async fn new_local_item_id(
+    connection: &mut SqliteConnection,
+    root_id: &str,
+    relative_path: &str,
+) -> MusicLibraryResult<String> {
+    first_free_key(
+        connection,
+        RetirableTable::Items,
+        local_item_id(root_id, relative_path),
+        Some((root_id, relative_path)),
+    )
+    .await
+}
+
+/// Finds the first of `base` and its successors that is not retired. With a `place`, given as a
+/// root and a relative path, it also passes over an item whose files are all at other places.
+async fn first_free_key(
+    connection: &mut SqliteConnection,
+    table: RetirableTable,
+    base: String,
+    place: Option<(&str, &str)>,
+) -> MusicLibraryResult<String> {
     let spec = table.spec();
     let sql = format!(
-        "SELECT EXISTS (SELECT 1 FROM sync_rows WHERE table_id = ?1 AND row_key = ?2)
+        "SELECT (EXISTS (SELECT 1 FROM sync_rows WHERE table_id = ?1 AND row_key = ?2)
             AND NOT EXISTS (SELECT 1 FROM {name} WHERE {key} = ?2)
             AND NOT EXISTS (
                 SELECT 1 FROM sync_capture
                 WHERE table_id = ?1 AND row_key = ?2 AND held_until_ms IS NOT NULL
-            )",
+            )) OR (?3 IS NOT NULL
+            AND EXISTS (SELECT 1 FROM music_local_locations WHERE item_id = ?2)
+            AND NOT EXISTS (
+                SELECT 1 FROM music_local_locations
+                WHERE item_id = ?2 AND root_id = ?3 AND relative_path = ?4
+            ))",
         name = spec.name,
         key = spec.key_column,
     );
@@ -148,6 +182,8 @@ pub async fn creatable_key(
         let retired: bool = sqlx::query_scalar(AssertSqlSafe(sql.as_str()))
             .bind(i64::from(spec.id.0))
             .bind(&candidate)
+            .bind(place.map(|(root_id, _)| root_id))
+            .bind(place.map(|(_, relative_path)| relative_path))
             .fetch_one(&mut *connection)
             .await
             .map_err(|error| MusicLibraryError::database("check retired music key", error))?;

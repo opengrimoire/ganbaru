@@ -1158,6 +1158,41 @@ pub struct MusicIssue {
     pub created_at_ms: i64,
 }
 
+/// A library track that cannot play here, with what helps the user decide about it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicAttentionTrack {
+    pub item_id: String,
+    pub title: String,
+    pub artist: String,
+    pub source_kind: String,
+    pub availability: String,
+    pub collection_id: Option<String>,
+    pub collection_name: Option<String>,
+    pub root_id: Option<String>,
+    /// Last known path in its folder.
+    pub relative_path: Option<String>,
+    pub playlist_names: Vec<String>,
+    /// Name of the source folder of the file at `found_path`, when it is another folder.
+    pub found_source_name: Option<String>,
+    /// Path of a newer file that seems to be the same track.
+    pub found_path: Option<String>,
+}
+
+/// The tracks that one attention action applies to.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicAttentionRequest {
+    pub item_ids: Vec<String>,
+    pub requested_at_ms: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicAttentionResult {
+    pub changed_count: i64,
+}
+
 #[cfg(desktop)]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

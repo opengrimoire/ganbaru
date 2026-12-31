@@ -99,4 +99,22 @@ describe("music builder inspector controller", () => {
     controller.toggleSection("provenance");
     expect(controller.expandedSections.has("provenance")).toBe(false);
   });
+
+  it("reads the selected track again and forgets prefetched ones", async () => {
+    const requestedIds: string[] = [];
+    const controller = new MusicBuilderInspectorController({
+      detail: async (id) => {
+        requestedIds.push(id);
+        return detail(id);
+      },
+    });
+    await controller.prefetch(["next"]);
+    await controller.select("open");
+    const refresh = controller.refresh();
+    expect(controller.detail?.item.id).toBe("open");
+    expect(controller.busy).toBe(false);
+    expect(await refresh).toBe(true);
+    expect(controller.selectCached("next")).toBe(false);
+    expect(requestedIds).toEqual(["next", "open", "open"]);
+  });
 });

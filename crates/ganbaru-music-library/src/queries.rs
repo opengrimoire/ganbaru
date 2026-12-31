@@ -25,6 +25,8 @@ macro_rules! item_issue_sql {
     };
 }
 
+pub(crate) use item_issue_sql;
+
 /// SQL predicate over `item` for items that cannot play here, counted as unavailable.
 macro_rules! item_unavailable_sql {
     () => {
@@ -757,7 +759,7 @@ pub async fn issues(
                   AND relink_entry.match_kind IN ('ambiguous', 'missing')
                   AND relink_entry.resolved_at_ms IS NULL
              )
-             ORDER BY created_at_ms DESC, id
+             ORDER BY action_required DESC, created_at_ms DESC, id
              LIMIT ? OFFSET ?",
     ))
     .bind(limit)

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  parseAttentionResult,
+  parseAttentionTracks,
   parseBindingResult,
   parseInspectorDetail,
   parseIssues,
@@ -199,5 +201,24 @@ describe("music library contracts", () => {
       field: "expectedVersion",
     });
     expect(normalizeMusicLibraryError({ code: "root", message: 42 }).code).toBe("unknown");
+  });
+});
+
+describe("music attention contracts", () => {
+  const row = {
+    itemId: "item-1", title: "Focus", artist: "", sourceKind: "local-file", availability: "missing",
+    collectionId: "source-1", collectionName: "Music", rootId: "root-1", relativePath: "old/Focus.flac",
+    playlistNames: ["Deep work"], foundSourceName: null, foundPath: "new/Focus.flac",
+  };
+
+  it("accepts a track with the file found for it", () => {
+    expect(parseAttentionTracks([row])).toEqual([row]);
+    expect(parseAttentionResult({ changedCount: 2 })).toEqual({ changedCount: 2 });
+  });
+
+  it("rejects malformed tracks and results", () => {
+    expect(() => parseAttentionTracks([{ ...row, playlistNames: [1] }])).toThrow();
+    expect(() => parseAttentionTracks([{ ...row, availability: "gone" }])).toThrow();
+    expect(() => parseAttentionResult({ changedCount: "2" })).toThrow();
   });
 });

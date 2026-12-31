@@ -23,8 +23,6 @@ export interface MusicReviewWorkspaceViewState {
 
 export interface MusicBuilderContextViewState {
   selectedSourceId: string | null;
-  reviewPanel: "folders" | "issues";
-  reviewIssueGroup: import("$lib/music/library/issue-presentation").MusicIssueGroup | null;
 }
 
 export function createMusicReviewTreeViewState(): MusicReviewTreeViewState {
@@ -45,7 +43,5 @@ export function createMusicReviewWorkspaceViewState(): MusicReviewWorkspaceViewS
 export function createMusicBuilderContextViewState(): MusicBuilderContextViewState {
   return {
     selectedSourceId: null,
-    reviewPanel: "folders",
-    reviewIssueGroup: null,
   };
 }

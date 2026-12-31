@@ -85,7 +85,7 @@ Sources is a library explorer, not a configuration dashboard.
 
 Activating a track starts a normal player queue for that source branch. Refresh applies to the selected root or collection. Each source row can remove the source and, when its folder is missing or has issues on this device, repair it. A local source takes its name from its folder and cannot be renamed.
 
-Removal names its scope and consequence explicitly. Disconnecting one device path is distinct from removing a source or unused tracks. Source health shows as an attention marker, with detailed repair in its own workflow.
+Removal names its scope and consequence explicitly. Disconnecting one device path is distinct from removing a source or unused tracks. Source health shows as an attention marker, with detailed repair in the Needs attention dialog.
 
 ## Accessibility
 

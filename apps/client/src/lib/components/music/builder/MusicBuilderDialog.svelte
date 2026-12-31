@@ -15,6 +15,7 @@
     description,
     size = "medium",
     steady = false,
+    fillNarrow = false,
     role = "dialog",
     dismissDisabled = false,
     enterAction,
@@ -23,6 +24,7 @@
     onClose,
     closeDisabled = dismissDisabled,
     leading,
+    toolbar,
     children,
     footer,
   }: {
@@ -32,6 +34,8 @@
     size?: DialogSize;
     /** Keeps one height whatever the dialog shows, for content that changes while it is open. */
     steady?: boolean;
+    /** Takes the whole screen but a small margin on a phone, for a list that needs the room. */
+    fillNarrow?: boolean;
     role?: "dialog" | "alertdialog";
     dismissDisabled?: boolean;
     enterAction?: () => void;
@@ -41,6 +45,8 @@
     onClose?: () => void;
     closeDisabled?: boolean;
     leading?: Snippet;
+    /** Controls that stay above the content while it scrolls. */
+    toolbar?: Snippet;
     children?: Snippet;
     footer?: Snippet;
   } = $props();
@@ -62,8 +68,8 @@
 <div
   use:portal
   data-music-builder-dialog
-  class="fixed z-90 flex items-center justify-center"
-  style="left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height); padding: calc(var(--safe-area-top) + 1rem) calc(var(--safe-area-right) + 1rem) calc(var(--safe-area-bottom) + 1rem) calc(var(--safe-area-left) + 1rem);"
+  class={`fixed z-90 flex items-center justify-center [--dialog-gap:1rem] ${fillNarrow ? "max-sm:[--dialog-gap:0.5rem]" : ""}`}
+  style="left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height); padding: calc(var(--safe-area-top) + var(--dialog-gap)) calc(var(--safe-area-right) + var(--dialog-gap)) calc(var(--safe-area-bottom) + var(--dialog-gap)) calc(var(--safe-area-left) + var(--dialog-gap));"
   onpointerdown={backdropPress.start}
   onclick={(event) => { event.stopPropagation(); if (backdropPress.isClick(event)) dismiss(); }}
 >
@@ -76,7 +82,7 @@
       onEnter: enterAction,
       enterDisabled,
     }}
-    class={`relative z-10 flex max-h-full w-full ${widthClass} ${steady ? "h-160" : ""} flex-col overflow-hidden surface-dialog outline-none`}
+    class={`relative z-10 flex max-h-full w-full ${widthClass} ${steady ? "h-160" : ""} ${fillNarrow ? "max-sm:h-full" : ""} flex-col overflow-hidden surface-dialog outline-none`}
     style="--foreground: var(--card-foreground);"
     {role}
     aria-modal="true"
@@ -95,6 +101,7 @@
         <button type="button" data-dialog-close class="-my-1 -mr-2 grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50 pointer-coarse:size-10" aria-label={t("common.close")} onclick={onClose} disabled={closeDisabled}><X size={16} /></button>
       {/if}
     </header>
+    {#if toolbar}<div class="shrink-0 px-5 pb-2 sm:px-8">{@render toolbar()}</div>{/if}
     {#if children}
       <div use:scrollEdgeFadeAction class="min-h-0 flex-1 overflow-y-auto px-5 pb-5 sm:px-8" data-music-scrollable="true">
         {@render children()}

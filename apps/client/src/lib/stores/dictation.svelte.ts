@@ -6,7 +6,7 @@ import { readDictationCandidates, writeDictationLanguage } from "$lib/dictation/
 import type { DictationCandidates, DictationLanguage } from "$lib/dictation/languages";
 import { createDocumentDictationPage, dictationTargetOf, dictationTargetsIn } from "$lib/dictation/page";
 import type { DictationFailure } from "$lib/dictation/types";
-import { nextVoiceWave, RESTING_VOICE_WAVE, type VoiceWave } from "$lib/dictation/voice-level";
+import { easedVoiceLevel } from "$lib/dictation/voice-level";
 import { getLocalization } from "$lib/i18n/translator.svelte";
 import { BUILD_PLATFORM, BUILD_PLATFORM_PROFILE } from "$lib/platform";
 import { getDictationLanguages } from "./dictation-languages.svelte";
@@ -19,7 +19,7 @@ const WEB_MICROPHONE = BUILD_PLATFORM !== "linux";
 const MOBILE = BUILD_PLATFORM_PROFILE.shell === "mobile";
 
 let phase = $state.raw<DictationPhase<DictationPlace>>({ kind: "idle" });
-let wave = $state.raw<VoiceWave>(RESTING_VOICE_WAVE);
+let level = $state(0);
 /** The language of the last dictation that started, or null when it finds the language by itself. */
 let language = $state<DictationLanguage | null>(null);
 let runtime: DictationRuntime | null = null;
@@ -85,11 +85,11 @@ function createRuntime(root: Document): DictationRuntime {
     },
     (next) => {
       phase = next;
-      if (next.kind === "starting") wave = RESTING_VOICE_WAVE;
+      if (next.kind !== "listening") level = 0;
       if (next.kind === "idle" || next.kind === "failed") allowKeyboard();
     },
     (loudness) => {
-      wave = nextVoiceWave(wave, loudness);
+      level = easedVoiceLevel(level, loudness);
     },
     writeDictationLanguage,
   );
@@ -174,8 +174,8 @@ function connect(): DictationRuntime {
 export function getDictation() {
   return {
     get phase() { return phase; },
-    /** The voice of the last moments, as the control shows it. */
-    get wave() { return wave; },
+    /** Loudness of the voice between 0 and 1, as the control shows it. */
+    get level() { return level; },
     /** The language of the running dictation, or null when it finds the language by itself. */
     get language() { return language; },
     /** The languages to expect by default: only the one the user set, or else all, the most likely one first. */

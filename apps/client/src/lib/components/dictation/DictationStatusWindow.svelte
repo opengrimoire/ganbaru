@@ -5,19 +5,20 @@
 -->
 <script lang="ts">
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
+  import Mic from "@lucide/svelte/icons/mic";
   import MicOff from "@lucide/svelte/icons/mic-off";
   import { onMount } from "svelte";
   import { onDictationStatus, type DictationStatus } from "$lib/api/dictation-shortcut";
-  import { nextVoiceWave, RESTING_VOICE_WAVE, type VoiceWave as Wave } from "$lib/dictation/voice-level";
+  import { easedVoiceLevel } from "$lib/dictation/voice-level";
   import VoiceWave from "./VoiceWave.svelte";
 
   let status = $state.raw<DictationStatus | null>(null);
-  let wave = $state.raw<Wave>(RESTING_VOICE_WAVE);
+  let level = $state(0);
 
   onMount(() => {
     const listening = onDictationStatus((next) => {
       status = next;
-      wave = nextVoiceWave(wave, next.level);
+      level = easedVoiceLevel(level, next.level);
     });
     listening.catch((error: unknown) => console.error("the dictation status is not heard", error));
     return () => void listening.then((stop) => stop(), () => undefined);
@@ -26,13 +27,14 @@
 
 <div class="flex h-dvh items-center gap-3 overflow-hidden bg-popover px-4 text-popover-foreground" role="status">
   {#if status !== null}
-    <span class="grid h-5 w-7 shrink-0 place-items-center text-primary">
+    <span class="relative grid size-8 shrink-0 place-items-center rounded-full bg-primary/12 text-primary">
+      <VoiceWave {level} />
       {#if status.listening === "finishing"}
-        <LoaderCircle size={16} strokeWidth={2} class="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+        <LoaderCircle size={16} strokeWidth={2} class="relative animate-spin motion-reduce:animate-none" aria-hidden="true" />
       {:else if status.listening === "silent"}
-        <MicOff size={16} strokeWidth={2} aria-hidden="true" />
+        <MicOff size={16} strokeWidth={2} class="relative" aria-hidden="true" />
       {:else}
-        <VoiceWave {wave} />
+        <Mic size={16} strokeWidth={2} class="relative" aria-hidden="true" />
       {/if}
     </span>
     <div class="min-w-0 flex-1">

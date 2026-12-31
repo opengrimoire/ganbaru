@@ -1,6 +1,7 @@
-<!-- @component The running dictation: the loudness of the voice, the language, and a stop button. The text keeps the focus. -->
+<!-- @component The running dictation: the waves of the voice, the language, and a stop button. The text keeps the focus. -->
 <script lang="ts">
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
+  import Mic from "@lucide/svelte/icons/mic";
   import MicOff from "@lucide/svelte/icons/mic-off";
   import Square from "@lucide/svelte/icons/square";
   import Select from "$lib/components/ui/Select.svelte";
@@ -34,28 +35,29 @@
 </script>
 
 <div
-  class="flex h-7 shrink-0 items-center rounded-full bg-primary/12 pl-2 pr-0.5 text-primary [--control-height:1.5rem] pointer-coarse:h-11 pointer-coarse:pl-2.5 pointer-coarse:[--control-height:2.25rem]"
+  class="relative flex h-7 shrink-0 items-center rounded-full bg-primary/12 px-0.5 text-primary [--control-height:1.5rem] pointer-coarse:h-11 pointer-coarse:px-1 pointer-coarse:[--control-height:2.25rem]"
   role="group"
   aria-label={t("dictation.listening")}
   data-dictation-control
 >
-  <span class="grid h-5 w-7 place-items-center" aria-hidden={!silent}>
+  <VoiceWave level={dictation.level} />
+  <span class="relative grid size-6 place-items-center pointer-coarse:size-9 [&_svg]:size-3 pointer-coarse:[&_svg]:size-4" aria-hidden={!silent}>
     {#if dictation.phase.kind !== "listening"}
-      <LoaderCircle size={14} strokeWidth={2} class="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+      <LoaderCircle strokeWidth={2} class="animate-spin motion-reduce:animate-none" aria-hidden="true" />
     {:else if silent}
       <span role="img" aria-label={t("dictation.noSound")} data-app-tooltip={t("dictation.noSound")}>
-        <MicOff size={14} strokeWidth={2} aria-hidden="true" />
+        <MicOff strokeWidth={2} aria-hidden="true" />
       </span>
     {:else}
-      <VoiceWave wave={dictation.wave} />
+      <Mic strokeWidth={2} aria-hidden="true" />
     {/if}
   </span>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <span class="flex" onmousedown={keepFocus}>
+  <span class="relative flex" onmousedown={keepFocus}>
     <Select
       inline
       appearance="quiet"
-      class="w-auto [&>button]:rounded-full [&>button]:hover:bg-primary/15 [&>button]:focus-visible:bg-primary/15 [&>button]:active:bg-primary/20 [&>button]:aria-expanded:bg-primary/15"
+      class="w-auto [&>button]:gap-0.5 [&>button]:rounded-full [&>button]:hover:bg-primary/15 [&>button]:focus-visible:bg-primary/15 [&>button]:active:bg-primary/20 [&>button]:aria-expanded:bg-primary/15"
       value={dictation.language ?? AUTOMATIC}
       options={languageOptions}
       triggerLabel={dictation.language?.split("-", 1)[0]?.toUpperCase() ?? t("dictation.automaticLanguageShort")}
@@ -65,13 +67,13 @@
   </span>
   <button
     type="button"
-    class="grid size-6 place-items-center rounded-full transition-colors hover:bg-primary/15 focus-visible:bg-primary/15 active:bg-primary/20 disabled:opacity-45 pointer-coarse:size-9"
+    class="relative grid size-6 place-items-center rounded-full transition-colors hover:bg-primary/15 focus-visible:bg-primary/15 active:bg-primary/20 disabled:opacity-45 pointer-coarse:size-9"
     aria-label={t("dictation.stop")}
     data-app-tooltip={t("dictation.stop")}
     disabled={dictation.phase.kind === "finishing"}
     onmousedown={keepFocus}
     onclick={() => void dictation.finish()}
   >
-    <Square size={11} strokeWidth={2} class="fill-current" aria-hidden="true" />
+    <Square strokeWidth={2} class="size-2.5 fill-current pointer-coarse:size-3.5" aria-hidden="true" />
   </button>
 </div>

@@ -9,10 +9,10 @@
   import Heading1 from "@lucide/svelte/icons/heading-1";
   import Heading2 from "@lucide/svelte/icons/heading-2";
   import Brush from "@lucide/svelte/icons/brush";
+  import AudioLines from "@lucide/svelte/icons/audio-lines";
   import ImagePlus from "@lucide/svelte/icons/image-plus";
   import Italic from "@lucide/svelte/icons/italic";
   import ListChecks from "@lucide/svelte/icons/list-checks";
-  import Mic from "@lucide/svelte/icons/mic";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Pin from "@lucide/svelte/icons/pin";
   import Redo2 from "@lucide/svelte/icons/redo-2";
@@ -134,6 +134,10 @@
   } from "$lib/quick-notes/rebase";
   import { listenForQuickNotesChanges, publishQuickNotesChanged } from "$lib/quick-notes/window-sync";
   import type { NativeFileDrag } from "$lib/windows/native-file-drops";
+  import DictationControl from "$lib/components/dictation/DictationControl.svelte";
+  import { dictationTargetOf } from "$lib/dictation/page";
+  import { appendTranscript, withTranscriptItems } from "$lib/quick-notes/transcript";
+  import { getDictation } from "$lib/stores/dictation.svelte";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import type { Theme } from "$lib/themes";
   import QuickNoteAddSheet from "./QuickNoteAddSheet.svelte";
@@ -344,6 +348,9 @@
     ? `${modalStyle} width: 100%; height: 100%; padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left); --keyboard-skirt-color: var(--quick-editor-bg);`
     : `${modalStyle} height: min(560px, calc(100dvh - 1rem));`);
   const editedAt = $derived(persisted?.updatedAt ?? null);
+  const dictation = getDictation();
+  /** Whether a dictation writes in this note. */
+  const dictating = $derived(dialog !== null && dictation.runsAt(dialog));
 
   function meaningful(): boolean {
     return title.trim().length > 0
@@ -610,6 +617,8 @@
       before?: QuickNoteHistorySnapshot;
       historyKind?: QuickNoteHistoryKind;
       typingFormatting?: QuickNoteFormatting;
+      /** Leaves the caret where the person has it, also in another field. */
+      background?: boolean;
     } = {},
   ): Promise<void> {
     if (!quickNoteBodyWithinLimit(nextRuns)) {
@@ -640,6 +649,7 @@
     typingFormatting = nextFormatting;
     pendingHeading = null;
     markDirty();
+    if (options.background && document.activeElement !== editor) return;
     await restoreEditorSelection(nextSelection);
   }
 
@@ -899,6 +909,13 @@
    */
   function toggleChecklist(): void {
     if (readOnly) return;
+    // The last dictated words belong to the text they were spoken into.
+    if (dictating) void dictation.finish().then(convertChecklist);
+    else convertChecklist();
+  }
+
+  function convertChecklist(): void {
+    if (readOnly) return;
     if (checklist.length === 0) {
       const items = checklistFromText(quickNotePlainText(runs), () => crypto.randomUUID())
         .slice(0, QUICK_NOTE_CHECKLIST_LIMIT);
@@ -1062,6 +1079,33 @@
     updateRecordings([...recordings, recording]);
   }
 
+  /**
+   * Adds the text of a recording at the end of the note: as items when the note shows only a checklist, unless they
+   * do not fit, and as text otherwise.
+   */
+  async function addTranscript(transcript: string): Promise<void> {
+    if (composing && editor) {
+      const composed = editor;
+      await new Promise<void>((resolve) => { composed.addEventListener("compositionend", () => resolve(), { once: true }); });
+    }
+    if (readOnly) return;
+    if (bodyHidden) {
+      const items = withTranscriptItems(checklist, transcript, () => crypto.randomUUID());
+      if (items.length <= QUICK_NOTE_CHECKLIST_LIMIT) {
+        updateChecklist(items);
+        return;
+      }
+    }
+    await applyRuns(appendTranscript(runs, transcript), selection, { before: snapshot(), historyKind: "paste", background: true });
+  }
+
+  /** The text a dictation starts in: the one with the focus, or a new item in a checklist. */
+  async function dictationText(): Promise<HTMLElement | null> {
+    const focused = dictationTargetOf(document.activeElement);
+    if (checklist.length === 0 || (focused !== null && dialog?.contains(focused))) return null;
+    return await checklistView?.emptyItemText() ?? null;
+  }
+
   function removeRecording(index: number): void {
     const recording = recordings[index];
     if (!recording) return;
@@ -1199,8 +1243,9 @@
       : Promise.resolve({ images: [], rejected: [], skipped: drag.count }));
   }
 
-  /** Waits for image imports before saving, so closing keeps images that were still being added. */
+  /** Waits for the last dictated words and image imports before saving, so closing keeps what was still being added. */
   async function flushAll(): Promise<void> {
+    if (dictating) await dictation.finish();
     await imageImports;
     await flush();
   }
@@ -1361,13 +1406,15 @@
     return targetDialog !== null && targetDialog !== dialog;
   }
 
-  /** Closes the note on an Escape that nothing above it keeps, returning whether it took the key. */
+  /** Stops a dictation, or else closes the note, on an Escape that nothing above it keeps. Returns whether it took the key. */
   export function handleEscape(event: KeyboardEvent): boolean {
+    if (keyBelongsAbove(event)) return false;
     // The formatting panel closes on Escape before the note does.
-    if (keyBelongsAbove(event) || formattingOpen) return false;
+    if (formattingOpen && !dictating) return false;
     event.preventDefault();
     event.stopPropagation();
-    void requestClose();
+    if (dictating) void dictation.finish();
+    else void requestClose();
     return true;
   }
 
@@ -1502,6 +1549,12 @@
   <button class={[buttonClass, selectedFormatting.underline && pressedClass]} type="button" aria-label={t("quickNotes.formatting.underline")} title={t("quickNotes.formatting.underline")} aria-pressed={selectedFormatting.underline} onpointerdown={(event) => event.preventDefault()} onclick={() => toggleFormatting("underline")}><UnderlineIcon class="size-4" /></button>
   {#if dividerClass}<span class={dividerClass} aria-hidden="true"></span>{/if}
   <button class={buttonClass} type="button" aria-label={t("quickNotes.formatting.clear")} title={t("quickNotes.formatting.clear")} onpointerdown={(event) => event.preventDefault()} onclick={clearFormatting}><RemoveFormatting class="size-4" strokeWidth={1.5} /></button>
+{/snippet}
+
+{#snippet dictationButton(buttonClass: string)}
+  <span class="contents [--primary:var(--quick-editor-fg)]">
+    <DictationControl place={dialog} {buttonClass} iconStrokeWidth={1.5} disabled={covered} chooseText={dictationText} />
+  </span>
 {/snippet}
 
 {#snippet historyButtons(buttonClass: string)}
@@ -1672,6 +1725,7 @@
                     {recording}
                     {mobileLayout}
                     label={t("quickNotes.recordings.recording", index + 1, recordings.length)}
+                    onTranscript={readOnly ? undefined : (text) => void addTranscript(text)}
                     onRemove={readOnly ? undefined : () => removeRecording(index)}
                   />
                 {/each}
@@ -1777,20 +1831,26 @@
     {#if mobileLayout}
       {#if !readOnly}
         <!-- The bottom toolbar rides above the keyboard; while the body has focus, the text formatting strip can replace it. -->
-        <div class="mx-auto flex w-full max-w-3xl shrink-0 items-center gap-2 px-3 pt-1 pb-2" data-quick-note-toolbar>
-          {#if toolbar === "formatting"}
-            <!-- The strip scrolls sideways when its controls are wider than the screen, keeping the close button in place. -->
-            <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">{@render formattingButtons(mobilePlainButton, "bg-current *:text-(--quick-editor-bg)", null)}</div>
-            <button class={`${mobilePlainButton} ml-auto`} type="button" aria-label={t("quickNotes.editor.closeFormatting")} title={t("quickNotes.editor.closeFormatting")} onpointerdown={(event) => event.preventDefault()} onclick={() => { toolbar = "actions"; }}><X strokeWidth={1.5} aria-hidden="true" /></button>
-          {:else}
-            <QuickNoteAddSheet buttonClass={mobileToolbarButton} checklistShown={checklist.length > 0} bind:open={addOpen} onTakePhoto={takePhoto} onAddImages={addImages} onAddDrawing={addDrawing} onAddRecording={addRecording} onToggleChecklist={toggleChecklist} />
-            <QuickNoteColorPicker {color} {background} {theme} onSelect={updateColor} onSelectBackground={updateBackground} buttonClass={mobileToolbarButton} {mobileLayout} />
-            <button class={mobileToolbarButton} type="button" disabled={!bodyFocused} aria-label={t("quickNotes.editor.formatting")} title={t("quickNotes.editor.formatting")} onpointerdown={(event) => event.preventDefault()} onclick={() => { toolbar = "formatting"; }}><Baseline strokeWidth={1.5} aria-hidden="true" /></button>
-            <div class="ml-auto flex items-center gap-2">
-              {@render historyButtons(mobileToolbarButton)}
-              {@render moreActions(mobileToolbarButton)}
-            </div>
-          {/if}
+        <div class="@container mx-auto w-full max-w-3xl shrink-0">
+          <div class="flex w-full items-center gap-1 px-3 pt-1 pb-2 @sm:gap-2" data-quick-note-toolbar>
+            {#if toolbar === "formatting"}
+              <!-- The strip scrolls sideways when its controls are wider than the screen, keeping the close button in place. -->
+              <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">{@render formattingButtons(mobilePlainButton, "bg-current *:text-(--quick-editor-bg)", null)}</div>
+              <button class={`${mobilePlainButton} ml-auto`} type="button" aria-label={t("quickNotes.editor.closeFormatting")} title={t("quickNotes.editor.closeFormatting")} onpointerdown={(event) => event.preventDefault()} onclick={() => { toolbar = "actions"; }}><X strokeWidth={1.5} aria-hidden="true" /></button>
+            {:else}
+              <QuickNoteAddSheet buttonClass={mobileToolbarButton} checklistShown={checklist.length > 0} bind:open={addOpen} onTakePhoto={takePhoto} onAddImages={addImages} onAddDrawing={addDrawing} onAddRecording={addRecording} onToggleChecklist={toggleChecklist} />
+              <!-- The dictation pill needs the room of these two. -->
+              {#if !dictating}
+                <QuickNoteColorPicker {color} {background} {theme} onSelect={updateColor} onSelectBackground={updateBackground} buttonClass={mobileToolbarButton} {mobileLayout} />
+                <button class={mobileToolbarButton} type="button" disabled={!bodyFocused} aria-label={t("quickNotes.editor.formatting")} title={t("quickNotes.editor.formatting")} onpointerdown={(event) => event.preventDefault()} onclick={() => { toolbar = "formatting"; }}><Baseline strokeWidth={1.5} aria-hidden="true" /></button>
+              {/if}
+              {@render dictationButton(mobileToolbarButton)}
+              <div class="ml-auto flex items-center gap-1 @sm:gap-2">
+                {@render historyButtons(mobileToolbarButton)}
+                {@render moreActions(mobileToolbarButton)}
+              </div>
+            {/if}
+          </div>
         </div>
       {/if}
     {:else}
@@ -1802,7 +1862,8 @@
           <QuickNoteReminderPicker bind:this={reminderPicker} shortcut={QUICK_NOTE_SHORTCUTS.reminder} {reminders} onAdd={addReminder} onRemove={removeReminder} buttonClass={toolbarButton} side="above" />
           <button class={toolbarButton} type="button" aria-label={t("quickNotes.images.add")} title={t("quickNotes.images.add")} onclick={addImages}><ImagePlus class="size-4" strokeWidth={1.5} /></button>
           <button class={toolbarButton} type="button" aria-label={t("quickNotes.drawing.addLabel")} title={t("quickNotes.drawing.addLabel")} onclick={addDrawing}><Brush class="size-4" strokeWidth={1.5} /></button>
-          <button class={toolbarButton} type="button" aria-label={t("quickNotes.recordings.addLabel")} title={t("quickNotes.recordings.addLabel")} onclick={addRecording}><Mic class="size-4" strokeWidth={1.5} /></button>
+          {@render dictationButton(toolbarButton)}
+          <button class={toolbarButton} type="button" aria-label={t("quickNotes.recordings.addLabel")} title={t("quickNotes.recordings.addLabel")} onclick={addRecording}><AudioLines class="size-4" strokeWidth={1.5} /></button>
           {@render checklistButton(toolbarButton)}
           {@render archiveButton(toolbarButton)}
           {@render moreActions(toolbarButton)}

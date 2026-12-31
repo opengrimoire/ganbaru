@@ -127,7 +127,7 @@ A note holds up to 10 voice recordings. Each lasts at most 30 minutes and holds 
 
 The microphone is used only while the recorder is open. Android asks for its permission at the first recording, and Windows shows its own prompt. Linux records natively through GStreamer, because WebKitGTK writes empty recordings on common distributions. Every platform removes low rumble and steady background noise.
 
-There is no transcription, because it would need a network service or a large local model.
+A recording can become text on the device, and the user can dictate into a note. See [Dictation](dictation.md).
 
 ## Reminders
 

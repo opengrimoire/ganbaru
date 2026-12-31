@@ -1,7 +1,7 @@
 <!--
   @component
-  One voice recording of a note as a row with play and pause, a seek bar, the time, and delete. The audio is read from
-  the vault on the first play, and only one recording plays at a time.
+  One voice recording of a note as a row with play and pause, a seek bar, the time, transcribe, and delete. The audio is
+  read from the vault on the first play, and only one recording plays at a time.
 -->
 <script module lang="ts">
   /** Pauses the recording that plays now, so starting another one stops it. */
@@ -13,23 +13,33 @@
   import CirclePlay from "@lucide/svelte/icons/circle-play";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
+  import Square from "@lucide/svelte/icons/square";
   import Trash2 from "@lucide/svelte/icons/trash-2";
+  import X from "@lucide/svelte/icons/x";
   import { onDestroy } from "svelte";
+  import { transcribeRecording } from "$lib/api/dictation";
   import { QuickNoteRecordingError, readQuickNoteRecording } from "$lib/api/quick-notes";
+  import ProgressBar from "$lib/components/ui/ProgressBar.svelte";
+  import { dictationFailureOf, type DictationFailure, type DictationLanguage } from "$lib/dictation/types";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { formatPlaybackTime } from "$lib/music/playback";
+  import { transcriptText } from "$lib/quick-notes/transcript";
   import type { QuickNoteRecording } from "$lib/quick-notes/types";
+  import QuickNoteTranscribeMenu from "./QuickNoteTranscribeMenu.svelte";
 
   let {
     recording,
     label,
     mobileLayout = false,
+    onTranscript,
     onRemove,
   }: {
     recording: QuickNoteRecording;
     /** Accessible name of the row, which tells recordings of one note apart. */
     label: string;
     mobileLayout?: boolean;
+    /** Takes the text spoken in the recording; read-only notes leave it out. */
+    onTranscript?: (text: string) => void;
     /** Deletes the recording from the note; read-only notes leave it out. */
     onRemove?: () => void;
   } = $props();
@@ -43,6 +53,13 @@
     | { kind: "ready"; audio: HTMLAudioElement; url: string }
     | { kind: "failed"; unavailable: boolean };
 
+  /** The transcription of this row. A stopped one goes back to idle. */
+  type Transcription =
+    | { kind: "idle" }
+    | { kind: "running"; control: AbortController; seconds: number }
+    | { kind: "failed"; reason: DictationFailure | "no_speech"; language: DictationLanguage };
+
+  let transcription = $state.raw<Transcription>({ kind: "idle" });
   let source = $state.raw<Source>({ kind: "idle" });
   let playing = $state(false);
   let positionMs = $state(0);
@@ -152,8 +169,53 @@
     if (audio) audio.currentTime = next / 1000;
   }
 
+  async function transcribe(language: DictationLanguage): Promise<void> {
+    if (transcription.kind === "running") return;
+    const control = new AbortController();
+    const current = (): boolean => transcription.kind === "running" && transcription.control === control;
+    transcription = { kind: "running", control, seconds: 0 };
+    try {
+      const words = await transcribeRecording(recording, language, (seconds) => {
+        if (current()) transcription = { kind: "running", control, seconds };
+      }, control.signal);
+      if (!current()) return;
+      const text = transcriptText(words);
+      if (text === "") {
+        transcription = { kind: "failed", reason: "no_speech", language };
+        return;
+      }
+      transcription = { kind: "idle" };
+      onTranscript?.(text);
+    } catch (error: unknown) {
+      if (!current()) return;
+      if (error instanceof DOMException && error.name === "AbortError") {
+        transcription = { kind: "idle" };
+        return;
+      }
+      console.warn("quick note recording could not be transcribed", error);
+      transcription = { kind: "failed", reason: dictationFailureOf(error), language };
+    }
+  }
+
+  function stopTranscribing(): void {
+    if (transcription.kind !== "running") return;
+    const { control } = transcription;
+    transcription = { kind: "idle" };
+    control.abort();
+  }
+
+  function transcriptionFailure(reason: DictationFailure | "no_speech"): string {
+    switch (reason) {
+      case "no_speech": return t("quickNotes.recordings.noSpeech");
+      case "unavailable": return t("dictation.failure.unavailable");
+      case "recording_unavailable": return t("quickNotes.recordings.unavailable");
+      default: return t("quickNotes.recordings.transcribeFailed");
+    }
+  }
+
   onDestroy(() => {
     destroyed = true;
+    stopTranscribing();
     stopFollowing();
     if (source.kind === "ready") {
       source.audio.pause();
@@ -165,47 +227,74 @@
   });
 </script>
 
-<div class={["quick-note-recording flex items-center rounded-2xl bg-current/10", mobileLayout ? "gap-1 px-1 py-1" : "gap-1.5 px-1.5 py-1"]} role="group" aria-label={label}>
-  {#if source.kind === "failed"}
-    <button class={buttonClass} type="button" aria-label={t("common.retry")} title={t("common.retry")} onclick={() => void play()}>
-      <RotateCcw class="size-5" strokeWidth={1.5} aria-hidden="true" />
-    </button>
-    <span class="min-w-0 flex-1 truncate text-xs" role="alert">{source.unavailable ? t("quickNotes.recordings.unavailable") : t("quickNotes.recordings.loadFailed")}</span>
-  {:else}
-    <button
-      class={buttonClass}
-      type="button"
-      aria-label={source.kind === "loading" ? t("quickNotes.recordings.loading") : playing ? t("quickNotes.recordings.pause") : t("quickNotes.recordings.play")}
-      title={playing ? t("quickNotes.recordings.pause") : t("quickNotes.recordings.play")}
-      aria-busy={source.kind === "loading"}
-      onclick={toggle}
-    >
-      {#if source.kind === "loading"}
-        <LoaderCircle class="size-5 animate-spin motion-reduce:animate-none" strokeWidth={1.5} aria-hidden="true" />
-      {:else if playing}
-        <CirclePause class="size-6" strokeWidth={1.5} aria-hidden="true" />
-      {:else}
-        <CirclePlay class="size-6" strokeWidth={1.5} aria-hidden="true" />
+<div class={["quick-note-recording rounded-2xl bg-current/10", mobileLayout ? "px-1 py-1" : "px-1.5 py-1"]} role="group" aria-label={label}>
+  <div class={["flex items-center", mobileLayout ? "gap-1" : "gap-1.5"]}>
+    {#if source.kind === "failed"}
+      <button class={buttonClass} type="button" aria-label={t("common.retry")} title={t("common.retry")} onclick={() => void play()}>
+        <RotateCcw class="size-5" strokeWidth={1.5} aria-hidden="true" />
+      </button>
+      <span class="min-w-0 flex-1 truncate text-xs" role="alert">{source.unavailable ? t("quickNotes.recordings.unavailable") : t("quickNotes.recordings.loadFailed")}</span>
+    {:else}
+      <button
+        class={buttonClass}
+        type="button"
+        aria-label={source.kind === "loading" ? t("quickNotes.recordings.loading") : playing ? t("quickNotes.recordings.pause") : t("quickNotes.recordings.play")}
+        title={playing ? t("quickNotes.recordings.pause") : t("quickNotes.recordings.play")}
+        aria-busy={source.kind === "loading"}
+        onclick={toggle}
+      >
+        {#if source.kind === "loading"}
+          <LoaderCircle class="size-5 animate-spin motion-reduce:animate-none" strokeWidth={1.5} aria-hidden="true" />
+        {:else if playing}
+          <CirclePause class="size-6" strokeWidth={1.5} aria-hidden="true" />
+        {:else}
+          <CirclePlay class="size-6" strokeWidth={1.5} aria-hidden="true" />
+        {/if}
+      </button>
+      <input
+        class="quick-note-recording-seek sound-slider min-w-0 flex-1"
+        type="range"
+        min="0"
+        max={durationMs}
+        step="100"
+        value={positionMs}
+        style:--sound-slider-end={`${progress * 100}%`}
+        aria-label={t("quickNotes.recordings.seek")}
+        aria-valuetext={`${formatPlaybackTime(positionMs)} / ${formatPlaybackTime(durationMs)}`}
+        oninput={(event) => void seek(event)}
+      />
+      <span class="w-10 shrink-0 text-right text-xs tabular-nums">{formatPlaybackTime(started ? positionMs : durationMs)}</span>
+    {/if}
+    {#if transcription.kind === "running"}
+      <button class={buttonClass} type="button" aria-label={t("quickNotes.recordings.stopTranscribing")} title={t("quickNotes.recordings.stopTranscribing")} onclick={stopTranscribing}>
+        <Square class="size-4 fill-current" strokeWidth={1.5} aria-hidden="true" />
+      </button>
+    {:else if onTranscript}
+      <QuickNoteTranscribeMenu {buttonClass} {mobileLayout} onChoose={(language) => void transcribe(language)} />
+    {/if}
+    {#if onRemove}
+      <button class={buttonClass} type="button" aria-label={t("quickNotes.recordings.remove")} title={t("quickNotes.recordings.remove")} onclick={onRemove}>
+        <Trash2 class="size-5" strokeWidth={1.5} aria-hidden="true" />
+      </button>
+    {/if}
+  </div>
+  {#if transcription.kind === "running"}
+    <div class="px-2 pt-1 pb-2 [--foreground:currentColor] [--primary:currentColor]">
+      <ProgressBar value={transcription.seconds > 0 && durationMs > 0 ? transcription.seconds * 1000 / durationMs : null} label={t("quickNotes.recordings.transcribing")} />
+    </div>
+  {:else if transcription.kind === "failed"}
+    {@const { reason, language } = transcription}
+    <div class={["flex items-center text-xs", mobileLayout ? "gap-1" : "gap-1.5"]}>
+      <span class="min-w-0 flex-1 px-2 py-1" role={reason === "no_speech" ? "status" : "alert"}>{transcriptionFailure(reason)}</span>
+      {#if reason !== "no_speech" && reason !== "unavailable"}
+        <button class={buttonClass} type="button" aria-label={t("common.retry")} title={t("common.retry")} onclick={() => void transcribe(language)}>
+          <RotateCcw class="size-4" strokeWidth={1.5} aria-hidden="true" />
+        </button>
       {/if}
-    </button>
-    <input
-      class="quick-note-recording-seek sound-slider min-w-0 flex-1"
-      type="range"
-      min="0"
-      max={durationMs}
-      step="100"
-      value={positionMs}
-      style:--sound-slider-end={`${progress * 100}%`}
-      aria-label={t("quickNotes.recordings.seek")}
-      aria-valuetext={`${formatPlaybackTime(positionMs)} / ${formatPlaybackTime(durationMs)}`}
-      oninput={(event) => void seek(event)}
-    />
-    <span class="w-10 shrink-0 text-right text-xs tabular-nums">{formatPlaybackTime(started ? positionMs : durationMs)}</span>
-  {/if}
-  {#if onRemove}
-    <button class={buttonClass} type="button" aria-label={t("quickNotes.recordings.remove")} title={t("quickNotes.recordings.remove")} onclick={onRemove}>
-      <Trash2 class="size-5" strokeWidth={1.5} aria-hidden="true" />
-    </button>
+      <button class={buttonClass} type="button" aria-label={t("common.close")} title={t("common.close")} onclick={() => { transcription = { kind: "idle" }; }}>
+        <X class="size-4" strokeWidth={1.5} aria-hidden="true" />
+      </button>
+    </div>
   {/if}
 </div>
 

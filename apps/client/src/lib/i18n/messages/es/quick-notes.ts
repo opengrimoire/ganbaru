@@ -202,6 +202,12 @@ export const quickNotes = {
     unavailable: "Esta grabación aún no ha llegado desde tu otro dispositivo",
     count: (count: number) => count === 1 ? "1 grabación" : `${count} grabaciones`,
     limit: (count: number) => `Una nota puede tener hasta ${count} grabaciones`,
+    transcribe: "Transcribir la grabación",
+    spokenLanguage: "Idioma hablado",
+    transcribing: "Transcribiendo la grabación",
+    stopTranscribing: "Detener la transcripción",
+    transcribeFailed: "No se pudo transcribir esta grabación",
+    noSpeech: "No se oyó ninguna voz en esta grabación",
     reason: {
       unavailable: "La grabación de audio no está disponible en este dispositivo",
       denied: "Permite el acceso al micrófono para grabar audio",

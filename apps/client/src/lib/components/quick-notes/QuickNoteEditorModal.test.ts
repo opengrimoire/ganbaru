@@ -3,8 +3,11 @@
 import { flushSync, mount, unmount, type ComponentProps } from "svelte";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createQuickNote, getQuickNote, QuickNoteWriteError, updateQuickNote } from "$lib/api/quick-notes";
+import { startDictation, transcribeRecording } from "$lib/api/dictation";
+import { DictationError, type DictationMessage, type DictationWord } from "$lib/dictation/types";
 import type { Drawing } from "$lib/quick-notes/drawing";
-import { QUICK_NOTE_IMAGE_LIMIT, type QuickNote, type QuickNoteImage } from "$lib/quick-notes/types";
+import { getDictation } from "$lib/stores/dictation.svelte";
+import { QUICK_NOTE_IMAGE_LIMIT, type QuickNote, type QuickNoteImage, type QuickNoteRecording } from "$lib/quick-notes/types";
 import { lightTheme } from "$lib/themes";
 import QuickNoteEditorModal from "./QuickNoteEditorModal.svelte";
 
@@ -13,7 +16,10 @@ vi.mock("$lib/api/quick-notes", async (importOriginal) => ({
   createQuickNote: vi.fn(),
   getQuickNote: vi.fn(),
   updateQuickNote: vi.fn(),
+  saveQuickNoteChecklist: vi.fn(async (_noteId: string, _base: unknown, items: unknown) => items),
 }));
+
+vi.mock("$lib/api/dictation", () => ({ startDictation: vi.fn(), transcribeRecording: vi.fn() }));
 
 const { readDrawing } = vi.hoisted(() => ({ readDrawing: vi.fn() }));
 
@@ -519,5 +525,94 @@ describe("QuickNoteEditorModal", () => {
       await settle();
       expect(drawingEditor()).not.toBeNull();
     });
+  });
+});
+
+describe("QuickNoteEditorModal voice", () => {
+  beforeEach(() => vi.stubGlobal("CSS", { escape: (value: string) => value }));
+
+  const recording: QuickNoteRecording = { sha256: "b".repeat(64), contentType: "audio/ogg", byteSize: 20, durationMs: 4_000 };
+
+  function words(...texts: string[]): DictationWord[] {
+    return texts.map((text, index) => ({ text, join: false, start: index * 0.4, end: index * 0.4 + 0.3 }));
+  }
+
+  async function settle(): Promise<void> {
+    await vi.advanceTimersByTimeAsync(0);
+    flushSync();
+  }
+
+  async function transcribe(): Promise<void> {
+    buttonWithLabel("Transcribe recording").click();
+    await settle();
+    buttonWithText("Español").click();
+    await settle();
+  }
+
+  it("adds the text of a recording to the body and keeps the audio", async () => {
+    vi.mocked(updateQuickNote).mockResolvedValue({ ...note, revision: 2 });
+    vi.mocked(transcribeRecording).mockResolvedValue(words("Comprar", "pan."));
+    mountEditor({ note: { ...note, recordings: [recording], runs: [{ content: "Hoy", bold: false, italic: false, underline: false }] } });
+    await transcribe();
+    expect(vi.mocked(transcribeRecording).mock.calls[0]?.slice(0, 2)).toEqual([recording, "es"]);
+    expect(body().textContent?.replaceAll("\n", "|")).toContain("Comprar pan.");
+    expect(buttonWithLabel("Play recording")).toBeTruthy();
+    buttonWithLabel("Undo editing").click();
+    await settle();
+    expect(body().textContent).not.toContain("Comprar");
+  });
+
+  it("adds the text of a recording to a checklist as an item", async () => {
+    vi.mocked(transcribeRecording).mockResolvedValue(words("Pan."));
+    mountEditor({ note: { ...note, recordings: [recording], checklist: [{ id: "a", text: "Leche", checked: false }] } });
+    await transcribe();
+    expect([...document.querySelectorAll<HTMLTextAreaElement>("[data-checklist-item] textarea")].map((item) => item.value)).toEqual(["Leche", "Pan."]);
+  });
+
+  it("stops a transcription, and offers another try after a failure", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let signal: AbortSignal | undefined;
+    vi.mocked(transcribeRecording).mockImplementationOnce((_recording, _language, _progress, control) => {
+      signal = control;
+      return new Promise(() => undefined);
+    });
+    mountEditor({ note: { ...note, recordings: [recording] } });
+    await transcribe();
+    buttonWithLabel("Stop transcribing").click();
+    flushSync();
+    expect(signal?.aborted).toBe(true);
+
+    vi.mocked(transcribeRecording).mockRejectedValueOnce(new DictationError("failed", "broken"));
+    await transcribe();
+    expect(target.textContent).toContain("This recording could not be transcribed");
+    vi.mocked(transcribeRecording).mockResolvedValueOnce(words("Hola."));
+    buttonWithLabel("Retry").click();
+    await settle();
+    expect(body().textContent).toContain("Hola.");
+  });
+
+  it("dictates into a new item of a checklist and stops on Escape before the note closes", async () => {
+    let send: (message: DictationMessage) => void = () => undefined;
+    vi.mocked(startDictation).mockImplementation(async (_language, _web, onMessage) => {
+      send = onMessage;
+      return { setLanguage: async () => undefined, finish: async () => { onMessage({ kind: "finished" }); }, cancel: () => undefined };
+    });
+    const onClose = vi.fn();
+    mountEditor({ onClose, note: { ...note, checklist: [{ id: "a", text: "Milk", checked: true }] } });
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    buttonWithLabel("Dictate").click();
+    await settle();
+    await vi.advanceTimersByTimeAsync(300);
+    flushSync();
+    expect(getDictation().phase.kind).toBe("listening");
+    const items = [...document.querySelectorAll<HTMLTextAreaElement>("[data-checklist-item] textarea")];
+    expect(items.map((item) => item.value).sort()).toEqual(["", "Milk"]);
+    expect(document.activeElement).toBe(items.find((item) => item.value === ""));
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(getDictation().phase.kind).toBe("idle");
+    expect(onClose).not.toHaveBeenCalled();
+    send({ kind: "level", level: 0 });
   });
 });

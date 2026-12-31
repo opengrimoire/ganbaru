@@ -125,11 +125,7 @@ pub(crate) fn inspect_media(
     let file_size_bytes = i64::try_from(metadata.len())
         .map_err(|_| format!("'{relative_path}' is too large to catalog"))?;
     let modified_at_ms = modified_at_ms(&metadata);
-    let extension = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
+    let extension = lowercase_extension(&path);
     let media_kind = media_kind(&extension);
     let mut metadata_issues = Vec::new();
     let duration_ms = match duration_ms(&path, media_kind, &extension) {
@@ -162,6 +158,19 @@ pub(crate) fn inspect_media(
         lightweight_fingerprint: lightweight_fingerprint(&path, metadata.len())?,
         metadata_issue: (!metadata_issues.is_empty()).then(|| metadata_issues.join(" ")),
     })
+}
+
+/// Reads the length that the container of a cataloged media file names, without decoding it.
+pub(super) fn resolve_duration_ms(root: &Path, relative_path: &str) -> Result<Option<i64>, String> {
+    let path = join_relative(root, relative_path)?;
+    read_container_duration_ms(&path, &lowercase_extension(&path))
+}
+
+fn lowercase_extension(path: &Path) -> String {
+    path.extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
 }
 
 /// Finds the cover of a media file that is already cataloged.
@@ -275,23 +284,25 @@ fn lightweight_fingerprint(path: &Path, file_size: u64) -> Result<String, String
 }
 
 fn duration_ms(path: &Path, kind: MusicMediaKind, extension: &str) -> Result<Option<i64>, String> {
-    let file = File::open(path).map_err(|error| format!("metadata open failed: {error}"))?;
-    let decoder = match Decoder::try_from(file) {
-        Ok(decoder) => decoder,
-        Err(_) if kind == MusicMediaKind::Video => {
-            return read_container_duration_ms(path, extension);
-        }
-        Err(error) => {
-            return Err(format!("audio metadata could not be decoded: {error}"));
-        }
+    let is_video = kind == MusicMediaKind::Video;
+    // The decoder knows only the sound of a video, and few of its containers.
+    let container = if is_video {
+        read_container_duration_ms(path, extension)
+    } else {
+        Ok(None)
     };
-    let decoded = decoder
-        .total_duration()
-        .and_then(|duration| i64::try_from(duration.as_millis()).ok());
-    if decoded.is_none() && kind == MusicMediaKind::Video {
-        return read_container_duration_ms(path, extension);
+    if matches!(container, Ok(Some(_))) {
+        return container;
     }
-    Ok(decoded)
+    let file = File::open(path).map_err(|error| format!("metadata open failed: {error}"))?;
+    match Decoder::try_from(file) {
+        Ok(decoder) => match decoder.total_duration() {
+            Some(duration) => Ok(i64::try_from(duration.as_millis()).ok()),
+            None => container,
+        },
+        Err(_) if is_video => container,
+        Err(error) => Err(format!("audio metadata could not be decoded: {error}")),
+    }
 }
 
 fn media_kind(extension: &str) -> MusicMediaKind {

@@ -1,7 +1,7 @@
-import { readVideoStill } from "$lib/api/media-player";
+import { readVideoStill, type VideoStillSize } from "$lib/api/media-player";
 import { BUILD_PLATFORM } from "$lib/platform";
 
-const STILL_MAX_WIDTH_PX = 640;
+const STILL_MAX_WIDTH_PX: Readonly<Record<VideoStillSize, number>> = { small: 192, large: 640 };
 /** The first frames of a video are often black, so the still comes from a little later. */
 const STILL_POSITION_SHARE = 0.1;
 const STILL_MAX_POSITION_S = 30;
@@ -40,14 +40,19 @@ export function loadMusicVideoStill(
   path: string,
   hold: () => Promise<HeldFile>,
   signal: AbortSignal,
+  size: VideoStillSize = "large",
 ): Promise<MusicVideoStill | null> {
   // WebKitGTK draws noise for a frame that a graphics card decoded, so the backend reads it on Linux.
-  return BUILD_PLATFORM === "linux" ? readBackendStill(path, signal) : captureVideoStill(hold, signal);
+  return BUILD_PLATFORM === "linux" ? readBackendStill(path, signal, size) : captureVideoStill(hold, signal, size);
 }
 
 /** Shows the frame that the backend read. */
-export async function readBackendStill(path: string, signal: AbortSignal): Promise<MusicVideoStill | null> {
-  const source = await readVideoStill(path);
+export async function readBackendStill(
+  path: string,
+  signal: AbortSignal,
+  size: VideoStillSize = "large",
+): Promise<MusicVideoStill | null> {
+  const source = await readVideoStill(path, size);
   if (source === null || signal.aborted) return null;
   const picture = new Image();
   picture.alt = "";
@@ -61,6 +66,7 @@ export async function readBackendStill(path: string, signal: AbortSignal): Promi
 export async function captureVideoStill(
   hold: () => Promise<HeldFile>,
   signal: AbortSignal,
+  size: VideoStillSize = "large",
 ): Promise<MusicVideoStill | null> {
   const file = await hold();
   const video = document.createElement("video");
@@ -70,7 +76,7 @@ export async function captureVideoStill(
     video.playsInline = true;
     video.preload = "auto";
     await decodeStillFrame(video, file.url, signal);
-    return signal.aborted ? null : drawStill(video);
+    return signal.aborted ? null : drawStill(video, STILL_MAX_WIDTH_PX[size]);
   } finally {
     video.removeAttribute("src");
     video.load();
@@ -109,10 +115,10 @@ function decodeStillFrame(video: HTMLVideoElement, src: string, signal: AbortSig
   });
 }
 
-function drawStill(video: HTMLVideoElement): MusicVideoStill | null {
+function drawStill(video: HTMLVideoElement, maxWidthPx: number): MusicVideoStill | null {
   const { videoWidth, videoHeight } = video;
   if (video.readyState < HAVE_CURRENT_DATA || videoWidth === 0 || videoHeight === 0) return null;
-  const scale = Math.min(1, STILL_MAX_WIDTH_PX / videoWidth);
+  const scale = Math.min(1, maxWidthPx / videoWidth);
   const picture = document.createElement("canvas");
   picture.width = Math.max(1, Math.round(videoWidth * scale));
   picture.height = Math.max(1, Math.round(videoHeight * scale));

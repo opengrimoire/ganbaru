@@ -40,7 +40,9 @@ pub(crate) async fn media_player_probe(
 pub(crate) async fn music_video_still(
     app: tauri::AppHandle,
     path: String,
+    size: ganbaru_music_player::video_still::VideoStillSize,
 ) -> Result<Option<String>, String> {
+    let cache_dir = super::handles::cache_dir(&app)?;
     let video = tauri::async_runtime::spawn_blocking(move || {
         super::handles::authorize(
             &app,
@@ -51,9 +53,7 @@ pub(crate) async fn music_video_still(
     })
     .await
     .map_err(|error| format!("video still task failed: {error}"))??;
-    let picture = ganbaru_music_player::video_still::read_video_still(&video).await?;
-    Ok(picture
-        .map(|jpeg| ganbaru_music_services::artwork_files::image_data_url("image/jpeg", &jpeg)))
+    ganbaru_music_services::video_stills::video_still(&cache_dir, &video, size).await
 }
 
 /// Inspect a selected document without mutating decoder or session state.

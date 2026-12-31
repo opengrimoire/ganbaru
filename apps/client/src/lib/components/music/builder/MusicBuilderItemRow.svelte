@@ -77,7 +77,7 @@
 >
   <button
     type="button"
-    class={cn("absolute inset-0 z-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring", youtubeArtwork && "music-youtube-play-target")}
+    class="absolute inset-0 z-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
     onclick={() => onTogglePlayback(item)}
     disabled={starting}
     aria-label={starting ? t("music.builder.loading") : playing ? t("music.pause") : t("music.play")}
@@ -85,7 +85,7 @@
   ></button>
   <span class={cn("music-builder-artwork pointer-events-none relative z-1", youtubeArtwork && "music-builder-artwork-youtube")}>
     <MusicArtworkThumbnail {item} {bindings} />
-    {#if !youtubeArtwork}<span class:playing={playing || starting} class="music-builder-play-overlay">{#if starting}<LoaderCircle size={14} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />{:else if playing}<Pause size={14} fill="currentColor" strokeWidth={1.5} />{:else}<Play size={14} fill="currentColor" strokeWidth={1.5} />{/if}</span>{/if}
+    <span class:playing={playing || starting} class="music-builder-play-overlay">{#if starting}<LoaderCircle size={14} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />{:else if playing}<Pause size={14} fill="currentColor" strokeWidth={1.5} />{:else}<Play size={14} fill="currentColor" strokeWidth={1.5} />{/if}</span>
   </span>
 
   <div class="pointer-events-none relative z-1 grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(5rem,0.65fr)] items-center gap-3 text-left max-[470px]:grid-cols-1 max-[470px]:gap-0.5">
@@ -110,7 +110,6 @@
   </div>
 
   <div class="pointer-events-none relative z-1 flex shrink-0 items-center gap-1.5">
-    {#if youtubeArtwork}<span class="row-status" aria-hidden="true">{#if starting}<LoaderCircle size={16} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />{:else if playing}<Pause size={14} fill="currentColor" strokeWidth={1.5} />{:else}<Play size={14} fill="currentColor" strokeWidth={1.5} />{/if}</span>{/if}
     {#if availabilityTone !== "neutral"}
       <span
         class={cn("row-status", availabilityTone === "danger" ? "row-status-danger" : "row-status-warning")}
@@ -124,7 +123,6 @@
 
 <style>
   .music-builder-row {
-    --music-youtube-artwork-width: calc(2.75rem * 16 / 9);
     display: flex;
     position: relative;
     height: 4rem;
@@ -137,10 +135,9 @@
     transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
   }
   .music-builder-row:hover { background: color-mix(in srgb, var(--accent) 55%, transparent); }
-  .music-youtube-play-target { left: calc(0.45rem + var(--music-youtube-artwork-width) + 0.65rem); }
   .music-builder-row-playing { background: color-mix(in srgb, var(--primary) 7%, transparent); }
   .music-builder-artwork { position: relative; display: grid; height: 2.75rem; width: 2.75rem; flex: none; place-items: center; overflow: hidden; border-radius: 0.65rem; background: linear-gradient(145deg, color-mix(in srgb, var(--primary) 13%, var(--secondary)), var(--secondary)); color: var(--muted-foreground); }
-  .music-builder-artwork-youtube { width: var(--music-youtube-artwork-width); }
+  .music-builder-artwork-youtube { width: calc(2.75rem * 16 / 9); }
   .music-builder-play-overlay { position: absolute; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--background) 55%, transparent); color: var(--foreground); opacity: 0; transition: opacity 120ms ease; }
   .music-builder-play-overlay.playing { opacity: 1; }
   .music-builder-row:hover .music-builder-play-overlay, .music-builder-row:focus-within .music-builder-play-overlay { opacity: 1; }

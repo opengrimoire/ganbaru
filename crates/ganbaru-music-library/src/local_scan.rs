@@ -2,8 +2,9 @@
 //!
 //! A refresh writes portable item and location values only when the location is new or this
 //! device observed a different size or modification time, and each write skips values that are
-//! already stored. Device observations (availability, size, modification time, generation, and
-//! artwork identity) update without changing `updated_at_ms` or `version`.
+//! already stored. An unchanged file still fills in a length that the library does not hold.
+//! Device observations (availability, size, modification time, generation, and artwork identity)
+//! update without changing `updated_at_ms` or `version`.
 
 use sqlx::{Sqlite, Transaction};
 
@@ -114,25 +115,63 @@ pub async fn record_unchanged_location(
     Ok(true)
 }
 
-/// Returns whether the stored cover of the item at `relative_path` is embedded in its file.
-pub async fn has_embedded_artwork(
+/// Which details of an unchanged file the library already holds.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct StoredDetails {
+    /// Whether the stored cover is embedded in the file.
+    pub embedded_artwork: bool,
+    pub duration: bool,
+}
+
+/// Returns which details are stored for the item at `relative_path`.
+pub async fn stored_details(
     transaction: &mut Transaction<'_, Sqlite>,
     root_id: &str,
     relative_path: &str,
-) -> MusicLibraryResult<bool> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (
-            SELECT 1 FROM music_local_locations AS location
-            JOIN music_library_items AS item ON item.id = location.item_id
-            WHERE location.root_id = ? AND location.relative_path = ?
-              AND item.original_artwork_identity LIKE 'embedded:%'
-         )",
+) -> MusicLibraryResult<StoredDetails> {
+    let row: Option<(bool, bool)> = sqlx::query_as(
+        "SELECT COALESCE(item.original_artwork_identity LIKE 'embedded:%', 0),
+                item.duration_ms IS NOT NULL
+         FROM music_local_locations AS location
+         JOIN music_library_items AS item ON item.id = location.item_id
+         WHERE location.root_id = ? AND location.relative_path = ?",
     )
     .bind(root_id)
     .bind(relative_path)
-    .fetch_one(&mut **transaction)
+    .fetch_optional(&mut **transaction)
     .await
-    .map_err(|error| MusicLibraryError::database("load stored music cover", error))
+    .map_err(|error| MusicLibraryError::database("load stored music details", error))?;
+    Ok(row
+        .map(|(embedded_artwork, duration)| StoredDetails {
+            embedded_artwork,
+            duration,
+        })
+        .unwrap_or_default())
+}
+
+/// Stores the length of the item at `relative_path` when the library holds none.
+pub async fn record_missing_duration(
+    transaction: &mut Transaction<'_, Sqlite>,
+    root_id: &str,
+    relative_path: &str,
+    duration_ms: i64,
+    updated_at_ms: i64,
+) -> MusicLibraryResult<()> {
+    sqlx::query(
+        "UPDATE music_library_items
+         SET duration_ms = ?, updated_at_ms = ?, version = version + 1
+         WHERE id = (SELECT item_id FROM music_local_locations
+                     WHERE root_id = ? AND relative_path = ?)
+           AND duration_ms IS NULL",
+    )
+    .bind(duration_ms)
+    .bind(updated_at_ms)
+    .bind(root_id)
+    .bind(relative_path)
+    .execute(&mut **transaction)
+    .await
+    .map_err(|error| MusicLibraryError::database("record music length", error))?;
+    Ok(())
 }
 
 /// Stores the cover this device found for the item at `relative_path`, when it differs.
@@ -200,6 +239,16 @@ pub async fn persist_scanned_file(
             values.artwork_identity,
         )
         .await?;
+        if let Some(duration_ms) = values.duration_ms {
+            record_missing_duration(
+                transaction,
+                root_id,
+                values.relative_path,
+                duration_ms,
+                updated_at_ms,
+            )
+            .await?;
+        }
         return Ok(LocalScanOutcome::Unchanged);
     }
     let item_id = creatable_key(

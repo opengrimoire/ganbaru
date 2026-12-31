@@ -1,4 +1,5 @@
-//! Bounded device-local cache of the pictures that online music services publish.
+//! Bounded device-local cache of the pictures that online music services publish, and of other
+//! pictures that this device can make again.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::header::CONTENT_TYPE;
@@ -19,7 +20,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(6);
 static CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
 static TEMPORARY_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-/// Cache of the pictures of one service, in a directory of its own.
+/// Cache of the pictures of one kind, in a directory of its own.
 pub struct PictureCache {
     /// Names the pictures in errors.
     label: &'static str,
@@ -33,7 +34,7 @@ pub struct PictureCache {
 }
 
 impl PictureCache {
-    /// Describes a cache that downloads at most `parallel_requests` pictures at once.
+    /// Describes a cache that loads at most `parallel_requests` pictures at once.
     pub const fn new(
         label: &'static str,
         directory: &'static str,
@@ -60,6 +61,18 @@ impl PictureCache {
         stem: &str,
         urls: Vec<Url>,
     ) -> Result<Option<String>, String> {
+        let load = async { self.fetch_first(client()?, urls).await };
+        self.data_url_or_load(cache_dir, stem, load).await
+    }
+
+    /// Returns a picture as a data URL, from the cache or else from `load`, which runs only when
+    /// the cache holds none. The arguments follow [`Self::data_url`]. `load` gives a complete JPEG.
+    pub async fn data_url_or_load(
+        &self,
+        cache_dir: &Path,
+        stem: &str,
+        load: impl Future<Output = Result<Option<Vec<u8>>, String>>,
+    ) -> Result<Option<String>, String> {
         let directory = cache_dir.join(self.directory);
         tokio::fs::create_dir_all(&directory)
             .await
@@ -77,9 +90,12 @@ impl PictureCache {
             if let Some(bytes) = self.cached(&path).await? {
                 bytes
             } else {
-                let Some(bytes) = self.fetch_first(client()?, urls).await? else {
+                let Some(bytes) = load.await? else {
                     return Ok(None);
                 };
+                if !is_valid_jpeg(&bytes) {
+                    return Err(self.error("load", "the image is not a complete JPEG"));
+                }
                 self.save(&path, &bytes).await?;
                 self.maybe_prune(&directory, true).await?;
                 bytes
@@ -173,9 +189,6 @@ impl PictureCache {
                 return Ok(None);
             }
             bytes.extend_from_slice(&chunk);
-        }
-        if !is_valid_jpeg(&bytes) {
-            return Err(self.error("load", "the image is not a complete JPEG"));
         }
         Ok(Some(bytes))
     }

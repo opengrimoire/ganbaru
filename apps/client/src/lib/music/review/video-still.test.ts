@@ -43,7 +43,7 @@ describe("readBackendStill", () => {
   it("shows the frame that the backend read in the shape of the video", async () => {
     readVideoStill.mockResolvedValue("data:image/jpeg;base64,AAAA");
     const still = await readBackendStill("/Music/clip.webm", new AbortController().signal);
-    expect(readVideoStill).toHaveBeenCalledWith("/Music/clip.webm");
+    expect(readVideoStill).toHaveBeenCalledWith("/Music/clip.webm", "large");
     expect(still?.picture.getAttribute("src")).toBe("data:image/jpeg;base64,AAAA");
     expect(still?.ratio).toBeCloseTo(4 / 3);
   });
@@ -100,6 +100,16 @@ describe("captureVideoStill", () => {
     expect([still?.picture.width, still?.picture.height]).toEqual([640, 360]);
     expect(video.hasAttribute("src")).toBe(false);
     expect(release).toHaveBeenCalledOnce();
+  });
+
+  it("draws a list row's frame smaller than the one of the player", async () => {
+    const loading = captureVideoStill(async () => ({ url: "http://media/clip", release }), new AbortController().signal, "small");
+    await vi.waitFor(() => expect(video.hasAttribute("src")).toBe(true));
+    decode(1280, 720);
+    video.dispatchEvent(new Event("seeked"));
+
+    const still = await loading;
+    expect([still?.picture.width, still?.picture.height]).toEqual([192, 108]);
   });
 
   it("returns no still for a file that does not decode", async () => {

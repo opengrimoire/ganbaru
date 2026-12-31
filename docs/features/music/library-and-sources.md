@@ -18,6 +18,7 @@ The user selects a folder, and the app scans supported audio and video files wit
 The library stores a stable root plus a relative location and file metadata, to detect moved, missing, changed, or ambiguous media. Refresh keeps user-authored title, artist, album, artwork, review, snooze, and playlist choices when it can still establish identity.
 
 - Refresh is incremental on desktop and Android. A file whose stored size and modification time both match is only marked as seen. Only new or changed files are inspected and rewritten.
+- On desktop, a refresh also reads the duration of an unchanged file that has none stored.
 - On desktop, a refresh looks again for a cover for unchanged files without an embedded one, because nearby images can change.
 - Missing files stay visible with a repair path. Relinking previews its effect, can be cancelled, and never silently binds ambiguous matches.
 

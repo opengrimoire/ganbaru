@@ -117,7 +117,9 @@ jobs:
     if: github.event_name != 'release'
     name: build android
     runs-on: ubuntu-22.04
-    timeout-minutes: 120
+    # Tauri packages the APK and the AAB one after the other, and compiles the app for every
+    # architecture each time. That takes about two hours.
+    timeout-minutes: 180
     permissions:
       contents: read
     outputs:

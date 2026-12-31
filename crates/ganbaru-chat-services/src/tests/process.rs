@@ -242,6 +242,8 @@ fn provider_process_drop_force_cleans_a_hung_descendant_tree() {
     });
 }
 
+/// Whether the process still executes. A killed process reads as a zombie (`Z`), then for a moment
+/// as dead (`X`) while its parent collects it.
 #[cfg(target_os = "linux")]
 fn process_is_running(process_id: i32) -> bool {
     let Ok(stat) = fs::read_to_string(format!("/proc/{process_id}/stat")) else {
@@ -249,7 +251,7 @@ fn process_is_running(process_id: i32) -> bool {
     };
     stat.rsplit_once(") ")
         .and_then(|(_, suffix)| suffix.chars().next())
-        .is_some_and(|state| state != 'Z')
+        .is_some_and(|state| !matches!(state, 'Z' | 'X'))
 }
 
 #[cfg(not(target_os = "linux"))]

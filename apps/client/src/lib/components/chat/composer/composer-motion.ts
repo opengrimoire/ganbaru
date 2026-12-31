@@ -60,7 +60,7 @@ export class ComposerMotion {
 
   /**
    * @param box The composer box, whose bottom edge stays in place.
-   * @param text The element that holds the text, inside the box.
+   * @param text The element that holds the text, inside the box. Its padding places the text.
    * @param surface The upper part of the painted surface. It reaches `--composer-surface-reach` further down than it
    *   shows, so it leaves no gap while it is above its place.
    */
@@ -120,6 +120,12 @@ export class ComposerMotion {
   #measure(): ComposerRest {
     const box = this.#box.getBoundingClientRect();
     const text = this.#text.getBoundingClientRect();
-    return { height: box.height, textLeft: text.left - box.left, textTop: box.bottom - text.top };
+    // Padding inside the element keeps the text clear of the controls, so the edges of the element say nothing about it.
+    const { paddingLeft, paddingTop } = getComputedStyle(this.#text);
+    return {
+      height: box.height,
+      textLeft: text.left + Number.parseFloat(paddingLeft) - box.left,
+      textTop: box.bottom - text.top - Number.parseFloat(paddingTop),
+    };
   }
 }

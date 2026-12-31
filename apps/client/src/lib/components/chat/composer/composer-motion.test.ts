@@ -6,7 +6,10 @@ import { ComposerMotion, composerTextPath, type ComposerRest } from "./composer-
 const row: ComposerRest = { height: 54, textLeft: 57, textTop: 38 };
 const full: ComposerRest = { height: 94, textLeft: 21, textTop: 77 };
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  document.body.replaceChildren();
+});
 
 /** Return the horizontal and vertical offsets of a path, in CSS pixels. */
 function offsets(path: readonly string[]): { x: number; y: number }[] {
@@ -47,7 +50,11 @@ function composerAt(start: ComposerRest) {
   surface.animate = animateSurface;
   text.animate = animateText;
   box.getBoundingClientRect = () => new DOMRect(8, 600 - rest.height, 344, rest.height);
-  text.getBoundingClientRect = () => new DOMRect(8 + rest.textLeft, 600 - rest.textTop, 200, 21);
+  // The text element spans the box in both layouts, and only its padding moves the text.
+  const placeText = () => { text.style.padding = `10px 0 0 ${rest.textLeft}px`; };
+  placeText();
+  document.body.append(text);
+  text.getBoundingClientRect = () => new DOMRect(8, 590 - rest.textTop, 344, 31);
   return {
     motion: new ComposerMotion(box, text, surface),
     surface,
@@ -57,7 +64,7 @@ function composerAt(start: ComposerRest) {
     onStart: vi.fn(),
     /** Run the callbacks of the next frame. */
     paint() { for (const callback of frames.splice(0)) callback(0); },
-    resize(next: ComposerRest) { rest = next; },
+    resize(next: ComposerRest) { rest = next; placeText(); },
     observe: () => observed(),
   };
 }

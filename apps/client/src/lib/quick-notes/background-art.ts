@@ -887,47 +887,127 @@ function bookShelf(): QuickNoteBackgroundShape[] {
   return [...covers.map((d, index) => ({ d, tone: BOOK_TONES[index] })), { d: marks, tone: 0.09 }];
 }
 
-/** The middle and the radius of the black hole in the science scene. */
-const HOLE_X = 236;
-const HOLE_Y = 194;
-const HOLE_RADIUS = 56;
-/** How far to the side of the hole its light is drawn bent. Beyond that, it runs straight. */
-const BENT_LIGHT = [15, 30, 44, 56, 66, 75, 83, 91, 99, 108, 118, 130, 145, 165, 200, 250, 320, 430, 600, 900];
+/** The level of the straight helix in the science scene, the length of half a turn, and the reach of its strands. */
+const HELIX = { level: 262, halfTurn: 38, reach: 15, strand: 2.1, rungs: 5 } as const;
+/** The spiral that the helix winds into: how far from its middle it starts and ends, and how steeply it closes. */
+const GALAXY = { x: 262, start: 104, end: 7, pitch: radians(12), bend: 130, step: 3 } as const;
+/** The turn between one star and the next, which spreads them like the seeds of a sunflower. */
+const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+const STARS = 560;
+const STAR_SPACING = 5.4;
+const STARS_REACH = 135;
 
-/**
- * A ray of light that the hole bends around itself: it runs `far` from the level of the hole, and
- * rises to `near` from its middle where it passes it.
- */
-interface BentRay {
-  near: number;
-  far: number;
+/** A place on the axis of the helix, its size against the straight part, and the half turns made before it. */
+interface HelixPlace {
+  at: Point;
+  across: Point;
+  size: number;
+  twist: number;
 }
 
-/**
- * How far from the level of the hole a ray is at `across` from its middle. The ray follows a streamline
- * around a cylinder, with a pull that fades faster than in a real flow, so the light closes into a ring.
- */
-function rayHeight(across: number, { near, far }: BentRay): number {
-  const pull = near ** 3 * (near - far);
-  let low = Math.sqrt(Math.max(0, Math.sqrt(pull) - across ** 2));
-  let high = near + 1;
-  for (let step = 0; step < 24; step++) {
-    const height = (low + high) / 2;
-    if (height * (1 - pull / (across ** 2 + height ** 2) ** 2) < far) low = height;
-    else high = height;
+/** The axis of the helix from where it leaves the straight part to the middle of the galaxy. */
+function galaxyAxis(): HelixPlace[] {
+  const places: HelixPlace[] = [{ at: [0, 0], across: [0, 1], size: 1, twist: 0 }];
+  let [x, y, heading, twist] = [0, 0, 0, 0];
+  for (let way = 0; ; way += GALAXY.step) {
+    const radius = GALAXY.start - Math.sin(GALAXY.pitch) * Math.max(0, way - GALAXY.bend / 2);
+    if (radius < GALAXY.end) break;
+    const bent = Math.min(1, way / GALAXY.bend);
+    heading -= bent * bent * (3 - 2 * bent) * Math.cos(GALAXY.pitch) * GALAXY.step / radius;
+    x += Math.cos(heading) * GALAXY.step;
+    y += Math.sin(heading) * GALAXY.step;
+    const size = radius / GALAXY.start;
+    // Each half turn ends exactly on a place, where the strands cross.
+    twist = Math.min(twist + GALAXY.step / (HELIX.halfTurn * size ** 0.75), Math.floor(twist) + 1);
+    places.push({ at: [x, y], across: [-Math.sin(heading), Math.cos(heading)], size, twist });
   }
-  return (low + high) / 2;
+  return places.map((place) => ({ ...place, at: [place.at[0] + GALAXY.x - x, place.at[1] + HELIX.level] }));
 }
 
-/** The light between the hole and a ray over it, and between the hole and a ray under it, across the whole width. */
-function lightAround(over: BentRay, under: BentRay): string {
-  const half = (ray: BentRay, side: 1 | -1): string => {
-    const right = BENT_LIGHT.map((across): Point => [across, rayHeight(across, ray)]);
-    const left = right.map(([across, height]): Point => [-across, height]).reverse();
-    const line = [...left, [0, ray.near] as const, ...right].map(([across, height]): Point => [HOLE_X + across, HOLE_Y - side * height]);
-    return `${smoothLine([[FAR_LEFT, HOLE_Y - side * ray.far], ...line])}V${HOLE_Y}H${HOLE_X + HOLE_RADIUS}A${HOLE_RADIUS} ${HOLE_RADIUS} 0 0 ${side === 1 ? 0 : 1} ${HOLE_X - HOLE_RADIUS} ${HOLE_Y}H${FAR_LEFT}Z`;
-  };
-  return half(over, 1) + half(under, -1);
+/** The point beside a place of the axis, `off` away from it. */
+function besideAxis({ at, across }: HelixPlace, off: number): Point {
+  return [at[0] + across[0] * off, at[1] + across[1] * off];
+}
+
+/** How far from the axis the strands are at a place. */
+function strandReach({ size, twist }: HelixPlace): number {
+  return HELIX.reach * size * Math.sin(Math.PI * twist);
+}
+
+/** One strand over half a turn, on one side of the axis. */
+function strandArc(places: readonly HelixPlace[], side: 1 | -1): string {
+  const edge = (way: 1 | -1): Point[] => places.map((place) => besideAxis(place, side * strandReach(place) + way * HELIX.strand * (0.4 + 0.6 * place.size)));
+  return `${smoothLine(edge(-1))}L${smoothLine(edge(1).reverse()).slice(1)}Z`;
+}
+
+/** One strand over half a turn of the straight helix, which starts at `x` and swings by `reach`. */
+function straightArc(x: number, reach: number): string {
+  const { level, halfTurn, strand } = HELIX;
+  // The control points that bring a cubic curve closest to half a sine wave.
+  const near = halfTurn * 0.3642;
+  const far = halfTurn - near;
+  const swing = fixed(reach * 4 / 3);
+  return `M${fixed(x)} ${fixed(level - strand)}c${fixed(near)} ${swing} ${fixed(far)} ${swing} ${halfTurn} 0v${2 * strand}c${fixed(-near)} ${swing} ${fixed(-far)} ${swing} ${-halfTurn} 0Z`;
+}
+
+/** The stars around the middle of the galaxy: large along the arm opposite the helix, and faint dust between. */
+function galaxyStars(axis: readonly HelixPlace[]): { stars: string; dust: string } {
+  const [x, y] = axis[axis.length - 1].at;
+  const guide = axis[Math.floor(axis.length * 0.6)].at;
+  const guideRadius = Math.hypot(guide[0] - x, guide[1] - y);
+  const guideAngle = Math.atan2(guide[1] - y, guide[0] - x);
+  let stars = "";
+  let dust = "";
+  for (let index = 4; index < STARS; index++) {
+    const radius = STAR_SPACING * Math.sqrt(index);
+    const angle = index * GOLDEN_ANGLE;
+    const star: Point = [x + radius * Math.cos(angle), y + radius * Math.sin(angle)];
+    const light = 1 - radius / STARS_REACH;
+    if (light <= 0 || star[1] > HELIX.level - 22) continue;
+    const inArm = -Math.cos(angle - guideAngle + Math.log(guideRadius / radius) / Math.tan(GALAXY.pitch));
+    if (inArm > 0.45) stars += circle(star[0], star[1], 0.6 + 2.1 * (inArm - 0.45) / 0.55 * (0.35 + 0.65 * light));
+    else if (inArm > -0.55) dust += circle(star[0], star[1], 0.55 + 0.3 * light);
+  }
+  return { stars, dust };
+}
+
+/** A helix that runs across the whole width and winds into the arm of a spiral galaxy. */
+function helixGalaxy(): QuickNoteBackgroundShape[] {
+  const axis = galaxyAxis();
+  const middle = axis[axis.length - 1];
+  const strands = ["", ""];
+  let rungs = "";
+  for (let turn = 0; turn < middle.twist; turn++) {
+    const places = axis.filter(({ twist }) => twist >= turn && twist <= turn + 1);
+    if (places.length < 3) continue;
+    strands[0] += strandArc(places, 1);
+    strands[1] += strandArc(places, -1);
+  }
+  let rung = 1;
+  for (const place of axis) {
+    for (; place.twist >= rung / HELIX.rungs; rung++) {
+      if (rung % HELIX.rungs === 0 || place.size < 0.2) continue;
+      rungs += polyline([besideAxis(place, strandReach(place)), besideAxis(place, -strandReach(place))]);
+    }
+  }
+  let side = -1;
+  for (let x = axis[0].at[0] - HELIX.halfTurn; x > FAR_LEFT; x -= HELIX.halfTurn, side = -side) {
+    strands[0] += straightArc(x, side * HELIX.reach);
+    strands[1] += straightArc(x, -side * HELIX.reach);
+    for (let index = 1; index < HELIX.rungs; index++) {
+      const reach = HELIX.reach * Math.sin(Math.PI * index / HELIX.rungs);
+      rungs += `M${fixed(x + HELIX.halfTurn * index / HELIX.rungs)} ${fixed(HELIX.level - reach)}v${fixed(2 * reach)}`;
+    }
+  }
+  const { stars, dust } = galaxyStars(axis);
+  return [
+    { d: dust, tone: 0.1 },
+    { d: stars, tone: 0.16 },
+    { d: rungs, tone: 0.1, stroke: 1.5 },
+    { d: strands[1], tone: 0.14 },
+    { d: strands[0], tone: 0.21 },
+    { d: circle(middle.at[0], middle.at[1], 5.5), tone: 0.22 },
+  ];
 }
 
 export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, QuickNoteBackgroundScene>> = Object.freeze({
@@ -1086,18 +1166,8 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
     ],
   },
   science: {
-    focus: { x: 130, y: 86, size: 212 },
-    shapes: [
-      // The light of the disk behind the black hole, bent over and under it.
-      { d: lightAround({ near: 150, far: 50 }, { near: 120, far: 44 }), tone: 0.04 },
-      { d: lightAround({ near: 125, far: 33 }, { near: 103, far: 29 }), tone: 0.08 },
-      { d: lightAround({ near: 104, far: 19 }, { near: 88, far: 17 }), tone: 0.13 },
-      { d: lightAround({ near: 87, far: 9.5 }, { near: 73, far: 9.5 }), tone: 0.05 },
-      { d: lightAround({ near: 83, far: 7 }, { near: 70, far: 7 }), tone: 0.23 },
-      { d: circle(HOLE_X, HOLE_Y, 51), tone: 0.15, stroke: 2 },
-      // The disk where it passes in front of the hole.
-      { d: "M172 194Q236 199 300 194V208Q236 218 172 208Z", tone: 0.23 },
-    ],
+    focus: { x: 152, y: 56, size: 224 },
+    shapes: helixGalaxy(),
   },
   art: {
     focus: { x: 122, y: 14, size: 272 },

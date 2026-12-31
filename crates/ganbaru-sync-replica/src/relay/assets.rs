@@ -41,14 +41,18 @@ impl RelaySession<'_> {
         self.referenced_in(&mut conn).await
     }
 
+    /// The assets of the space that travel through the relay, which bulk files never do.
     async fn referenced_in(
         &self,
         conn: &mut SqliteConnection,
     ) -> Result<Vec<AssetRef>, RelayError> {
-        self.engine
+        let mut assets = self
+            .engine
             .space_assets(conn, self.ctx.space)
             .await
-            .map_err(|error| format!("load asset references: {error}").into())
+            .map_err(|error| format!("load asset references: {error}"))?;
+        assets.retain(|asset| !asset.class().bulk);
+        Ok(assets)
     }
 
     /// The relay ids of `assets` the relay holds completely.

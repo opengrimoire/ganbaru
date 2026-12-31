@@ -20,7 +20,7 @@ vi.mock("$lib/api/music-library", async (importOriginal) => ({
 /** Build the playlist data required by the current-track chooser. */
 function playlist(id: string, name: string): MusicPlaylistSummary {
   return {
-    id, name, icon: "music", shuffleEnabled: false, mixEnabled: false, repeatMode: "off",
+    id, name, icon: "music", shuffleEnabled: false, mixEnabled: false, repeatMode: "off", syncFiles: false,
     orderKey: id === "a" ? "a0" : "a1", totalCount: 0, eligibleCount: 0,
     unavailableCount: 0, snoozedCount: 0, localCount: 0, onlineCount: 0, version: 1,
   };

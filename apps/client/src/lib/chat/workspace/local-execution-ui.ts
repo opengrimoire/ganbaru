@@ -33,9 +33,14 @@ export function listenForChatChanges(
   return listen<unknown>("chat://change", (event) => onPayload(event.payload));
 }
 
-/** Subscribes the desktop shell to native changes of organizational Chat rows that name no thread. */
+/**
+ * Subscribes the desktop shell to native changes of organizational Chat rows that name no thread. A payload
+ * reports sent scheduled messages, which the Chat stores follow themselves.
+ */
 export function listenForChatOrganizationChanges(onChange: () => void): Promise<StopChatChangeListener> {
-  return listen<unknown>("chat://organization-change", () => onChange());
+  return listen<unknown>("chat://organization-change", ({ payload }) => {
+    if (payload === null) onChange();
+  });
 }
 
 /** Lazily loads the desktop private scratch inspector. */

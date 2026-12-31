@@ -4,6 +4,7 @@ import { sidecarArtworkRelativePath } from "$lib/music/artwork-identity";
 import { resolveLocalMusicPath } from "$lib/music/platform-paths";
 import {
   localFileSourceFromPath,
+  receivedFileSource,
   spotifyTrackIdFromIdentity,
   spotifyTrackSourceFromId,
   youtubeVideoIdFromIdentity,
@@ -34,9 +35,15 @@ export function projectMusicSourceQueue(
       return [{ itemId: item.id, source: { ...source, title: item.title }, snoozed: item.activeSnoozeCount > 0 }];
     }
     if (item.availability !== "available") return [];
-    if (!item.localRootId || !item.relativePath) return [];
-    const rootPath = bindingPaths.get(item.localRootId);
-    if (!rootPath) return [];
+    const rootPath = item.localRootId ? bindingPaths.get(item.localRootId) : null;
+    if (!rootPath || !item.relativePath) {
+      if (!item.fileReceived) return [];
+      return [{
+        itemId: item.id,
+        source: receivedFileSource(item.relativePath, item.title, item.artworkOverride),
+        snoozed: item.activeSnoozeCount > 0,
+      }];
+    }
     const path = resolveLocalMusicPath(rootPath, item.relativePath);
     const sidecar = sidecarArtworkRelativePath(item.originalArtworkIdentity);
     const sidecarPath = sidecar ? resolveLocalMusicPath(rootPath, sidecar) : null;

@@ -1,3 +1,4 @@
+import { SvelteSet } from "svelte/reactivity";
 import * as chatApi from "$lib/api/chat";
 import * as workingFolderApi from "$lib/api/project-working-folders";
 import type {
@@ -15,7 +16,6 @@ import type {
   ChatMessageRead,
   ChatMessageReference,
   ChatMessageSearchResultRead,
-  ChatScheduledMessageDispatchRead,
   ChatScheduledMessageId,
   ChatScheduledMessageRead,
   ChatAiAgentRead,
@@ -258,7 +258,7 @@ export class ChatStore {
   /** The channel or direct conversation this pane shows, the one owner of which of them is shown. */
   private selectedTarget = $state.raw<ChatPaneTarget | null>(null);
   agentIdentities = $derived([...this.agents, ...this.archivedAgents]);
-  /** The agents whose provider stopped offering their model, whose names say so where they are listed or picked. */
+  /** The agents whose account does not offer their model, which say so where they are listed or picked. */
   agentsWithoutModel = $derived(agentsWithoutModel(this.agentIdentities, this.settings));
   openReplyThreadId = $state<ChatReplyThreadId | null>(null);
   /**
@@ -275,7 +275,18 @@ export class ChatStore {
   primaryWorkingFolder = $state<ChatProjectPrimaryWorkingFolderRead | null>(null);
   selectedThreadId = $state<ChatThreadId | null>(null);
   selectedExecutionEnvironmentId = $state<string | null>(null);
-  railOpen = $state(true);
+  /** Projects whose channel rail is closed; `null` names Chat with no selected project. */
+  private readonly closedRailProjects = new SvelteSet<string | null>();
+
+  /** Whether the channel rail is open in the selected project, which each project keeps for the window session. */
+  get railOpen(): boolean {
+    return !this.closedRailProjects.has(this.projects.selectedProjectId);
+  }
+
+  set railOpen(open: boolean) {
+    if (open) this.closedRailProjects.delete(this.projects.selectedProjectId);
+    else this.closedRailProjects.add(this.projects.selectedProjectId);
+  }
 
   /** The owner of the workspace panels shown now: the selected channel, or the reply thread shown on its own. */
   get panelScope(): ChatPanelScope | null {
@@ -834,9 +845,15 @@ export class ChatStore {
     return this.threadCollectionController.ensureArchived();
   }
 
+  /**
+   * Brings this pane to project `projectId`: reads its channels unless they are the ones listed, and shows its
+   * remembered channel unless the pane already shows a channel or a direct conversation of the project.
+   */
   syncProjectSelection(projectId: string | null): Promise<void> {
     if (!projectId || !this.loaded) return Promise.resolve();
-    if (this.selectedChannel?.projectId === projectId) return Promise.resolve();
+    if (this.showsChannelOf(projectId) && this.channelNavigationController.hasLoadedProject(projectId)) {
+      return Promise.resolve();
+    }
     if (this.directConversation?.projectId === projectId) return Promise.resolve();
     if (this.projectSelectionProjectId === projectId && this.projectSelectionPromise) {
       return this.projectSelectionPromise;
@@ -852,14 +869,21 @@ export class ChatStore {
     return tracked;
   }
 
+  /** Whether the pane shows a channel of project `projectId`. */
+  private showsChannelOf(projectId: string): boolean {
+    return this.selectedChannel?.projectId === projectId;
+  }
+
   /**
-   * Follows a project selection to that project's remembered channel. A channel or reply thread shown meanwhile,
-   * such as the place a workspace tab restores after selecting its project, wins over the remembered channel.
+   * Follows a project selection to that project's remembered channel. A channel of the project the pane already
+   * shows stays, such as one a workspace tab or a link opened along with its project, and so does a channel or
+   * reply thread shown while the project's channels were read.
    */
   private async performProjectSelection(projectId: string): Promise<void> {
     const channelRequest = this.channelSelectionRequest;
     if (!await this.loadProjectChannels(projectId)) return;
     if (this.projects.selectedProjectId !== projectId || channelRequest !== this.channelSelectionRequest) return;
+    if (this.showsChannelOf(projectId)) return;
     const selected = this.initialChannel(projectId);
     if (selected) await this.selectChannel(selected.id);
     else this.clearSelection();
@@ -961,28 +985,47 @@ export class ChatStore {
     return this.channelNavigationController.loadProject(projectId);
   }
 
-  /** Shows a channel with its conversation, leaving any reply thread this pane showed on its own. */
-  async selectChannel(channelId: ChatChannelId): Promise<void> {
-    return this.showChannel(channelId, null);
+  /**
+   * Shows a channel with its conversation, leaving any reply thread this pane showed on its own.
+   *
+   * @param channelId - The channel to show.
+   * @param onSelected - Runs in the step that selects the channel, so a caller can change what surrounds the channel
+   * along with it. It never runs when a newer selection supersedes this one or the channel cannot be read.
+   */
+  async selectChannel(channelId: ChatChannelId, onSelected?: () => void): Promise<void> {
+    return this.showChannel(channelId, null, onSelected);
   }
 
   /**
    * Shows one reply thread of a channel on its own, as a workspace tab does. The channel stays selected for its
    * folders and authority, but the thread keeps panels of its own and never becomes the channel's open reply thread.
+   *
+   * @param channelId - The channel of the reply thread.
+   * @param replyThreadId - The reply thread to show.
+   * @param onSelected - Runs in the step that selects the channel, as for {@link selectChannel}.
    */
-  async showReplyThreadTab(channelId: ChatChannelId, replyThreadId: ChatReplyThreadId): Promise<void> {
-    return this.showChannel(channelId, replyThreadId);
+  async showReplyThreadTab(
+    channelId: ChatChannelId,
+    replyThreadId: ChatReplyThreadId,
+    onSelected?: () => void,
+  ): Promise<void> {
+    return this.showChannel(channelId, replyThreadId, onSelected);
   }
 
-  private async showChannel(channelId: ChatChannelId, replyThreadTabId: ChatReplyThreadId | null): Promise<void> {
+  private async showChannel(
+    channelId: ChatChannelId,
+    replyThreadTabId: ChatReplyThreadId | null,
+    onSelected?: () => void,
+  ): Promise<void> {
     const settled = this.settledChannelSelectionRequest === this.channelSelectionRequest;
     const request = ++this.channelSelectionRequest;
     if (settled && this.switchChannelMode(channelId, replyThreadTabId)) {
       this.settledChannelSelectionRequest = request;
+      onSelected?.();
       return;
     }
     try {
-      await this.loadShownChannel(request, channelId, replyThreadTabId);
+      await this.loadShownChannel(request, channelId, replyThreadTabId, onSelected);
     } finally {
       if (request === this.channelSelectionRequest) this.settledChannelSelectionRequest = request;
     }
@@ -1029,6 +1072,7 @@ export class ChatStore {
     request: number,
     channelId: ChatChannelId,
     replyThreadTabId: ChatReplyThreadId | null,
+    onSelected?: () => void,
   ): Promise<void> {
     const channel = this.channelNavigationController.find(channelId)
       ?? await chatApi.readChatChannel(channelId);
@@ -1052,6 +1096,7 @@ export class ChatStore {
     else if (changedChannel || changedMode) this.restoreChannelReplyThread(channelId);
     if (this.owner) saveLastChatChannelId(channel.projectId, channelId);
     this.channelArchiveOpen = false;
+    onSelected?.();
     await this.projects.selectProject(channel.projectId);
     if (request !== this.channelSelectionRequest) return;
     try {
@@ -1298,10 +1343,6 @@ export class ChatStore {
     id: ChatScheduledMessageId,
   ): Promise<import("$lib/chat/contracts").PostChatMessageResult> {
     return this.organizationalController.sendScheduledNow(id);
-  }
-
-  async dispatchDueScheduledMessages(): Promise<ChatScheduledMessageDispatchRead> {
-    return this.organizationalController.dispatchDue();
   }
 
   /** Opens a reply thread beside its channel, or in place of the thread a reply thread tab shows. */
@@ -1907,6 +1948,14 @@ export class ChatStore {
     });
     void listenForChatSyncChanges(refresh).catch((error: unknown) => {
       console.error("Chat could not listen for changes other windows made outside Chat", error);
+    });
+    void chatApi.listenForScheduledChatDispatch((dispatch) => {
+      if (!this.loaded) return;
+      void this.organizationalController.applyDispatch(dispatch).catch((error: unknown) => {
+        console.error("Chat refresh after sending scheduled messages failed", error);
+      });
+    }).catch((error: unknown) => {
+      console.error("Chat could not listen for sent scheduled messages", error);
     });
     // A catch-up applies a burst of notices; the first rereads at once and the rest fold into one more reread.
     const refreshReplicated = coalesceRefresh(() => this.refreshFromSync(), (error: unknown) => {

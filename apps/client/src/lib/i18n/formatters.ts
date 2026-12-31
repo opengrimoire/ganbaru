@@ -63,6 +63,20 @@ export function formatNumber(
   return new Intl.NumberFormat(locale, options).format(value);
 }
 
+/** A size in the largest unit that keeps it at one or more, with one decimal below ten. */
+export function formatByteSize(locale: AppLocale, bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"] as const;
+  let value = bytes;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  const digits = unitIndex === 0 || value >= 10 ? 0 : 1;
+  return `${formatNumber(locale, value, { minimumFractionDigits: digits, maximumFractionDigits: digits })} ${units[unitIndex]}`;
+}
+
 export function formatList(
   locale: AppLocale,
   values: readonly string[],

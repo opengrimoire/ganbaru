@@ -3,6 +3,7 @@
   import MusicBuilderDialog from "$lib/components/music/builder/MusicBuilderDialog.svelte";
   import IconPicker from "$lib/components/icon-picker/IconPicker.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
+  import HelpMark from "$lib/components/ui/HelpMark.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import Switch from "$lib/components/ui/Switch.svelte";
   import { formatNumber } from "$lib/i18n/formatters";
@@ -14,14 +15,18 @@
     type MusicSoundscapePreset,
     type MusicSoundscapePresetSound,
   } from "$lib/music/soundscape/contracts";
-  import { orderedGeneratedSounds, SOUNDSCAPE_CHIP_CLASS, soundscapeChipBackground } from "$lib/music/soundscape/presentation";
+  import { orderedBuiltInSounds, SOUNDSCAPE_CHIP_CLASS, soundscapeChipBackground } from "$lib/music/soundscape/presentation";
   import {
-    formatPresetLevelAdjustment,
-    PRESET_LEVEL_ADJUSTMENT_RANGE,
+    formatPresetSoundPause,
+    PRESET_SOUND_PAUSE_STEPS,
     presetDisplayName,
     presetLevelAdjustment,
     presetLevelFromAdjustment,
+    presetSoundPauseStep,
     setPresetDraftSoundLevel,
+    setPresetDraftSoundPause,
+    setPresetDraftSoundVariation,
+    soundComesNowAndThen,
     soundDisplayName,
     togglePresetDraftSound,
   } from "$lib/music/soundscape/presets";
@@ -38,6 +43,8 @@
   const MAX_PRESET_NAME_CHARS = 80;
   /** How long layer rows and notices take to open or close, so the editor never jumps in height. */
   const ROW_MOTION_MS = 240;
+  /** Columns of the layer controls and of their labels: the layer name gets its own line until everything fits in one. */
+  const LAYER_COLUMNS_CLASS = "grid grid-cols-2 gap-x-4 @lg:grid-cols-[10rem_minmax(0,1fr)_minmax(0,1fr)]";
 
   /**
    * Creates or edits a soundscape preset by picking its sounds explicitly. While it is open, Music and the soundscape
@@ -69,11 +76,12 @@
   const canSave = $derived(name.trim().length > 0 && sounds.length > 0 && !soundscape.saving);
   const mix = $derived(sounds.flatMap((sound) => {
     const definition = soundscape.definitions.find((entry) => entry.id === sound.soundscapeId);
-    return definition ? [{ definition, level: sound.level }] : [];
+    return definition ? [{ definition, level: sound.level, variation: sound.variation, pauseSeconds: sound.pauseSeconds }] : [];
   }));
   let listening = $state(true);
   const layers = $derived(orderedLayers(soundscape.definitions));
-  const widestLevelLabel = $derived(formatPresetLevelAdjustment(localization.locale, PRESET_LEVEL_ADJUSTMENT_RANGE.max));
+  const widestShareText = $derived(formatShare(1));
+  const widestPauseText = $derived(PRESET_SOUND_PAUSE_STEPS.map((step) => formatPresetSoundPause(localization.locale, step)).reduce((widest, text) => text.length > widest.length ? text : widest));
   const rowMotion = { duration: prefersReducedMotion() ? 0 : ROW_MOTION_MS };
 
   onMount(() => {
@@ -109,7 +117,11 @@
 
   /** Comparable form of a draft, so returning every field to where it started counts as unchanged. */
   function draftSignature(draftName: string, draftIcon: string, draftLevel: number, draftSounds: readonly MusicSoundscapePresetSound[]): string {
-    return JSON.stringify([draftName.trim(), draftIcon, draftLevel, draftSounds.map((sound) => [sound.soundscapeId, sound.level])]);
+    return JSON.stringify([draftName.trim(), draftIcon, draftLevel, draftSounds.map((sound) => [sound.soundscapeId, sound.level, sound.variation, sound.pauseSeconds])]);
+  }
+
+  function formatShare(share: number): string {
+    return formatNumber(localization.locale, share, { style: "percent", maximumFractionDigits: 0 });
   }
 
   /** Leaves without saving, asking first when the draft has changes. */
@@ -122,9 +134,9 @@
     return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
 
-  /** Layers in builder order: generated noise first, then local loops. */
+  /** Layers in builder order: the sounds that come with the app first, then local loops. */
   function orderedLayers(definitions: readonly MusicSoundscapeDefinition[]): MusicSoundscapeDefinition[] {
-    return [...orderedGeneratedSounds(definitions), ...definitions.filter((entry) => entry.sourceKind === "local-loop")];
+    return [...orderedBuiltInSounds(definitions), ...definitions.filter((entry) => entry.sourceKind === "local-loop")];
   }
 
   /** Keeps the stored name of an unrenamed seeded preset so it stays localized in every language. */
@@ -152,6 +164,19 @@
   }
 </script>
 
+<!-- Slider of a layer value from 0 to 1 with its percent, which takes the width of the widest one so every slider ends at the same place. -->
+{#snippet shareSlider(id: string, label: string, share: number, onchange: (share: number) => void)}
+  {@render layerSlider(id, label, Math.round(share * 100), 100, 5, formatShare(share), widestShareText, (value) => onchange(value / 100))}
+{/snippet}
+
+<!-- Slider of a layer setting from 0 to a maximum, with its value written after it. -->
+{#snippet layerSlider(id: string, label: string, value: number, max: number, step: number, valueText: string, widestText: string, onchange: (value: number) => void)}
+  <span class="flex min-w-0 items-center gap-3">
+    <MusicSoundscapeLevelSlider {id} {label} {value} min={0} {max} {step} {valueText} {onchange} />
+    <span class="grid shrink-0 text-right tabular-nums text-muted-foreground"><span class="invisible col-start-1 row-start-1" aria-hidden="true">{widestText}</span><span class="col-start-1 row-start-1">{valueText}</span></span>
+  </span>
+{/snippet}
+
 <MusicBuilderDialog
   title={preset ? t("music.soundscape.preset.editTitle") : t("music.soundscape.preset.new")}
   titleId="soundscape-preset-editor"
@@ -169,26 +194,33 @@
 
     <div class="text-sm">
       <MusicSoundscapeRelativeLevel id="soundscape-preset-level" title={t("music.soundscape.levelHint")} label={t("music.soundscape.preset.level")} adjustment={presetLevelAdjustment(level)} onchange={(value) => level = presetLevelFromAdjustment(value)} />
-      <p id="soundscape-preset-layer-levels" class="mt-5 truncate">{t("music.soundscape.preset.layerLevels")}</p>
       <!-- The list and its empty hint share one cell, so swapping them changes the height once instead of stacking both. -->
       <div class="grid items-start">
         {#if mix.length > 0}
-          <ul transition:growThenFade={rowMotion} class="col-start-1 row-start-1 mt-1 flex flex-col" aria-labelledby="soundscape-preset-layer-levels">
-            {#each mix as entry (entry.definition.id)}
-              {@const soundName = soundDisplayName(entry.definition, t)}
-              {@const percent = Math.round(entry.level * 100)}
-              {@const percentText = formatNumber(localization.locale, percent / 100, { style: "percent" })}
-              <!-- Rows carry their own spacing so a closing row takes its gap with it. -->
-              <li transition:growThenFade={rowMotion} class="flex h-9 items-center gap-3">
-                <span class="flex w-28 shrink-0 items-center gap-1.5"><span class="shrink-0 text-muted-foreground"><MusicSoundscapeIcon icon={entry.definition.icon} size={14} /></span><span class="min-w-0 truncate">{soundName}</span></span>
-                <MusicSoundscapeLevelSlider id={`soundscape-preset-sound-${entry.definition.id}`} label={t("music.soundscape.preset.soundLevel", soundName)} value={percent} min={0} max={100} valueText={percentText} onchange={(value) => sounds = setPresetDraftSoundLevel(sounds, entry.definition.id, value / 100)} />
-                <!-- Sized by the widest overall level label so every slider ends where the overall one does. -->
-                <span class="grid shrink-0 text-right tabular-nums text-muted-foreground"><span class="invisible col-start-1 row-start-1" aria-hidden="true">{widestLevelLabel}</span><span class="col-start-1 row-start-1">{percentText}</span></span>
-              </li>
-            {/each}
-          </ul>
+          <div transition:growThenFade={rowMotion} class="col-start-1 row-start-1 mt-5">
+            <div class={[LAYER_COLUMNS_CLASS, "items-center text-muted-foreground"]}>
+              <span class="truncate @lg:col-start-2">{t("music.soundscape.preset.layerLevel")}</span>
+              <span class="flex min-w-0 items-center"><span class="truncate">{t("music.soundscape.preset.layerVariation")}</span><HelpMark text={t("music.soundscape.preset.layerVariationHint")} /></span>
+            </div>
+            <ul class="mt-1 flex flex-col" aria-label={t("music.soundscape.preset.sounds")}>
+              {#each mix as entry (entry.definition.id)}
+                {@const soundName = soundDisplayName(entry.definition, t)}
+                {@const hasPause = soundComesNowAndThen(entry.definition)}
+                <!-- Rows carry their own spacing so a closing row takes its gap with it. -->
+                <li transition:growThenFade={rowMotion} class={[LAYER_COLUMNS_CLASS, "content-center items-center gap-y-1", hasPause ? "h-20 @lg:h-15" : "h-14 @lg:h-9"]}>
+                  <span class="col-span-2 flex min-w-0 items-center gap-1.5 @lg:col-span-1"><span class="shrink-0 text-muted-foreground"><MusicSoundscapeIcon icon={entry.definition.icon} size={14} /></span><span class="min-w-0 truncate">{soundName}</span></span>
+                  {@render shareSlider(`soundscape-preset-sound-${entry.definition.id}`, t("music.soundscape.preset.soundLevel", soundName), entry.level, (level) => sounds = setPresetDraftSoundLevel(sounds, entry.definition.id, level))}
+                  {@render shareSlider(`soundscape-preset-variation-${entry.definition.id}`, t("music.soundscape.preset.soundVariation", soundName), entry.variation, (variation) => sounds = setPresetDraftSoundVariation(sounds, entry.definition.id, variation))}
+                  {#if hasPause}
+                    <span class="flex min-w-0 items-center text-muted-foreground"><span class="truncate">{t("music.soundscape.preset.layerPause")}</span><HelpMark text={t("music.soundscape.preset.layerPauseHint")} /></span>
+                    {@render layerSlider(`soundscape-preset-pause-${entry.definition.id}`, t("music.soundscape.preset.soundPause", soundName), presetSoundPauseStep(entry.pauseSeconds), PRESET_SOUND_PAUSE_STEPS.length - 1, 1, formatPresetSoundPause(localization.locale, entry.pauseSeconds), widestPauseText, (step) => sounds = setPresetDraftSoundPause(sounds, entry.definition.id, PRESET_SOUND_PAUSE_STEPS[step]))}
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          </div>
         {:else}
-          <p transition:growThenFade={rowMotion} class="col-start-1 row-start-1 mt-2 text-muted-foreground">{t("music.soundscape.preset.chooseLayer")}</p>
+          <p transition:growThenFade={rowMotion} class="col-start-1 row-start-1 mt-5 text-muted-foreground">{t("music.soundscape.preset.chooseLayer")}</p>
         {/if}
       </div>
     </div>

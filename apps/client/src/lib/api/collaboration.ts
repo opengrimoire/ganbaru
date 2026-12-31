@@ -516,6 +516,20 @@ export type ScopeSharingState = (typeof SCOPE_SHARING_STATES)[number];
 export const SHARE_BLOCKS = ["not_shareable", "desktop_only", "no_enrolled_desktop", "child_spaces_closed", "not_parent_owner", "parent_anchored_elsewhere", "holds_others_rows"] as const;
 export type ShareBlock = (typeof SHARE_BLOCKS)[number];
 
+/**
+ * Why the person cannot change from this device whether a private channel is open to its project: it needs a computer,
+ * only an admin of the channel opens it, only its owner makes an opened one private again, another device anchors it, or
+ * its owner left and no admin remains.
+ */
+export const CHANNEL_PRIVACY_BLOCKS = ["desktop_only", "not_admin", "not_owner", "anchored_elsewhere", "frozen"] as const;
+export type ChannelPrivacyBlock = (typeof CHANNEL_PRIVACY_BLOCKS)[number];
+
+/** Whether a channel that has been private is open to its whole project now, and what stops the person from changing it. */
+export interface ChannelPrivacyState {
+  opened: boolean;
+  block: ChannelPrivacyBlock | null;
+}
+
 export const MEMBER_STATUSES = ["active", "expired", "removed", "pending"] as const;
 export type MemberStatus = (typeof MEMBER_STATUSES)[number];
 
@@ -592,6 +606,10 @@ export interface ScopeAccess {
   invitationsReady: boolean;
   /** Why a private scope cannot be shared from here, so the dialog says so up front; null when it can, and for a pending or shared scope. */
   shareBlock: ShareBlock | null;
+  /** Why a chat channel the whole project reads cannot be made private from here; null when it can, and for anything else. */
+  privateBlock: ShareBlock | null;
+  /** For a private channel, also one opened to its project since; null for anything else, and while the channel is being set up. */
+  channelPrivacy: ChannelPrivacyState | null;
   /** For a shared project read by its owner, the items shared on their own earlier inside it and what the project share did to each as the space logs now say, so a pending or refused join shows. Empty otherwise, and absent from a response that predates the field. */
   earlierShares: EarlierShare[];
   /** How the changes of a shared scope travel; absent for a private or pending one. */
@@ -784,6 +802,14 @@ function readScopeDelivery(value: unknown, label: string): ScopeDelivery {
   };
 }
 
+function readChannelPrivacy(value: unknown, label: string): ChannelPrivacyState {
+  const record = readRecord(value, label);
+  return {
+    opened: readBoolean(record.opened, `${label}.opened`),
+    block: readNullable(record.block, `${label}.block`, (item, itemLabel) => readEnum(item, CHANNEL_PRIVACY_BLOCKS, itemLabel)),
+  };
+}
+
 export function parseScopeAccess(value: unknown): ScopeAccess {
   const record = readRecord(value, "scope access");
   const access: ScopeAccess = {
@@ -798,6 +824,8 @@ export function parseScopeAccess(value: unknown): ScopeAccess {
     childSpacesOpen: record.childSpacesOpen === undefined ? false : readBoolean(record.childSpacesOpen, "scope access.childSpacesOpen"),
     invitationsReady: record.invitationsReady === undefined ? true : readBoolean(record.invitationsReady, "scope access.invitationsReady"),
     shareBlock: readNullable(record.shareBlock, "scope access.shareBlock", (item, label) => readEnum(item, SHARE_BLOCKS, label)),
+    privateBlock: readNullable(record.privateBlock, "scope access.privateBlock", (item, label) => readEnum(item, SHARE_BLOCKS, label)),
+    channelPrivacy: readNullable(record.channelPrivacy, "scope access.channelPrivacy", readChannelPrivacy),
     earlierShares: record.earlierShares === undefined ? [] : parseEarlierShares(record.earlierShares, "scope access.earlierShares"),
     ...(record.delivery == null ? {} : { delivery: readScopeDelivery(record.delivery, "scope access.delivery") }),
     channelFrozen: readBoolean(record.channelFrozen, "scope access.channelFrozen"),
@@ -1554,6 +1582,29 @@ export function listPrivateConversations(projectId: string): Promise<PrivateConv
   return invokeCollaboration("collaboration_private_conversations", parsePrivateConversations, { request: { projectId } });
 }
 
+/**
+ * Makes an open channel of a shared project private to the project members `memberKeys` lists and the person. Only the
+ * project's owner can, on the desktop that shared the project, or the channel's owner when it was private before; people
+ * it can't admit yet come back in `notAdded`.
+ */
+export function makeChannelPrivate(projectId: string, channelId: string, memberKeys: readonly string[]): Promise<PrivateSettled> {
+  return invokeCollaborationChange("collaboration_make_channel_private", parsePrivateSettled, {
+    request: { projectId, channelId, memberKeys: [...memberKeys] },
+  });
+}
+
+/**
+ * Opens a private channel to everyone in its project, with everything written in it, for an admin of the channel.
+ *
+ * @returns Whether the channel is open now. False when the change waits for the computer that anchors the channel.
+ */
+export function makeChannelOpen(projectId: string, channelId: string): Promise<boolean> {
+  return invokeCollaborationChange(
+    "collaboration_make_channel_open",
+    (value) => readBoolean(readRecord(value, "opened channel").opened, "opened channel.opened"),
+    { request: { projectId, channelId } },
+  );
+}
 
 /** Opens the direct conversation with one project member, creating it when neither person has, and retries an admission that did not go through. */
 export function openDirectConversation(projectId: string, personKey: string): Promise<PrivateSettled> {

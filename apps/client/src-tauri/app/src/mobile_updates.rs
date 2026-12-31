@@ -6,7 +6,9 @@
 use tauri::{AppHandle, Runtime, ipc::Channel};
 
 #[cfg(all(target_os = "android", feature = "direct-apk-updates"))]
-use ganbaru_mobile_updates::{InstallOutcome, MobileUpdatesExt, UpdateError, UpdateEvent};
+use ganbaru_mobile_updates::{
+    InstallOutcome, MobileUpdatesExt, UpdateError, UpdateEvent, UpdateNotice,
+};
 
 /// Whether this installation can update itself in the app.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
@@ -46,6 +48,28 @@ pub async fn mobile_update_install<R: Runtime>(
     result
 }
 
+/// Post the notification that offers `notice`, or remove it when nothing newer than this build is out.
+#[cfg(all(target_os = "android", feature = "direct-apk-updates"))]
+#[tauri::command]
+pub async fn mobile_update_sync_notice<R: Runtime>(
+    app: AppHandle<R>,
+    notice: Option<UpdateNotice>,
+) -> Result<(), UpdateError> {
+    match notice {
+        Some(notice) => app.mobile_updates().post_notice(&notice).await,
+        None => app.mobile_updates().clear_notice().await,
+    }
+}
+
+/// Report whether a tap on the update notification opened the app since the last call.
+#[cfg(all(target_os = "android", feature = "direct-apk-updates"))]
+#[tauri::command]
+pub async fn mobile_update_take_notice_tap<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<bool, UpdateError> {
+    app.mobile_updates().take_notice_tap().await
+}
+
 /// Report that this build does not update itself in the app.
 #[cfg(not(all(target_os = "android", feature = "direct-apk-updates")))]
 #[tauri::command]
@@ -75,4 +99,20 @@ pub async fn mobile_update_install<R: Runtime>(
         code: "unavailable",
         message: "this build does not update itself",
     })
+}
+
+/// Ignore the notification: this build never offers a version.
+#[cfg(not(all(target_os = "android", feature = "direct-apk-updates")))]
+#[tauri::command]
+pub async fn mobile_update_sync_notice<R: Runtime>(
+    _app: AppHandle<R>,
+    _notice: Option<serde_json::Value>,
+) {
+}
+
+/// Report no tap: this build posts no update notification.
+#[cfg(not(all(target_os = "android", feature = "direct-apk-updates")))]
+#[tauri::command]
+pub async fn mobile_update_take_notice_tap<R: Runtime>(_app: AppHandle<R>) -> bool {
+    false
 }

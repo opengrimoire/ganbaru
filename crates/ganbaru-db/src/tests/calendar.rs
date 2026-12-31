@@ -246,13 +246,15 @@ fn event_group_migration_keeps_events_archives_and_music_assignments_uncaptured(
             .execute(&pool)
             .await
             .unwrap();
-        let earlier = sqlx::migrate::Migrator::with_migrations(
-            crate::up_migrations()
-                .filter(|migration| migration.version < EVENT_GROUPS_VERSION)
-                .cloned()
-                .collect(),
-        );
-        earlier.run(&pool).await.unwrap();
+        let up_to = |version: i64| {
+            sqlx::migrate::Migrator::with_migrations(
+                crate::up_migrations()
+                    .filter(|migration| migration.version <= version)
+                    .cloned()
+                    .collect(),
+            )
+        };
+        up_to(EVENT_GROUPS_VERSION - 1).run(&pool).await.unwrap();
         sqlx::raw_sql(
             "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms) VALUES (zeroblob(16), 'vault', 0);
              INSERT INTO projects (id, name) VALUES ('project', 'Project');",
@@ -277,7 +279,7 @@ fn event_group_migration_keeps_events_archives_and_music_assignments_uncaptured(
             table_rows(&pool, "sync_").await,
         );
 
-        crate::run_migrations(&pool).await.unwrap();
+        up_to(EVENT_GROUPS_VERSION).run(&pool).await.unwrap();
 
         // Every device runs the migration itself, so none of it is captured as a change.
         let after = (
@@ -285,6 +287,7 @@ fn event_group_migration_keeps_events_archives_and_music_assignments_uncaptured(
             table_rows(&pool, "sync_").await,
         );
         assert_eq!(after, before);
+        crate::run_migrations(&pool).await.unwrap();
         let event: (Option<String>, Option<String>) = sqlx::query_as(
             "SELECT project_id, project_group_id FROM calendar_events WHERE id = 'event-1'",
         )
@@ -312,5 +315,47 @@ fn event_group_migration_keeps_events_archives_and_music_assignments_uncaptured(
                 .await
                 .unwrap();
         assert_eq!(group, None);
+    });
+}
+
+#[test]
+fn schema_bounds_the_music_output_device_of_events_and_archives() {
+    super::block_on(async {
+        let pool = super::helpers::migrated_memory_pool().await;
+        insert_event(&pool).await;
+        sqlx::query(
+            "INSERT INTO calendar_event_archives
+                (id, source_event_id, archived_at, title, start_time, end_time,
+                 calendar_id, created_at, updated_at)
+             VALUES ('archive-1', 'event-1', '2026-05-23T11:00:00Z', 'Focus block',
+                     '2026-05-23T09:00:00Z', '2026-05-23T10:00:00Z',
+                     'local', '2026-05-23T08:00:00Z', '2026-05-23T08:00:00Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for table in ["calendar_events", "calendar_event_archives"] {
+            let unset: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT music_output_device FROM {table}"
+            )))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(unset, None, "{table}");
+            for (value, accepted) in [
+                ("'mobile'", true),
+                ("'desktop'", true),
+                ("NULL", true),
+                ("'watch'", false),
+                ("''", false),
+            ] {
+                let written = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                    "UPDATE {table} SET music_output_device = {value}"
+                )))
+                .execute(&pool)
+                .await;
+                assert_eq!(written.is_ok(), accepted, "{table} {value}");
+            }
+        }
     });
 }

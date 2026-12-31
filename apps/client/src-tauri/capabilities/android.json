@@ -22,7 +22,6 @@
     "ganbaru-mobile-distractions:allow-accessStatus",
     "ganbaru-mobile-distractions:allow-openUsageAccessSettings",
     "ganbaru-mobile-distractions:allow-openAccessibilitySettings",
-    "ganbaru-mobile-distractions:allow-listLaunchableApps",
     "ganbaru-mobile-distractions:allow-takeNotificationAction",
     {
       "identifier": "opener:allow-open-url",

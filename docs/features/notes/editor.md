@@ -10,6 +10,8 @@ Blocks carry content and structure but do not impose text selection boundaries. 
 
 App-wide shortcuts stay available while editing, such as tab navigation, settings, zoom, and shortcut help. Plain Tab, Shift+Tab, text formatting, undo, and IME composition belong to the editor.
 
+The user can also speak into a page. See [Dictation](../dictation.md).
+
 ## Rich text and context menu
 
 Text-capable blocks store structured rich text. Formatting includes emphasis, underline, strike, code, colors, links, mentions, equations, and comments, where the block type permits them.

@@ -16,6 +16,7 @@
     ProjectView,
     ProjectViewId,
   } from "$lib/projects/types";
+  import { personalEventColor } from "$lib/projects/event-default-color";
   import { projectCalendarCreateDefaults as buildProjectCalendarCreateDefaults } from "$lib/projects/scheduling/schedule";
   import {
     pickProjectTaskModalLayout,
@@ -139,6 +140,7 @@
   }): Partial<CalendarEvent> {
     return buildProjectCalendarCreateDefaults({
       project: selectedProject,
+      personalColor: selectedProject ? personalEventColor({ kind: "project", id: selectedProject.id }) : undefined,
       ...input,
       globalIdleDefaults: {
         idlePauseEnabled: preferences.focusIdlePauseOnEventCreate,
@@ -415,9 +417,6 @@
           {mobileLayout}
           projectChat={chatIsPlace ? null : projectChat}
           bind:viewControlsTarget={projectViewControlsTarget}
-          onShowInactiveProjectsChange={(value) => {
-            projects.showInactiveProjects = value;
-          }}
           onProjectSelected={handleProjectSelected}
           onToggleToolbarPanel={(panel) => routeUi.toggleToolbarPanel(panel)}
           onCreateTask={selectedEditAccess.tasks ? () => { if (selectedProjectId) routeUi.openTaskDraft(selectedProjectId); } : null}
@@ -662,7 +661,6 @@
               slices={taskQuery.dashboardSlices}
               loading={projects.taskViewLoading}
               onSlicesChange={(nextSlices) => taskQuery.setDashboardSlices(nextSlices)}
-              filtersActive={taskQuery.dataFiltersActive}
               loadError={taskQuery.loadError}
               onRetry={() => taskQuery.retryCurrent(routeUi.selectedTaskIds, routeUi.selectedTaskId)}
               onOpenTask={(task) => routeUi.openTask(task)}

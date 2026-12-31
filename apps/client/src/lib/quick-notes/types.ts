@@ -3,8 +3,6 @@ import type { SyncDeviceRef } from "$lib/api/sync";
 
 export const QUICK_NOTE_TITLE_MAX_CHARS = 200;
 export const QUICK_NOTE_BODY_MAX_CHARS = 65_536;
-/** Local create limit; synchronized devices can hold more tags. */
-export const QUICK_NOTE_TAG_LIMIT = 9;
 export const QUICK_NOTE_TAG_NAME_MAX_CHARS = 40;
 export const QUICK_NOTE_ORDER_KEY_MAX_CHARS = 128;
 export const QUICK_NOTE_IMAGE_LIMIT = 24;
@@ -13,7 +11,10 @@ export const QUICK_NOTE_CHECKLIST_LIMIT = 500;
 /** Characters in one checklist item, matching the native limit. */
 export const QUICK_NOTE_CHECKLIST_ITEM_MAX_CHARS = 2_000;
 export const QUICK_NOTE_IMAGE_MAX_BYTES = 25 * 1024 * 1024;
-/** Designs a note may draw behind its content, in the order the picker offers them. */
+/**
+ * Designs a note may draw behind its content, in the order the picker offers them. These are the names that notes
+ * store and sync, so they stay the same when a design gets another label: `food` is shown as Cooking.
+ */
 export const QUICK_NOTE_BACKGROUNDS = Object.freeze([
   "clouds",
   "leaves",
@@ -22,7 +23,7 @@ export const QUICK_NOTE_BACKGROUNDS = Object.freeze([
   "beach",
   "city",
   "food",
-  "groceries",
+  "writing",
   "study",
   "science",
   "mind",
@@ -180,6 +181,9 @@ export interface QuickNoteCreate {
   pinned: boolean;
 }
 
+/** What a tag gives the notes it is set on. */
+export type QuickNoteTagLook = Pick<QuickNoteTag, "color" | "background">;
+
 export interface QuickNoteTag {
   id: string;
   name: string;
@@ -190,13 +194,6 @@ export interface QuickNoteTag {
   orderKey: string;
   createdAt: string;
   updatedAt: string;
-}
-
-/** Result of one trash purge pass. */
-export interface QuickNotesTrashPurge {
-  purged: number;
-  /** When the oldest remaining trashed note expires; null when nothing is due. */
-  nextPurgeAt: string | null;
 }
 
 export interface QuickNoteUpdate extends QuickNoteCreate {

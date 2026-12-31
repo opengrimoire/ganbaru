@@ -14,6 +14,12 @@ const api = vi.hoisted(() => ({
   loadAgentAccess: vi.fn<() => Promise<AgentAccess>>(),
 }));
 
+/** The agents Chat knows and those whose account does not offer their model. */
+const chat = vi.hoisted(() => ({
+  agentIdentities: [] as ChatAiAgentRead[],
+  agentsWithoutModel: new Set<string>(),
+}));
+vi.mock("$lib/stores/chat.svelte", () => ({ getChat: () => chat, useChat: () => chat }));
 vi.mock("$lib/api/project-agents", () => ({
   loadProjectAgents: api.loadProjectAgents,
   addProjectAgent: vi.fn(),
@@ -42,6 +48,36 @@ function pending<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   return { promise, resolve };
 }
 
+/** An agent of this person as Chat reads it. */
+function ownAgent(name: string, agentKind: ChatAiAgentRead["agentKind"]): ChatAiAgentRead {
+  return {
+    participant: { id: `agent:${name}`, kind: "ai_agent", displayName: name, avatar: { schemaVersion: 1, value: {} }, revision: 1, archivedAt: null },
+    providerFamilyId: "claude",
+    agentKind,
+    localProviderInstanceId: "claude",
+    configurationState: "healthy",
+    latestPolicy: null,
+    channelCount: 0,
+    activeAssignmentCount: 0,
+    hiddenAt: null,
+    deviceProviderStatus: null,
+  };
+}
+
+/** A roster row, of this person's agent when `localAgentId` names it. */
+function rosterAgent(name: string, localAgentId: string | null): ProjectRosterAgent {
+  return {
+    participantId: localAgentId ?? `published:${name}`,
+    name,
+    hue: null,
+    ownerPersonId: null,
+    localAgentId,
+    available: true,
+    removable: true,
+    addedAt: "2026-12-30T12:00:00Z",
+  };
+}
+
 let component: ReturnType<typeof mount> | null = null;
 
 function setup(projectId: string): HTMLElement {
@@ -56,6 +92,8 @@ beforeEach(() => {
   api.loadProjectAgents.mockReset().mockResolvedValue([]);
   api.listChatAgents.mockReset();
   api.loadAgentAccess.mockReset();
+  chat.agentIdentities = [];
+  chat.agentsWithoutModel = new Set();
 });
 
 afterEach(async () => {
@@ -89,5 +127,49 @@ describe("project settings agents", () => {
       expect(target.querySelector<HTMLButtonElement>("[data-project-agents-add]")?.disabled).toBe(false);
     });
     expect(target.textContent).toContain("No agents in this project yet");
+  });
+
+  it("marks this person's line agents and those their account has no model for, on the roster and in the picker", async () => {
+    const opus = ownAgent("Opus", "line");
+    const sonnet = ownAgent("Sonnet 5", "model");
+    chat.agentIdentities = [opus, sonnet];
+    chat.agentsWithoutModel = new Set([opus.participant.id]);
+    api.listChatAgents.mockResolvedValue([opus, sonnet]);
+    api.loadAgentAccess.mockResolvedValue({ home: "personal", spaceId: null, spaceTitle: null, canManage: false, published: [], members: [] });
+    const roster = [rosterAgent("Opus", opus.participant.id), rosterAgent("Sonnet 5", sonnet.participant.id), rosterAgent("Fable", null)];
+    api.loadProjectAgents.mockResolvedValue(roster);
+    getProjectRoster().land("project-marks", roster);
+
+    const target = setup("project-marks");
+
+    const marks = (row: Element) => [...row.querySelectorAll("[role=img][data-app-tooltip]")].map((mark) => mark.getAttribute("aria-label"));
+    const opusMarks = ["Latest", "Not available on your account"];
+    expect([...target.querySelectorAll("li")].map(marks)).toEqual([opusMarks, [], []]);
+
+    getProjectRoster().land("project-marks", []);
+    const add = target.querySelector<HTMLButtonElement>("[data-project-agents-add]");
+    await vi.waitFor(() => expect(add?.disabled).toBe(false));
+    add?.click();
+    flushSync();
+    expect([...document.querySelectorAll("[role=dialog] label.menu-item")].map(marks)).toEqual([opusMarks, []]);
+  });
+
+  it("opens Add agents with the search field focused and nothing scrolled to reveal it", async () => {
+    api.listChatAgents.mockResolvedValue([ownAgent("Opus", "line")]);
+    api.loadAgentAccess.mockResolvedValue({ home: "personal", spaceId: null, spaceTitle: null, canManage: false, published: [], members: [] });
+    const target = setup("project-focus");
+    const add = target.querySelector<HTMLButtonElement>("[data-project-agents-add]");
+    await vi.waitFor(() => expect(add?.disabled).toBe(false));
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+
+    add?.click();
+    flushSync();
+    await tick();
+
+    const search = document.querySelector<HTMLInputElement>("[role=dialog] input[type=search]");
+    expect(search).not.toBeNull();
+    expect(document.activeElement).toBe(search);
+    expect(focus.mock.calls.every(([options]) => options?.preventScroll === true)).toBe(true);
+    focus.mockRestore();
   });
 });

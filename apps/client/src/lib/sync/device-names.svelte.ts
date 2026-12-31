@@ -4,6 +4,7 @@
  * keeps the label it enrolled with.
  */
 
+import type { SyncDeviceRef } from "$lib/api/sync";
 import { configKeyChanged, getConfigKey, onConfigChangedElsewhere, setConfigKey } from "$lib/vault/config";
 
 /** Config branch whose children map device ids to names. */
@@ -81,3 +82,32 @@ export function setDeviceName(deviceId: string, name: string | null): void {
   names = next;
   setConfigKey(`${DEVICE_NAMES_CONFIG_KEY}.${deviceId}`, name ?? undefined);
 }
+
+/**
+ * Names the device behind a version or edit.
+ *
+ * @param device The device reference from the native side.
+ * @param ownLabel Label for this device.
+ * @param unknownLabel Label for a device whose name is unknown here.
+ * @param givenNames Names the user gave their devices, which win over enrolled labels.
+ */
+export function syncDeviceName(
+  device: SyncDeviceRef,
+  ownLabel: string,
+  unknownLabel: string,
+  givenNames: DeviceNames = deviceNames(),
+): string {
+  if (device.ownDevice) return ownLabel;
+  return givenNames[device.deviceId] ?? device.deviceLabel ?? unknownLabel;
+}
+
+/**
+ * The name a device shows to the other devices: the name the user gave it, else its enrolled label.
+ *
+ * @param device The device reference from the native side.
+ * @param givenNames Names the user gave their devices.
+ */
+export function syncDeviceGivenName(device: SyncDeviceRef, givenNames: DeviceNames = deviceNames()): string | null {
+  return givenNames[device.deviceId] ?? device.deviceLabel;
+}
+

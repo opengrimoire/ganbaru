@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { MusicTabPageItem, MusicTabReadEnd, MusicTabReadProgress } from "$lib/api/music";
 import { LocalizedError } from "$lib/i18n/user-errors";
-import { spotifyPlaylistSourceFromId, spotifyTrackSourceFromId, type SpotifyShortLink } from "$lib/music/sources";
+import { spotifyPlaylistSourceFromId, spotifyTrackSourceFromId, type MusicLinkReading, type SpotifyShortLink } from "$lib/music/sources";
 import { resolveMusicSpotifySource } from "./spotify-source-resolver";
 import { isMusicTabAccessNeeded } from "./tab-read";
 
@@ -19,11 +19,18 @@ const SHORT_LINK: SpotifyShortLink = {
   code: "hRkBrwub9xb",
 };
 
+/** Answers as the native link reader does for the page that a short link leads to. */
+function linkReader(reading: MusicLinkReading) {
+  return vi.fn(async (_address: string) => reading);
+}
+
 describe("Spotify source resolver", () => {
   it("reads the song behind a short link", async () => {
     const readShortLink = vi.fn(async () => `https://open.spotify.com/intl-es/track/${TRACK}`);
     const readSong = vi.fn(async () => item(TRACK, "Song"));
-    const preview = await resolveMusicSpotifySource(SHORT_LINK, new AbortController().signal, undefined, { readShortLink, readSong });
+    const readLink = linkReader({ source: spotifyTrackSourceFromId(TRACK), error: null });
+    const preview = await resolveMusicSpotifySource(SHORT_LINK, new AbortController().signal, undefined, { readShortLink, readLink, readSong });
+    expect(readLink).toHaveBeenCalledExactlyOnceWith(`https://open.spotify.com/intl-es/track/${TRACK}`);
     expect(readShortLink).toHaveBeenCalledExactlyOnceWith("hRkBrwub9xb");
     expect(readSong).toHaveBeenCalledWith(TRACK, expect.any(AbortSignal));
     expect(preview).toMatchObject({ kind: "spotify-track", title: "Song" });
@@ -32,6 +39,7 @@ describe("Spotify source resolver", () => {
   it("reads the playlist behind a short link", async () => {
     const preview = await resolveMusicSpotifySource(SHORT_LINK, new AbortController().signal, undefined, {
       readShortLink: async () => `https://open.spotify.com/playlist/${PLAYLIST}`,
+      readLink: linkReader({ source: spotifyPlaylistSourceFromId(PLAYLIST), error: null }),
       readPlaylist: async () => ({ title: "Focus", imageId: "playlist-cover", total: 1, end: "complete", items: [item(TRACK, "One")] }),
     });
     expect(preview).toMatchObject({ kind: "spotify-playlist", playlistId: PLAYLIST, title: "Focus" });
@@ -43,7 +51,8 @@ describe("Spotify source resolver", () => {
     ["cannot be asked", () => Promise.reject("offline"), "try again in a minute"],
   ])("explains a short link that %s and opens no page", async (_, readShortLink, message) => {
     const readSong = vi.fn(async () => item(TRACK, "Song"));
-    const failure: unknown = await resolveMusicSpotifySource(SHORT_LINK, new AbortController().signal, undefined, { readShortLink, readSong })
+    const readLink = linkReader({ source: null, error: "unsupported-spotify-link" });
+    const failure: unknown = await resolveMusicSpotifySource(SHORT_LINK, new AbortController().signal, undefined, { readShortLink, readLink, readSong })
       .catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(LocalizedError);
     expect(String(failure)).toContain(message);

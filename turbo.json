@@ -35,7 +35,8 @@
       "inputs": [
         "package.json",
         "scripts/bundle-contracts/**",
-        "scripts/checks/check-android-project.mjs"
+        "scripts/checks/check-android-project.mjs",
+        "scripts/checks/android-invoke-args.mjs"
       ],
       "outputs": [".bundle-contracts/android/**"]
     }

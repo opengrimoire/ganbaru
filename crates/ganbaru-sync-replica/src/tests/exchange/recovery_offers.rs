@@ -384,7 +384,7 @@ fn restore_music_playlist(conn: &mut SqliteConnection, row: RecoveredRow) -> Res
 }
 
 #[test]
-fn a_restored_music_playlist_keeps_concurrent_membership_and_skip_range_edits() {
+fn a_restored_music_playlist_keeps_concurrent_edits_of_its_memberships_and_tracks() {
     block_on(async {
         use ganbaru_sync::manifest::vault::music::{MEMBERSHIPS, PLAYLISTS};
         let mut hub_replica = Replica::new("music-recovery-hub", HUB_DEVICE).await;
@@ -408,8 +408,8 @@ fn a_restored_music_playlist_keeps_concurrent_membership_and_skip_range_edits() 
                  INSERT INTO music_playlist_memberships
                     (id, playlist_id, item_id, order_key, created_at_ms, updated_at_ms)
                  VALUES ('{membership}', '{playlist}', '{item}', '{order_key}', {NOW_MS}, {NOW_MS});
-                 INSERT INTO music_membership_skip_ranges (membership_id, ordinal, start_ms, end_ms)
-                 VALUES ('{membership}', 0, 1000, 2000);",
+                 INSERT INTO music_item_skip_ranges (item_id, ordinal, start_ms, end_ms)
+                 VALUES ('{item}', 0, 1000, 2000);",
             ),
         )
         .await;
@@ -425,8 +425,8 @@ fn a_restored_music_playlist_keeps_concurrent_membership_and_skip_range_edits() 
             format!(
                 "UPDATE music_playlist_memberships SET weight = 'more-often'
                  WHERE id = '{membership}';
-                 INSERT INTO music_membership_skip_ranges (membership_id, ordinal, start_ms, end_ms)
-                 VALUES ('{membership}', 1, 5000, 6000);",
+                 INSERT INTO music_item_skip_ranges (item_id, ordinal, start_ms, end_ms)
+                 VALUES ('{item}', 1, 5000, 6000);",
             ),
         )
         .await;
@@ -484,10 +484,8 @@ fn a_restored_music_playlist_keeps_concurrent_membership_and_skip_range_edits() 
                     replica,
                     format!(
                         "SELECT skip.start_ms || '-' || skip.end_ms
-                         FROM music_membership_skip_ranges AS skip
-                         JOIN music_playlist_memberships AS membership
-                           ON membership.id = skip.membership_id
-                         WHERE membership.playlist_id = '{restored}'
+                         FROM music_item_skip_ranges AS skip
+                         WHERE skip.item_id = '{item}'
                          ORDER BY skip.ordinal"
                     )
                 )

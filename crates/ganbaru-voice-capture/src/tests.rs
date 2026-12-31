@@ -110,3 +110,24 @@ fn capture_events_serialize_for_the_webview() {
         serde_json::json!({ "id": "usb", "label": "usb", "isDefault": true })
     );
 }
+
+#[test]
+fn a_browser_name_finds_the_microphone_of_windows() {
+    let inputs = [
+        input("Microphone (USB Audio)", false),
+        input("Microphone (USB Audio) 2", false),
+        input("Headset (Buds)", true),
+    ];
+    let find = |name| input_named(&inputs, name);
+    assert_eq!(find("Headset (Buds)"), Some(2));
+    assert_eq!(find("Microphone (USB Audio) (046d:0825)"), Some(0));
+    assert_eq!(find("Microphone (USB Audio) 2"), Some(1));
+    assert_eq!(find("Microphone (USB Audio) 3"), None);
+    assert_eq!(find("Microphone"), None);
+}
+
+#[test]
+fn a_refused_permission_differs_from_other_errors() {
+    assert!(is_access_denied("Access is denied. (0x80070005)"));
+    assert!(!is_access_denied("The device is in use. (0x8889000A)"));
+}

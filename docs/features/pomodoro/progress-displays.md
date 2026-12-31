@@ -18,7 +18,9 @@ The tray mirrors the app chrome ring's focus-only metric and pause state, and st
 
 ## Android ongoing notification
 
-Android shows an ongoing notification during active focus, break, and manual pause. It has a system countdown to the deadline and a progress indicator. It names the event when available, otherwise the phase. It shows the paused state explicitly. During a manual pause, it offers a Resume action bound to the paused run and phase. When Ganbaru is running, Resume works without opening the app; otherwise it opens the app to resume.
+Android shows an ongoing notification during active focus, break, and manual pause. It has a system countdown to the deadline and a progress indicator. It names the event when available, otherwise the phase. It shows the paused state explicitly. During a manual pause, it offers a Resume action bound to the paused run and phase. When Ganbaru is running, Resume works without opening the app; otherwise it opens the app to resume. A paused session that the desktop left when it quit also gets a repeating [reminder](README.md#notifications).
+
+After a focus phase, the notification continues with the break, also while the app is closed. At the end of that break, an alert offers Return to focus. That action works like Resume. The alert stays until the user returns, the session stops, or the event ends.
 
 A foreground service and the native accepted phase keep the run going in the background. The notification is not the correctness boundary, because newer Android versions let the user dismiss it. Phase-completion alerts use a separate channel. See [Android native services](../../platforms/android/native-services-and-data.md).
 

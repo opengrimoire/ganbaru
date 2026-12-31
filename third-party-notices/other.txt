@@ -105,7 +105,10 @@ org.jetbrains.kotlinx:kotlinx-serialization-core (Apache-2.0)
 org.jetbrains.kotlinx:kotlinx-serialization-core-jvm (Apache-2.0)
 org.jspecify:jspecify (Apache-2.0)
 Rust standard library ((MIT OR Apache-2.0) AND Unicode-3.0)
+Silero VAD in dictation (MIT)
+Soundscape recordings (public domain)
 System libraries in the AppImage (LGPL and others)
+TinyASR speech models (Apache-2.0)
 
 ================================================================================
 System libraries in the AppImage
@@ -119,7 +122,7 @@ Ubuntu publishes the source code of every package at https://packages.ubuntu.com
 The other downloads for Linux use the libraries of your system.
 
 ================================================================================
-Rust standard library, androidx.activity:activity, androidx.activity:activity-ktx, androidx.annotation:annotation, androidx.annotation:annotation-experimental, androidx.annotation:annotation-jvm, androidx.appcompat:appcompat, androidx.appcompat:appcompat-resources, androidx.arch.core:core-common, androidx.arch.core:core-runtime, androidx.browser:browser, androidx.cardview:cardview, androidx.collection:collection, androidx.collection:collection-jvm, androidx.concurrent:concurrent-futures, androidx.concurrent:concurrent-futures-ktx, androidx.constraintlayout:constraintlayout, androidx.constraintlayout:constraintlayout-core, androidx.coordinatorlayout:coordinatorlayout, androidx.core:core, androidx.core:core-ktx, androidx.core:core-viewtree, androidx.cursoradapter:cursoradapter, androidx.customview:customview, androidx.drawerlayout:drawerlayout, androidx.dynamicanimation:dynamicanimation, androidx.emoji2:emoji2, androidx.emoji2:emoji2-views-helper, androidx.exifinterface:exifinterface, androidx.fragment:fragment, androidx.graphics:graphics-shapes, androidx.graphics:graphics-shapes-android, androidx.interpolator:interpolator, androidx.lifecycle:lifecycle-common, androidx.lifecycle:lifecycle-common-jvm, androidx.lifecycle:lifecycle-livedata, androidx.lifecycle:lifecycle-livedata-core, androidx.lifecycle:lifecycle-livedata-core-ktx, androidx.lifecycle:lifecycle-process, androidx.lifecycle:lifecycle-runtime, androidx.lifecycle:lifecycle-runtime-android, androidx.lifecycle:lifecycle-runtime-ktx, androidx.lifecycle:lifecycle-runtime-ktx-android, androidx.lifecycle:lifecycle-service, androidx.lifecycle:lifecycle-viewmodel, androidx.lifecycle:lifecycle-viewmodel-android, androidx.lifecycle:lifecycle-viewmodel-ktx, androidx.lifecycle:lifecycle-viewmodel-savedstate, androidx.lifecycle:lifecycle-viewmodel-savedstate-android, androidx.loader:loader, androidx.media3:media3-common, androidx.media3:media3-container, androidx.media3:media3-database, androidx.media3:media3-datasource, androidx.media3:media3-decoder, androidx.media3:media3-exoplayer, androidx.media3:media3-extractor, androidx.media3:media3-session, androidx.media:media, androidx.profileinstaller:profileinstaller, androidx.recyclerview:recyclerview, androidx.resourceinspection:resourceinspection-annotation, androidx.room:room-common, androidx.room:room-common-jvm, androidx.room:room-runtime, androidx.room:room-runtime-android, androidx.savedstate:savedstate, androidx.savedstate:savedstate-android, androidx.savedstate:savedstate-ktx, androidx.sqlite:sqlite, androidx.sqlite:sqlite-android, androidx.sqlite:sqlite-framework, androidx.sqlite:sqlite-framework-android, androidx.startup:startup-runtime, androidx.tracing:tracing, androidx.tracing:tracing-ktx, androidx.transition:transition, androidx.vectordrawable:vectordrawable, androidx.vectordrawable:vectordrawable-animated, androidx.versionedparcelable:versionedparcelable, androidx.viewpager2:viewpager2, androidx.viewpager:viewpager, androidx.webkit:webkit, androidx.work:work-runtime, com.fasterxml.jackson.core:jackson-annotations, com.fasterxml.jackson.core:jackson-core, com.fasterxml.jackson.core:jackson-databind, com.fasterxml.jackson.datatype:jackson-datatype-json-org, com.google.android.material:material, com.google.errorprone:error_prone_annotations, com.google.guava:failureaccess, com.google.guava:guava, com.google.guava:listenablefuture, org.jetbrains.kotlin:kotlin-stdlib, org.jetbrains.kotlinx:kotlinx-coroutines-android, org.jetbrains.kotlinx:kotlinx-coroutines-core, org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm, org.jetbrains.kotlinx:kotlinx-serialization-core, org.jetbrains.kotlinx:kotlinx-serialization-core-jvm, org.jetbrains:annotations, org.jspecify:jspecify
+TinyASR speech models, Rust standard library, androidx.activity:activity, androidx.activity:activity-ktx, androidx.annotation:annotation, androidx.annotation:annotation-experimental, androidx.annotation:annotation-jvm, androidx.appcompat:appcompat, androidx.appcompat:appcompat-resources, androidx.arch.core:core-common, androidx.arch.core:core-runtime, androidx.browser:browser, androidx.cardview:cardview, androidx.collection:collection, androidx.collection:collection-jvm, androidx.concurrent:concurrent-futures, androidx.concurrent:concurrent-futures-ktx, androidx.constraintlayout:constraintlayout, androidx.constraintlayout:constraintlayout-core, androidx.coordinatorlayout:coordinatorlayout, androidx.core:core, androidx.core:core-ktx, androidx.core:core-viewtree, androidx.cursoradapter:cursoradapter, androidx.customview:customview, androidx.drawerlayout:drawerlayout, androidx.dynamicanimation:dynamicanimation, androidx.emoji2:emoji2, androidx.emoji2:emoji2-views-helper, androidx.exifinterface:exifinterface, androidx.fragment:fragment, androidx.graphics:graphics-shapes, androidx.graphics:graphics-shapes-android, androidx.interpolator:interpolator, androidx.lifecycle:lifecycle-common, androidx.lifecycle:lifecycle-common-jvm, androidx.lifecycle:lifecycle-livedata, androidx.lifecycle:lifecycle-livedata-core, androidx.lifecycle:lifecycle-livedata-core-ktx, androidx.lifecycle:lifecycle-process, androidx.lifecycle:lifecycle-runtime, androidx.lifecycle:lifecycle-runtime-android, androidx.lifecycle:lifecycle-runtime-ktx, androidx.lifecycle:lifecycle-runtime-ktx-android, androidx.lifecycle:lifecycle-service, androidx.lifecycle:lifecycle-viewmodel, androidx.lifecycle:lifecycle-viewmodel-android, androidx.lifecycle:lifecycle-viewmodel-ktx, androidx.lifecycle:lifecycle-viewmodel-savedstate, androidx.lifecycle:lifecycle-viewmodel-savedstate-android, androidx.loader:loader, androidx.media3:media3-common, androidx.media3:media3-container, androidx.media3:media3-database, androidx.media3:media3-datasource, androidx.media3:media3-decoder, androidx.media3:media3-exoplayer, androidx.media3:media3-extractor, androidx.media3:media3-session, androidx.media:media, androidx.profileinstaller:profileinstaller, androidx.recyclerview:recyclerview, androidx.resourceinspection:resourceinspection-annotation, androidx.room:room-common, androidx.room:room-common-jvm, androidx.room:room-runtime, androidx.room:room-runtime-android, androidx.savedstate:savedstate, androidx.savedstate:savedstate-android, androidx.savedstate:savedstate-ktx, androidx.sqlite:sqlite, androidx.sqlite:sqlite-android, androidx.sqlite:sqlite-framework, androidx.sqlite:sqlite-framework-android, androidx.startup:startup-runtime, androidx.tracing:tracing, androidx.tracing:tracing-ktx, androidx.transition:transition, androidx.vectordrawable:vectordrawable, androidx.vectordrawable:vectordrawable-animated, androidx.versionedparcelable:versionedparcelable, androidx.viewpager2:viewpager2, androidx.viewpager:viewpager, androidx.webkit:webkit, androidx.work:work-runtime, com.fasterxml.jackson.core:jackson-annotations, com.fasterxml.jackson.core:jackson-core, com.fasterxml.jackson.core:jackson-databind, com.fasterxml.jackson.datatype:jackson-datatype-json-org, com.google.android.material:material, com.google.errorprone:error_prone_annotations, com.google.guava:failureaccess, com.google.guava:guava, com.google.guava:listenablefuture, org.jetbrains.kotlin:kotlin-stdlib, org.jetbrains.kotlinx:kotlinx-coroutines-android, org.jetbrains.kotlinx:kotlinx-coroutines-core, org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm, org.jetbrains.kotlinx:kotlinx-serialization-core, org.jetbrains.kotlinx:kotlinx-serialization-core-jvm, org.jetbrains:annotations, org.jspecify:jspecify
 --------------------------------------------------------------------------------
                                  Apache License
                            Version 2.0, January 2004
@@ -545,3 +548,42 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+================================================================================
+Soundscape recordings
+--------------------------------------------------------------------------------
+The soundscape layer "People in a café" is an edited part of "Restaurant Bella Paulista - Restaurant Atmosphere (crowded)", recorded by Felix Blume in São Paulo: https://archive.org/details/aporee_39392_45021
+
+The soundscape layer "Reading room" is an edited part of a recording of the National Art Library in the Victoria and Albert Museum, London, by yankrticka: https://archive.org/details/aporee_15093_17609
+
+Both recordings are published through radio aporee with the Public Domain Mark (https://creativecommons.org/publicdomain/mark/1.0/).
+
+================================================================================
+TinyASR speech models
+--------------------------------------------------------------------------------
+The models are at https://huggingface.co/TelegramMessenger/TinyASR. They were trained primarily on YODAS v3 by ESPnet, a corpus of YouTube audio under Creative Commons licenses, available under the Creative Commons Attribution 3.0 license (https://creativecommons.org/licenses/by/3.0/). The page https://huggingface.co/datasets/espnet/yodas3 names the source of each recording.
+
+================================================================================
+Silero VAD in dictation
+--------------------------------------------------------------------------------
+MIT License
+
+Copyright (c) 2020-present Silero Team
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

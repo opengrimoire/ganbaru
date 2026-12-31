@@ -107,7 +107,7 @@ describe("pre-vault language preference", () => {
     const titles = entries.map((entry) => entry.title);
 
     expect(titles).toEqual([...titles].sort(new Intl.Collator("en").compare));
-    expect(titles.slice(0, 5)).toEqual(["Arabic", "Bengali", "Catalan", "Chinese (Simplified)", "Chinese (Traditional)"]);
+    expect(titles.slice(0, 5)).toEqual(["Afrikaans", "Albanian", "Amharic", "Arabic", "Armenian"]);
     expect(titles.filter((title) => title.startsWith("Portuguese"))).toEqual(["Portuguese (Brazil)", "Portuguese (Portugal)"]);
     expect(titles.at(-1)).toBe("Vietnamese");
     expect(entries.find((entry) => entry.id === "ja")?.detail).toBe("日本語");
@@ -127,6 +127,11 @@ describe("pre-vault language preference", () => {
     expect(preferredPlannedLanguage(["fr-FR"])).toEqual({ lang: "fr", direction: "ltr", text: "Français (bientôt disponible)" });
     expect(preferredPlannedLanguage(["fr-CA", "es-MX"])?.lang).toBe("fr");
     expect(preferredPlannedLanguage(["ar-EG"])).toMatchObject({ lang: "ar", direction: "rtl" });
+    expect(preferredPlannedLanguage(["no-NO"])?.lang).toBe("nb");
+    expect(preferredPlannedLanguage(["ku-TR"])?.lang).toBe("kmr");
+    expect(preferredPlannedLanguage(["ku-Arab-IQ"])?.lang).toBe("ckb");
+    expect(preferredPlannedLanguage(["sr-Latn-RS"])?.lang).toBe("sr-Latn");
+    expect(preferredPlannedLanguage(["zh-HK"])?.lang).toBe("zh-Hant");
     expect(preVaultLanguageChoices(["fr-FR"], "System language")[0]).toMatchObject({
       detail: "English",
       preferredPlanned: { lang: "fr" },

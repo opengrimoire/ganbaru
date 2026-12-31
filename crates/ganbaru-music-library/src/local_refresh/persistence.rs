@@ -466,10 +466,12 @@ pub(super) struct ObservedBatch {
     /// Unchanged media that embeds no known cover. Its cover is looked for again, because the
     /// images around it can change while the file does not.
     pub without_embedded_cover: Vec<String>,
+    /// Unchanged media without a stored length, which its container can still name.
+    pub without_duration: Vec<String>,
 }
 
 /// Records media whose stored size and modification time match this device's observation and
-/// returns the paths that still need inspection or a cover.
+/// returns the paths that still need inspection, a cover, or a length.
 pub(super) async fn record_unchanged_batch(
     pool: &SqlitePool,
     request: &MusicLocalRefreshRequest,
@@ -520,9 +522,12 @@ pub(super) async fn record_unchanged_batch(
         .await
         .map_err(|error| MusicLibraryError::database("finish unchanged media entry", error))?;
         unchanged_count += 1;
-        if !local_scan::has_embedded_artwork(&mut transaction, &request.root_id, &relative_path)
-            .await?
-        {
+        let stored =
+            local_scan::stored_details(&mut transaction, &request.root_id, &relative_path).await?;
+        if !stored.duration {
+            batch.without_duration.push(relative_path.clone());
+        }
+        if !stored.embedded_artwork {
             batch.without_embedded_cover.push(relative_path);
         }
     }
@@ -582,6 +587,44 @@ pub(super) async fn record_artwork_batch(
         .commit()
         .await
         .map_err(|error| MusicLibraryError::database("commit music cover batch", error))
+}
+
+/// Stores the lengths found for unchanged media that had none.
+pub(super) async fn record_duration_batch(
+    pool: &SqlitePool,
+    request: &MusicLocalRefreshRequest,
+    durations: Vec<(&str, Result<Option<i64>, String>)>,
+) -> MusicLibraryResult<()> {
+    if durations.is_empty() {
+        return Ok(());
+    }
+    let mut transaction = pool
+        .begin()
+        .await
+        .map_err(|error| MusicLibraryError::database("begin music length batch", error))?;
+    if !claim_running(&mut transaction, &request.job_id).await? {
+        return Ok(());
+    }
+    for (relative_path, duration) in durations {
+        match duration {
+            Ok(Some(duration_ms)) => {
+                local_scan::record_missing_duration(
+                    &mut transaction,
+                    &request.root_id,
+                    relative_path,
+                    duration_ms,
+                    request.requested_at_ms,
+                )
+                .await?;
+            }
+            Ok(None) => {}
+            Err(error) => eprintln!("music length lookup failed for an unchanged file: {error}"),
+        }
+    }
+    transaction
+        .commit()
+        .await
+        .map_err(|error| MusicLibraryError::database("commit music length batch", error))
 }
 
 pub(super) async fn reconcile_batch(

@@ -1244,6 +1244,7 @@ describe("otherDevicePomodoroState", () => {
       expiresAtMs: START_MS + 300 * MINUTE_MS,
       updatedAtMs: START_MS,
       runId: "r1",
+      released: false,
       segment: {
         id: "s3",
         eventDate: "2026-03-21",

@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, "..", "..", "..", "..");
 const INVENTORY_DOC = "docs/data/security/unsafe-rust.md";
+/** Exact copies of third-party source keep the lints of their authors. */
+const VENDORED_SOURCE = ":(exclude)third-party/";
 
 /** Lint attributes that would permit unsafe code below the workspace deny. */
 const UNSAFE_LINT_RELAXATION = /\b(?:allow|expect|warn)\s*\(\s*(?:[\w:]+\s*,\s*)*unsafe_code\b/u;
@@ -99,8 +101,8 @@ function trackedFiles(pathspecs) {
 function main() {
   const read = (relative) => ({ path: relative, text: readFileSync(path.join(REPO_ROOT, relative), "utf8") });
   const owned = inventoryPaths(read(INVENTORY_DOC).text);
-  const sources = trackedFiles(["*.rs"]).map(read);
-  const manifests = trackedFiles(["Cargo.toml", "*/Cargo.toml"]);
+  const sources = trackedFiles(["*.rs", VENDORED_SOURCE]).map(read);
+  const manifests = trackedFiles(["Cargo.toml", "*/Cargo.toml", VENDORED_SOURCE]);
   const violations = [
     ...unownedUnsafeAllowViolations(sources, owned),
     ...workspaceLintViolations(

@@ -436,7 +436,7 @@ fn reserved_kinds_open_as_newer_until_their_formats_exist() {
         );
     }
     assert_eq!(MailboxMessageKind::from_code(0), None);
-    assert_eq!(MailboxMessageKind::from_code(14), None);
+    assert_eq!(MailboxMessageKind::from_code(15), None);
 }
 
 /// The fixed prefix a newer-message result carries for `message`.
@@ -562,6 +562,7 @@ fn collaboration_kinds_open_with_their_bodies_intact() {
         (MailboxMessageKind::ChildEnrollRequest, 11),
         (MailboxMessageKind::ChildCheckpointGrant, 12),
         (MailboxMessageKind::CodeRefusal, 13),
+        (MailboxMessageKind::ChildEnrollRefusal, 14),
     ] {
         assert_eq!(kind.code(), code);
         assert_eq!(MailboxMessageKind::from_code(code), Some(kind));

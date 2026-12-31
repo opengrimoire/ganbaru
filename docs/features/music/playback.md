@@ -32,10 +32,12 @@ On desktop, the Music volume is an app volume apart from the system volume. On A
 Playback order has three exclusive modes:
 
 - **In order** follows stored playlist membership order.
-- **Shuffle** plays a randomized pass through eligible tracks without repeats, then repeats. It ignores Mix frequency and never changes stored order.
+- **Shuffle** plays a randomized pass through eligible tracks without repeats, then repeats. Each pass starts with the half of the tracks that the user has not heard for longest, on any device. Without this rule, a queue that starts over at each Focus phase would repeat some tracks and miss others. Shuffle ignores Mix frequency and never changes stored order.
 - **Mix** is ongoing weighted selection with replacement. Frequency weights are 0.5, 0.75, 1 (Normal), 1.5, and 2. The last five distinct selections get a soft penalty, so an immediate repeat is possible but uncommon. Mix never learns from skips or silently changes preferences. Playlist repeat does not apply in Mix.
 
-The queue skips snoozed, disabled, missing, or unavailable items with an explainable reason. Selecting an inactive queue item starts it from its membership start.
+The queue skips snoozed, disabled, missing, or unavailable items with an explainable reason. Selecting an inactive queue item starts it from its membership start. A skipped part that reaches the end of the track finishes it, so the next track starts.
+
+A skipped part cannot be reached. Seek bars mark it. A seek into it goes to the nearest position that plays: the start of the next kept part, or one second before the end of the previous one. A relative seek, such as 10 seconds forward, counts only the time that plays. The same rules apply to media keys and to the lock screen.
 
 ### Track preferences
 
@@ -57,7 +59,7 @@ Saved playback state belongs to one device. It holds only portable item and memb
 
 - After an app launch, the queue continues on the next track from its start, in the saved playback order. A finished queue starts over. Previous returns to the track that was playing.
 - Reopening a vault during the same run, such as after a vault switch, keeps the saved track and position.
-- Ad hoc path or URL sources are transient and are not saved.
+- Ad hoc path or URL sources are transient and are not saved. A Review preview is not saved either: the saved state keeps the queue that played before Review.
 - Resume respects membership start and end boundaries. Changed or unsupported media is reported as recoverable.
 
 Windows show the native session state and cannot replay old queue intent. A vault change clears the state they show.

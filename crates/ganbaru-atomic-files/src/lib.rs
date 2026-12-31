@@ -9,6 +9,8 @@
 //! because `create_new` only protects the final path component.
 //! Bounded reads open the file once and check its type and size through that handle.
 
+pub mod picked_files;
+
 use ring::rand::{SecureRandom, SystemRandom};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};

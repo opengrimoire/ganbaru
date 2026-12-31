@@ -52,7 +52,7 @@ Do not load `extensions/chromium` in the browser. It has no fixed id, so no app 
 4. Stop `pnpm tauri dev` and start it again. The app then updates the folder that the browser loads.
 5. Click the reload button on the Ganbaru Dev card in the extensions page of the browser.
 
-If you add a file that the browser loads, add it to `EXTENSION_FILES` in `apps/client/src-tauri/app/src/distractions/extension_install.rs`. A test fails if a file is missing there.
+If you add a file that the browser loads, add it to `EXTENSION_FILES` in `crates/ganbaru-distractions-services/src/extension_install.rs`. A test fails if a file is missing there.
 
 `pnpm tauri dev` also builds the native host. To build only the host while the app runs, use `pnpm -w run build:native-host`.
 

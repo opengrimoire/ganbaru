@@ -7,6 +7,7 @@ import {
   parseFocusDeviceActivity,
   type FocusOtherDeviceActivity,
 } from "$lib/pomodoro/device-activity";
+import type { RemoteFocusRequest } from "$lib/pomodoro/remote-control";
 import type { OtherDeviceRunLookup } from "$lib/pomodoro/segments";
 
 /**
@@ -21,15 +22,22 @@ export async function readFocusDeviceActivity(): Promise<FocusOtherDeviceActivit
 }
 
 /**
- * Follows the runs of other devices until the returned function is called.
- * @param onRuns Receives the lookup of every newer read. A failed read finds no run.
- * @param onChanged Runs when sync applied Focus changes, before the read that follows them.
- * @returns A function that stops following.
+ * Asks another device to change the run it executes. The answer arrives with its activity.
+ * @param request The pressed control with the state the user saw.
  */
-export function followOtherDeviceRuns(
-  onRuns: (lookup: OtherDeviceRunLookup) => void,
-  onChanged: () => void,
-): () => void {
+export async function requestRemoteFocusControl(request: RemoteFocusRequest): Promise<void> {
+  await invoke<void>("focus_request_remote_control", { request });
+}
+
+/**
+ * Follows the Focus activity of other devices until it is stopped.
+ * @param onActivities Receives every newer read. A failed read finds no activity.
+ * @param onChanged Runs when sync applied Focus changes, before the read that follows them.
+ */
+export function followFocusActivities(
+  onActivities: (activities: FocusOtherDeviceActivity[]) => void,
+  onChanged: () => void = () => {},
+): { refresh: () => Promise<void>; stop: () => void } {
   let stopped = false;
   let newestRead = 0;
   let stopListening: (() => void) | null = null;
@@ -43,7 +51,7 @@ export function followOtherDeviceRuns(
       console.warn("Failed to read Focus activity of other devices:", error);
     }
     if (stopped || current !== newestRead) return;
-    onRuns((events, nowMs) => otherDevicePomodoroState(activities, events, nowMs));
+    onActivities(activities);
   }
 
   async function start(): Promise<void> {
@@ -62,8 +70,28 @@ export function followOtherDeviceRuns(
   }
 
   void start();
-  return () => {
-    stopped = true;
-    stopListening?.();
+  return {
+    refresh: read,
+    stop: () => {
+      stopped = true;
+      stopListening?.();
+    },
   };
+}
+
+/**
+ * Follows the runs of other devices until the returned function is called.
+ * @param onRuns Receives the lookup of every newer read. A failed read finds no run.
+ * @param onChanged Runs when sync applied Focus changes, before the read that follows them.
+ * @returns A function that stops following.
+ */
+export function followOtherDeviceRuns(
+  onRuns: (lookup: OtherDeviceRunLookup) => void,
+  onChanged: () => void,
+): () => void {
+  const { stop } = followFocusActivities(
+    (activities) => onRuns((events, nowMs) => otherDevicePomodoroState(activities, events, nowMs)),
+    onChanged,
+  );
+  return stop;
 }

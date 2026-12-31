@@ -12,7 +12,7 @@ function detail(id: string): MusicInspectorDetail {
       durationMs: null, availability: "available", reviewState: "unreviewed",
       reviewChangedAtMs: null, reviewDeferredUntilMs: null, discoveredAtMs: 1, updatedAtMs: 1, version: 1,
     },
-    locations: [], memberships: [], membershipSkipRanges: [], snoozes: [], signals: [], statistics: null,
+    locations: [], memberships: [], skipRanges: [], snoozes: [], signals: [], statistics: null,
     sourceCollectionIds: [],
   };
 }
@@ -78,6 +78,18 @@ describe("music builder inspector controller", () => {
     await prefetch;
     expect(await selection).toBe(true);
     expect(requestCount).toBe(1);
+  });
+
+  it("keeps saved skip parts in the shown detail and for a later selection", async () => {
+    const controller = new MusicBuilderInspectorController({ detail: async (id) => detail(id) });
+    const skipRanges = [{ startMs: 1_000, endMs: 2_000 }];
+    await controller.select("song");
+    controller.setSkipRanges("song", skipRanges);
+    expect(controller.detail?.skipRanges).toEqual(skipRanges);
+    await controller.select("next");
+    expect(controller.detail?.skipRanges).toEqual([]);
+    expect(controller.selectCached("song")).toBe(true);
+    expect(controller.detail?.skipRanges).toEqual(skipRanges);
   });
 
   it("preserves section expansion while inspector presentation changes", () => {

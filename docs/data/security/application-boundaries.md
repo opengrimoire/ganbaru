@@ -104,7 +104,7 @@ A daily cleanup deletes only content-addressed files that no live row, open conf
 
 On Linux, a desktop command reads pasted images from the system clipboard, because WebKitGTK leaves them out of paste events. It reads only images, within the Quick note image limits. Dropped files are imported from the paths that the operating system delivered, never from webview paths. Both go through the same validation.
 
-A recording must be a WebM, Ogg, or MP4 audio container of the type that its reference names, within 24 MiB. Audio is captured only while the recorder shows that it is recording.
+A recording must be a WebM, Ogg, or MP4 audio container of the type that its reference names, within 24 MiB. Audio is captured only while the recorder or the [dictation](../../features/dictation.md) control shows it.
 
 - On Windows and Android, recording uses the microphone in the app webview, under the platform permission prompt.
 - On Linux, webviews keep WebKitGTK's refusal of media capture, and the Rust host records through GStreamer. The app webview can start a capture and finish or cancel only the capture that it started. The host stores the result through the same recording import checks.
@@ -155,6 +155,41 @@ Desktop Music controls the [music tabs](../../features/distractions/browser.md#m
 - One browser owns playback. A second one is refused while the first is connected.
 - Every message has a closed type, a protocol version at the start of the connection, and a size limit. The extension and the app both validate it.
 - Messages carry only playback commands, playback state, and playlist entries. They cannot reach the vault, files, or other commands.
+
+## Dictation helper
+
+Speech recognition runs a third-party recognizer over audio of the microphone or of a stored recording. The recognizer has its own unsafe code, so on desktop it stays out of the app process.
+
+- The app starts one `ganbaru-dictation` process for each dictation and ends it with the dictation. On Linux and macOS it starts with an empty environment.
+- The app sends audio through standard input and reads recognized words from standard output. Both directions have a closed message format with size limits.
+- On Linux the helper confines itself with Landlock and seccomp before it reads any audio. It keeps read access to its model folders and has no network, no other files, and no write access. An older kernel cannot confine it. Dictation still works there, and the app logs it.
+- On Windows the helper is a separate process without a sandbox.
+- Android cannot ship a second program, so the recognizer runs on a thread of the app there.
+- Audio and text never leave the device, and the helper stores nothing.
+
+Builds bundle the models and check them against pinned digests ([Vendored source and models](supply-chain.md#vendored-source-and-models)).
+
+The app, not the helper, downloads the models of the other languages that the user enables. It gets each file over TLS from Hugging Face, at a fixed revision, and sends nothing about the user or the vault. A file reaches the model folder only when its size and digest match the ones in the source.
+
+## Dictation into other apps
+
+Only the user starts a dictation into another app, with the [shortcut for any app](../../features/dictation.md#shortcut-for-any-app).
+
+- It uses the text before the caret only to choose spaces and capital letters. That text stays in memory for the dictation.
+- It writes nothing into a field that its app marks as a password. On Linux this includes a PIN.
+
+On Linux, the dictation makes Ganbaru the IBus input method of the session. An input method sees every key press and the text around the caret, so these rules apply:
+
+- Ganbaru is the input method only while that dictation runs. It gives the previous input method back when the dictation ends or the app exits.
+- It looks at keys only for Escape and for whether a key arrived. It passes every other key to the app and neither keeps nor logs any.
+- The shortcut starts the installed app with `--dictate`. That process can only tell the running app that the user pressed the shortcut, and carries no other data.
+
+On Windows, Ganbaru asks UI Automation for the focused field and types with `SendInput`:
+
+- It sees no key presses. Windows only reports the registered shortcut, and Escape while a dictation runs. Before it types, Ganbaru only asks whether Ctrl, Alt, or the Windows key is down.
+- It asks a field first whether it is a password. It reads nothing else from a password field, or from a field that does not answer.
+- It looks at the focus again right before each write. Another app can still take the focus between that check and the characters.
+- The window that shows the dictation has its own capability. That window can only listen to events and cannot call a command.
 
 ## Privileged Linux helpers
 

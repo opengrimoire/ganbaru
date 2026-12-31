@@ -6,6 +6,7 @@
   import DistractionsMobileSettings from "./DistractionsMobileSettings.svelte";
   import DistractionsDesktopSettings from "./DistractionsDesktopSettings.svelte";
   import DistractionsLimitsSettings from "./DistractionsLimitsSettings.svelte";
+  import DistractionsStatisticsButton from "./statistics/DistractionsStatisticsButton.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { distractionsEditProblemMessageKey } from "$lib/distractions";
   import { getDistractions } from "$lib/stores/distractions.svelte";
@@ -78,9 +79,12 @@
     <DistractionsLimitsSettings {onOpenLimitEditor} />
   {:else if activeTab === "browser"}
     {#if isAndroid}
-      <p class="px-1 text-[0.8rem] text-muted-foreground">{t("settings.distractions.mobile.browserReadOnly")}</p>
+      <div class="flex items-center justify-between gap-3 px-1">
+        <p class="min-w-0 text-[0.8rem] text-muted-foreground">{t("settings.distractions.mobile.browserReadOnly")}</p>
+        <DistractionsStatisticsButton scope="websites" />
+      </div>
       <fieldset disabled class="m-0 min-w-0 border-0 p-0 opacity-60">
-        <DistractionsBrowserSettings showConnectionStatus={false} />
+        <DistractionsBrowserSettings showConnectionStatus={false} showStatistics={false} />
       </fieldset>
     {:else}
       <DistractionsBrowserSettings />
@@ -89,9 +93,12 @@
     <DistractionsMobileSettings />
   {:else}
     {#if isAndroid}
-      <p class="px-1 text-[0.8rem] text-muted-foreground">{t("settings.distractions.mobile.desktopReadOnly")}</p>
+      <div class="flex items-center justify-between gap-3 px-1">
+        <p class="min-w-0 text-[0.8rem] text-muted-foreground">{t("settings.distractions.mobile.desktopReadOnly")}</p>
+        <DistractionsStatisticsButton scope="desktop-apps" />
+      </div>
       <fieldset disabled class="m-0 min-w-0 border-0 p-0 opacity-60">
-        <DistractionsDesktopSettings />
+        <DistractionsDesktopSettings showStatistics={false} />
       </fieldset>
     {:else}
       <DistractionsDesktopSettings />

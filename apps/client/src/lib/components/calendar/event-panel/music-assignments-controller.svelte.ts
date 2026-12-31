@@ -6,6 +6,7 @@
 import { getMusicContextAssignments, getMusicPlaylistSummaries } from "$lib/music/platform-library";
 import { completeMusicAssignmentDrafts, musicAssignmentDraftsEqual } from "$lib/music/assignment-draft";
 import type { EventPlace } from "$lib/calendar/event-place";
+import { groupMusicChoice, newEventMusicOwner } from "$lib/projects/event-default-group-music";
 import { eventDefaultMusicOwner } from "$lib/projects/event-defaults";
 import type { MusicContextAssignmentDraft } from "$lib/music/context-assignment";
 import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
@@ -19,6 +20,8 @@ export interface EventPanelMusicAssignmentsControllerOptions {
   eventId: () => string | null;
   /** Project or group the event belongs to, if any. */
   place: () => EventPlace;
+  /** The group the person keeps a project in, or null outside every group. */
+  projectGroupId: (projectId: string) => string | null;
 }
 
 function copiedDefaults(
@@ -32,11 +35,30 @@ function copiedDefaults(
   }));
 }
 
-/** Copies the default music of a place, or returns null for events without a project while they have none. */
-async function placeDefaults(place: EventPlace): Promise<MusicContextAssignmentDraft[] | null> {
-  const owner = eventDefaultMusicOwner(place);
-  const assignments = await getMusicContextAssignments(owner.kind, owner.id);
-  return place.kind === "none" && assignments.length === 0 ? null : copiedDefaults(assignments, owner.id);
+/**
+ * Copies the default music of a place, or returns null for events without a project while they have none. A project
+ * that follows its group copies the music of the group.
+ */
+async function placeDefaults(
+  place: EventPlace,
+  projectGroupId: (projectId: string) => string | null,
+): Promise<MusicContextAssignmentDraft[] | null> {
+  if (place.kind !== "project") {
+    const owner = eventDefaultMusicOwner(place);
+    const assignments = await getMusicContextAssignments(owner.kind, owner.id);
+    return place.kind === "none" && assignments.length === 0 ? null : copiedDefaults(assignments, owner.id);
+  }
+  const groupId = projectGroupId(place.id);
+  const choice = groupMusicChoice(place.id);
+  // The music of the project decides only inside a group and without a choice, so it is read first only then.
+  const own = groupId !== null && choice === undefined
+    ? await getMusicContextAssignments("project-default", place.id)
+    : null;
+  const owner = newEventMusicOwner(place, { groupId, choice, hasOwnMusic: own !== null && own.length > 0 });
+  const assignments = own !== null && owner.kind === "project-default"
+    ? own
+    : await getMusicContextAssignments(owner.kind, owner.id);
+  return copiedDefaults(assignments, owner.id);
 }
 
 /** Owns the event panel's Music snapshot and override drafts, their saved copies, and the playlists. */
@@ -77,7 +99,7 @@ export class EventPanelMusicAssignmentsController {
           getMusicContextAssignments("event-snapshot", eventId),
           getMusicContextAssignments("event-override", eventId),
         ])
-      : placeDefaults(place).then((defaults) => [defaults ?? [], []] as const);
+      : placeDefaults(place, this.options.projectGroupId).then((defaults) => [defaults ?? [], []] as const);
     const [assignmentResult, playlistResult] = await Promise.allSettled([
       assignmentRequests,
       getMusicPlaylistSummaries(Date.now(), 0, 500),
@@ -111,7 +133,7 @@ export class EventPanelMusicAssignmentsController {
     this.musicAssignmentsError = null;
     try {
       const [defaults, playlists] = await Promise.all([
-        place.kind === "none" && this.options.eventId() !== null ? Promise.resolve(null) : placeDefaults(place),
+        place.kind === "none" && this.options.eventId() !== null ? Promise.resolve(null) : placeDefaults(place, this.options.projectGroupId),
         this.musicPlaylists.length === 0
           ? getMusicPlaylistSummaries(Date.now(), 0, 500)
           : Promise.resolve(this.musicPlaylists),

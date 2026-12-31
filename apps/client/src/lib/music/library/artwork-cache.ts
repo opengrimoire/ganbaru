@@ -1,5 +1,6 @@
 import { getSpotifyCover, getYouTubeThumbnail, loadArtworkDataUrl, loadEmbeddedArtworkDataUrl, loadMusicArtworkAssetDataUrl, type YouTubeThumbnailSize } from "$lib/api/music";
 import { loadAssetUrl } from "$lib/api/asset-url-cache";
+import { clearMusicVideoThumbnails } from "$lib/music/library/video-thumbnail-cache";
 import { isManagedMusicArtworkReference } from "$lib/music/managed-artwork";
 
 const MAX_CACHED_ARTWORK = 96;
@@ -60,8 +61,8 @@ export function clearMusicArtworkCache(): void {
   youtubeThumbnailCaches.small.clear();
   youtubeThumbnailCaches.large.clear();
   spotifyCoverCache.clear();
+  clearMusicVideoThumbnails();
 }
-
 
 /** Reuses the requests of pictures already shown, while native storage handles disk expiry. */
 function onlinePictureDataUrl(

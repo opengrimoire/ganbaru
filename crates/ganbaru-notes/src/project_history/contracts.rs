@@ -44,15 +44,15 @@ pub struct NotesHistoryRetentionImpactDto {
 #[serde(rename_all = "camelCase")]
 pub struct NotesProjectHistoryScheduleDto {
     pub(crate) created_count: i64,
-    pub(crate) next_checkpoint_at: Option<String>,
-    pub(crate) next_maintenance_at: String,
+    pub next_checkpoint_at: Option<String>,
+    pub next_maintenance_at: String,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotesMutationResultDto<T: Serialize> {
     pub(crate) value: T,
-    pub(crate) next_history_checkpoint_at: Option<String>,
+    pub next_history_checkpoint_at: Option<String>,
 }
 
 #[derive(Serialize)]

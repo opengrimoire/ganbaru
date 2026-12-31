@@ -189,6 +189,10 @@ export function createNotesPageCreationController(context: NotesPageCreationCont
   return {
     begin,
     previewForSelection,
+    /** Whether a created page still has the content it opens from without a read. */
+    hasPreview(pageId: string): boolean {
+      return previews.has(pageId);
+    },
     markChanged,
     awaitReady,
     awaitAttempt,

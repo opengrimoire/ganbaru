@@ -119,6 +119,15 @@ describe("project scheduling helpers", () => {
     });
   });
 
+  it("names a new event after a project that has no default event name", () => {
+    expect(projectCalendarCreateDefaults({
+      project: project({ defaultEventName: null }),
+      start: "2026-06-21 09:00",
+      end: "2026-06-21 09:30",
+      globalIdleDefaults: { idlePauseEnabled: true, idleThresholdMinutes: 5 },
+    }).title).toBe("Launch");
+  });
+
   it("builds all-day calendar defaults without Pomodoro config", () => {
     expect(projectCalendarCreateDefaults({
       project: project({
@@ -136,6 +145,19 @@ describe("project scheduling helpers", () => {
       allDay: true,
       pomodoroConfig: undefined,
     });
+  });
+
+  it("gives a project event the color the person chose over the color of the project", () => {
+    const slot = {
+      project: project(),
+      start: "2026-06-21 09:00",
+      end: "2026-06-21 09:30",
+      globalIdleDefaults: { idlePauseEnabled: true, idleThresholdMinutes: 5 },
+    };
+
+    expect(projectCalendarCreateDefaults({ ...slot, personalColor: 9 }).color).toBe(9);
+    expect(projectCalendarCreateDefaults({ ...slot, personalColor: 0 }).color).toBe(0);
+    expect(projectCalendarCreateDefaults({ ...slot, personalColor: undefined }).color).toBe(2);
   });
 
   describe("event defaults without a project", () => {

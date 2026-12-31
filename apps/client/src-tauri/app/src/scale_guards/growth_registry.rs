@@ -471,6 +471,10 @@ const GROWTH_REGISTRY: &[GrowthEntry] = &[
         "project_managed_folder_locations",
         FollowsContent("One location per project managed folder on this device."),
     ),
+    vault(
+        "quick_note_recording_transcripts",
+        FollowsContent("The words of one voice recording, deleted after its last note."),
+    ),
     vault("quick_notes_search_fts", SEARCH_INDEX),
     vault("quick_notes_search_rows", SEARCH_INDEX),
     vault("sync_anchor_marks", Fixed("One mark per space.")),

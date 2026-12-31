@@ -53,6 +53,24 @@ describe("Music hosted media controller", () => {
     expect(calls).toEqual([["http://media/old"], ["http://media/new"]]);
   });
 
+  it("keeps held media hosted beside the presentation until it is released", async () => {
+    let urls = ["http://media/song"];
+    const retain = vi.fn(async () => undefined);
+    const controller = createMusicHostedMediaController({ currentUrls: () => urls, retain, firstGeneration: 1 });
+
+    const held = await controller.hold(async () => "http://media/video");
+    expect(held.url).toBe("http://media/video");
+    urls = ["http://media/next"];
+    controller.syncRetention();
+    await settle();
+    expect(retain).toHaveBeenLastCalledWith(["http://media/next", "http://media/video"], 2);
+
+    held.release();
+    held.release();
+    await settle();
+    expect(retain).toHaveBeenLastCalledWith(["http://media/next"], 2);
+  });
+
   it("releases again after a failed registration and a failed release", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const retain = vi.fn(async () => undefined).mockRejectedValueOnce(new Error("busy"));

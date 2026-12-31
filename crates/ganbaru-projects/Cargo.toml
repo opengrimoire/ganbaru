@@ -14,19 +14,25 @@ doctest = false
 workspace = true
 
 [dependencies]
-chrono = { workspace = true }
+base64 = { workspace = true }
+chrono = { workspace = true, features = ["now"] }
+ganbaru-atomic-files = { workspace = true }
+ganbaru-collaboration = { workspace = true }
 ganbaru-contacts = { workspace = true }
 ganbaru-db = { workspace = true }
+ganbaru-image-metadata = { workspace = true }
 ganbaru-music = { workspace = true }
 ganbaru-sync = { workspace = true }
 ganbaru-sync-contracts = { workspace = true }
 ganbaru-working-folders = { workspace = true }
+reqwest = { workspace = true }
 ring = { workspace = true }
+rustls = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 sqlx = { workspace = true }
+tokio = { workspace = true }
 
 [dev-dependencies]
 ganbaru-db = { workspace = true, features = ["test-support"] }
-tokio = { workspace = true }

@@ -25,6 +25,7 @@ function makeDbRow(overrides: Partial<DbCalendarEvent> = {}): DbCalendarEvent {
     project_group_id: null,
     environment_id: null,
     playlist_id: null,
+    music_output_device: null,
     color: null,
     rrule: null,
     notifications: null,
@@ -85,10 +86,12 @@ describe("mapRow", () => {
       project_id: "project-a",
       environment_id: "environment-a",
       playlist_id: "playlist-a",
+      music_output_device: "mobile",
     }));
     expect(result.projectId).toBe("project-a");
     expect(result.environmentId).toBe("environment-a");
     expect(result.playlistId).toBe("playlist-a");
+    expect(result.musicOutputDevice).toBe("mobile");
   });
 
   it("preserves non-zero seconds from canonical UTC event times", () => {

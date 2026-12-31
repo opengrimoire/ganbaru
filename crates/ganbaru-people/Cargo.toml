@@ -1,0 +1,45 @@
+[package]
+name = "ganbaru-people"
+version = "0.1.0"
+description = "The local person of a Ganbaru vault: identity, signing key storage, shared profile, contacts, and contact requests"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+
+[lib]
+doctest = false
+
+[features]
+# Sealed key files for the tests of dependent crates.
+test-support = []
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = { workspace = true }
+chrono = { workspace = true }
+ganbaru-atomic-files = { workspace = true }
+ganbaru-collaboration = { workspace = true }
+ganbaru-contacts = { workspace = true }
+ganbaru-image-metadata = { workspace = true }
+ganbaru-notes = { workspace = true }
+ganbaru-sync = { workspace = true }
+ganbaru-sync-contracts = { workspace = true }
+ganbaru-sync-network = { workspace = true }
+ganbaru-vault = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+keyring = { workspace = true }
+
+[dev-dependencies]
+ganbaru-db = { workspace = true, features = ["test-support"] }
+ganbaru-sync-network = { workspace = true, features = ["test-support"] }
+ganbaru-vault = { workspace = true, features = ["test-support"] }

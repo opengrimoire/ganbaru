@@ -33,6 +33,12 @@ export type PerfLogEntry = {
   detail?: Record<string, string | number>;
 };
 
+/** A span of the launch that waited for the user on a first-use screen. `endMs` is null while it still waits. */
+export interface LaunchPause {
+  startMs: number;
+  endMs: number | null;
+}
+
 /**
  * Reactive ring buffer of perf log entries plus the in-memory tracking
  * flag. Bound to `$state` so the panel re-renders when either changes.
@@ -43,10 +49,12 @@ export const perfLog = $state<{
   entries: PerfLogEntry[];
   tracking: boolean;
   shellStartupMs: number | null;
+  launchPauses: LaunchPause[];
 }>({
   entries: [],
   tracking: false,
   shellStartupMs: null,
+  launchPauses: [],
 });
 
 /**
@@ -68,8 +76,20 @@ export function setShellStartupMs(ms: number): void {
   perfLog.shellStartupMs = ms;
 }
 
+/** Stop counting launch time while a screen waits for the user. A launch that is already paused stays as it is. */
+export function pauseLaunch(): void {
+  if (perfLog.launchPauses.at(-1)?.endMs === null) return;
+  perfLog.launchPauses.push({ startMs: performance.now(), endMs: null });
+}
+
+/** Count launch time again once the user left the screens that paused it. */
+export function resumeLaunch(): void {
+  const pause = perfLog.launchPauses.at(-1);
+  if (pause?.endMs === null) pause.endMs = performance.now();
+}
+
 /**
- * Append a mark to the buffer. Drops the oldest entry when the buffer is
+ * Append a mark to the buffer. Drops the oldest interaction entry when the buffer is
  * full. Called on hot paths (boot, navigation, view switch); cost is a
  * single timestamp plus an array push.
  *
@@ -91,7 +111,9 @@ export function mark(tag: string, detail?: Record<string, string | number>): voi
   const t = Math.round(performance.now() * 10) / 10;
   const entry: PerfLogEntry = detail ? { t, tag, detail } : { t, tag };
   if (perfLog.entries.length >= MAX_ENTRIES) {
-    perfLog.entries.shift();
+    // Boot marks are few and stay, because the launch time is derived from all of them.
+    const oldest = perfLog.entries.findIndex((candidate) => !candidate.tag.startsWith("boot."));
+    perfLog.entries.splice(Math.max(0, oldest), 1);
   }
   perfLog.entries.push(entry);
 }

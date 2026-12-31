@@ -1,12 +1,24 @@
 <script lang="ts">
-  import type { DistractionsHostList, DistractionsHostRule } from "$lib/distractions";
+  import {
+    distractionsEditProblemMessageKey,
+    type DistractionsEditProblem,
+    type DistractionsHostList,
+    type DistractionsHostRule,
+  } from "$lib/distractions";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getDistractions } from "$lib/stores/distractions.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import DistractionsRuleList from "./DistractionsRuleList.svelte";
 
   /** One editable list of websites, `list`, which asks before it turns a website off or deletes it. */
-  let { list }: { list: DistractionsHostList } = $props();
+  let {
+    list,
+    showStatistics = false,
+  }: {
+    list: DistractionsHostList;
+    /** Whether each website offers its own statistics. Only blocked websites have a history of their own. */
+    showStatistics?: boolean;
+  } = $props();
 
   const distractions = getDistractions();
   const { t } = getLocalization();
@@ -17,7 +29,7 @@
     description: string;
     emptyText: string;
     websites: () => readonly DistractionsHostRule[];
-    add: (text: string) => boolean;
+    add: (text: string) => Promise<DistractionsEditProblem | null>;
     remove: (host: string) => void;
     setEnabled: (host: string, enabled: boolean) => void;
   }
@@ -63,6 +75,14 @@
 
   let pendingAction = $state<PendingWebsiteAction | null>(null);
 
+  async function addWebsites(text: string): Promise<string | null> {
+    const problem = await content.add(text);
+    if (!problem) return null;
+    return problem.kind === "refused" && problem.reason === "invalid-hosts"
+      ? t("settings.distractions.browser.invalidDomain")
+      : t(distractionsEditProblemMessageKey(problem));
+  }
+
   function requestEnabledChange(host: string, enabled: boolean): void {
     if (enabled) content.setEnabled(host, true);
     else pendingAction = { type: "disable", host };
@@ -82,11 +102,11 @@
   description={content.description}
   placeholder={t("settings.distractions.browser.enterDomain")}
   emptyText={content.emptyText}
-  errorText={t("settings.distractions.browser.invalidDomain")}
   items={content.websites().map((rule) => ({ id: rule.host, label: rule.host, enabled: rule.enabled }))}
-  onAdd={content.add}
+  onAdd={addWebsites}
   onEnabledChange={requestEnabledChange}
   onDelete={(host) => (pendingAction = { type: "delete", host })}
+  statisticsScope={showStatistics && list === "blocked" ? "websites" : undefined}
 />
 
 {#if pendingAction}

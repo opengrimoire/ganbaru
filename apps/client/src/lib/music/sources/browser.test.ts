@@ -55,6 +55,7 @@ function item(
     membershipWeight: null,
     membershipEnabled: null,
     membershipVersion: null,
+    fileReceived: false, skipRangeCount: 0,
     ...patch,
     sourceCollectionIds: patch.sourceCollectionIds ?? [],
   };

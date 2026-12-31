@@ -108,6 +108,14 @@ describe("Spotify playlist page", () => {
     });
   });
 
+  it("names the medium JPEG of an album cover, whichever size the page shows", async () => {
+    for (const size of ["4851", "b273", "11eb"]) {
+      const picture = `<img data-testid="playlist-image" src="https://i.scdn.co/image/${cover("b", size)}">`;
+      const page = openPlaylist(3, undefined, `<div data-testid="entity-header">${picture}</div>`);
+      expect((await page.read()).imageId).toBe(cover("b", "1e02"));
+    }
+  });
+
   it("finds a row far away in either direction, also while the list has no rows", async () => {
     const page = openPlaylist(300);
     const shown = async () => (await page.read()).rows.map((row) => row.index);

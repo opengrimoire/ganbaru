@@ -6,6 +6,9 @@ use crate::PomodoroRunRhythm;
 mod activity;
 mod adaptive;
 mod calendar;
+mod control;
+mod peers;
+mod release;
 
 const START: i64 = 1_779_444_000_000;
 const MINUTE: i64 = 60_000;
@@ -81,6 +84,7 @@ fn context(now_ms: i64) -> FocusExecutionContext {
         local_time: None,
         planned_blocks: Vec::new(),
         device_id: Some(LOCAL_DEVICE.to_owned()),
+        peer_runs: Vec::new(),
         commitment: Some(FocusCommitment {
             event_id: "focus-event".to_owned(),
             occurrence_id: "focus-event".to_owned(),
@@ -866,23 +870,39 @@ fn execution_recovery_preserves_idle_pause_without_reusing_a_previous_controller
 }
 
 #[test]
-fn execution_android_background_and_recovery_never_create_future_phases() {
+fn execution_android_starts_the_break_unattended_and_waits_before_the_next_focus() {
     block_on(async {
         let pool = pool().await;
         start(&pool).await;
-        let mut background = context(START + 3 * MINUTE);
+        let mut background = context(START + 2 * MINUTE + 30_000);
         background.platform = FocusPlatform::Android;
         background.foreground = false;
-        let recovered = observe(&pool, FocusObservation::Recover, &background).await;
-        assert_eq!(recovered.mode, FocusMode::ReturnWait);
+        let resting = observe(&pool, FocusObservation::Recover, &background).await;
+        assert_eq!(resting.mode, FocusMode::Running);
+        let rest = resting.segment.clone().unwrap();
+        assert_eq!(rest.phase, FocusPhase::ShortBreak);
+        assert_eq!(
+            rest.actual_start_ms,
+            START + 2 * MINUTE,
+            "the break starts where the focus phase ended"
+        );
         let repeated = observe(&pool, FocusObservation::Deadline, &background).await;
-        assert_eq!(repeated.revision, recovered.revision);
+        assert_eq!(repeated.revision, resting.revision);
+
+        background.now_ms = START + 5 * MINUTE;
+        let waiting = observe(&pool, FocusObservation::Deadline, &background).await;
+        assert_eq!(waiting.mode, FocusMode::ReturnWait);
+        assert_eq!(
+            waiting.segment.clone().unwrap().actual_end_ms,
+            Some(START + 3 * MINUTE)
+        );
         let phase_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pomodoro_segments")
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(phase_count, 1);
-        let mut foreground = context(START + 4 * MINUTE);
+        assert_eq!(phase_count, 2, "the next focus phase waits for the user");
+
+        let mut foreground = context(START + 6 * MINUTE);
         foreground.platform = FocusPlatform::Android;
         let opened = observe(
             &pool,
@@ -891,14 +911,85 @@ fn execution_android_background_and_recovery_never_create_future_phases() {
         )
         .await;
         assert_eq!(opened.mode, FocusMode::ReturnWait);
-        let accepted = execute(
+        let returned = execute(
             &pool,
-            &command("accept-break", opened.revision, FocusIntent::Advance),
+            &command("return", opened.revision, FocusIntent::Advance),
             &foreground,
         )
         .await
         .unwrap();
-        assert_eq!(accepted.segment.unwrap().phase, FocusPhase::ShortBreak);
+        let focus = returned.segment.unwrap();
+        assert_eq!(focus.phase, FocusPhase::Focus);
+        assert_eq!(focus.actual_start_ms, START + 6 * MINUTE);
+    });
+}
+
+#[test]
+fn execution_android_ends_a_break_that_passed_while_the_application_was_away() {
+    block_on(async {
+        let pool = pool().await;
+        start(&pool).await;
+        let mut foreground = context(START + 10 * MINUTE);
+        foreground.platform = FocusPlatform::Android;
+        let opened = observe(
+            &pool,
+            FocusObservation::ForegroundChanged { foreground: true },
+            &foreground,
+        )
+        .await;
+        assert_eq!(opened.mode, FocusMode::ReturnWait);
+        let rest = opened.segment.clone().unwrap();
+        assert_eq!(rest.phase, FocusPhase::ShortBreak);
+        assert_eq!(rest.actual_start_ms, START + 2 * MINUTE);
+        assert_eq!(rest.actual_end_ms, Some(START + 3 * MINUTE));
+        let ends: Vec<String> = sqlx::query_scalar(
+            "SELECT actual_end FROM pomodoro_segments WHERE actual_end IS NOT NULL",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(ends.len(), 2, "no phase stays open while the user is away");
+    });
+}
+
+#[test]
+fn execution_android_waits_after_focus_when_the_user_skips_the_break() {
+    block_on(async {
+        let pool = pool().await;
+        let started = start(&pool).await;
+        let mut foreground = context(START + MINUTE);
+        foreground.platform = FocusPlatform::Android;
+        let skipping = execute(
+            &pool,
+            &command(
+                "skip",
+                started.revision,
+                FocusIntent::SetSkipNextBreak { enabled: true },
+            ),
+            &foreground,
+        )
+        .await
+        .unwrap();
+        assert!(skipping.skip_next_break);
+        let mut background = context(START + 2 * MINUTE + 1_000);
+        background.platform = FocusPlatform::Android;
+        background.foreground = false;
+        let waiting = observe(&pool, FocusObservation::Deadline, &background).await;
+        assert_eq!(waiting.mode, FocusMode::ReturnWait);
+        let phase_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pomodoro_segments")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(phase_count, 1);
+        foreground.now_ms = START + 4 * MINUTE;
+        let returned = execute(
+            &pool,
+            &command("return", waiting.revision, FocusIntent::Advance),
+            &foreground,
+        )
+        .await
+        .unwrap();
+        assert_eq!(returned.segment.unwrap().phase, FocusPhase::Focus);
     });
 }
 

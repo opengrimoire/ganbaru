@@ -44,6 +44,54 @@ function adapter(saveImageDataUrl: IconPickerUploadAdapter["saveImageDataUrl"]):
   };
 }
 
+describe("IconPicker header", () => {
+  let target: HTMLDivElement;
+  let component: ReturnType<typeof mount>;
+
+  beforeEach(() => {
+    vi.stubGlobal("ResizeObserver", class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    });
+    target = document.createElement("div");
+    document.body.append(target);
+  });
+
+  afterEach(async () => {
+    await unmount(component);
+    document.body.innerHTML = "";
+    vi.unstubAllGlobals();
+  });
+
+  async function open(props: { showIcons: boolean; showUpload: boolean; showRemove: boolean }): Promise<HTMLElement> {
+    component = mount(IconPicker, {
+      target,
+      props: { value: "", onChange: () => {}, ariaLabel: "Icon", initiallyOpen: true, ...props },
+    });
+    await tick();
+    const panel = document.querySelector<HTMLElement>(`[role="dialog"]`);
+    if (!panel) throw new Error("The picker panel did not render");
+    return panel;
+  }
+
+  it("has no tab row when emojis are the only choice, and starts in the filter", async () => {
+    const panel = await open({ showIcons: false, showUpload: false, showRemove: false });
+    expect(panel.querySelector(`[role="tablist"], [role="tab"], [role="tabpanel"]`)).toBeNull();
+    await vi.waitFor(() => expect(document.activeElement).toBe(panel.querySelector("input")));
+  });
+
+  it("keeps the tab row for several kinds of icons", async () => {
+    const panel = await open({ showIcons: true, showUpload: false, showRemove: false });
+    expect(panel.querySelectorAll(`[role="tab"]`)).toHaveLength(2);
+  });
+
+  it("keeps the row that holds the Remove action", async () => {
+    const panel = await open({ showIcons: false, showUpload: false, showRemove: true });
+    expect(panel.querySelectorAll(`[role="tab"]`)).toHaveLength(1);
+  });
+});
+
 describe("IconPicker uploads", () => {
   let target: HTMLDivElement | null = null;
   let component: ReturnType<typeof mount> | null = null;

@@ -8,11 +8,16 @@
   import { cn } from "$lib/utils";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import DistractionsAppSelector from "$lib/components/settings/distractions/DistractionsAppSelector.svelte";
+  import DistractionsAppExceptions from "./DistractionsAppExceptions.svelte";
+  import DistractionsBlockedCategories from "./DistractionsBlockedCategories.svelte";
   import DistractionsConfigurationSection from "./DistractionsConfigurationSection.svelte";
   import DistractionsRuleList from "./DistractionsRuleList.svelte";
 
   const distractions = getDistractions();
   const { t } = getLocalization();
+
+  /** Whether the tab offers its statistics itself. A read-only copy cannot, because its controls are disabled. */
+  let { showStatistics = true }: { showStatistics?: boolean } = $props();
 
   type DesktopListKind = "blocked";
   type DesktopConfigurationToggle = "enabled" | "focus" | "shortBreaks" | "longBreaks" | "pause";
@@ -29,9 +34,7 @@
     description: string;
     placeholder: string;
     emptyText: string;
-    errorText: string;
     apps: () => readonly DistractionsAppRule[];
-    add: (text: string) => boolean;
     remove: (identity: string) => void;
     setEnabled: (identity: string, enabled: boolean) => void;
   }
@@ -67,9 +70,7 @@
       description: t("settings.distractions.desktop.blockedAppsDescription"),
       placeholder: t("settings.distractions.desktop.enterApp"),
       emptyText: t("settings.distractions.desktop.noBlockedApps"),
-      errorText: t("settings.distractions.desktop.invalidApp"),
       apps: () => distractions.blockedApps,
-      add: (text: string) => distractions.addBlockedAppsText(text),
       remove: (identity: string) => distractions.removeBlockedApp(identity),
       setEnabled: (identity: string, enabled: boolean) => distractions.setBlockedAppEnabled(identity, enabled),
     },
@@ -106,9 +107,8 @@
     appPickerSection = null;
   }
 
-  function addPickedApp(app: DistractionsAppSelection): boolean {
-    const section = pickerSection();
-    return section ? distractions.addBlockedApp(app.name, app.matchNames) : false;
+  function addPickedApp(app: DistractionsAppSelection): void {
+    if (pickerSection()) distractions.addBlockedApp(app.name, app.matchNames);
   }
 
   /** The picker lists apps by name, so it removes every row showing that name. */
@@ -249,6 +249,7 @@
 
 <div class="flex flex-col gap-6">
   <DistractionsConfigurationSection
+    statisticsScope={showStatistics ? "desktop-apps" : undefined}
     title={t("settings.distractions.desktop.desktopConfiguration")}
     enabled={distractions.desktopEnabled}
     blockDuringFocus={distractions.desktopBlockDuringFocus}
@@ -276,20 +277,21 @@
 
     <section class="flex flex-col gap-4">
       <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.distractions.desktop.blocklist")}</h2>
+      <DistractionsBlockedCategories kind="apps" />
       <DistractionsRuleList
         id={appSections.blocked.id}
         heading={appSections.blocked.heading}
         description={appSections.blocked.description}
         placeholder={appSections.blocked.placeholder}
         emptyText={appSections.blocked.emptyText}
-        errorText={appSections.blocked.errorText}
         items={appItems(appSections.blocked)}
-        onAdd={appSections.blocked.add}
         onOpenSelector={() => openAppPicker("blocked")}
         selectorLabel={t("settings.distractions.desktop.addApp")}
         onEnabledChange={(identity, enabled) => requestAppEnabledChange(appSections.blocked, identity, enabled)}
         onDelete={(identity) => requestAppDelete(appSections.blocked, identity)}
+        statisticsScope={showStatistics ? "desktop-apps" : undefined}
       />
+      <DistractionsAppExceptions platform="desktop" />
     </section>
   </fieldset>
 </div>

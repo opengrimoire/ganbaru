@@ -151,10 +151,31 @@ string_enum!(MusicSoundscapeSourceKind {
     BundledLoop => "bundled-loop",
 });
 #[cfg(not(target_os = "ios"))]
+string_enum!(MusicBundledRecording {
+    Cafe => "cafe",
+    ReadingRoom => "reading-room",
+});
+#[cfg(not(target_os = "ios"))]
 string_enum!(MusicGeneratedNoiseKind {
     White => "white",
     Pink => "pink",
     Brown => "brown",
+    RainDistant => "rain-distant",
+    RainSteady => "rain-steady",
+    RainHeavy => "rain-heavy",
+    RainLeaves => "rain-leaves",
+    RainWindow => "rain-window",
+    RainDripping => "rain-dripping",
+    Thunder => "thunder",
+    Wind => "wind",
+    Stream => "stream",
+    Waves => "waves",
+    Fire => "fire",
+    Crickets => "crickets",
+    Birds => "birds",
+    Owl => "owl",
+    Ventilation => "ventilation",
+    Train => "train",
 });
 #[cfg(not(target_os = "ios"))]
 string_enum!(MusicSoundscapeAvailability {
@@ -317,6 +338,8 @@ pub struct MusicPlaylist {
     pub shuffle_enabled: bool,
     pub mix_enabled: bool,
     pub repeat_mode: MusicRepeatMode,
+    /// Whether the local files sync to the other devices of the user.
+    pub sync_files: bool,
     /// Playlists sort by `(order_key, id)` compared byte-wise.
     pub order_key: String,
     pub created_at_ms: i64,
@@ -572,6 +595,32 @@ pub struct MusicPlaylistUpdate {
     pub updated_at_ms: i64,
 }
 
+/// Chooses whether the local files of a playlist sync to the other devices of the user.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicPlaylistFileSyncWrite {
+    pub playlist_id: String,
+    pub sync_files: bool,
+    pub expected_version: i64,
+    pub updated_at_ms: i64,
+}
+
+/// What syncing the local files of a playlist transfers now.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicPlaylistFileSyncSize {
+    /// Local tracks whose files sync.
+    pub track_count: i64,
+    /// Bytes of the tracks with a known size.
+    pub total_bytes: i64,
+    /// Part of the total that another synced playlist already transfers.
+    pub shared_bytes: i64,
+    /// Tracks whose size this device does not know.
+    pub unknown_size_count: i64,
+    /// Local tracks that never sync: videos and files over the size limit.
+    pub excluded_count: i64,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicPlaylistOrderEntry {
@@ -667,6 +716,8 @@ pub struct MusicPlaylistPlaybackEntry {
     pub original_artwork_identity: Option<String>,
     pub artwork_override: Option<String>,
     pub availability: MusicItemAvailability,
+    /// Whether this device holds a synced copy of the file.
+    pub file_received: bool,
     pub root_id: Option<String>,
     pub relative_path: Option<String>,
     pub order_key: String,
@@ -679,7 +730,7 @@ pub struct MusicPlaylistPlaybackEntry {
     pub snoozed: bool,
     pub snoozed_until: Option<i64>,
     pub snoozed_indefinitely: bool,
-    pub skip_ranges: Vec<MusicMembershipSkipRange>,
+    pub skip_ranges: Vec<MusicSkipRange>,
 }
 
 string_enum!(MusicSelectionKind {
@@ -743,7 +794,7 @@ pub struct MusicSoundscapeWrite {
     pub updated_at_ms: i64,
 }
 
-/// One sound in a preset and the share of the preset level it plays at.
+/// One sound in a preset, the share of the preset level it plays at, and how much that varies.
 #[cfg(not(target_os = "ios"))]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -751,6 +802,10 @@ pub struct MusicSoundscapePresetSound {
     pub soundscape_id: String,
     /// Thousandths of the preset level, from 0 (silent) to 1000 (full preset level).
     pub level_milli: i64,
+    /// Thousandths of the widest natural variation, from 0 (steady) to 1000.
+    pub variation_milli: i64,
+    /// Seconds that a sound which comes now and then rests on average. Other sounds ignore it.
+    pub pause_seconds: i64,
 }
 
 /// A named, ordered mix of soundscape sounds, the only thing a soundscape plays.
@@ -943,36 +998,28 @@ pub struct MusicMembershipRemove {
     pub membership_ids: Vec<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+/// A part of a track that playback jumps over.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MusicMembershipSkipRange {
-    pub membership_id: String,
-    /// Index of the range in `(start_ms, end_ms)` order, from 0 to 63.
-    pub ordinal: i64,
+pub struct MusicSkipRange {
     pub start_ms: i64,
     pub end_ms: i64,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MusicAdvancedMembershipWrite {
-    pub membership: MusicMembershipWrite,
-    /// Non-overlapping ranges, at most 64; they are stored in `(start_ms, end_ms)` order.
-    pub skip_ranges: Vec<MusicMembershipSkipRangeWrite>,
+pub struct MusicItemSkipRangesWrite {
+    pub item_id: String,
+    /// All skipped parts of the track: at most 64, in order, and without overlap.
+    pub ranges: Vec<MusicSkipRange>,
 }
 
+/// The skipped parts of a track, in order.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MusicMembershipSkipRangeWrite {
-    pub start_ms: i64,
-    pub end_ms: i64,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MusicAdvancedMembershipReceipt {
-    pub membership: MusicWriteReceipt,
-    pub skip_ranges: Vec<MusicMembershipSkipRange>,
+pub struct MusicItemSkipRanges {
+    pub item_id: String,
+    pub skip_ranges: Vec<MusicSkipRange>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1021,6 +1068,8 @@ pub struct MusicItemListEntry {
     pub youtube_resolution_state: Option<MusicYouTubeResolutionState>,
     pub duration_ms: Option<i64>,
     pub availability: MusicItemAvailability,
+    /// Whether this device holds a synced copy of the file.
+    pub file_received: bool,
     pub review_state: MusicReviewState,
     pub discovered_at_ms: i64,
     pub updated_at_ms: i64,
@@ -1034,6 +1083,8 @@ pub struct MusicItemListEntry {
     pub membership_weight: Option<MusicWeight>,
     pub membership_enabled: Option<bool>,
     pub membership_version: Option<i64>,
+    /// How many parts of the track playback skips.
+    pub skip_range_count: i64,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1062,6 +1113,8 @@ pub struct MusicPlaylistSummary {
     pub shuffle_enabled: bool,
     pub mix_enabled: bool,
     pub repeat_mode: MusicRepeatMode,
+    /// Whether the local files sync to the other devices of the user.
+    pub sync_files: bool,
     pub order_key: String,
     pub total_count: i64,
     pub eligible_count: i64,
@@ -1205,7 +1258,7 @@ pub struct MusicInspectorDetail {
     pub item: MusicLibraryItem,
     pub locations: Vec<MusicLocalLocation>,
     pub memberships: Vec<MusicPlaylistMembership>,
-    pub membership_skip_ranges: Vec<MusicMembershipSkipRange>,
+    pub skip_ranges: Vec<MusicSkipRange>,
     pub snoozes: Vec<MusicSnooze>,
     pub signals: Vec<MusicItemSignal>,
     pub statistics: Option<MusicListeningStatistics>,

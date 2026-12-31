@@ -8,7 +8,7 @@ import {
 const entry = (patch: Partial<MusicPlaylistPlaybackEntry> = {}): MusicPlaylistPlaybackEntry => ({
   membershipId: "membership-1", itemId: "item-1", identityKey: "local:item-1", sourceKind: "local-file",
   youtubeVideoId: null, spotifyTrackId: null, spotifyImageId: null, youtubeResolutionState: null, title: "Track", originalArtworkIdentity: null, artworkOverride: null,
-  availability: "available", rootId: "root", relativePath: "album/track.flac",
+  availability: "available", fileReceived: false, rootId: "root", relativePath: "album/track.flac",
   orderKey: "a0", weight: "normal", enabled: true, startMs: null, endMs: null, volumeMilli: null, rateMilli: null,
   snoozed: false, snoozedUntil: null, snoozedIndefinitely: false, skipRanges: [], ...patch,
 });
@@ -100,4 +100,14 @@ describe("saved playlist playback policy", () => {
     expect(projection.skipped).toMatchObject({ unavailable: 1 });
   });
 
+  it("plays a synced copy where the library folder is not on this device", () => {
+    const projection = projectMusicPlaylistPlayback([
+      entry({ membershipId: "received", itemId: "received", fileReceived: true, startMs: 5_000 }),
+      entry({ membershipId: "absent", itemId: "absent", orderKey: "a1" }),
+    ], [{ rootId: "root", folderPath: null, status: "unbound" }], context);
+    expect(projection.itemIds).toEqual(["received"]);
+    expect(projection.eligibleIndices).toEqual([0]);
+    expect(projection.sources[0]).toMatchObject({ kind: "local-file", startMs: 5_000 });
+    expect(projection.skipped["unbound-root"]).toBe(1);
+  });
 });

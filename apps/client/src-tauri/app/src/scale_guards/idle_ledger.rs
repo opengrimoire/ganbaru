@@ -3,6 +3,8 @@
 //! Each owner that runs on a timer is driven through one simulated hour: the Focus owner with
 //! its activity probes, the distraction owner, the Music session owner, the sync service,
 //! contact request polling, the collaboration mailbox pass, and the automatic backup scheduler.
+//! The job timers (`ganbaru-host/src/job_timers.rs`) sleep until due work and never poll, so a vault
+//! without due work gives them no row. The Notes history timer still has its maintenance pass.
 //! The ledger owns the clock. It wakes the owners in time order at the intervals their own
 //! modules export, runs the vault work of that wake for real, and counts it. Nothing sleeps.
 //!
@@ -45,24 +47,26 @@
 use crate::benchmark::seeded_vault::{
     SEEDED_VAULT_ID, SeedOptions, SeedProfile, names, rng, seeded_database,
 };
-use crate::collaboration;
-use crate::contacts::store::RequestDirection;
-use crate::contacts::{self, requests};
-use crate::distractions::{runtime as distraction_runtime, spool};
-use crate::first_use_contracts::SqlTrace;
-use crate::music::session::runtime as music_runtime;
-use crate::pomodoro::native_runtime::{self as focus_runtime, apply_observation_in_transaction};
-use crate::pomodoro::{
-    FocusActivityObservation, FocusCommand, FocusExecutionContext, FocusExecutionSnapshot,
-    FocusIntent, FocusObservation, FocusPlatform, focus_execute_command_tx,
-};
-use crate::sync::hub::WAIT_TIMEOUT;
-use crate::sync::idle_ledger::{LedgerService, PairedVault};
-use crate::vault::automatic_backup;
 use chrono::{DateTime, Utc};
 use ganbaru_calendar::reads::focus_context;
 use ganbaru_calendar::recurrence::canonical::Window;
+use ganbaru_db::test_support::sql_trace::SqlTrace;
+use ganbaru_distractions_services::{runtime as distraction_runtime, spool};
+use ganbaru_focus_services::{self as focus_runtime, apply_observation_in_transaction};
+use ganbaru_host::SYNC_DOMAINS;
+use ganbaru_music_services::session::runtime as music_runtime;
+use ganbaru_peers::collaboration;
+use ganbaru_peers::contacts::requests;
+use ganbaru_peers::sync::hub::WAIT_TIMEOUT;
+use ganbaru_peers::test_support::{LedgerService, PairedVault};
+use ganbaru_people as people;
+use ganbaru_people::store::RequestDirection;
+use ganbaru_pomodoro::{
+    FocusActivityObservation, FocusCommand, FocusExecutionContext, FocusExecutionSnapshot,
+    FocusIntent, FocusObservation, FocusPlatform, focus_execute_command_tx,
+};
 use ganbaru_sync_replica::service::test_support::{COMMIT_DEBOUNCE, FALLBACK_INTERVAL, PassEnd};
+use ganbaru_vault_backup::automatic_backup;
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -424,6 +428,7 @@ async fn observe(
         now,
         device_id.to_string(),
         true,
+        Vec::new(),
         None,
     )
     .await
@@ -479,10 +484,11 @@ async fn start_focus_run(pool: &SqlitePool, device_id: &str, now: i64) {
         local_time: None,
         planned_blocks: Vec::new(),
         device_id: Some(device_id.to_string()),
+        peer_runs: Vec::new(),
     };
     let command = FocusCommand {
         command_id: "idle-ledger-start".to_string(),
-        expected_revision: crate::pomodoro::focus_apply_observation_tx(
+        expected_revision: ganbaru_pomodoro::focus_apply_observation_tx(
             &mut tx,
             &FocusObservation::Recover,
             &context,
@@ -841,7 +847,7 @@ async fn idle_span(vault: HourVault<'_>, focus_run: bool, span_ms: i64) -> Ledge
 /// The vault work of one contact request poll with no request pending.
 async fn poll_contact_requests(pool: &SqlitePool, follows: bool, now: DateTime<Utc>) {
     // Releasing a held person key and loading the identity each read the identity row.
-    contacts::identity::load_identity_row(pool)
+    people::identity::load_identity_row(pool)
         .await
         .expect("read identity for the key release");
     requests::sweep_pending_requests(pool, follows, now)
@@ -850,12 +856,12 @@ async fn poll_contact_requests(pool: &SqlitePool, follows: bool, now: DateTime<U
     if follows {
         return;
     }
-    if contacts::identity::load_identity_row(pool)
+    if people::identity::load_identity_row(pool)
         .await
         .expect("read identity")
         .is_some()
     {
-        let pending = contacts::store::pending_requests(pool, RequestDirection::Sent, now)
+        let pending = people::store::pending_requests(pool, RequestDirection::Sent, now)
             .await
             .expect("read pending requests");
         assert!(pending.is_empty());
@@ -870,14 +876,14 @@ fn standalone_hour(profile: SeedProfile, focus_run: bool) -> Ledger {
         let root = seeded.path.parent().expect("vault folder").to_path_buf();
         let config_dir: PathBuf = root.join("idle-ledger-config");
         std::fs::create_dir_all(&config_dir).expect("create config folder");
-        let database = crate::vault::activate_test_vault(
+        let database = ganbaru_vault::test_support::activate_test_vault(
             &config_dir,
             &root,
             SEEDED_VAULT_ID,
             names::SEEDED_DEVICE_ID,
         )
         .expect("activate seeded vault");
-        let registry = crate::db::vault_pools();
+        let registry = ganbaru_host::vault_pools();
         let pool = registry
             .connect_path(&database)
             .await
@@ -885,7 +891,7 @@ fn standalone_hour(profile: SeedProfile, focus_run: bool) -> Ledger {
         let vault = HourVault {
             pool: pool.clone(),
             device_id: names::SEEDED_DEVICE_ID.to_string(),
-            service: LedgerService::open(&config_dir),
+            service: LedgerService::open(&config_dir, &SYNC_DOMAINS),
             device_dir: &config_dir,
             paired: None,
         };
@@ -902,7 +908,7 @@ fn standalone_hour(profile: SeedProfile, focus_run: bool) -> Ledger {
 /// Runs `span_ms` on the phone of a paired vault, with the app in the foreground or not.
 fn paired_span(focus_run: bool, foreground: bool, span_ms: i64) -> Ledger {
     block_on(async {
-        let paired = PairedVault::open("idle-ledger-hub").await;
+        let paired = PairedVault::open("idle-ledger-hub", &SYNC_DOMAINS).await;
         let service = paired.service();
         service.set_foreground(foreground);
         let device_dir = std::env::temp_dir().join("ganbaru-idle-ledger-absent");
@@ -925,7 +931,7 @@ fn paired_span(focus_run: bool, foreground: bool, span_ms: i64) -> Ledger {
 const STANDALONE_IDLE: Ledger = [
     cost(240, 0, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 0, 0),
-    cost(720, 7, 0, 0, 0, 0),
+    cost(720, 10, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 0, 0),
     cost(60, 60, 0, 0, 0, 0),
     cost(60, 240, 0, 0, 0, 0),
@@ -936,9 +942,9 @@ const STANDALONE_IDLE: Ledger = [
 /// The heartbeats of an open run stay. The sync passes they wake have no device to reach, and the
 /// other owners have the targets of [`STANDALONE_IDLE`].
 const STANDALONE_FOCUS: Ledger = [
-    cost(240, 9_916, 482, 0, 0, 2),
+    cost(240, 9_434, 482, 0, 0, 2),
     cost(240, 0, 0, 240, 0, 0),
-    cost(720, 7, 0, 0, 0, 0),
+    cost(720, 10, 0, 0, 0, 0),
     cost(720, 720, 0, 0, 0, 0),
     cost(478, 478, 0, 0, 0, 0),
     cost(60, 240, 0, 0, 0, 0),
@@ -951,7 +957,7 @@ const STANDALONE_FOCUS: Ledger = [
 const PAIRED_IDLE: Ledger = [
     cost(240, 0, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 0, 0),
-    cost(720, 7, 0, 0, 0, 0),
+    cost(720, 10, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 300, 0),
     cost(60, 120, 0, 0, 0, 0),
@@ -961,9 +967,9 @@ const PAIRED_IDLE: Ledger = [
 
 /// Target: 60 sync passes or fewer.
 const PAIRED_FOCUS: Ledger = [
-    cost(240, 9_916, 482, 0, 0, 2),
+    cost(240, 9_434, 482, 0, 0, 2),
     cost(240, 0, 0, 240, 0, 0),
-    cost(720, 7, 0, 0, 0, 0),
+    cost(720, 10, 0, 0, 0, 0),
     cost(720, 720, 0, 0, 0, 0),
     cost(49, 8_889, 6, 0, 536, 49),
     cost(60, 120, 0, 0, 0, 0),
@@ -975,7 +981,7 @@ const PAIRED_FOCUS: Ledger = [
 const PAIRED_IDLE_GATE: Ledger = [
     cost(20, 0, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 0, 0),
-    cost(60, 7, 0, 0, 0, 0),
+    cost(60, 10, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 25, 0),
     cost(5, 10, 0, 0, 0, 0),
@@ -985,9 +991,9 @@ const PAIRED_IDLE_GATE: Ledger = [
 
 /// The start of [`PAIRED_FOCUS`], with its targets.
 const PAIRED_FOCUS_GATE: Ledger = [
-    cost(20, 820, 40, 0, 0, 0),
+    cost(20, 780, 40, 0, 0, 0),
     cost(20, 0, 0, 20, 0, 0),
-    cost(60, 7, 0, 0, 0, 0),
+    cost(60, 10, 0, 0, 0, 0),
     cost(60, 60, 0, 0, 0, 0),
     cost(3, 539, 0, 0, 40, 3),
     cost(5, 10, 0, 0, 0, 0),

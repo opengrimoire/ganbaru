@@ -4,10 +4,11 @@
 use super::{
     NoteAgentBridgeExportRequest, NoteAgentBridgeExportSaveDto, NoteDataSourceCsvExportRequest,
     NoteDataSourceCsvExportSaveDto, NoteHtmlArchiveSaveDto, NoteHtmlExportRequest,
-    NoteJsonGraphExportRequest, NoteJsonGraphExportSaveDto, NoteNotionExportImportDto,
-    NoteNotionExportImportRequest, on_file_dialog_thread,
+    NoteJsonGraphExportRequest, NoteJsonGraphExportSaveDto, on_file_dialog_thread,
 };
 use crate::vault;
+use ganbaru_notes::data_sources::people_property::people_names;
+use ganbaru_notes::guarded::imports::PickedNotionExport;
 use ganbaru_notes::{blocking::run_blocking, data_sources::csv_export, transfers};
 use sqlx::SqlitePool;
 use std::path::PathBuf;
@@ -48,30 +49,22 @@ fn picked_folder(selection: Option<FilePath>) -> Result<Option<PathBuf>, String>
     selection.map(dialog_path).transpose()
 }
 
-/// Ask for a Notion export folder and import it; `None` means the user canceled the picker.
+/// Ask for a Notion export folder; `None` means the user canceled the picker.
 ///
 /// The folder comes only from the native picker, so the webview cannot name a path to read.
-pub(super) async fn pick_and_import_notion_export<R: Runtime>(
+pub(super) async fn pick_notion_export<R: Runtime>(
     app: &AppHandle<R>,
-    pool: &SqlitePool,
-    request: NoteNotionExportImportRequest,
-) -> Result<Option<NoteNotionExportImportDto>, String> {
+) -> Result<Option<PickedNotionExport<ganbaru_vault::WritableVaultPath>>, String> {
     let dialog = app.dialog().file().set_title("Import Notion export folder");
     let selection = on_file_dialog_thread(move || dialog.blocking_pick_folder()).await?;
     let Some(export_root) = picked_folder(selection)? else {
         return Ok(None);
     };
-    let vault_root = vault::active_writable_vault_path(app)?;
-    let home = app.path().home_dir().ok();
-    transfers::notion_export_import::import_folder(
-        pool,
-        &vault_root,
-        &export_root,
-        home.as_deref(),
-        request,
-    )
-    .await
-    .map(Some)
+    Ok(Some(PickedNotionExport {
+        export_root,
+        vault_root: vault::active_writable_vault_path(app)?,
+        home: app.path().home_dir().ok(),
+    }))
 }
 
 /// Export the agent bridge Markdown and write it to a user-selected file.
@@ -100,7 +93,10 @@ pub(super) async fn pick_and_write_csv<R: Runtime>(
     data_source_id: &str,
     mut request: NoteDataSourceCsvExportRequest,
 ) -> Result<NoteDataSourceCsvExportSaveDto, String> {
-    request.people_names = super::people_property::people_names(app, pool, data_source_id).await?;
+    request.people_names = people_names(pool, data_source_id, |space| {
+        super::people::for_space(app, pool, space)
+    })
+    .await?;
     let export = csv_export::export_spreadsheet_csv(pool, data_source_id, request).await?;
     let target = SaveTarget {
         title: "Export Notes database CSV",

@@ -36,6 +36,8 @@ export interface FloatPanelParams {
  */
 export const floatPanel: Action<HTMLElement, FloatPanelParams> = (node, params) => {
   let current = params;
+  // Moving a node drops the focus of the field inside it that took it on mount.
+  const focused = node.contains(document.activeElement) ? document.activeElement : null;
   const portaled = portal(node, params.anchor.closest<HTMLElement>("[data-floating-root]") ?? document.body);
 
   function place(): void {
@@ -94,6 +96,8 @@ export const floatPanel: Action<HTMLElement, FloatPanelParams> = (node, params) 
   window.addEventListener("pointerdown", handlePointerDown, true);
   window.addEventListener("resize", place);
   window.addEventListener("scroll", place, true);
+  place();
+  if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
   void tick().then(() => {
     place();
     if (!node.contains(document.activeElement)) node.focus({ preventScroll: true });

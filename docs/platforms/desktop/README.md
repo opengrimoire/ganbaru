@@ -39,9 +39,11 @@ The tour has one screen per feature, each with a short looping scene of the real
 11. The person's display name, full name, and picture. The display name is required to continue.
 12. The projects they work on, optionally in groups, each with its own color or picture.
 13. The websites to block: the categories, their own websites, and the exceptions, with the same controls as Settings.
-14. Installing the browser extension: whether it is connected, and while it is not, the steps and a way to check again, with a scene that plays them.
-15. Turning on YouTube and Spotify music in the extension, with a scene that plays the steps. The user can turn on only one of them. While no extension has ever connected, it reminds the user to do this after the installation.
-16. An about screen with the public source repository, the full AGPL 3.0 text, acknowledgments, and the source link.
+14. The phone apps to block, by category, with single apps and exceptions. It shows only when a phone in sync has shared its apps.
+15. The daily time for each category, and new limits that group any categories, apps, and websites.
+16. Installing the browser extension: whether it is connected, and while it is not, the steps and a way to check again, with a scene that plays them.
+17. Turning on YouTube and Spotify music in the extension, with a scene that plays the steps. The user can turn on only one of them. While no extension has ever connected, it reminds the user to do this after the installation.
+18. An about screen with the public source repository, the full AGPL 3.0 text, acknowledgments, and the source link.
 
 Tour rules:
 
@@ -81,6 +83,22 @@ Tour rules:
 - The program rule is expected to cover both listener sockets and the DNS-SD responder on UDP 5353. Physical acceptance confirms this.
 - Without discovery, enrolled devices still follow address changes through the endpoints that the coordinator reports.
 - Users who want a narrower rule can edit it in Windows Defender Firewall.
+
+## Close and quit
+
+The close button of the app and its close shortcuts ask for confirmation before the last window on screen closes, because that quits the app.
+
+A close request from the desktop shell, such as Quit in a dock or Alt+F4, needs no confirmation. The page saves its pending edits first. The app then quits when the shell asked every window on screen. Otherwise only that window closes.
+
+A page that does not answer a shell request within five seconds loses its window without a save. This lets a person quit the app when a window is blank or stuck.
+
+A window stays open when its edits cannot be saved, when a reset waits for its confirmation, or while a Focus overlay is open.
+
+## Web process recovery
+
+WebKitGTK renders each window in a separate web process. A crash there, for example in the system media stack, leaves the window blank while native services continue.
+
+On Linux, the app reloads a window whose web process ended, and the page reads the native state again. A window gets at most three reloads a minute, so a page that crashes on every load stays blank. Windows and macOS do not have this recovery yet.
 
 ## File drops
 

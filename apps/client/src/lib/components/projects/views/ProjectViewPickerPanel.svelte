@@ -40,12 +40,18 @@
     projectId,
     maxHeight,
     onSelectView,
+    onPickElement = undefined,
     onClose,
     onCreateChannel = undefined,
   }: {
     projectId: string;
     maxHeight: number;
     onSelectView: (view: ProjectView) => void;
+    /**
+     * Shows the view of a picked page or channel, which its store already opened. Without it the panel closes when
+     * the view is the open one, and selects the view otherwise.
+     */
+    onPickElement?: (view: ProjectView) => void;
     onClose: () => void;
     /** Starts a new channel, where the host shows the Chat that hears it. */
     onCreateChannel?: () => void;
@@ -186,7 +192,8 @@
 
   /** Shows the view a page or channel was picked for; the open view already shows the pick. */
   function handleElementPick(view: ProjectView): void {
-    if (view.id === projects.activeViewId) onClose();
+    if (onPickElement) onPickElement(view);
+    else if (view.id === projects.activeViewId) onClose();
     else selectView(view);
   }
 

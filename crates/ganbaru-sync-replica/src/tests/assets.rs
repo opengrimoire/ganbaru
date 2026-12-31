@@ -1,7 +1,7 @@
 use super::{TestDirectory, acquire, add_note, block_on, create_vault};
 use crate::assets::{
-    AssetStore, AssetStoreError, AssetSweep, ContentAddressedStore, InFlightAssets,
-    STALE_STAGING_AGE, collect_unreferenced_assets,
+    AssetOriginal, AssetOriginals, AssetStore, AssetStoreError, AssetSweep, ContentAddressedStore,
+    FileStamp, InFlightAssets, STALE_STAGING_AGE, collect_unreferenced_assets,
 };
 use crate::backup::ArchiveGate;
 use crate::carry_forward::carry_assets;
@@ -10,6 +10,7 @@ use ganbaru_sync::Engine;
 use ganbaru_sync::assets::{AssetClass, AssetRef, MAX_ASSET_BYTES};
 use ganbaru_sync::domains::quick_notes::{NoteImage, encode_images};
 use ganbaru_sync::manifest::vault::chat::ATTACHMENTS_CLASS;
+use ganbaru_sync::manifest::vault::music::TRACK_CLASS;
 use ganbaru_sync::manifest::vault::notes::FILES_CLASS;
 use ganbaru_sync::manifest::vault::preferences::PROFILE_CLASS;
 use ganbaru_sync::manifest::vault::quick_notes::{IMAGES_CLASS, NOTES_TABLE, note_group};
@@ -25,6 +26,7 @@ use std::time::{Duration, SystemTime};
 static LARGE_CLASS: AssetClass = AssetClass {
     name: "test/large",
     max_bytes: MAX_ASSET_BYTES,
+    bulk: false,
 };
 
 /// Deterministic bytes that vary with `seed`.
@@ -904,4 +906,87 @@ fn assets_sweep_keeps_notes_files_only_page_history_or_undo_state_names() {
         kept.sort();
         assert_eq!(entries(vault.root(), &FILES_CLASS), kept);
     });
+}
+
+/// Lists `bytes` at `path` as an original of `row`.
+fn original(path: &Path, bytes: &[u8]) -> AssetOriginal {
+    std::fs::write(path, bytes).expect("write the original");
+    AssetOriginal {
+        path: path.to_path_buf(),
+        stamp: FileStamp::read(path).expect("inspect").expect("a file"),
+        sha256: digest(bytes),
+    }
+}
+
+fn track(bytes: &[u8]) -> AssetRef {
+    AssetRef::new(
+        &TRACK_CLASS,
+        digest(bytes),
+        "audio/mpeg".to_string(),
+        u32::try_from(bytes.len()).expect("asset size"),
+    )
+    .expect("track reference")
+}
+
+/// A device shares the user's own music file without a copy in the vault, and stops when the file
+/// no longer has the listed bytes.
+#[test]
+fn an_original_outside_the_vault_serves_a_bulk_asset_until_it_changes() {
+    let directory = TestDirectory::new("assets-original");
+    let vault = directory.path().join("vault");
+    std::fs::create_dir_all(&vault).expect("create vault");
+    let song = directory.path().join("song.mp3");
+    let contents = bytes(3000, 9);
+    let mut originals = AssetOriginals::default();
+    originals.insert("item".to_string(), original(&song, &contents));
+    originals.save(directory.path(), "vault").expect("save");
+    let store = ContentAddressedStore::new(vault.clone())
+        .with_originals(directory.path().to_path_buf(), "vault".to_string());
+    let asset = track(&contents);
+
+    assert!(store.holds(&asset).expect("holds"));
+    assert_eq!(
+        store
+            .read_chunk(&asset, 1000, SYNC_ASSET_CHUNK_BYTES)
+            .expect("read"),
+        contents[1000..]
+    );
+    assert!(!asset.path(&vault).exists());
+    let image = reference(&LARGE_CLASS, &contents);
+    assert!(
+        !store.holds(&image).expect("holds"),
+        "only bulk classes read outside the vault"
+    );
+
+    std::fs::write(&song, b"replaced").expect("change the song");
+    assert!(!store.holds(&asset).expect("holds"));
+}
+
+#[test]
+fn the_list_of_originals_survives_a_restart_and_another_version_reads_as_empty() {
+    let directory = TestDirectory::new("assets-original-list");
+    let config = directory.path();
+    let mut originals = AssetOriginals::default();
+    originals.insert(
+        "item".to_string(),
+        original(&config.join("song.mp3"), b"song"),
+    );
+    assert_eq!(
+        AssetOriginals::load(config, "vault"),
+        Ok(AssetOriginals::default())
+    );
+    originals.save(config, "vault").expect("save");
+    assert_eq!(AssetOriginals::load(config, "vault"), Ok(originals));
+    assert_eq!(
+        AssetOriginals::load(config, "other"),
+        Ok(AssetOriginals::default())
+    );
+
+    let path = config.join("asset-originals").join("vault.json");
+    let stored = std::fs::read_to_string(&path).expect("read the list");
+    std::fs::write(&path, stored.replace("\"version\":1", "\"version\":2")).expect("change it");
+    assert_eq!(
+        AssetOriginals::load(config, "vault"),
+        Ok(AssetOriginals::default())
+    );
 }

@@ -6,6 +6,7 @@ import {
   popupView,
   remainingMsAt,
   ringFraction,
+  sessionLabel,
 } from "../../../../extensions/chromium/popup-view.js";
 
 const en = messagesFor("en-US");
@@ -67,6 +68,28 @@ describe("Chromium extension popup view", () => {
       null,
     );
     expect(remainingMsAt(view.session, NOW + 60_000)).toBe(90_000);
+  });
+
+  it("shows a phase that ended and waits for the user without a countdown", () => {
+    const view = popupView(
+      answer({
+        app: "session",
+        session: { phase: "short_break", clock: { status: "ended" }, totalMs: 300_000 },
+      }),
+      null,
+    );
+    expect(view.session).toEqual({ kind: "ended", phase: "short_break" });
+    expect(remainingMsAt(view.session, NOW)).toBe(0);
+    expect(sessionLabel(view.session, en)).toBe("Break ended");
+    expect(sessionLabel({ kind: "ended", phase: "focus" }, es)).toBe("Enfoque terminado");
+  });
+
+  it("names the phase, the pause, or the missing session", () => {
+    expect(sessionLabel({ kind: "idle" }, en)).toBe("No session");
+    expect(sessionLabel(popupView(running(NOW + 1_000, "long_break"), null).session, en))
+      .toBe("Long break");
+    expect(sessionLabel({ kind: "paused", phase: "focus", remainingMs: 1, totalMs: 2 }, es))
+      .toBe("En pausa");
   });
 
   it("formats times and clamps the ring", () => {

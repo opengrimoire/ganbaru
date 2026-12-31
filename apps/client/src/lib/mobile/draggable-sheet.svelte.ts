@@ -10,7 +10,7 @@ import {
   type BottomSheetHeights,
   type BottomSheetSample,
 } from "$lib/mobile/bottom-sheet";
-import { isTextEntryElement } from "$lib/mobile/keyboard";
+import { isTextEntryElement, opensSoftKeyboard } from "$lib/mobile/keyboard";
 import { TOUCH_SLOP_PX } from "$lib/utils/touch-hold";
 
 /** Share of the sheet's area the peek shows when the content is taller than that. */
@@ -146,8 +146,9 @@ export class DraggableSheetController {
       const start = (event: TouchEvent) => this.handleTouchStart(event);
       const move = (event: TouchEvent) => this.handleTouchMove(event, sheet);
       const end = () => this.handleTouchEnd();
-      const focus = (event: FocusEvent) => {
-        if (event.target instanceof Element && isTextEntryElement(event.target)) this.raise("full");
+      // A tap in a text that already has the focus opens the keyboard without a focus event.
+      const type = (event: Event) => {
+        if (event.target instanceof Element && opensSoftKeyboard(event.target)) this.raise("full");
       };
       sheet.addEventListener("touchstart", start, { passive: true });
       sheet.addEventListener("touchmove", move, { passive: false });

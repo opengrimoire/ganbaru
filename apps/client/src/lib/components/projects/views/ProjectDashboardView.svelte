@@ -73,7 +73,6 @@
     aggregates,
     slices,
     loading,
-    filtersActive,
     loadError,
     onSlicesChange,
     onRetry,
@@ -90,8 +89,6 @@
     slices: ProjectDashboardSlices;
     /** Whether a newer answer is on its way, so the current one is shown dimmed. */
     loading: boolean;
-    /** Whether filters narrow the tasks, so an empty answer means no match rather than an empty project. */
-    filtersActive: boolean;
     loadError: string | null;
     onSlicesChange: (slices: ProjectDashboardSlices) => void;
     onRetry: () => unknown;
@@ -453,11 +450,6 @@
     {:else}
       <Loading layout="fill" />
     {/if}
-  {:else if aggregates.total === 0 && activeSlices.length === 0}
-    <div class="flex h-full flex-col items-center justify-center gap-1 p-6 text-center">
-      <p class="panel-heading">{filtersActive ? t("projects.dashboard.noMatches") : t("projects.dashboard.emptyTitle")}</p>
-      {#if !filtersActive}<p class="max-w-sm text-panel-detail text-muted-foreground">{t("projects.dashboard.emptyHint")}</p>{/if}
-    </div>
   {:else}
     {@const percent = dashboardPercent(aggregates.completed, aggregates.total)}
     <div class="dashboard-layout transition-opacity" class:opacity-60={loading}>

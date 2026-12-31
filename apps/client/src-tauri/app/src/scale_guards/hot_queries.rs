@@ -20,10 +20,10 @@ use super::actions::{self, Clock, TaskViewQuery, done, next_cursor, text};
 use crate::benchmark::seeded_vault::{
     SEEDED_VAULT_ID, SeedOptions, SeedProfile, names, seeded_database,
 };
-use crate::first_use_contracts::SqlTrace;
 use ganbaru_db::test_support::plan_guard::{
     self, GROWING_TABLES, ObservedScan, RegisteredScan, ScanVerdict,
 };
+use ganbaru_db::test_support::sql_trace::SqlTrace;
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet};
 use tauri::async_runtime::block_on;
@@ -354,18 +354,34 @@ async fn focus_actions(recorder: &mut Recorder<'_>, clock: &Clock) {
 
     let trace = recorder.start().await;
     let mut connection = done("acquire", pool.acquire().await);
-    let result = ganbaru_calendar::reads::focus_context::resolve_for_admission(
-        &mut connection,
-        clock.now_ms,
-        names::SEEDED_DEVICE_ID,
-    )
-    .await
-    .map(|_| ());
+    let result =
+        ganbaru_calendar::reads::focus_context::resolve(&mut connection, clock.now_ms, None)
+            .await
+            .map(|_| ());
     drop(connection);
     recorder
         .record(trace, "Focus Calendar admission context", "calendar_events")
         .await;
     done("Focus admission context", result);
+
+    let trace = recorder.start().await;
+    let mut connection = done("acquire", pool.acquire().await);
+    let result = ganbaru_pomodoro::focus_read_other_device_activity(
+        &mut connection,
+        names::SEEDED_DEVICE_ID,
+        clock.now_ms,
+    )
+    .await
+    .map(|_| ());
+    drop(connection);
+    recorder
+        .record(
+            trace,
+            "Focus runs of other devices",
+            "pomodoro_device_activity",
+        )
+        .await;
+    done("Focus runs of other devices", result);
 
     let before = clock.rfc3339();
     let policy = ganbaru_pomodoro::adaptive::decision::POLICY_ID;
@@ -608,41 +624,47 @@ async fn chat_actions(recorder: &mut Recorder<'_>, clock: &Clock) {
     } = actions::chat_targets(pool).await;
 
     let trace = recorder.start().await;
-    let result =
-        crate::chat::channels::read_channels_for_plan_guard(pool, Some(names::LARGE_PROJECT_ID))
-            .await
-            .map(|_| ());
+    let result = ganbaru_chat_services::channels::read_channels_for_plan_guard(
+        pool,
+        Some(names::LARGE_PROJECT_ID),
+    )
+    .await
+    .map(|_| ());
     recorder
         .record(trace, "CH5 channel list", "chat_channels")
         .await;
     done("channel list", result);
 
     let trace = recorder.start().await;
-    let result = crate::chat::organization::read_channel_page_for_plan_guard(pool, channel)
-        .await
-        .map(|_| ());
+    let result =
+        ganbaru_chat_services::organization::read_channel_page_for_plan_guard(pool, channel)
+            .await
+            .map(|_| ());
     recorder
         .record(trace, "CH1 channel page", "chat_conversation_items")
         .await;
     done("channel page", result);
 
     let trace = recorder.start().await;
-    let result =
-        crate::chat::organization::read_reply_thread_page_for_plan_guard(pool, &reply_thread)
-            .await
-            .map(|_| ());
+    let result = ganbaru_chat_services::organization::read_reply_thread_page_for_plan_guard(
+        pool,
+        &reply_thread,
+    )
+    .await
+    .map(|_| ());
     recorder
         .record(trace, "CH3 reply thread page", "chat_conversation_items")
         .await;
     done("reply thread page", result);
 
     let trace = recorder.start().await;
-    let result = crate::chat::organization::notices::list_personal_notices_for_scale_guards(
-        pool,
-        clock.now_utc(),
-    )
-    .await
-    .map(|_| ());
+    let result =
+        ganbaru_chat_services::organization::notices::list_personal_notices_for_scale_guards(
+            pool,
+            clock.now_utc(),
+        )
+        .await
+        .map(|_| ());
     recorder
         .record(trace, "CH4 personal notices", "chat_")
         .await;
@@ -790,7 +812,7 @@ fn hot_queries_scan_growing_tables_only_where_registered() {
     block_on(async {
         let options = SeedOptions::standalone(SeedProfile::Tiny);
         let seeded = done("seed the tiny vault", seeded_database(options).await);
-        let registry = crate::db::vault_pools();
+        let registry = ganbaru_host::vault_pools();
         let pool = done(
             "open the seeded vault",
             registry.connect_path(&seeded.path).await,

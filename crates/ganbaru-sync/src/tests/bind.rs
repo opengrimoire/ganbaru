@@ -1879,7 +1879,7 @@ fn attached_message_sql(item: &str, author: &str, order: u32, digest: &str) -> S
     )
 }
 
-fn attachment(digest: &str) -> crate::assets::AssetRef {
+pub(super) fn attachment(digest: &str) -> crate::assets::AssetRef {
     crate::assets::AssetRef::new(
         &chat::ATTACHMENTS_CLASS,
         digest.to_owned(),
@@ -1890,7 +1890,11 @@ fn attachment(digest: &str) -> crate::assets::AssetRef {
 }
 
 /// Whether `replica` serves `asset` for `space`, by both reach reads.
-async fn reaches(replica: &mut Replica, space: SpaceId, asset: &crate::assets::AssetRef) -> bool {
+pub(super) async fn reaches(
+    replica: &mut Replica,
+    space: SpaceId,
+    asset: &crate::assets::AssetRef,
+) -> bool {
     let reachable = replica
         .engine
         .asset_reachable(&mut replica.conn, space, asset)

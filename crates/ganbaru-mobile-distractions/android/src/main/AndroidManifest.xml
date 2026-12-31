@@ -50,8 +50,8 @@
             android:exported="false"
             android:process=":guardian">
             <intent-filter>
-                <action android:name="app.ganbaru.intent.action.DISTRACTIONS_PHASE" />
-                <action android:name="app.ganbaru.intent.action.DISTRACTIONS_PHASE_CLEAR" />
+                <action android:name="org.opengrimoire.ganbaru.intent.action.DISTRACTIONS_PHASE" />
+                <action android:name="org.opengrimoire.ganbaru.intent.action.DISTRACTIONS_PHASE_CLEAR" />
             </intent-filter>
         </receiver>
     </application>

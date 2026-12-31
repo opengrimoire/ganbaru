@@ -1230,7 +1230,10 @@ impl SyncHub {
                 let asset = asset.clone();
                 blocking(store, move |store| store.stage(&asset)).await
             }
-            .map_err(store_failure)?;
+            .map_err(|error| match error {
+                AssetStoreError::NoSpace => HubError::rejected(ASSET_REFUSED, error.describe()),
+                error => store_failure(error),
+            })?;
             PendingUpload {
                 key,
                 staged,

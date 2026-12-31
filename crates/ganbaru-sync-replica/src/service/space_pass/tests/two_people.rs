@@ -12,6 +12,7 @@
 mod chat;
 mod notes;
 mod projects;
+mod rejoin;
 #[cfg(desktop)]
 mod relay_proposals;
 #[cfg(desktop)]
@@ -731,6 +732,17 @@ where
     );
 }
 
+/// Bob's kept acceptances of the invitation `id` that are due. One of an earlier invitation may
+/// be due again beside it, since its resend follows the clock.
+async fn due_acceptances_of(bob: &Person, id: &InvitationId) -> Vec<resends::PendingAcceptance> {
+    resends::due_acceptances(&bob.device.pool, now_ms())
+        .await
+        .expect("kept acceptances")
+        .into_iter()
+        .filter(|kept| kept.acceptance.acceptance.invitation_id == *id)
+        .collect()
+}
+
 /// Alice invites Bob with `capabilities` against her live log and sends the invitation
 /// through Bob's mailbox; Bob accepts with his real keys and answers through Alice's mailbox;
 /// and Alice honors the acceptance once and sequences the enrollment it carries.
@@ -781,21 +793,14 @@ async fn enroll(
     )
     .await
     .expect("keep the acceptance");
-    let kept = resends::due_acceptances(&bob.device.pool, now_ms())
-        .await
-        .expect("kept acceptances");
+    let kept = due_acceptances_of(bob, &id).await;
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].acceptance, acceptance);
     assert_eq!(kept[0].inviter, alice.key().public_key());
     resends::acceptance_sent(&bob.device.pool, &kept[0], now_ms())
         .await
         .expect("schedule the resend");
-    assert!(
-        resends::due_acceptances(&bob.device.pool, now_ms())
-            .await
-            .expect("kept acceptances")
-            .is_empty()
-    );
+    assert!(due_acceptances_of(bob, &id).await.is_empty());
 
     let mut records = alice.records().await;
     let pool = &alice.device.pool;

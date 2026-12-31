@@ -63,6 +63,7 @@ impl Metadata {
                 icalendar_component_id: None,
                 local_rsvp_status: None,
                 meeting_enabled: 0,
+                music_output_device: None,
             }],
             ..Self::default()
         };

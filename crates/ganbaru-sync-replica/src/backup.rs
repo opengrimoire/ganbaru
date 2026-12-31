@@ -268,6 +268,14 @@ pub(crate) struct ArchiveEntry {
     directory: bool,
 }
 
+/// Whether `relative` is the folder of a bulk asset class. Archives leave those files out: they
+/// are copies of files that a device keeps elsewhere, and they arrive again through sync.
+fn is_bulk_asset_directory(relative: &Path) -> bool {
+    VAULT_MANIFEST
+        .asset_classes()
+        .any(|class| class.bulk && class.directory(Path::new("")) == relative)
+}
+
 /// Lists the layout entries below `current`. A folder or file below `root` that disappears
 /// while it is listed is left out, since an automatic backup reads a vault the app keeps
 /// writing to; the vault root itself must stay readable.
@@ -315,6 +323,9 @@ pub(crate) fn collect_archive_entries(
                 ));
             }
         };
+        if metadata.is_dir() && is_bulk_asset_directory(&relative) {
+            continue;
+        }
         if !is_bundle_layout_entry(&relative, metadata.is_dir()) {
             continue;
         }

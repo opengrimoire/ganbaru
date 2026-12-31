@@ -1,4 +1,6 @@
-import { beforeAll, describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { vi } from "vitest";
 
 type MobileUpdatesModule = typeof import("./mobile-updates.svelte");
@@ -89,5 +91,64 @@ describe("mobile version parsing", () => {
     expect(getModule().compareVersions("1.2.3-alpha", "1.2.3")).toBeLessThan(0);
     expect(getModule().compareVersions("1.2.3-alpha.1", "1.2.3-alpha")).toBeGreaterThan(0);
     expect(getModule().compareVersions("1.2.3-alpha", "1.2.3-alpha.1")).toBeLessThan(0);
+  });
+});
+
+describe("the offered release", () => {
+  type Store = InstanceType<MobileUpdatesModule["MobileUpdateStore"]>;
+
+  beforeEach(() => localStorage.clear());
+
+  function storeOffering(version: string): Store {
+    const store = new (getModule().MobileUpdateStore)();
+    store.installAvailable = true;
+    store.installedVersion = "0.1.5";
+    store.latestVersion = version;
+    store.status = "available";
+    return store;
+  }
+
+  it("stays offered while a later check runs or fails", () => {
+    const store = storeOffering("0.2.0");
+    for (const status of ["checking", "error"] as const) {
+      store.status = status;
+      expect(store.offeredVersion).toBe("0.2.0");
+    }
+  });
+
+  it("offers nothing the build cannot install or already has", () => {
+    const store = storeOffering("0.1.5");
+    expect(store.offeredVersion).toBeNull();
+    store.latestVersion = "0.2.0";
+    store.installAvailable = false;
+    expect(store.offeredVersion).toBeNull();
+  });
+
+  it("keeps a closed prompt closed for that version and shows it for a newer one", () => {
+    const store = storeOffering("0.2.0");
+    expect(store.promptVersion).toBe("0.2.0");
+
+    store.dismissPrompt();
+    expect(store.promptVersion).toBeNull();
+    expect(store.offeredVersion).toBe("0.2.0");
+    expect(storeOffering("0.2.0").promptVersion).toBeNull();
+    expect(storeOffering("0.3.0").promptVersion).toBe("0.3.0");
+  });
+
+  it("closes a failed install and its offer together", () => {
+    const store = storeOffering("0.2.0");
+    store.install = { phase: "failed", version: "0.2.0", code: "installFailed" };
+    store.dismissPrompt();
+    expect(store.install.phase).toBe("idle");
+    expect(store.promptVersion).toBeNull();
+  });
+
+  it("counts the views that show the install", () => {
+    const store = storeOffering("0.2.0");
+    const release = store.claimInstallDetails();
+    expect(store.installDetailsShown).toBe(true);
+    release();
+    release();
+    expect(store.installDetailsShown).toBe(false);
   });
 });

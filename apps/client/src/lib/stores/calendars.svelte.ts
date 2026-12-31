@@ -138,11 +138,14 @@ export function getCalendars() {
       calendars = calendars.filter((c) => c.id !== id);
     },
 
+    /** Adds the calendar an iCalendar import wrote to, unless the list has it. */
+    addImported(calendar: Calendar): void {
+      if (!calendars.some((c) => c.id === calendar.id)) calendars = [...calendars, calendar];
+    },
+
     /**
-     * Find an existing imported calendar that originated from `filename`, or
-     * create a new one. Used by the .ics import flow so that re-importing the
-     * same file keeps a single calendar grouping (whose deletion cascades to
-     * every event from that file).
+     * Finds the imported calendar that originated from `filename`, or creates one. The benchmark uses it for the
+     * calendars of its generated events, which no file import creates.
      */
     async findOrCreateImported(filename: string): Promise<Calendar> {
       const row = await invoke<DbCalendar | null>("calendar_find_imported_calendar", {
@@ -151,9 +154,7 @@ export function getCalendars() {
       });
       if (row) {
         const calendar = mapRow(row);
-        if (!calendars.some((c) => c.id === calendar.id)) {
-          calendars = [...calendars, calendar];
-        }
+        this.addImported(calendar);
         return calendar;
       }
       const baseName = filename.replace(/\.ics$/i, "");

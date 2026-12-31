@@ -20,6 +20,7 @@
     onSnooze,
     onRemoveSnooze,
     onWeight,
+    onSkipParts,
     onRemove,
     onScrollTop = () => undefined,
     hasMore = false,
@@ -39,6 +40,7 @@
     onSnooze: (item: MusicItemListEntry, duration: MusicSnoozePreset, everywhere: boolean) => Promise<void>;
     onRemoveSnooze: (item: MusicItemListEntry) => Promise<void>;
     onWeight: (item: MusicItemListEntry, weight: MusicWeight) => Promise<void>;
+    onSkipParts: (item: MusicItemListEntry) => void;
     onRemove: (item: MusicItemListEntry) => Promise<void>;
     onScrollTop?: (scrollTop: number) => void;
     hasMore?: boolean;
@@ -103,6 +105,7 @@
       {onSnooze}
       {onRemoveSnooze}
       {onWeight}
+      {onSkipParts}
       {onRemove}
     />
   {/each}

@@ -301,6 +301,17 @@ impl Spaces {
                 return Ok(kept);
             }
         }
+        let keeps_rows = {
+            let mut conn = acquire(&personal.pool).await?;
+            personal
+                .engine
+                .share_keeps_rows(&mut conn, log.space, &root, log.membership)
+                .await
+                .map_err(|error| format!("read the space the scope lives in: {error}"))?
+        };
+        if !keeps_rows {
+            check_restatable(personal, &person, log.space, &root).await?;
+        }
         let charter =
             kept_charter(personal, manager, &person, log.space, &root, &view, now).await?;
         #[cfg(test)]
@@ -423,6 +434,7 @@ impl Spaces {
             return Err("the parent space is closed".to_string());
         }
         let now = now_ms()?;
+        check_restatable(personal, &person, child_of.parent, root).await?;
         let charter = kept_charter(
             personal,
             manager,
@@ -726,13 +738,28 @@ async fn anchors_parent<H: SyncHost>(
     Ok(view.anchor_device_id == manager.device_id()?)
 }
 
+/// Refuses a share of `root` out of `parent` whose baseline could not restate every row it moves,
+/// naming those rows.
+async fn check_restatable<H: SyncHost>(
+    personal: &Session<'_, H>,
+    person: &ganbaru_contacts::PersonKeyPair,
+    parent: SpaceId,
+    root: &ScopeRoot,
+) -> Result<(), String> {
+    let mut conn = acquire(&personal.pool).await?;
+    personal
+        .engine
+        .check_shareable(&mut conn, parent, root, &person.public_key())
+        .await
+        .map_err(|error| format!("share the scope: {error}"))
+}
+
 /// Signs the charter of a new shared space under `parent`, rooted at `root` and anchored by
 /// this device, and keeps it before any bind names its digest, so a founding cut short after
 /// the bind resumes with this charter, see [`Spaces::resume_foundings`]. The charter names an
 /// admin key derived from the new space's id, and the recovery admin key `personal_view`, the
 /// personal log as it stands now, names: a rotation since founding replaced the personal
-/// charter's. A share whose baseline could not restate every row it moves is refused first,
-/// naming those rows.
+/// charter's.
 async fn kept_charter<H: SyncHost>(
     personal: &Session<'_, H>,
     manager: &PairingManager,
@@ -742,14 +769,6 @@ async fn kept_charter<H: SyncHost>(
     personal_view: &AuthorizationView,
     now: u64,
 ) -> Result<SignedCharter, String> {
-    {
-        let mut conn = acquire(&personal.pool).await?;
-        personal
-            .engine
-            .check_shareable(&mut conn, parent, root, &person.public_key())
-            .await
-            .map_err(|error| format!("share the scope: {error}"))?;
-    }
     let keys = personal.keys.clone();
     let vault_id = personal.files.vault_id.clone();
     let device = blocking(move || ensure_device_key(keys.as_ref(), &vault_id)).await?;

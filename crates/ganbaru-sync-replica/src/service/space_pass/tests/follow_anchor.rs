@@ -17,6 +17,7 @@ fn desktop(index: u8) -> EnrolledDevice {
         role: DeviceRole::Member,
         enrolled_revision: u64::from(index),
         removed_revision: None,
+        may_return: false,
         held: false,
         encryption_key: None,
     }

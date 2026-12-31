@@ -136,7 +136,7 @@ fn hard_deleted_future_source_has_only_a_process_local_preimage_and_restores_its
             None,
         )
         .await;
-        sqlx::raw_sql("UPDATE calendar_events SET title='Ephemeral future title' WHERE id='source';
+        sqlx::raw_sql("UPDATE calendar_events SET title='Ephemeral future title', music_output_device='mobile' WHERE id='source';
             INSERT INTO calendar_event_pomodoro_configs (event_id, rhythm_kind, rhythm_source) VALUES ('source', 'sequence', 'custom');
             INSERT INTO calendar_event_pomodoro_config_sequence_steps (event_id, step_index, focus_duration_minutes, break_phase, break_duration_minutes)
                 VALUES ('source', 0, 25, 'short_break', 5);
@@ -210,6 +210,7 @@ fn calendar_undo_restores_active_run_projections_without_restarting_or_rewinding
             commitment: calendar.commitment,
             planned_blocks: Vec::new(),
             device_id: None,
+            peer_runs: Vec::new(),
             local_time: None,
         };
         let before = focus_execute_command_tx(

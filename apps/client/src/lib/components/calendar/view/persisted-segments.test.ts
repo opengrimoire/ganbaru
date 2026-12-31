@@ -100,7 +100,7 @@ describe("Calendar recorded Focus timeline", () => {
     const laptop: FocusOtherDeviceActivity = {
       device: { deviceId: "laptop", deviceLabel: "Laptop", ownDevice: false },
       state: "focus", occurrenceId: event.id, eventTitle: "Focus", phaseStartedAtMs: 1_000, phaseEndsAtMs: 61_000,
-      expiresAtMs: 90_000, updatedAtMs: 1_000, runId: "run", segment,
+      expiresAtMs: 90_000, updatedAtMs: 1_000, runId: "run", segment, released: false,
     };
     const activityReads = [async () => [], async () => [laptop], async () => { throw new Error("Busy"); }];
     let segmentReads = 0;

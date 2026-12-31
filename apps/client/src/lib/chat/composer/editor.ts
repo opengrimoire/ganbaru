@@ -1,3 +1,4 @@
+import { continuesDictation } from "$lib/dictation/editing-run";
 import {
   CHAT_COMPOSER_MARKS,
   chatComposerDocumentVersioned,
@@ -102,6 +103,8 @@ export class ChatComposerEditor {
   private pendingNativeHistory: EditorSnapshot | null = null;
   private readonly undoStack: EditorSnapshot[] = [];
   private readonly redoStack: EditorSnapshot[] = [];
+  /** When the newest undo step was recorded, or 0 when it takes no further edits. */
+  private undoRecordedAt = 0;
 
   public constructor(
     private readonly root: HTMLDivElement,
@@ -566,6 +569,7 @@ export class ChatComposerEditor {
     const previous = this.undoStack.pop();
     if (!previous) return;
     this.redoStack.push(this.snapshot());
+    this.undoRecordedAt = 0;
     this.restoreSnapshot(previous);
   }
 
@@ -573,6 +577,7 @@ export class ChatComposerEditor {
     const next = this.redoStack.pop();
     if (!next) return;
     this.undoStack.push(this.snapshot());
+    this.undoRecordedAt = 0;
     this.restoreSnapshot(next);
   }
 
@@ -597,6 +602,12 @@ export class ChatComposerEditor {
   }
 
   private pushUndo(snapshot: EditorSnapshot): void {
+    // The words of one dictated run undo together.
+    if (this.undoStack.length > 0 && continuesDictation(this.undoRecordedAt)) {
+      this.redoStack.length = 0;
+      return;
+    }
+    this.undoRecordedAt = Date.now();
     const previous = this.undoStack.at(-1);
     if (!previous || !sameDocument(previous.document, snapshot.document)
       || !sameReferences(previous.references, snapshot.references)

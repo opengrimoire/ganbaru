@@ -96,6 +96,19 @@
     void focusItem(item.id);
   }
 
+  /** The text of an empty unchecked item at the end of the unchecked ones, added when there is none. */
+  export async function emptyItemText(): Promise<HTMLElement | null> {
+    if (readOnly) return null;
+    const last = sections.unchecked.at(-1);
+    if (last && last.text.trim() === "") return textareaFor(last.id);
+    const item = newItem("", false);
+    const next = insertAfter(null, [item]);
+    if (!next) return null;
+    onChange(next);
+    await tick();
+    return textareaFor(item.id);
+  }
+
   /** Focuses the first unchecked item, adding one when there is none. */
   export function focusFirst(): void {
     const first = sections.unchecked[0];

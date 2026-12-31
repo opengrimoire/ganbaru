@@ -33,6 +33,7 @@ mod ledger;
 pub mod limits;
 mod message;
 mod people;
+mod private_admissions;
 mod private_start;
 mod project_shares;
 mod resend;
@@ -59,9 +60,10 @@ pub use checkpoint_grant::{
     checkpoint_grant_message, read_checkpoint_grant,
 };
 pub use child_enroll::{
-    CHILD_CHECKPOINT_GRANT_BYTES, ChildCheckpointGrant, ChildEnrollRequest,
-    MAX_CHILD_ENROLL_REQUEST_BYTES, child_checkpoint_grant_message, child_enroll_request_message,
-    read_child_checkpoint_grant, read_child_enroll_request,
+    CHILD_CHECKPOINT_GRANT_BYTES, CHILD_ENROLL_REFUSAL_BYTES, ChildCheckpointGrant,
+    ChildEnrollRefusal, ChildEnrollRequest, MAX_CHILD_ENROLL_REQUEST_BYTES,
+    child_checkpoint_grant_message, child_enroll_refusal_message, child_enroll_request_message,
+    read_child_checkpoint_grant, read_child_enroll_refusal, read_child_enroll_request,
 };
 pub use code::{
     CODE_ID_BYTES, CODE_REFUSAL_BYTES, CODE_SIGNATURE_DOMAIN, CODE_TEXT_PREFIX, CODE_TOKEN_BYTES,
@@ -91,6 +93,7 @@ pub use message::{
 pub use people::{
     COLOR_HUES, PeopleSources, PersonEntry, PersonSource, PersonView, key_hue, shows_name,
 };
+pub use private_admissions::admission_waits;
 pub use private_start::{
     FINISHED_START_RETENTION_MS, MAX_START_CONVERSATION_ID_BYTES, MAX_START_MEMBERS,
     MAX_START_NAME_BYTES, MAX_START_PASSED_DESKTOPS, MAX_START_PROJECT_ID_BYTES,
@@ -109,7 +112,8 @@ pub use scope_context::{
 pub use scopes::{ChildSpaces, RELEASED_SHAREABLE_SCOPE_KINDS, ShareableScopes};
 pub use space_read::{
     GrantSource, Member, MemberStatus, ScopeSpace, ScopeState, SpaceInvitations, SpaceReadError,
-    invitations_of_space, members_of_space, members_of_space_on, scope_of_space, space_of_scope,
+    invitations_of_space, members_of_space, members_of_space_on, owner_of_space, scope_of_space,
+    space_of_scope, space_title,
 };
 pub use store::{
     CollaborationRecords, RecordKind, StoredCode, StoredRecord, code_row, issued_row, join_row,

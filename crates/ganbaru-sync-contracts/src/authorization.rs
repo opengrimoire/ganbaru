@@ -67,6 +67,7 @@
 //!   length (4) and charter | record count (2) and per record length (4) and record. A claim
 //!   carries a child anchor proposal to the anchor and is never sequenced itself, see
 //!   [`ChildAnchorClaim`].
+//! - Space membership (22): membership (1).
 //!
 //! Sequencing is what only the anchor knows when it orders a proposal, outside the signature:
 //! for a removal, the stored sequence cutoff of each writer of the removed device and a fresh
@@ -135,8 +136,9 @@ const ENTRY_SPACE_CLOSE: u8 = 18;
 const ENTRY_MEMBER_CHILD: u8 = 19;
 const ENTRY_CHILD_ANCHOR: u8 = 20;
 const ENTRY_CHILD_ANCHOR_CLAIM: u8 = 21;
+const ENTRY_SPACE_MEMBERSHIP: u8 = 22;
 /// The highest entry kind this build knows.
-const ENTRY_LAST_KNOWN: u8 = ENTRY_CHILD_ANCHOR_CLAIM;
+const ENTRY_LAST_KNOWN: u8 = ENTRY_SPACE_MEMBERSHIP;
 /// Most records a child anchor claim carries.
 pub const MAX_CLAIM_RECORDS: usize = 4096;
 
@@ -839,6 +841,9 @@ pub enum Entry {
     ChildAnchor(ChildAnchor),
     /// Carries a child anchor proposal with its proof; never sequenced.
     ChildAnchorClaim(ChildAnchorClaim),
+    /// Says from now on whether a child space's people follow the parent's, in the child's own
+    /// log.
+    SpaceMembership(SpaceMembership),
     /// An entry kind this build does not know, kept byte for byte.
     Unknown {
         /// Wire kind.
@@ -874,6 +879,7 @@ impl Entry {
             Self::SpaceClose => ENTRY_SPACE_CLOSE,
             Self::ChildAnchor(_) => ENTRY_CHILD_ANCHOR,
             Self::ChildAnchorClaim(_) => ENTRY_CHILD_ANCHOR_CLAIM,
+            Self::SpaceMembership(_) => ENTRY_SPACE_MEMBERSHIP,
             Self::Unknown { kind, .. } => *kind,
         }
     }
@@ -920,6 +926,7 @@ impl Entry {
                 | Self::MemberChild(_)
                 | Self::ChildAnchor(_)
                 | Self::ChildAnchorClaim(_)
+                | Self::SpaceMembership(_)
         )
     }
 
@@ -1021,7 +1028,7 @@ impl Entry {
                 validate_person_key(&remove.person_key)?;
                 validate_device_id(&remove.device_id)?;
             }
-            Self::SpaceParent(_) | Self::SpaceClose => {}
+            Self::SpaceParent(_) | Self::SpaceClose | Self::SpaceMembership(_) => {}
             Self::ChildAnchor(anchor) => {
                 validate_device_id(&anchor.device_id)?;
                 if anchor.epoch == 0 {
@@ -1164,6 +1171,7 @@ impl Entry {
                 writer.u8(parent.membership.as_u8());
             }
             Self::SpaceClose => {}
+            Self::SpaceMembership(membership) => writer.u8(membership.as_u8()),
             Self::ChildAnchor(anchor) => {
                 writer.raw(anchor.space.as_bytes());
                 writer.bytes_u8(anchor.device_id.as_bytes());
@@ -1378,6 +1386,10 @@ impl Entry {
                     .ok_or(CodecError::Malformed("space membership"))?,
             }),
             ENTRY_SPACE_CLOSE => Self::SpaceClose,
+            ENTRY_SPACE_MEMBERSHIP => Self::SpaceMembership(
+                SpaceMembership::from_u8(reader.u8()?)
+                    .ok_or(CodecError::Malformed("space membership"))?,
+            ),
             ENTRY_CHILD_ANCHOR => Self::ChildAnchor(ChildAnchor {
                 space: SpaceId::from_bytes(reader.array()?),
                 device_id: read_device_id(&mut reader)?,
@@ -1792,7 +1804,8 @@ impl Sequencing {
             | Entry::PersonDevice(_)
             | Entry::SpaceParent(_)
             | Entry::ChildAnchor(_)
-            | Entry::SpaceClose => Self::Empty,
+            | Entry::SpaceClose
+            | Entry::SpaceMembership(_) => Self::Empty,
             Entry::ChildAnchorClaim(_) => return Err(CodecError::Malformed("sequencing")),
             Entry::PersonAdmit(_)
             | Entry::PersonAccess(_)
@@ -1879,7 +1892,8 @@ impl Sequencing {
                 | Entry::PersonDevice(_)
                 | Entry::SpaceParent(_)
                 | Entry::ChildAnchor(_)
-                | Entry::SpaceClose,
+                | Entry::SpaceClose
+                | Entry::SpaceMembership(_),
                 Self::Empty,
             )
             | (Entry::Unknown { .. }, Self::Opaque(_)) => Ok(()),

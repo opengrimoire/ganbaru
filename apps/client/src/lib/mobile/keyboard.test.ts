@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   isTextEntryElement,
+  opensSoftKeyboard,
   keyboardSurfaceMode,
   keyboardSurfaceOf,
   keyboardSurfaceShift,
@@ -129,6 +130,19 @@ describe("isTextEntryElement", () => {
     expect(isTextEntryElement(input("text", (element) => { element.disabled = true; }))).toBe(false);
     expect(isTextEntryElement(document.createElement("button"))).toBe(false);
     expect(isTextEntryElement(null)).toBe(false);
+  });
+});
+
+describe("opensSoftKeyboard", () => {
+  it("leaves out a text that takes dictated words, and anything that is not a text", () => {
+    const field = document.createElement("textarea");
+    expect(opensSoftKeyboard(field)).toBe(true);
+    field.setAttribute("inputmode", "none");
+    expect(opensSoftKeyboard(field)).toBe(false);
+    field.setAttribute("inputmode", "numeric");
+    expect(opensSoftKeyboard(field)).toBe(true);
+    expect(opensSoftKeyboard(document.createElement("button"))).toBe(false);
+    expect(opensSoftKeyboard(null)).toBe(false);
   });
 });
 

@@ -7,9 +7,10 @@ This document covers persisted domains that do not need their own schema page. M
 Quick notes are structured SQLite data, not Markdown files. A note has a stable identity, rich text as normalized text runs, appearance, lifecycle state, an optional tag, and an order key. Rendered HTML is never canonical. [Quick notes](../../features/quick-notes.md) owns user behavior.
 
 - **Order.** Notes and tags sort by order key, then id. Placing a note writes only its own key.
-- **Tags.** A tag's identity is independent of its name. Names are 1 to 40 characters and unique without regard to case. The nine-tag cap is a local create rule only, so merges can leave more tags, and they all stay visible. Deleting a tag clears it from its notes in the same transaction.
+- **Tags.** A tag's identity is independent of its name. Names are 1 to 40 characters and unique without regard to case. The 100-tag cap is a local create rule only, so merges can leave more tags, and they all stay visible. Deleting a tag clears it from its notes in the same transaction.
 - **Trash.** Notes trashed more than seven days ago are hidden and then purged. The purge is an ordinary deletion, so an edit made elsewhere to a purged note becomes a recovery entry.
 - **Images and recordings.** A note holds up to 24 image and 10 recording references. Bytes are content-addressed files under `assets/quick-notes/`, shared by every note that names them. Each list syncs as one register, so concurrent edits conflict instead of mixing.
+- **Recording transcripts.** `quick_note_recording_transcripts` holds the recognized words of an audio file with their times, keyed by its digest. It is device-local and derived from the audio. The trash purge deletes a transcript that no recording references, one day after it was made.
 - **Checklists.** Each item is one replicated row, so items merge field by field. A save applies only the editor's own changes and keeps other writers' changes.
 - **Reminders.** A note holds up to 32 reminder times, one immutable row each. Rows of one note at one time count as one reminder, because two devices can add the same time. Reminders of trashed notes do not fire until a restore, and archived notes keep firing. Copies and recovered notes start without reminders.
 - **Revision.** The optimistic revision is local to each replica and changes only with content and lifecycle.
@@ -28,7 +29,7 @@ Themes replicate with their token and palette rows. Seed rows are immutable afte
 
 ## Music
 
-Music separates canonical library identity from source location and playback state. Media bytes stay in the user's library and never enter the vault. Playback revalidates relative identities and platform document handles first.
+Music separates canonical library identity from source location and playback state. Media files stay in the library of the user. The vault holds only the copies that a playlist [syncs between devices](../../features/music/library-and-sources.md#synced-files). Playback revalidates relative identities and platform document handles first.
 
 ### Identity and keys
 
@@ -44,7 +45,8 @@ Music separates canonical library identity from source location and playback sta
 - Refresh and relink use staged generations, so a failed scan leaves the previous library usable.
 - User playlists and memberships are independent of source collections, so removing or refreshing a source never destroys a playlist.
 - Playlists, memberships, and preset sounds sort by order key, then id. A move rewrites only the moved rows.
-- Volumes, rates, and soundscape levels are integer thousandths, so equal values compare exactly.
+- Volumes, rates, and soundscape levels and variations are integer thousandths, so equal values compare exactly. The pause of a soundscape layer is integer seconds.
+- Skipped parts belong to the track, in `music_item_skip_ranges`. They apply in every playlist and queue. The native queue of Review leaves them out, because the interface applies them there while they change. An import sets them only when the track has none.
 - Listening statistics are per device and item. Reads combine them across devices.
 
 ### Device links and soundscapes
@@ -58,6 +60,8 @@ Music separates canonical library identity from source location and playback sta
 
 Music tables replicate as listed in [Currently replicated](sync.md#currently-replicated). Rows keyed by a pair of ids use a key derived from that pair, so a removal and a concurrent add settle on one row. For a YouTube or Spotify item, resolved metadata beats a placeholder.
 
+A playlist carries the choice to sync its files. Each item names the one copy of its file by digest, type, and size, so a track in several playlists has one copy. A pass on each device names the files that it holds, clears the names that no playlist asks for, and records which copies arrived. Only the last part is device-local. A desktop serves the file of the user in place through a list of originals in the app config directory, checked by size and modification time.
+
 ### Import, export, and sessions
 
 Import receipts commit with the imported rows, so a lost response cannot duplicate a playlist. A reused identity with different input is rejected. Export reads all row families from one snapshot.
@@ -69,9 +73,10 @@ Native session checkpoints are keyed by device. They hold portable item and memb
 Portable rules are rows in replicated tables. Browser, desktop, and Android have separate settings and rules, because each surface can carry a different intent.
 
 - **Settings.** One row per vault. Each switch merges on its own, so concurrent toggles of different switches all survive.
-- **Category rules.** A built-in category has a row only when toggled away from its default. Custom categories are rows, and their hosts are host rules scoped to the category.
+- **Category rules.** A built-in category has a row only when toggled away from its default. Custom categories are rows, and their hosts are host rules scoped to the category. The app toggle of a built-in category is a separate row, so it merges apart from the website toggle.
 - **Host and app rules.** Rules are keyed by content, so a removed rule can be added again on another device.
-- **Usage limits.** A limit and its entries merge as one value.
+- **App lists.** The apps of a custom category and the app exceptions are rows keyed by list, platform, and app identity.
+- **Usage limits.** A limit and its entries merge as one value. Each category of a limit is its own row, so concurrent additions of different categories both survive.
 - **Usage totals.** One row per device, source, and local date. Only its device writes it, seconds merge by maximum, and rows are never deleted. A later timezone change never reassigns past usage.
 - **Usage samples.** A local table: each device's usage journal, from which it derives its totals.
 - **Phone apps.** One row per phone with its selectable apps as one value, written only by that phone. Rules never depend on it: a rule keeps its own app name and package.

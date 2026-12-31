@@ -42,9 +42,9 @@ pub use anchor::{AuthorityAction, AuthorityAnswer, ForceRequest, LateDecision};
 use anchor::{AuthorityRequest, ForwardRequest};
 #[cfg(desktop)]
 pub use checkpoint_upload::CheckpointUploadOutcome;
-pub use child_relay::OutgoingChildEnroll;
 #[cfg(desktop)]
 pub use child_relay::anchors_parent_member;
+pub use child_relay::{ChildEnrollAnswer, OutgoingChildEnroll};
 pub use host::{SYNC_DIRECTORY, SyncHost};
 #[cfg(desktop)]
 pub use hubs::{log_admission_source, quarantined_devices, server_hub, sync_hub};
@@ -251,8 +251,10 @@ pub struct RuntimeState {
     child_enroll_outbox: Mutex<Vec<OutgoingChildEnroll>>,
     /// Opened child checkpoint grant messages waiting for the child enrollment pass.
     child_grants: Mutex<Vec<ganbaru_sync_contracts::mailbox::MailboxMessage>>,
+    /// Opened child enrollment refusals waiting for the child enrollment pass.
+    child_refusals: Mutex<Vec<ganbaru_sync_contracts::mailbox::MailboxMessage>>,
     /// The anchoring people the last child enrollment pass asked over the relay: the only
-    /// senders whose child checkpoint grants are kept.
+    /// senders whose child checkpoint grants and refusals are kept.
     child_grant_senders: Mutex<BTreeSet<ganbaru_contacts::PersonPublicKey>>,
     /// Relay child enrollment steps waiting for the space pass.
     #[cfg(desktop)]
@@ -324,6 +326,7 @@ impl Default for RuntimeState {
             grant_inviters: Mutex::default(),
             child_enroll_outbox: Mutex::default(),
             child_grants: Mutex::default(),
+            child_refusals: Mutex::default(),
             child_grant_senders: Mutex::default(),
             #[cfg(desktop)]
             child_relay: Mutex::default(),
@@ -345,7 +348,7 @@ impl Default for RuntimeState {
 /// the volume cannot be read. The record backstop then applies its byte and envelope bounds
 /// alone.
 #[cfg(any(target_os = "linux", target_os = "android"))]
-fn volume_free_bytes(path: &Path) -> Option<u64> {
+pub(crate) fn volume_free_bytes(path: &Path) -> Option<u64> {
     let stat = rustix::fs::statvfs(path).ok()?;
     Some(stat.f_bavail.saturating_mul(stat.f_frsize))
 }
@@ -353,7 +356,7 @@ fn volume_free_bytes(path: &Path) -> Option<u64> {
 /// Free space is read on Linux and Android only; elsewhere the record backstop applies its
 /// byte and envelope bounds alone.
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
-fn volume_free_bytes(_path: &Path) -> Option<u64> {
+pub(crate) fn volume_free_bytes(_path: &Path) -> Option<u64> {
     None
 }
 
@@ -677,10 +680,11 @@ impl RuntimeState {
 
     /// Asks the pass of the shared space `space` to place `proposal` in the space's outbox,
     /// where the anchor's own pass or the next exchange with it sequences it, and wakes the
-    /// service. Only the device-signed person entries a member change needs are accepted:
-    /// `PersonAccess`, `PersonRemove`, `SpaceParent` for the adoption of an earlier share, and
-    /// an already signed `PersonAdmit` an issued invitation carries. The anchor judges the signer's capabilities when it sequences the
-    /// entry; a request the pass cannot place, because this device is not live in the space's
+    /// service. Only the device-signed entries a change of who belongs to the space needs are
+    /// accepted: `PersonAccess`, `PersonRemove`, `SpaceParent` for the adoption of an earlier
+    /// share, `SpaceMembership` for a channel that turns open or private, and an already signed
+    /// `PersonAdmit` an issued invitation carries. The anchor judges the signer's capabilities
+    /// when it sequences the entry; a request the pass cannot place, because this device is not live in the space's
     /// selected log, waits for a later pass. The receiver answers once the proposal is in the
     /// outbox, which survives a restart, or with why the pass dropped it.
     #[cfg(desktop)]
@@ -1007,16 +1011,20 @@ impl SpaceProposal {
         }
     }
 
-    /// Refuses an entry other than a person access change or removal, a space parent the pass
-    /// signs, or a signed admit, and a signed proposal for another space. A space parent is how
-    /// a whole-project share adopts an earlier share inside the project; the anchor judges its
-    /// capability, owner, parent, and cycle rules when it sequences the entry.
+    /// Refuses an entry other than a person access change or removal, a space parent or space
+    /// membership the pass signs, or a signed admit, and a signed proposal for another space. A
+    /// space parent is how a whole-project share adopts an earlier share inside the project, and
+    /// a space membership is how a private channel opens to its project or closes again; the
+    /// anchor judges their capability, owner, parent, and cycle rules when it sequences them.
     fn check(&self, space: SpaceId) -> Result<(), String> {
         use ganbaru_sync_contracts::Entry;
         let allowed = match self {
             Self::Sign(entry) => matches!(
                 entry,
-                Entry::PersonAccess(_) | Entry::PersonRemove(_) | Entry::SpaceParent(_)
+                Entry::PersonAccess(_)
+                    | Entry::PersonRemove(_)
+                    | Entry::SpaceParent(_)
+                    | Entry::SpaceMembership(_)
             ),
             Self::Signed(signed) => matches!(
                 signed.proposal.entry,
@@ -1025,7 +1033,7 @@ impl SpaceProposal {
         };
         if !allowed {
             return Err(
-                "only a person access change, removal, space parent, or signed admit may be requested"
+                "only a person access change, removal, space parent, space membership, or signed admit may be requested"
                     .to_string(),
             );
         }
@@ -1379,6 +1387,12 @@ async fn delegate_pass(runtime: &RuntimeState, wait: Duration) -> Result<SyncSta
         Ok(false) => Err("the sync service stopped".to_string()),
         Err(_) => Err("the sync service did not finish a pass in time".to_string()),
     }
+}
+
+/// Runs a pass of the running service and waits up to `wait` for it. A device that is about to
+/// stop calls it, so that a change it just committed reaches the other devices first.
+pub async fn pass_and_wait(runtime: &SyncRuntime, wait: Duration) -> Result<(), String> {
+    delegate_pass(runtime, wait).await.map(|_| ())
 }
 
 /// What ends a wait between passes.
@@ -3863,10 +3877,11 @@ mod tests {
         assert!(mark.due(&vector(2), 0, 5), "a grown log applies again");
     }
 
-    /// The pass signs a space parent for the adoption of an earlier share, and still refuses
-    /// the entries a member change never needs, such as a closure, which stop sharing places.
+    /// The pass signs a space parent for the adoption of an earlier share and a space membership
+    /// for a channel that opens, and still refuses the entries a member change never needs, such
+    /// as a closure, which stop sharing places.
     #[test]
-    fn a_space_proposal_signs_a_space_parent_and_refuses_a_closure() {
+    fn a_space_proposal_signs_a_space_parent_or_membership_and_refuses_a_closure() {
         use ganbaru_sync_contracts::{Entry, SpaceMembership, SpaceParent};
         let space = SpaceId::from_bytes([0x31; 16]);
         let parent = SpaceProposal::Sign(Entry::SpaceParent(SpaceParent {
@@ -3874,6 +3889,8 @@ mod tests {
             membership: SpaceMembership::Inherit,
         }));
         assert_eq!(parent.check(space), Ok(()));
+        let opened = SpaceProposal::Sign(Entry::SpaceMembership(SpaceMembership::Inherit));
+        assert_eq!(opened.check(space), Ok(()));
         assert!(SpaceProposal::Sign(Entry::SpaceClose).check(space).is_err());
     }
 }

@@ -1,10 +1,11 @@
 /**
- * Whether an agent's model is still offered by its provider, and the name an agent shows when it is not.
+ * Whether the provider account an agent runs on offers its model, and the note an agent shows when it does not. A
+ * catalog lists what one account can use, so a missing model may be retired or may need another plan, and nothing here
+ * says which.
  */
 import type {
   ChatAiAgentRead,
   ChatParticipantId,
-  ChatParticipantRead,
   ChatSettingsRead,
   ProviderModel,
 } from "$lib/chat/contracts";
@@ -17,6 +18,7 @@ import {
 import type { Translate } from "$lib/i18n/translator.svelte";
 import { agentFollowedLine } from "./agent-names";
 import { isPublishedAgentId } from "./agent-participant-id";
+import { CHAT_LOCAL_EXECUTION, agentNeedsSetupHere } from "./agent-setup";
 import { chatAgentCompany } from "./identity";
 
 /** The fields of an agent that say which model it runs and which provider runs it. */
@@ -54,74 +56,78 @@ function offeredCatalog(agent: ModelAgent, settings: ProviderCatalogs): OfferedC
     : null;
 }
 
-/** Whether the vault has an agent of a model of `line`, which shows that some catalog offered the line. */
-function lineWasOffered(familyId: string, line: string, agents: readonly ModelAgent[]): boolean {
+/**
+ * Whether `agent` is a built-in line agent whose line this vault never saw offered. Every account starts with these
+ * agents, so its plan may never have included the line. An agent of a model of the line shows that a catalog offered it.
+ */
+function lineNeverOffered(agent: ModelAgent, agents: readonly ModelAgent[]): boolean {
+  const familyId = agent.providerFamilyId;
+  const line = agentFollowedLine(agent);
+  if (agent.agentKind !== "line" || !line || !everyAccountHasLine(familyId, line)) return false;
   const maker = familyMaker(familyId);
-  return maker !== null && agents.some((agent) => (
-    agent.agentKind === "model"
-    && agent.providerFamilyId === familyId
-    && modelLine(maker, { id: agent.latestPolicy?.modelId ?? "", displayName: agent.participant.displayName }) === line
+  return maker === null || !agents.some((other) => (
+    other.agentKind === "model"
+    && other.providerFamilyId === familyId
+    && modelLine(maker, { id: other.latestPolicy?.modelId ?? "", displayName: other.participant.displayName }) === line
   ));
 }
 
-/** Whether a provider still offers the model an agent runs; `unknown` while no catalog can say so. */
-export type AgentModelState = "offered" | "gone" | "unknown";
+/** Whether the account an agent runs on offers its model; `unknown` while no catalog can say so. */
+export type AgentModelState = "offered" | "missing" | "unknown";
 
 /**
- * Whether the provider of `agent` still offers the model it runs. An agent that follows a line, such as `@Opus`, loses
- * its model only when no model of the line is left. A built-in line agent that every account starts with also needs a
- * sign that the line was offered here, since an account's plan may never have included it. Another person's agent is
- * always `unknown`, since only its owner's devices know what its provider offers.
- *
- * @param agents Every known agent, archived ones included.
+ * Whether the account `agent` runs on offers its model. An agent that follows a line, such as `@Opus`, misses its model
+ * only when the account offers no model of the line. Another person's agent is always `unknown`, since only its owner's
+ * devices know what its provider offers.
  */
-export function agentModelState(
-  agent: ModelAgent,
-  agents: readonly ModelAgent[],
-  settings: ProviderCatalogs,
-): AgentModelState {
+export function agentModelState(agent: ModelAgent, settings: ProviderCatalogs): AgentModelState {
   if (isPublishedAgentId(agent.participant.id)) return "unknown";
   const catalog = offeredCatalog(agent, settings);
   if (!catalog) return "unknown";
   const { models } = catalog;
-  const missing: AgentModelState = catalog.complete ? "gone" : "unknown";
-  const familyId = agent.providerFamilyId;
+  const missing: AgentModelState = catalog.complete ? "missing" : "unknown";
   const line = agentFollowedLine(agent);
-  if (line) {
-    if (newestModelOfLine(familyId, line, models) !== null) return "offered";
-    const neverOffered = agent.agentKind === "line"
-      && everyAccountHasLine(familyId, line)
-      && !lineWasOffered(familyId, line, agents);
-    return neverOffered ? "offered" : missing;
-  }
+  if (line) return newestModelOfLine(agent.providerFamilyId, line, models) !== null ? "offered" : missing;
   const policy = agent.latestPolicy;
   if (!policy?.modelId || policy.providerManagedModel) return "offered";
   return models.some((model) => model.id === policy.modelId) ? "offered" : missing;
 }
 
-/** The agents of `agents` whose provider stopped offering their model. */
+/** The agents of `agents` whose account does not offer their model. */
 export function agentsWithoutModel(
   agents: readonly ModelAgent[],
   settings: ProviderCatalogs | null,
 ): ReadonlySet<ChatParticipantId> {
   if (!settings) return new Set();
   return new Set(agents
-    .filter((agent) => agentModelState(agent, agents, settings) === "gone")
+    .filter((agent) => agentModelState(agent, settings) === "missing")
     .map((agent) => agent.participant.id));
 }
 
-/** The name of `participant` where agents are listed or picked, which says when its model is no longer offered. */
-export function agentLabel(
+/**
+ * The secondary text beside an agent that needs setup on this device, or `null`. Rows that list or add agents show a
+ * missing model as a mark after the name instead, through `ChatAgentMarks`.
+ */
+export function agentSetupNote(
   t: Translate,
-  participant: Pick<ChatParticipantRead, "id" | "displayName">,
-  withoutModel: ReadonlySet<ChatParticipantId>,
-): string {
-  return withoutModel.has(participant.id)
-    ? t("chat.organization.deprecatedAgent", participant.displayName)
-    : participant.displayName;
+  agent: Pick<ChatAiAgentRead, "configurationState">,
+  localExecution = CHAT_LOCAL_EXECUTION,
+): string | null {
+  return agentNeedsSetupHere(agent.configurationState, localExecution) ? t("chat.organization.needsSetup") : null;
 }
 
-/** An agent whose model is gone, as the notifications list shows it. */
+/** Why `agent` cannot start work here, as the text under its name in the `@` menu, or `null` when nothing stops it. */
+export function agentNote(
+  t: Translate,
+  agent: Pick<ChatAiAgentRead, "participant" | "configurationState">,
+  withoutModel: ReadonlySet<ChatParticipantId>,
+  localExecution = CHAT_LOCAL_EXECUTION,
+): string | null {
+  return agentSetupNote(t, agent, localExecution)
+    ?? (withoutModel.has(agent.participant.id) ? t("chat.organization.modelNotOnAccount") : null);
+}
+
+/** An agent that lost its model, as the notifications list shows it. */
 export interface WithdrawnAgent {
   agentId: ChatParticipantId;
   name: string;
@@ -131,14 +137,15 @@ export interface WithdrawnAgent {
 
 /** What the current catalogs say about the agents in the person's channels. */
 export interface ChannelAgentModels {
-  /** The agents whose model is gone. */
+  /** The agents whose account offered their model before and does not now. */
   withdrawn: WithdrawnAgent[];
   /** The agents no catalog can say anything about now, such as those of a provider that is signed out. */
   undecided: ChatParticipantId[];
 }
 
 /**
- * Sorts out the agents that are on and in at least one channel by whether their provider still offers their model.
+ * Sorts out the agents that are on and in at least one channel by whether their account still offers their model. A
+ * line the account never offered is not reported, since nothing changed for the person.
  *
  * @param agents Every known agent, archived ones included, since they show which lines were offered.
  */
@@ -147,9 +154,9 @@ export function channelAgentModels(agents: readonly ChatAiAgentRead[], settings:
   for (const agent of agents) {
     if (agent.channelCount === 0 || agent.participant.archivedAt !== null) continue;
     const agentId = agent.participant.id;
-    const state = agentModelState(agent, agents, settings);
+    const state = agentModelState(agent, settings);
     if (state === "unknown") read.undecided.push(agentId);
-    if (state === "gone") {
+    if (state === "missing" && !lineNeverOffered(agent, agents)) {
       const iconFamilyId = chatAgentCompany(agentId, agents, settings)?.iconFamilyId ?? null;
       read.withdrawn.push({ agentId, name: agent.participant.displayName, iconFamilyId });
     }

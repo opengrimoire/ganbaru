@@ -6,7 +6,7 @@ use super::super::chat::post;
 use super::private_channel::{
     Held, PrivateRows, create_held, found_private, link_tower, writes_in,
 };
-use super::relay::{bob_asks, joined_over_relay, through_mailboxes};
+use super::relay::{bob_asks, grants, joined_over_relay, through_mailboxes};
 use super::*;
 use std::sync::atomic::AtomicUsize;
 
@@ -107,7 +107,10 @@ async fn the_project_lives(
     admit_bob(alice, bob, private, writing).await;
     let asked = bob_asks(alice, bob, private.0).await;
     let granted = through_mailboxes(&mut inviter.alice, bob, &asked.request).await;
-    assert!(granted.is_some(), "a listed person gets into the channel");
+    assert!(
+        grants(granted.as_ref()),
+        "a listed person gets into the channel"
+    );
     let alice = &inviter.alice;
     settle_until(alice, bob, "the channel reaching Bob", || async {
         bob.device.count("chat_channels", &rows.channel).await == 1

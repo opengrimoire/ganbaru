@@ -63,6 +63,9 @@ export function getDistractionsUsage() {
     entryTotalsFor(limitId: string, period: DistractionsLimitPeriod) {
       return totals.find((total) => total.limitId === limitId && total.period === period)?.entries ?? [];
     },
+    categoryTotalsFor(limitId: string, period: DistractionsLimitPeriod) {
+      return totals.find((total) => total.limitId === limitId && total.period === period)?.categories ?? [];
+    },
     totalFor(limitId: string): DistractionsLimitTotal | null {
       return totals.find((total) => total.limitId === limitId) ?? null;
     },

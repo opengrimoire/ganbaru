@@ -4,7 +4,7 @@
 
 ## Planned languages
 
-Planned translations, in order: Brazilian Portuguese, French, German, Italian, Japanese, Korean, Simplified Chinese, Russian, Hindi, Arabic (the first right-to-left locale), Turkish, Indonesian, Traditional Chinese, Vietnamese, Polish, Ukrainian, Dutch, Persian, Thai, Bengali, Swedish, Czech, Filipino, Urdu, European Portuguese, Catalan, Romanian, Greek, Hungarian, Malay, Hebrew, and Tamil.
+Planned translations, in order: Brazilian Portuguese, French, German, Italian, Japanese, Korean, Simplified Chinese, Russian, Hindi, Arabic (the first right-to-left locale), Turkish, Indonesian, Traditional Chinese, Vietnamese, Polish, Ukrainian, Dutch, Persian, Thai, Bengali, Swedish, Czech, Filipino, Urdu, European Portuguese, Catalan, Romanian, Greek, Hungarian, Malay, Hebrew, Tamil, Marathi, Telugu, Cantonese, Gujarati, Kannada, Malayalam, Punjabi, Odia, Assamese, Sinhala, Burmese, Khmer, Lao, Amharic, Azerbaijani, Uzbek (Latin and Cyrillic), Kazakh, Kyrgyz, Tajik, Turkmen, Tatar, Bashkir, Mongolian, Kurdish (Kurmanji and Sorani), Armenian, Georgian, Danish, Norwegian (Bokmål and Nynorsk), Finnish, Icelandic, Estonian, Latvian, Lithuanian, Slovak, Slovenian, Croatian, Bosnian, Serbian (Cyrillic and Latin), Bulgarian, Macedonian, Belarusian, Albanian, and Afrikaans. They cover every language that dictation hears.
 
 The welcome language screen and the Appearance language selector list them dimmed after the available languages. Touching one, or hovering it in the selector, shows in that language that it is coming soon. A planned language cannot be chosen until its catalog ships.
 

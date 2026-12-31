@@ -116,7 +116,7 @@ describe("NewQuickNoteHost", () => {
     vi.mocked(createQuickNote).mockImplementation((request) => Promise.resolve(noteWith(request.id, request.title)));
   });
 
-  it("closes when the note is archived and offers to undo it", async () => {
+  it.each(["button", "shortcut"])("closes when the note is archived and offers to undo it with the %s", async (way) => {
     vi.mocked(archiveQuickNote).mockImplementation((request) => Promise.resolve(noteWith(request.id, "Milk", 2)));
     vi.mocked(unarchiveQuickNote).mockImplementation((request) => Promise.resolve(noteWith(request.id, "Milk", 3)));
     typeTitle("Milk");
@@ -125,7 +125,8 @@ describe("NewQuickNoteHost", () => {
     await vi.waitFor(() => expect(document.querySelector("[role='status']")?.textContent).toContain("Quick note archived"));
     expect(shown.open).toBe(false);
     const undo = [...document.querySelectorAll<HTMLButtonElement>("[role='status'] button")].find((button) => button.textContent?.trim() === "Undo");
-    undo?.click();
+    if (way === "button") undo?.click();
+    else document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
     flushSync();
     expect(unarchiveQuickNote).toHaveBeenCalledWith(expect.objectContaining({ expectedRevision: 2 }));
     expect(document.querySelector("[role='status']")).toBeNull();

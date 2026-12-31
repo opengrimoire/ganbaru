@@ -10,7 +10,7 @@
   import GitBranch from "@lucide/svelte/icons/git-branch";
   import Hash from "@lucide/svelte/icons/hash";
   import ListChecks from "@lucide/svelte/icons/list-checks";
-  import { agentLabel } from "$lib/chat/agents/agent-model";
+  import { agentNote } from "$lib/chat/agents/agent-model";
   import {
     candidateIsDisabled,
     groupReferenceCandidates,
@@ -65,10 +65,10 @@
   const { t } = getLocalization();
   const chat = useChat();
 
-  /** The name a candidate shows; an agent whose model is gone says so here, not in the message that mentions it. */
-  function candidateName(candidate: ReferenceCandidate): string {
-    if (candidate.kind !== "participant") return candidate.label;
-    return agentLabel(t, { id: candidate.participant.id, displayName: candidate.label }, chat.agentsWithoutModel);
+  /** The line under a candidate's name; an agent that cannot start work says why there. */
+  function candidateDescription(candidate: ReferenceCandidate): string {
+    const agent = candidate.kind === "participant" ? candidate.agent : null;
+    return (agent && agentNote(t, agent, chat.agentsWithoutModel)) || candidate.description;
   }
   const groups = $derived(groupReferenceCandidates(entries));
   let scroll = $state<HTMLDivElement | null>(null);
@@ -104,7 +104,7 @@
                 {:else if candidate.kind === "workspacePath"}{#if candidate.path.kind === "directory"}<Folder size={15} />{:else}<FileIcon size={15} />{/if}
                 {:else}<GitBranch size={15} />{/if}
               </span>
-              <span class="candidate-copy"><strong>{candidateName(candidate)}</strong><small>{candidate.description}</small></span>
+              <span class="candidate-copy"><strong>{candidate.label}</strong><small>{candidateDescription(candidate)}</small></span>
             </button>
           {/each}
         </div>

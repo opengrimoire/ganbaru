@@ -239,7 +239,7 @@ pub const BACKGROUND_DESIGNS: [&str; 14] = [
     "beach",
     "city",
     "food",
-    "groceries",
+    "writing",
     "study",
     "science",
     "mind",

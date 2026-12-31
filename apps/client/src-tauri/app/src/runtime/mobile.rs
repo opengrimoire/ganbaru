@@ -1,7 +1,7 @@
 //! Mobile Tauri composition with app-private persistence and portable commands.
 
 use crate::{
-    calendar, chat, contacts, db, music, navigation, notes, notifications, pomodoro,
+    calendar, chat, contacts, dictation, music, navigation, notes, notifications, pomodoro,
     profile_images, projects, quick_notes, themes, vault,
 };
 
@@ -9,7 +9,9 @@ use crate::{
 pub fn run(context: tauri::Context<tauri::Wry>) {
     crate::install_default_tls_crypto_provider();
 
-    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(dictation::init());
     #[cfg(target_os = "android")]
     let builder = builder
         .plugin(tauri_plugin_notification::init())
@@ -25,160 +27,146 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init());
     let app = builder
-        .manage(db::vault_pools().clone())
+        .manage(super::peers_host::events::SyncSubscribers::default())
         .manage(
-            vault::process_managers::process_managers()
-                .write_fence()
-                .clone(),
+            ganbaru_notes::transfers::notion_api_import::NotionApiImportCancellations::default(),
         )
-        .manage(vault::preferences::PreferencesState::default())
-        .manage(
-            vault::process_managers::process_managers()
-                .pairing()
-                .clone(),
-        )
-        .manage(crate::sync::lan::MemberListenerLifecycle::default())
-        .manage(crate::sync::lan::receiver::ReceiverLifecycle::default())
-        .manage(crate::sync::SyncRuntime::default())
-        .manage(crate::sync::SyncSubscribers::default())
-        .manage(notes::notion_api_import::NotionApiImportCancellations::default())
         .manage(ganbaru_navigation::NavigationSessions::default())
+        .manage(ganbaru_calendar::ics::PickedIcsFiles::default())
         .invoke_handler(tauri::generate_handler![
             vault::vault_default_location,
             vault::vault_use_default,
             vault::vault_release_starter,
             vault::vault_active_info,
-            vault::vault_lock::vault_lock_status,
-            crate::sync::lan::sync_decode_pairing_qr,
-            crate::sync::lan::sync_enroll,
-            crate::sync::lan::sync_enrollment_code,
-            crate::sync::lan::sync_suggested_device_name,
-            crate::sync::lan::sync_pairing_status,
-            crate::sync::lan::sync_leave,
-            crate::sync::lan::receiver::sync_request_snapshot,
-            crate::sync::lan::sync_recover_local_copy,
-            crate::sync::lan::receiver::sync_device_status,
-            crate::sync::lan::receiver::sync_cancel_join,
+            vault::vault_lock_status,
+            crate::sync::commands::lan::sync_decode_pairing_qr,
+            crate::sync::commands::lan::sync_enroll,
+            crate::sync::commands::lan::sync_enrollment_code,
+            crate::sync::commands::lan::sync_suggested_device_name,
+            crate::sync::commands::lan::sync_pairing_status,
+            crate::sync::commands::lan::sync_leave,
+            crate::sync::commands::receiver::sync_request_snapshot,
+            crate::sync::commands::lan::sync_recover_local_copy,
+            crate::sync::commands::receiver::sync_device_status,
+            crate::sync::commands::receiver::sync_cancel_join,
             vault::vault_pick_open,
             vault::vault_pick_and_read_ics_import,
-            vault::vault_pick_and_write_ics_export,
             vault::vault_pick_and_write_recovery_kit,
             vault::vault_read_config,
             vault::vault_patch_config,
             vault::vault_pick_and_read_theme_json,
             vault::vault_pick_and_write_theme_json,
-            vault::encrypted_backup::vault_backup_to_downloads,
-            vault::automatic_backup::vault_automatic_backup_status,
-            vault::automatic_backup::vault_automatic_backup_configure,
-            vault::automatic_backup::vault_automatic_backup_choose_folder,
-            vault::automatic_backup::vault_automatic_backup_reset_folder,
-            vault::automatic_backup::vault_automatic_backup_run_now,
-            vault::encrypted_backup::vault_inspect_backup,
-            vault::encrypted_backup::vault_restore_backup,
-            vault::database_rollback::vault_database_rollbacks,
-            vault::database_rollback::vault_restore_database_rollback,
-            vault::database_rollback::vault_dismiss_database_rollback,
-            vault::replaced_vaults::vault_replaced_backups,
-            vault::replaced_vaults::vault_export_replaced_backup,
-            vault::replaced_vaults::vault_delete_replaced_backup,
-            vault::encrypted_backup::vault_restore_replaced_backup,
-            vault::kept_folders::vault_kept_folders,
-            vault::kept_folders::vault_start_new_after_lost_database,
-            vault::kept_folders::vault_put_back_kept_folder,
-            chat::settings_commands::chat_read_settings,
-            chat::settings_commands::chat_discover_default_providers,
-            chat::settings_commands::chat_update_behavior,
-            chat::settings_commands::chat_update_panels,
-            chat::channels::chat_list_channels,
-            chat::conflicts::chat_conflicts,
-            chat::conflicts::chat_resolve_conflict,
-            chat::provenance::chat_message_provenance,
-            chat::channels::chat_list_navigation_channels,
-            chat::channels::chat_search_reference_items,
-            chat::channels::chat_read_channel,
-            chat::channels::chat_read_local_participant_id,
-            chat::channels::chat_create_channel,
-            chat::channels::chat_update_channel_details,
-            chat::channels::chat_archive_channel,
-            chat::channels::chat_restore_channel,
-            chat::channels::chat_delete_channel,
-            chat::channels::chat_set_channel_read,
-            chat::organization::chat_list_agents,
-            chat::organization::chat_read_agent,
-            chat::usage_summaries::chat_read_agent_usage,
-            chat::organization::chat_read_mobile_channel_roster,
-            chat::organization::access::chat_read_app_agent_settings,
-            chat::organization::access::chat_update_app_agent_settings,
-            chat::organization::access::chat_read_project_agent_settings,
-            chat::organization::access::chat_update_project_agent_settings,
-            chat::organization::access::chat_read_channel_agent_settings,
-            chat::organization::access::chat_update_channel_agent_settings,
-            chat::organization::access::chat_add_channel_agent,
-            chat::organization::access::chat_remove_channel_agent,
-            chat::organization::access::chat_preview_channel_membership_removal,
-            chat::live_execution::follow::chat_read_live_execution,
-            chat::live_execution::answer::chat_resolve_remote_approval,
-            chat::organization::chat_post_message,
-            chat::organization::chat_read_project_primary_working_folder,
-            chat::attachment_commands::chat_import_image,
-            chat::attachment_commands::chat_import_text_snippet,
-            chat::attachment_commands::chat_read_attachments,
-            chat::attachment_commands::chat_attachment_data_url,
-            chat::organization::chat_schedule_message,
-            chat::organization::chat_confirm_schedule_proposal,
-            chat::organization::chat_dismiss_schedule_proposal,
-            chat::organization::chat_read_schedule_proposal_states,
-            chat::organization::chat_list_push_approvals,
-            chat::organization::chat_revoke_push_approval,
-            chat::organization::chat_list_remembered_approvals,
-            chat::organization::chat_revoke_remembered_approval,
-            chat::organization::chat_list_channel_notes,
-            chat::organization::chat_create_channel_note,
-            chat::organization::chat_update_channel_note,
-            chat::organization::chat_delete_channel_note,
-            chat::organization::chat_accept_note_proposal,
-            chat::organization::chat_dismiss_note_proposal,
-            chat::organization::chat_read_note_proposal_states,
-            chat::organization::chat_list_scheduled_messages,
-            chat::organization::chat_cancel_scheduled_message,
-            chat::organization::chat_retry_scheduled_message,
-            chat::organization::chat_update_scheduled_message,
-            chat::organization::chat_send_scheduled_message_now,
-            chat::organization::chat_dispatch_due_scheduled_messages,
-            chat::quiet_periods::chat_read_quiet_periods,
-            chat::quiet_periods::chat_save_quiet_periods,
-            chat::quiet_periods::chat_read_quiet_state,
-            chat::organization::chat_read_channel_page,
-            chat::organization::direct::chat_read_direct_conversation_page,
-            chat::organization::direct::chat_post_direct_message,
-            chat::organization::direct::chat_schedule_direct_message,
-            chat::organization::direct::chat_list_scheduled_direct_messages,
-            chat::organization::direct::chat_set_direct_conversation_read,
-            chat::organization::message_edits::chat_edit_message,
-            chat::organization::message_edits::chat_delete_message,
-            chat::organization::reactions::chat_toggle_message_reaction,
-            chat::organization::people::chat_list_conversation_people,
-            chat::organization::chat_read_reply_thread_page,
-            chat::organization::chat_search_messages,
-            chat::organization::chat_cancel_assignment,
-            chat::organization::chat_list_assignment_inputs,
-            chat::organization::notices::chat_list_personal_notices,
-            chat::organization::chat_list_review_queue,
-            chat::organization::chat_edit_assignment_input,
-            chat::organization::chat_cancel_assignment_input,
-            chat::organization::chat_set_assignment_input_held,
-            chat::organization::chat_steer_assignment_input,
-            chat::organization::chat_reorder_assignment_inputs,
+            vault::commands::vault_backup_to_downloads,
+            vault::commands::vault_automatic_backup_status,
+            vault::commands::vault_automatic_backup_configure,
+            vault::commands::vault_automatic_backup_choose_folder,
+            vault::commands::vault_automatic_backup_reset_folder,
+            vault::commands::vault_automatic_backup_run_now,
+            vault::commands::vault_inspect_backup,
+            vault::commands::vault_restore_backup,
+            vault::commands::vault_database_rollbacks,
+            vault::commands::vault_restore_database_rollback,
+            vault::commands::vault_dismiss_database_rollback,
+            vault::commands::vault_replaced_backups,
+            vault::commands::vault_export_replaced_backup,
+            vault::commands::vault_delete_replaced_backup,
+            vault::commands::vault_restore_replaced_backup,
+            vault::commands::vault_kept_folders,
+            vault::commands::vault_start_new_after_lost_database,
+            vault::commands::vault_put_back_kept_folder,
+            chat::commands::settings_commands::chat_read_settings,
+            chat::commands::settings_commands::chat_discover_default_providers,
+            chat::commands::settings_commands::chat_update_behavior,
+            chat::commands::settings_commands::chat_update_panels,
+            chat::commands::channels::chat_list_channels,
+            chat::commands::conflicts::chat_conflicts,
+            chat::commands::conflicts::chat_resolve_conflict,
+            chat::commands::provenance::chat_message_provenance,
+            chat::commands::channels::chat_list_navigation_channels,
+            chat::commands::channels::chat_search_reference_items,
+            chat::commands::channels::chat_read_channel,
+            chat::commands::channels::chat_read_local_participant_id,
+            chat::commands::channels::chat_create_channel,
+            chat::commands::channels::chat_update_channel_details,
+            chat::commands::channels::chat_archive_channel,
+            chat::commands::channels::chat_restore_channel,
+            chat::commands::channels::chat_delete_channel,
+            chat::commands::channels::chat_set_channel_read,
+            chat::commands::organization::chat_list_agents,
+            chat::commands::organization::chat_read_agent,
+            chat::commands::usage_summaries::chat_read_agent_usage,
+            chat::commands::organization::chat_read_mobile_channel_roster,
+            chat::commands::organization::access::chat_read_app_agent_settings,
+            chat::commands::organization::access::chat_update_app_agent_settings,
+            chat::commands::organization::access::chat_read_project_agent_settings,
+            chat::commands::organization::access::chat_update_project_agent_settings,
+            chat::commands::organization::access::chat_read_channel_agent_settings,
+            chat::commands::organization::access::chat_update_channel_agent_settings,
+            chat::commands::organization::access::chat_add_channel_agent,
+            chat::commands::organization::access::chat_remove_channel_agent,
+            chat::commands::organization::access::chat_preview_channel_membership_removal,
+            chat::commands::live_execution::follow::chat_read_live_execution,
+            chat::commands::live_execution::answer::chat_resolve_remote_approval,
+            chat::commands::organization::chat_post_message,
+            chat::commands::organization::chat_read_project_primary_working_folder,
+            chat::commands::attachment_commands::chat_import_image,
+            chat::commands::attachment_commands::chat_import_text_snippet,
+            chat::commands::attachment_commands::chat_read_attachments,
+            chat::commands::attachment_commands::chat_attachment_data_url,
+            chat::commands::organization::chat_schedule_message,
+            chat::commands::organization::chat_confirm_schedule_proposal,
+            chat::commands::organization::chat_dismiss_schedule_proposal,
+            chat::commands::organization::chat_read_schedule_proposal_states,
+            chat::commands::organization::chat_list_push_approvals,
+            chat::commands::organization::chat_revoke_push_approval,
+            chat::commands::organization::chat_list_remembered_approvals,
+            chat::commands::organization::chat_revoke_remembered_approval,
+            chat::commands::organization::chat_list_channel_notes,
+            chat::commands::organization::chat_create_channel_note,
+            chat::commands::organization::chat_update_channel_note,
+            chat::commands::organization::chat_delete_channel_note,
+            chat::commands::organization::chat_accept_note_proposal,
+            chat::commands::organization::chat_dismiss_note_proposal,
+            chat::commands::organization::chat_read_note_proposal_states,
+            chat::commands::organization::chat_list_scheduled_messages,
+            chat::commands::organization::chat_cancel_scheduled_message,
+            chat::commands::organization::chat_retry_scheduled_message,
+            chat::commands::organization::chat_update_scheduled_message,
+            chat::commands::organization::chat_send_scheduled_message_now,
+            chat::commands::quiet_periods::chat_read_quiet_periods,
+            chat::commands::quiet_periods::chat_save_quiet_periods,
+            chat::commands::quiet_periods::chat_read_quiet_state,
+            chat::commands::organization::chat_read_channel_page,
+            chat::commands::organization::direct::chat_read_direct_conversation_page,
+            chat::commands::organization::direct::chat_post_direct_message,
+            chat::commands::organization::direct::chat_schedule_direct_message,
+            chat::commands::organization::direct::chat_list_scheduled_direct_messages,
+            chat::commands::organization::direct::chat_set_direct_conversation_read,
+            chat::commands::organization::message_edits::chat_edit_message,
+            chat::commands::organization::message_edits::chat_delete_message,
+            chat::commands::organization::reactions::chat_toggle_message_reaction,
+            chat::commands::organization::people::chat_list_conversation_people,
+            chat::commands::organization::chat_read_reply_thread_page,
+            chat::commands::organization::chat_search_messages,
+            chat::commands::organization::chat_cancel_assignment,
+            chat::commands::organization::chat_list_assignment_inputs,
+            chat::commands::organization::notices::chat_list_personal_notices,
+            chat::commands::organization::chat_list_review_queue,
+            chat::commands::organization::chat_edit_assignment_input,
+            chat::commands::organization::chat_cancel_assignment_input,
+            chat::commands::organization::chat_set_assignment_input_held,
+            chat::commands::organization::chat_steer_assignment_input,
+            chat::commands::organization::chat_reorder_assignment_inputs,
             music::player::media_player_probe,
-            music::session::runtime::music_session_start,
-            music::session::runtime::music_session_command,
-            music::session::runtime::music_session_snapshot,
-            music::session::runtime::music_session_observe,
-            music::session::runtime::music_session_host,
-            music::session::runtime::music_session_subscribe,
-            music::session::runtime::music_session_read_frame,
-            music::session::runtime::music_session_acknowledge,
-            music::session::runtime::music_session_unsubscribe,
+            music::commands::music_session_start,
+            music::commands::music_session_command,
+            music::commands::music_session_snapshot,
+            music::commands::music_session_observe,
+            music::commands::music_session_host,
+            music::commands::music_session_subscribe,
+            music::commands::music_session_read_frame,
+            music::commands::music_session_acknowledge,
+            music::commands::music_session_unsubscribe,
             music::music_pick_media_folder,
             music::music_detect_default_folder,
             music::music_pick_root_binding_folder,
@@ -206,36 +194,37 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             #[cfg(target_os = "android")]
             music::soundscape_service::music_soundscape_watch,
             #[cfg(target_os = "android")]
-            music::soundscape::music_soundscape_start,
+            music::commands::music_soundscape_start,
             #[cfg(target_os = "android")]
-            music::soundscape::music_soundscape_pause,
+            music::commands::music_soundscape_pause,
             #[cfg(target_os = "android")]
-            music::soundscape::music_soundscape_resume,
+            music::commands::music_soundscape_resume,
             #[cfg(target_os = "android")]
-            music::soundscape::music_soundscape_stop,
+            music::commands::music_soundscape_stop,
             #[cfg(target_os = "android")]
-            music::soundscape::music_soundscape_set_preset_level,
+            music::commands::music_soundscape_set_preset_level,
             #[cfg(target_os = "android")]
-            music::soundscape::music_soundscape_set_levels,
+            music::commands::music_soundscape_set_levels,
             #[cfg(target_os = "android")]
-            music::soundscape::music_soundscape_recover,
+            music::commands::music_soundscape_recover,
             #[cfg(target_os = "android")]
-            music::soundscape::music_soundscape_snapshot,
+            music::commands::music_soundscape_snapshot,
             music::music_pick_and_read_interchange_file,
             music::music_artwork_data_url,
             music::music_artwork_asset_data_url,
             music::music_embedded_artwork_data_url,
-            music::media_server::music_retain_hosted_media,
+            music::commands::music_retain_hosted_media,
             music::youtube::metadata::music_youtube_metadata,
             music::youtube::thumbnail::music_youtube_thumbnail,
             music::spotify::music_spotify_cover,
-            music::root_bindings::music_local_root_bindings,
-            music::root_bindings::music_local_root_devices,
-            music::root_bindings::music_set_local_root_binding,
-            music::root_bindings::music_clear_local_root_binding,
+            music::commands::music_local_root_bindings,
+            music::commands::music_local_root_devices,
+            music::commands::music_set_local_root_binding,
+            music::commands::music_clear_local_root_binding,
             music::library::commands::music_library_start_local_refresh,
             music::library::commands::music_library_refresh_progress,
             music::library::commands::music_library_cancel_refresh,
+            music::library::commands::music_link_read,
             music::library::commands::music_library_upsert_youtube_video,
             music::library::commands::music_library_youtube_duplicate_count,
             music::library::commands::music_library_apply_youtube_playlist_snapshot,
@@ -249,6 +238,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::library::commands::music_library_reorder_playlists,
             music::library::commands::music_library_duplicate_playlist,
             music::library::commands::music_library_playlist_delete_impact,
+            music::library::commands::music_library_playlist_file_sync_size,
+            music::library::commands::music_library_set_playlist_file_sync,
             music::library::commands::music_library_delete_playlist,
             music::library::commands::music_library_set_review_state,
             music::library::commands::music_library_set_metadata_overrides,
@@ -262,7 +253,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::library::commands::music_library_bulk_set_review_state,
             music::library::commands::music_library_apply_review_selection,
             music::library::commands::music_library_bulk_snooze,
-            music::library::commands::music_library_save_advanced_membership,
+            music::library::commands::music_library_save_item_skip_ranges,
             music::library::commands::music_library_remove_memberships,
             music::library::commands::music_library_remove_snooze,
             music::library::commands::music_library_preview_transfer,
@@ -292,13 +283,16 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             notifications::android::mobile_notification_open_settings,
             crate::mobile_updates::mobile_update_availability,
             crate::mobile_updates::mobile_update_install,
+            crate::mobile_updates::mobile_update_sync_notice,
+            crate::mobile_updates::mobile_update_take_notice_tap,
             calendar::reads::calendar_load_panel_event,
             calendar::reads::calendar_load_full_event,
-            calendar::reads::calendar_load_export_snapshot,
+            calendar::export::calendar_export_ics,
             calendar::events::preview::calendar_preview_edit,
             calendar::events::commit::calendar_commit_edit,
-            pomodoro::native_runtime::calendar_edit::calendar_dismiss_delete_undo,
+            pomodoro::commands::calendar_dismiss_delete_undo,
             calendar::import::calendar_bulk_import,
+            calendar::import::calendar_import_picked_ics,
             calendar::calendars::calendar_list_calendars,
             calendar::calendars::calendar_find_imported_calendar,
             calendar::calendars::calendar_count_events,
@@ -309,17 +303,20 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             calendar::conflicts::calendar_resolve_conflict,
             pomodoro::pomodoro_load_segments_for_events,
             pomodoro::focus_device_activity,
-            pomodoro::native_runtime::focus_snapshot,
-            pomodoro::native_runtime::focus_command,
-            pomodoro::native_runtime::focus_notification_copy,
-            pomodoro::native_runtime::focus_subscribe,
-            pomodoro::native_runtime::focus_renew_subscription,
-            pomodoro::native_runtime::focus_unsubscribe,
-            crate::distractions::android::distractions_mobile_update_copy,
-            crate::distractions::android::distractions_mobile_load_usage_projection,
+            pomodoro::commands::focus_snapshot,
+            pomodoro::commands::focus_command,
+            pomodoro::commands::focus_request_remote_control,
+            pomodoro::commands::focus_notification_copy,
+            pomodoro::commands::focus_subscribe,
+            pomodoro::commands::focus_renew_subscription,
+            pomodoro::commands::focus_unsubscribe,
+            crate::distractions::mobile_commands::distractions_mobile_update_copy,
+            crate::distractions::mobile_commands::distractions_mobile_load_usage_projection,
             crate::distractions::rule_commands::distractions_rules_load,
             crate::distractions::rule_commands::distractions_rules_set_mode,
             crate::distractions::rule_commands::distractions_rules_set_enabled,
+            crate::distractions::rule_commands::distractions_hosts_parse,
+            crate::distractions::rule_commands::distractions_rules_add_exception_apps,
             crate::distractions::rule_commands::distractions_rules_add_hosts,
             crate::distractions::rule_commands::distractions_rules_add_desktop_app,
             crate::distractions::rule_commands::distractions_rules_add_mobile_app,
@@ -327,7 +324,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::distractions::rule_commands::distractions_rules_remove,
             crate::distractions::rule_commands::distractions_rules_save_custom_category,
             crate::distractions::rule_commands::distractions_rules_save_usage_limit,
+            crate::distractions::rule_commands::distractions_rules_add_category_limits,
             crate::distractions::rule_commands::distractions_rules_reset,
+            crate::distractions::statistics_commands::distractions_load_statistics,
             projects::workspace::projects_load_workspace,
             projects::workspace::projects_refresh_workspace,
             projects::workspace::projects_load_task_view,
@@ -451,7 +450,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             notes::notes_restore_page_history_snapshot,
             notes::notes_copy_page_history_blocks,
             notes::project_history::schedule::notes_initialize_project_history,
-            notes::project_history::schedule::notes_flush_due_project_history,
             notes::project_history::reads::notes_list_project_history_versions,
             notes::project_history::reads::notes_load_project_history_tree,
             notes::project_history::reads::notes_load_project_history_page,
@@ -563,7 +561,14 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             quick_notes::quick_notes_restore,
             quick_notes::quick_notes_delete_permanently,
             quick_notes::quick_notes_empty_trash,
-            quick_notes::quick_notes_purge_expired_trash,
+            dictation::dictation_cancel,
+            dictation::dictation_finish,
+            dictation::dictation_models,
+            dictation::dictation_push,
+            dictation::dictation_set_language,
+            dictation::dictation_start,
+            dictation::dictation_transcribe,
+            dictation::dictation_want_languages,
             quick_notes::quick_notes_list_tags,
             quick_notes::quick_notes_create_tag,
             quick_notes::quick_notes_update_tag,
@@ -575,6 +580,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             quick_notes::quick_notes_read_image,
             quick_notes::quick_notes_import_recording,
             quick_notes::quick_notes_read_recording,
+            quick_notes::quick_notes_recording_transcript,
+            quick_notes::quick_notes_save_recording_transcript,
             quick_notes::quick_notes_download_image,
             crate::sync::commands::sync_status,
             crate::sync::commands::sync_subscribe,
@@ -590,11 +597,11 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::sync::commands::sync_quarantine_device,
             crate::sync::commands::sync_quarantine_lift,
             crate::sync::commands::sync_authority,
-            crate::sync::server::sync_server_delivers,
-            crate::sync::server::sync_server_status,
-            crate::sync::server_join::sync_decode_server_qr,
-            crate::sync::server_join::sync_join_through_server,
-            crate::sync::server_join::sync_recover_through_server,
+            crate::sync::commands::server::sync_server_delivers,
+            crate::sync::commands::server::sync_server_status,
+            crate::sync::commands::server_join::sync_decode_server_qr,
+            crate::sync::commands::server_join::sync_join_through_server,
+            crate::sync::commands::server_join::sync_recover_through_server,
             crate::sync::commands::sync_contests,
             crate::sync::commands::sync_records_resume,
             crate::sync::commands::sync_outbox_list,
@@ -602,119 +609,125 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::sync::commands::sync_recovery_kit_state,
             crate::sync::commands::sync_create_recovery_kit,
             crate::sync::commands::sync_recovery_kit_saved,
-            crate::sync::connectivity::sync_set_secure_window,
-            contacts::contacts_list,
-            contacts::contacts_local_card,
-            contacts::contacts_regenerate_card,
-            contacts::contacts_parse_card,
-            contacts::contacts_decode_card_qr,
-            contacts::contacts_send_request,
-            contacts::contacts_send_member_request,
-            contacts::contacts_accept_request,
-            contacts::contacts_decline_request,
-            contacts::contacts_cancel_request,
-            contacts::contacts_block,
-            contacts::contacts_unblock,
-            contacts::contacts_remove,
-            contacts::contacts_update_trust,
-            contacts::contacts_sync_requests,
+            crate::sync::commands::connectivity::sync_set_secure_window,
+            contacts::commands::contacts_list,
+            contacts::commands::contacts_local_card,
+            contacts::commands::contacts_regenerate_card,
+            contacts::commands::contacts_parse_card,
+            contacts::commands::contacts_decode_card_qr,
+            contacts::commands::contacts_send_request,
+            contacts::commands::contacts_send_member_request,
+            contacts::commands::contacts_accept_request,
+            contacts::commands::contacts_decline_request,
+            contacts::commands::contacts_cancel_request,
+            contacts::commands::contacts_block,
+            contacts::commands::contacts_unblock,
+            contacts::commands::contacts_remove,
+            contacts::commands::contacts_update_trust,
+            contacts::commands::contacts_sync_requests,
             crate::collaboration::commands::collaboration_mailbox,
             crate::collaboration::commands::collaboration_invitations,
-            crate::collaboration::hidden::collaboration_hide_invitations,
+            crate::collaboration::commands::hidden::collaboration_hide_invitations,
             crate::collaboration::commands::collaboration_decline,
-            crate::collaboration::scoped::collaboration_scope_access,
-            crate::collaboration::private_chat::collaboration_private_conversations,
-            crate::collaboration::private_chat::starts::collaboration_start_direct_conversation,
-            crate::collaboration::private_chat::starts::collaboration_start_private_channel,
-            crate::collaboration::private_chat::starts::collaboration_retry_private_start,
-            crate::collaboration::private_chat::starts::collaboration_discard_private_start,
-            crate::collaboration::agent_grants::collaboration_agent_access,
-            crate::collaboration::agent_grants::collaboration_agent_grants,
-            crate::collaboration::agent_grants::collaboration_publish_agent,
-            crate::collaboration::agent_grants::collaboration_set_agent_grant,
-            crate::collaboration::agent_grants::collaboration_revoke_agent_grant,
-            crate::collaboration::shared::collaboration_shared_scopes,
-            crate::collaboration::shared::collaboration_delivered_scopes,
+            crate::collaboration::commands::scoped::collaboration_scope_access,
+            crate::collaboration::commands::private_chat::collaboration_private_conversations,
+            crate::collaboration::commands::starts::collaboration_start_direct_conversation,
+            crate::collaboration::commands::starts::collaboration_start_private_channel,
+            crate::collaboration::commands::starts::collaboration_retry_private_start,
+            crate::collaboration::commands::starts::collaboration_discard_private_start,
+            crate::collaboration::commands::agent_grants::collaboration_agent_access,
+            crate::collaboration::commands::agent_grants::collaboration_agent_grants,
+            crate::collaboration::commands::agent_grants::collaboration_publish_agent,
+            crate::collaboration::commands::agent_grants::collaboration_set_agent_grant,
+            crate::collaboration::commands::agent_grants::collaboration_revoke_agent_grant,
+            crate::collaboration::commands::shared::collaboration_shared_scopes,
+            crate::collaboration::commands::shared::collaboration_delivered_scopes,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_create_mailbox,
+            crate::collaboration::commands::mobile::collaboration_create_mailbox,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_create_mailbox_on_vault_relay,
+            crate::collaboration::commands::mobile::collaboration_create_mailbox_on_vault_relay,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_vault_relay,
+            crate::collaboration::commands::mobile::collaboration_vault_relay,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_accept,
+            crate::collaboration::commands::mobile::collaboration_accept,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_leave,
+            crate::collaboration::commands::mobile::collaboration_leave,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_set_access,
+            crate::collaboration::commands::mobile::collaboration_set_access,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_send_lapsed_again,
+            crate::collaboration::commands::mobile::collaboration_send_lapsed_again,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_set_restricted,
+            crate::collaboration::commands::mobile::collaboration_set_restricted,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_remove_person,
+            crate::collaboration::commands::mobile::collaboration_remove_person,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_set_channel_admin,
+            crate::collaboration::commands::mobile::collaboration_set_channel_admin,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_leave_private_channel,
+            crate::collaboration::commands::mobile::collaboration_leave_private_channel,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_leave_blockers,
+            crate::collaboration::commands::mobile::collaboration_leave_blockers,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_withdraw_invitation,
+            crate::collaboration::commands::mobile::collaboration_withdraw_invitation,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_share,
+            crate::collaboration::commands::mobile::collaboration_share,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_adopt_earlier_share,
+            crate::collaboration::commands::mobile::collaboration_adopt_earlier_share,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_issue_invitation,
+            crate::collaboration::commands::mobile::collaboration_issue_invitation,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_stop_sharing,
+            crate::collaboration::commands::mobile::collaboration_stop_sharing,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_create_private_channel,
+            crate::collaboration::commands::mobile::collaboration_create_private_channel,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_open_direct_conversation,
+            crate::collaboration::commands::mobile::collaboration_make_channel_open,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_finish_private_conversation,
+            crate::collaboration::commands::mobile::collaboration_make_channel_private,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_discard_private_conversation,
+            crate::collaboration::commands::mobile::collaboration_open_direct_conversation,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_transfer_ownership,
+            crate::collaboration::commands::mobile::collaboration_finish_private_conversation,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_transfer_offers,
+            crate::collaboration::commands::mobile::collaboration_discard_private_conversation,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_answer_transfer,
+            crate::collaboration::commands::mobile::collaboration_transfer_ownership,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_create_code,
+            crate::collaboration::commands::mobile::collaboration_transfer_offers,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_redeem_code,
+            crate::collaboration::commands::mobile::collaboration_answer_transfer,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_pending_approvals,
+            crate::collaboration::commands::mobile::collaboration_create_code,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_approve,
+            crate::collaboration::commands::mobile::collaboration_redeem_code,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_scope_codes,
+            crate::collaboration::commands::mobile::collaboration_pending_approvals,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_revoke_code,
+            crate::collaboration::commands::mobile::collaboration_approve,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_set_code_access,
+            crate::collaboration::commands::mobile::collaboration_scope_codes,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_set_code_expiry,
+            crate::collaboration::commands::mobile::collaboration_revoke_code,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_withdraw_transfer,
+            crate::collaboration::commands::mobile::collaboration_set_code_access,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_waiting_codes,
+            crate::collaboration::commands::mobile::collaboration_set_code_expiry,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_forget_waiting_code,
+            crate::collaboration::commands::mobile::collaboration_withdraw_transfer,
             #[cfg(mobile)]
-            crate::collaboration::mobile::collaboration_claim_invitation_notices,
+            crate::collaboration::commands::mobile::collaboration_waiting_codes,
             #[cfg(mobile)]
-            crate::collaboration::mobile::show_collaboration_notification,
+            crate::collaboration::commands::mobile::collaboration_forget_waiting_code,
+            #[cfg(mobile)]
+            crate::collaboration::commands::mobile::collaboration_claim_invitation_notices,
+            #[cfg(mobile)]
+            crate::collaboration::commands::mobile::show_collaboration_notification,
             profile_images::profile_image_asset_data_url,
             profile_images::profile_image_save_data_url,
             profile_images::profile_image_delete_file,
             projects::icons::projects_icon_save_image_data_url,
             projects::icons::projects_icon_asset_data_url,
             projects::icons::projects_icon_delete_assets_if_unreferenced,
+            #[cfg(mobile)]
+            start_job_timers,
             crate::view_snapshot::view_snapshot,
             themes::themes_load_all,
             themes::themes_insert,
@@ -727,65 +740,45 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             themes::themes_resolve_conflict,
         ])
         .setup(|app| {
-            crate::sync::lan::initialize(app.handle());
+            // Every service exists before anything opens the vault, and an interrupted restore is
+            // finished before any of them starts.
+            let host = super::platform::compose(app.handle())?;
+            host.recover()?;
             #[cfg(target_os = "android")]
-            vault::backup::recover_interrupted_restore_for_app(app.handle())?;
-            if let Err(error) = vault::encrypted_backup::sweep_interrupted_backups(app.handle()) {
-                eprintln!("interrupted backup staging is not swept: {error}");
+            ganbaru_peers::sync::headless::configure_background_at_start(host.sync());
+            host.start();
+            #[cfg(target_os = "android")]
+            if let Some(music) = host.music() {
+                crate::music::soundscape_service::setup(app.handle(), music.soundscape());
             }
-            #[cfg(target_os = "android")]
-            crate::sync::headless::configure_background_at_start(app.handle());
-            crate::sync::setup(app.handle());
-            crate::collaboration::forward_sync_changes(app.handle());
-            vault::automatic_backup::start(app.handle());
-            #[cfg(target_os = "android")]
-            {
-                tauri::Manager::manage(app, music::soundscape::SoundscapeEngineState::default());
-                music::soundscape_service::setup(app.handle());
-            }
-            music::session::setup(app.handle());
-            pomodoro::setup(app.handle());
-            #[cfg(target_os = "android")]
-            crate::distractions::android::runtime::setup(app.handle());
-            #[cfg(target_os = "android")]
-            crate::sync::lan::receiver::start_enrollment_reconciliation(app.handle().clone());
-            contacts::requests::start_request_polling(app.handle().clone());
+            ganbaru_vault_backup::automatic_backup::start(host.backups());
             Ok(())
         })
         .build(context)
         .expect("error while building Tauri mobile application");
 
-    app.run(|_app, event| {
-        if matches!(event, tauri::RunEvent::Exit) {
-            crate::sync::release_runtime_handle();
-            vault::vault_lock::process_vault_lock().release();
-        }
-        #[cfg(target_os = "android")]
-        if matches!(event, tauri::RunEvent::Resumed) {
-            crate::sync::lan::receiver::trigger_coordinator_reconciliation(_app.clone());
-            tauri::Manager::state::<crate::sync::SyncRuntime>(_app).sync_now();
-            crate::distractions::android::runtime::resumed(_app);
-        }
-        // Moving to the background forces this device's usage totals into the vault, because
-        // Android may end the process without an exit event.
-        #[cfg(target_os = "android")]
-        if matches!(
-            event,
+    app.run(|app, event| {
+        let Some(host) = super::try_host(app) else {
+            return;
+        };
+        match event {
+            tauri::RunEvent::Exit => host.release(),
+            #[cfg(target_os = "android")]
+            tauri::RunEvent::Resumed => host.enter_foreground(),
+            #[cfg(target_os = "android")]
             tauri::RunEvent::WindowEvent {
                 event: tauri::WindowEvent::Suspended,
                 ..
-            }
-        ) {
-            let app = _app.clone();
-            tauri::async_runtime::spawn(async move {
-                if let Err(error) = crate::distractions::android::drain_and_flush_usage(app).await {
-                    eprintln!("Distractions usage totals background flush failed: {error}");
-                }
-            });
-        }
-        #[cfg(target_os = "android")]
-        if matches!(event, tauri::RunEvent::Exit) {
-            crate::distractions::android::runtime::stop(_app);
+            } => host.enter_background(),
+            _ => {}
         }
     });
+}
+
+/// Starts the timed work of the vault once the mobile shell shows its content.
+#[cfg(mobile)]
+#[tauri::command]
+fn start_job_timers(app: tauri::AppHandle) -> Result<(), String> {
+    super::host(&app)?.start_timers();
+    Ok(())
 }

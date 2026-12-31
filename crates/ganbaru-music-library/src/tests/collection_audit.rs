@@ -85,7 +85,10 @@ async fn real_collection_shows_every_cover_in_every_playlist() {
     let progress = local_refresh::run_prepared(&pool, request).await.unwrap();
     eprintln!("refresh took {:?}: {progress:?}", started.elapsed());
 
-    let roots = BTreeMap::from([(root_id, folder)]);
+    let files = queue::DeviceFiles {
+        roots: BTreeMap::from([(root_id, folder)]),
+        vault_root: None,
+    };
     let playlists: Vec<(String, String)> =
         sqlx::query_as("SELECT id, name FROM music_playlists ORDER BY name")
             .fetch_all(&pool)
@@ -101,7 +104,7 @@ async fn real_collection_shows_every_cover_in_every_playlist() {
         };
         let mut connection = pool.acquire().await.unwrap();
         if let Err(error) =
-            queue::load_queue(&mut connection, &roots, &definition, &mut state, now).await
+            queue::load_queue(&mut connection, &files, &definition, &mut state, now).await
         {
             println!("{name}\tqueue-error\t{error}");
             continue;

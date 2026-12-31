@@ -13,6 +13,7 @@
   import MobileKeptPlace from "$lib/components/mobile/MobileKeptPlace.svelte";
   import MobileSideDrawer from "$lib/components/mobile/MobileSideDrawer.svelte";
   import { ensureDbUrl } from "$lib/api/db";
+  import { startJobTimers } from "$lib/api/job-timers";
   import { setSyncForeground } from "$lib/api/sync";
   import { savePhoneNotificationLabels } from "$lib/api/notifications";
   import { buildPhoneLabels } from "$lib/notifications/phone-labels";
@@ -86,7 +87,6 @@
   type WorkspaceLocationAdapter = import("$lib/stores/workspace-tabs.svelte").WorkspaceLocationAdapter;
   type ProjectsStore = ReturnType<typeof import("$lib/stores/projects.svelte").getProjects>;
   type NotesStore = ReturnType<typeof import("$lib/stores/notes.svelte").getNotes>;
-  type QuickNotesTrashPurgeRuntime = import("$lib/quick-notes/trash-purge-runtime").QuickNotesTrashPurgeRuntime;
   type DeferredSurface = Exclude<View, "calendar"> | "settings" | "quickNotes" | "music" | "notifications";
   /** A page the bar opens above itself, over the section, which stays mounted behind it. */
   type MobilePage = "quickNotes" | "music" | "notifications" | "settings";
@@ -189,7 +189,7 @@
   let deferredPreparationStarted = false;
   /** Reconcile work a return to the foreground repeats only when its inputs changed or a while has passed. */
   const resumeGate = new ResumeReconcileGate<
-    "calendarNotifications" | "quickNoteReminders" | "focusSchedule" | "distractionsCopy" | "distractionsUsage" | "trashPurge"
+    "calendarNotifications" | "quickNoteReminders" | "focusSchedule" | "distractionsCopy" | "distractionsUsage"
   >();
   let mobileAppDisposed = false;
   let stopMusicPreload = (): void => undefined;
@@ -204,8 +204,6 @@
   let quickNoteReminderScheduler = $state.raw<QuickNoteReminderScheduler | null>(null);
   /** Stops reconciling Android reminder alarms on Quick notes changes. */
   let stopQuickNoteReminderWatch: (() => void) | null = null;
-  let quickNotesTrashPurge = $state.raw<QuickNotesTrashPurgeRuntime | null>(null);
-  let quickNotesTrashPurgeLoad: Promise<void> | null = null;
   /**
    * The tab switcher, the end side drawer. Its button keeps it closed while the page it covers is copied; a swipe opens
    * it at once, since the page was copied each time it came to rest.
@@ -267,8 +265,11 @@
 
   const suspendInfo = $derived(pomodoro.suspendedAway);
   const suspendDecisionOpen = $derived(suspendInfo !== null);
+  /** Whether the break screen covers the shell. */
+  let breakShown = $state(false);
+
   /** The section stays mounted under a page, but out of reach until the page closes. */
-  const sectionCovered = $derived(page !== null || suspendDecisionOpen);
+  const sectionCovered = $derived(page !== null || suspendDecisionOpen || breakShown);
   const showsCalendar = $derived(section === "calendar");
   const currentTitle = $derived(t(`titleBar.tab.${showsCalendar ? "calendar" : nav.current}`));
   /** Workspace shown for the current tab; a project tab shows its open Notes or Chat view. */
@@ -343,6 +344,10 @@
   const keyboardOverShell = $derived(searchShown || searchKeyboardLeaving);
   /** Any other keyboard hides the bar once it reaches it, and the pages then reach down to the keyboard. */
   const bottomNavigationVisible = $derived(keyboardOverShell || !viewport.bottomChromeCovered);
+  /** Whether an update offer above the bar covers nothing: only a section shows, and it is not Chat with its message box there. */
+  const updateOfferFits = $derived(
+    !sectionCovered && bottomNavigationVisible && !searchShown && !projectSetupShown && (showsCalendar || workspaceSurface !== "chat"),
+  );
   const barDestination = $derived<MobileBarDestination>(page ?? section);
   /** A page's frame: the visible area between the status bar and the bottom bar. */
   const PAGE_FRAME_STYLE = "background-color: var(--cal-bg); left: var(--visual-viewport-offset-left); top: calc(var(--visual-viewport-offset-top) + var(--safe-area-top)); width: var(--visual-viewport-width); height: calc(var(--visual-viewport-height) - var(--safe-area-top) - var(--safe-area-bottom) - var(--mobile-bottom-chrome-h)); padding: 0 var(--safe-area-right) 0 var(--safe-area-left);";
@@ -601,21 +606,6 @@
       calendarNotificationSchedulerLoad = null;
     });
     return calendarNotificationSchedulerLoad;
-  }
-
-  /** Loads the Quick notes trash purge job outside the shell bundle. */
-  function ensureQuickNotesTrashPurge(): void {
-    if (quickNotesTrashPurge || quickNotesTrashPurgeLoad || mobileAppDisposed) return;
-    quickNotesTrashPurgeLoad = import("$lib/quick-notes/trash-purge-runtime")
-      .then((module) => {
-        if (!mobileAppDisposed) quickNotesTrashPurge = module.startQuickNotesTrashPurge();
-      })
-      .catch((error: unknown) => {
-        console.error("Failed to start the Quick notes trash purge", error);
-      })
-      .finally(() => {
-        quickNotesTrashPurgeLoad = null;
-      });
   }
 
   function afterAnimationFrames(count: number): Promise<void> {
@@ -1010,7 +1000,15 @@
     return mobileBackStack.activate({ handle: () => onboardingReplay.close() });
   });
 
+  // The break screen takes Back without acting on it. Registering keeps the system listener on while it shows.
+  $effect(() => {
+    if (!breakShown) return;
+    return mobileBackStack.activate({ handle: () => undefined });
+  });
+
   function handleSystemBack(): void {
+    // A layer that opens under the break screen registers above it, so the screen answers before the stack.
+    if (breakShown) return;
     const action = resolveMobileBackAction({
       featureLayerOpen: mobileBackStack.hasActiveLayer,
       section,
@@ -1054,6 +1052,13 @@
     loadSearchField();
     const detachPersistenceLifecycle = persistenceLifecycle.attach();
     const stopInteractionHolds = watchInteractionHolds(document, deferredSurfaces);
+    // Menus and drafts under the break screen close on a press outside them. Listening from the start of the shell puts
+    // this before their own window listeners; the buttons of the screen act on the click that follows.
+    const pressEvents = ["pointerdown", "mousedown", "touchstart"] as const;
+    const keepPressOnBreakScreen = (event: Event): void => {
+      if (breakShown) event.stopImmediatePropagation();
+    };
+    for (const type of pressEvents) window.addEventListener(type, keepPressOnBreakScreen, true);
     let schedulerResume: Promise<void> | null = null;
     const handleMusicAssignmentInspection = (event: Event): void => {
       if (!(event instanceof CustomEvent) || event.detail?.ready === true || (section === "calendar" && page === null)) return;
@@ -1069,10 +1074,6 @@
     const resumeLifecycleSchedulers = (): void => {
       if (document.visibilityState !== "visible" || !backendReady) return;
       if (schedulerResume) return;
-      if (quickNotesTrashPurge && resumeGate.due("trashPurge", null)) {
-        quickNotesTrashPurge.scheduler.resume();
-        resumeGate.record("trashPurge", null);
-      }
       schedulerResume = (async () => {
         await recoverFocusRun();
         await Promise.all([reconcileNotificationSchedules(), synchronizeMobileDistractions()]);
@@ -1123,6 +1124,7 @@
     return () => {
       mobileAppDisposed = true;
       stopInteractionHolds();
+      for (const type of pressEvents) window.removeEventListener(type, keepPressOnBreakScreen, true);
       deferredSurfaces.dispose();
       stopQuickNoteReminderWatch?.();
       stopQuickNoteReminderWatch = null;
@@ -1141,19 +1143,14 @@
       calendarNotificationScheduler = null;
       pomodoroScheduleScheduler = null;
       quickNoteReminderScheduler = null;
-      quickNotesTrashPurge?.dispose();
-      quickNotesTrashPurge = null;
     };
   });
 
   $effect(() => {
-    const ready = backendReady;
-    const purge = quickNotesTrashPurge;
-    if (!purge) {
-      if (ready) ensureQuickNotesTrashPurge();
-      return;
-    }
-    purge.scheduler.setEnabled(ready);
+    if (!backendReady) return;
+    void startJobTimers().catch((error: unknown) => {
+      console.error("Failed to start the timers of background jobs", error);
+    });
   });
 
   $effect(() => {
@@ -1511,10 +1508,26 @@
     {@const ShareToastHost = module.default}
     <ShareToastHost />
   {/await}
+  {#await import("$lib/components/dictation/DictationToastHost.svelte") then module}
+    {@const DictationToastHost = module.default}
+    <DictationToastHost />
+  {/await}
+  {#await import("$lib/components/dictation/DictationModelsHost.svelte") then module}
+    {@const DictationModelsHost = module.default}
+    <DictationModelsHost host />
+  {/await}
   {#if backendReady}
     {#await import("$lib/components/sync/SyncHealthToastHost.svelte") then module}
       {@const SyncHealthToastHost = module.default}
       <SyncHealthToastHost />
+    {/await}
+    {#await import("$lib/components/mobile/MobileBreakLayer.svelte") then module}
+      {@const MobileBreakLayer = module.default}
+      <MobileBreakLayer bind:shown={breakShown} />
+    {/await}
+    {#await import("$lib/components/mobile/MobileUpdatePrompt.svelte") then module}
+      {@const MobileUpdatePrompt = module.default}
+      <MobileUpdatePrompt offerFits={updateOfferFits} settingsOpen={page === "settings"} inert={suspendDecisionOpen} />
     {/await}
   {/if}
   {#if notesHeldEditNotice.current}

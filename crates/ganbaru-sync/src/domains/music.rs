@@ -12,19 +12,22 @@ use ganbaru_sync_contracts::music_root_links::root_link_key;
 use ganbaru_sync_contracts::{Field, GroupId, GroupValue, RowKey, TableId, Value};
 
 use crate::adapter::{AdapterError, DomainAdapter, Presentation};
-use crate::assets::{self, AssetRef};
+use crate::assets::{self, AssetRef, MAX_ASSET_BYTES};
 use crate::codec;
 use crate::manifest::vault::music::{
     ADAPTER, ARTWORK_CLASS, ASSIGNMENTS_TABLE, COLLECTION_ITEMS_TABLE, COLLECTIONS_TABLE,
     ITEMS_TABLE, LOCATIONS_TABLE, MEMBERSHIPS_TABLE, PLAYLISTS_TABLE, PRESET_SOUNDS_TABLE,
     ROOT_LINKS_TABLE, SIGNALS_TABLE, SKIP_RANGES, SNOOZES_TABLE, SOUNDSCAPES_TABLE,
-    STATISTICS_TABLE, assignment_group, collection_group, collection_item_group, item_group,
-    location_group, membership_group, playlist_group, preset_sound_group, root_link_group,
-    signal_group, snooze_group, soundscape_group, statistics_group,
+    STATISTICS_TABLE, TRACK_CLASS, assignment_group, collection_group, collection_item_group,
+    item_group, location_group, membership_group, playlist_group, preset_sound_group,
+    root_link_group, signal_group, snooze_group, soundscape_group, statistics_group,
 };
 
 /// Bytes in one artwork file.
 pub const MAX_ARTWORK_BYTES: u32 = 10 * 1024 * 1024;
+
+/// Bytes in one synced track file. The sync wire carries no larger asset.
+pub const MAX_TRACK_BYTES: u32 = MAX_ASSET_BYTES;
 
 /// Characters in a stored artwork reference, `music/artwork/{sha256}.{ext}` with room to spare.
 pub const MAX_ARTWORK_REFERENCE_CHARS: usize = 128;
@@ -66,7 +69,7 @@ pub const MAX_IDENTITY_KEY_CHARS: usize = 8192;
 /// Characters in a location fingerprint.
 pub const MAX_FINGERPRINT_CHARS: usize = 1024;
 
-/// Skip ranges one membership holds.
+/// Skip ranges one item holds.
 pub const MAX_SKIP_RANGES: usize = 64;
 
 /// Membership volume in thousandths of full volume.
@@ -81,11 +84,46 @@ pub const MAX_RATE_MILLI: i64 = 2000;
 /// Level of one sound in a soundscape preset, in thousandths.
 pub const MAX_SOUND_LEVEL_MILLI: i64 = 1000;
 
+/// Widest natural variation of a sound in a soundscape preset, in thousandths.
+pub const MAX_SOUND_VARIATION_MILLI: i64 = 1000;
+
+/// Shortest average rest of a sound that comes now and then in a soundscape preset, in seconds.
+pub const MIN_SOUND_PAUSE_SECONDS: i64 = 15;
+
+/// Longest average rest of a sound that comes now and then in a soundscape preset, in seconds.
+pub const MAX_SOUND_PAUSE_SECONDS: i64 = 1_800;
+
 /// Overall level of a soundscape preset, in thousandths.
 pub const MAX_PRESET_LEVEL_MILLI: i64 = 2000;
 
 /// Content types artwork may have.
 pub const ARTWORK_CONTENT_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+
+/// Content types of synced track files by the extension of the original file. Every type maps
+/// back to one extension, which names the copy.
+const TRACK_CONTENT_TYPES: &[(&str, &str)] = &[
+    ("aac", "audio/aac"),
+    ("aif", "audio/aiff"),
+    ("aiff", "audio/aiff"),
+    ("alac", "audio/mp4"),
+    ("ape", "audio/x-ape"),
+    ("flac", "audio/flac"),
+    ("m4a", "audio/mp4"),
+    ("mp3", "audio/mpeg"),
+    ("ogg", "audio/ogg"),
+    ("opus", "audio/opus"),
+    ("wav", "audio/wav"),
+    ("wma", "audio/x-ms-wma"),
+];
+
+/// The content type of a track file with this extension, in any letter case, or `None` for a
+/// file that does not sync.
+pub fn track_content_type(extension: &str) -> Option<&'static str> {
+    TRACK_CONTENT_TYPES
+        .iter()
+        .find(|(known, _)| known.eq_ignore_ascii_case(extension))
+        .map(|(_, content_type)| *content_type)
+}
 
 /// A value that is not a managed artwork reference, or a reference that cannot name an asset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,7 +241,36 @@ mod allowed {
         "much-more-often",
     ];
     pub const SOUNDSCAPE_SOURCE_KINDS: &[&str] = &["generated-noise", "local-loop", "bundled-loop"];
-    pub const GENERATED_KINDS: &[&str] = &["white", "pink", "brown"];
+    /// `rain-roof`, `rain-puddles`, `voices`, `cups`, `espresso`, `pages`, and `pencil` are retired: no
+    /// device makes those sounds, and stored rows and operations that carry them stay valid.
+    pub const GENERATED_KINDS: &[&str] = &[
+        "rain-distant",
+        "rain-steady",
+        "rain-heavy",
+        "rain-leaves",
+        "rain-window",
+        "rain-roof",
+        "rain-puddles",
+        "rain-dripping",
+        "thunder",
+        "wind",
+        "stream",
+        "waves",
+        "birds",
+        "crickets",
+        "owl",
+        "fire",
+        "voices",
+        "cups",
+        "espresso",
+        "pages",
+        "pencil",
+        "ventilation",
+        "train",
+        "brown",
+        "pink",
+        "white",
+    ];
     pub const OWNER_KINDS: &[&str] = &[
         "project-default",
         "event-default",
@@ -273,7 +340,7 @@ pub fn spotify_playlist_id(identity_key: &str) -> Option<&str> {
         .filter(|id| is_spotify_id(id))
 }
 
-/// Key of the seeded generated noise soundscape of `kind`.
+/// Key of the seeded generated soundscape of `kind`.
 pub fn generated_soundscape_key(kind: &str) -> String {
     format!("generated-{kind}-noise")
 }
@@ -408,6 +475,10 @@ fn validate_item(group: GroupId, value: &Value) -> Result<(), AdapterError> {
         validate_cover(value)
     } else if group == item_group::ARTWORK {
         artwork_asset(value).map(|_| ())
+    } else if group == item_group::FILE {
+        track_asset(value).map(|_| ())
+    } else if group == item_group::SKIPS {
+        validate_skip_ranges(value)
     } else if group == item_group::REVIEW {
         let [state, _, _] = fields(value, "music review")?;
         one_of(state, allowed::REVIEW_STATES, "music review state")
@@ -428,6 +499,27 @@ fn artwork_asset(value: &Value) -> Result<Option<AssetRef>, AdapterError> {
                 .map_err(|_| AdapterError("music artwork"))
         }
         _ => Err(AdapterError("music artwork")),
+    }
+}
+
+/// The synced copy a file group value names, or `None` for a track whose file does not sync.
+fn track_asset(value: &Value) -> Result<Option<AssetRef>, AdapterError> {
+    match fields(value, "music track file")? {
+        [Field::Null, Field::Null, Field::Null] => Ok(None),
+        [
+            Field::Text(sha256),
+            Field::Text(content_type),
+            Field::Integer(size),
+        ] if TRACK_CONTENT_TYPES
+            .iter()
+            .any(|(_, known)| known == content_type) =>
+        {
+            let size = u32::try_from(*size).map_err(|_| AdapterError("music track file size"))?;
+            AssetRef::new(&TRACK_CLASS, sha256.clone(), content_type.clone(), size)
+                .map(Some)
+                .map_err(|_| AdapterError("music track file"))
+        }
+        _ => Err(AdapterError("music track file")),
     }
 }
 
@@ -477,8 +569,6 @@ fn validate_membership(group: GroupId, value: &Value) -> Result<(), AdapterError
     } else if group == membership_group::RANGE || group == membership_group::BREAK_RANGE {
         let [start, end, _, _] = fields(value, "music membership range")?;
         ordered_bounds(start, end, "music membership range")
-    } else if group == membership_group::SKIPS {
-        validate_skip_ranges(value)
     } else {
         Ok(())
     }
@@ -615,7 +705,7 @@ impl DomainAdapter for MusicAdapter {
 
     fn asset_groups(&self, table: TableId) -> &'static [GroupId] {
         if table == ITEMS_TABLE {
-            &[item_group::ARTWORK]
+            &[item_group::ARTWORK, item_group::FILE]
         } else {
             &[]
         }
@@ -627,10 +717,16 @@ impl DomainAdapter for MusicAdapter {
         group: GroupId,
         value: &Value,
     ) -> Result<Vec<AssetRef>, AdapterError> {
-        if table != ITEMS_TABLE || group != item_group::ARTWORK {
-            return Ok(Vec::new());
-        }
-        Ok(artwork_asset(value)?.into_iter().collect())
+        let asset = if table != ITEMS_TABLE {
+            None
+        } else if group == item_group::ARTWORK {
+            artwork_asset(value)?
+        } else if group == item_group::FILE {
+            track_asset(value)?
+        } else {
+            None
+        };
+        Ok(asset.into_iter().collect())
     }
 
     fn derived(

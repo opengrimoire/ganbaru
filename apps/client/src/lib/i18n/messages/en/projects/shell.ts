@@ -106,7 +106,7 @@ export const shell = {
     custom: "Custom",
     all: "All",
     symbolsAndFlags: "Symbols and flags",
-    filter: "Filter...",
+    filter: "Search...",
     random: "Random icon",
     addCustomEmoji: "Add custom emoji",
     customEmojiDescription: "Custom emoji can be reused by any project or group in this folder.",

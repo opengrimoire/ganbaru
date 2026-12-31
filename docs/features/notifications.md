@@ -36,11 +36,11 @@ The list opens in these ways:
 | Contact requests received | Settings > Contacts |
 | Chat mentions and direct messages from other people | The message |
 | Agent work that needs an answer or a review | The reply thread; a summary of several opens this list |
-| An agent that is on and in a channel, whose model its provider no longer offers | Settings > Agents |
+| An agent that is on and in a channel, whose model its account stopped offering | Settings > Agents |
 | Mentions of the person in Notes | The block |
 | Sync conflicts, late changes, contested authority, and a recovery kit not saved yet | Settings > Sync |
 | A failed automatic backup | Settings > Sync |
-| A new version of the app | Settings > About |
+| A new version of the app | The install, after the person confirms it; Settings > About in a build that cannot install it |
 
 Linux, Windows, and Android list the same kinds, except the ones only the desktop that shares a space can act on. On Android the app update is listed only in the directly installed release APK, since other builds cannot install it.
 
@@ -57,11 +57,11 @@ A kind belongs here only when it is rare, still matters hours later, and has a p
 
 System notifications are separate from the list. Settings > Notifications decides whether they show. It gathers the Chat, Notes, invitation, sync, and Focus switches and the quiet periods. On Android it shows the Chat message, Notes mention, and Focus switches and the quiet periods. Turning a switch off does not remove its kind from the list.
 
-On desktop, some kinds have no system notification of their own: join approvals, ownership offers, contact requests, sync conflicts, recovery kit and anchor items, backup failures, app updates, and agents whose model is no longer offered. For these, the app posts one when a new unread row appears:
+On desktop, some kinds have no system notification of their own: join approvals, ownership offers, contact requests, sync conflicts, recovery kit and anchor items, backup failures, app updates, and agents whose account stopped offering their model. For these, the app posts one when a new unread row appears:
 
 - Once per row on each device, and never for rows that were already there.
 - Held during Focus and quiet periods.
-- Grouped into one notification when several arrive together.
+- Grouped into one notification when several arrive together. An app update is always on its own, and on Linux a newer version replaces the notification of the older one.
 - Rows about another person follow the invitation notification switch. They name nobody unless notification content is allowed.
 - Sync, recovery, and backup rows follow a sync switch of each device.
 - Agent model rows follow the switch for failed agent work.
@@ -74,4 +74,4 @@ On Android, Chat mentions, direct messages, and Notes person mentions post a sys
 - They disappear when their row is read on any device.
 - Opening one shows the notifications list.
 
-The other kinds have no system notification on Android.
+A newer version of the directly installed release APK posts one silent notification, which a newer version replaces. The other kinds have no system notification on Android.

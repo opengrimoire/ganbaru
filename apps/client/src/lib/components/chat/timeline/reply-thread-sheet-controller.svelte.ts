@@ -7,7 +7,7 @@ import {
   type BottomSheetHeights,
   type BottomSheetSample,
 } from "$lib/mobile/bottom-sheet";
-import { isTextEntryElement } from "$lib/mobile/keyboard";
+import { isTextEntryElement, opensSoftKeyboard } from "$lib/mobile/keyboard";
 import { prefersReducedMotion } from "$lib/utils/smooth-swap";
 import { TOUCH_SLOP_PX } from "$lib/utils/touch-hold";
 import {
@@ -123,9 +123,10 @@ export class ReplyThreadSheetController {
       const start = (event: TouchEvent) => this.handleTouchStart(event);
       const move = (event: TouchEvent) => this.handleTouchMove(event);
       const end = () => this.handleTouchEnd();
-      const focus = (event: FocusEvent) => {
+      // A tap in a text that already has the focus opens the keyboard without a focus event.
+      const type = (event: Event) => {
         const target = event.target instanceof Element ? event.target : null;
-        if (target && isTextEntryElement(target)) this.detent = "full";
+        if (opensSoftKeyboard(target)) this.detent = "full";
       };
       sheet.addEventListener("touchstart", start, { passive: true });
       sheet.addEventListener("touchmove", move, { passive: false });

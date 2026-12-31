@@ -11,7 +11,7 @@ These domains replicate concurrently as signed operations:
 - Chat organizational content: identity, agent settings, channels, conversations, memberships, messages, scheduled messages, work assignments, daily agent usage, and the provider status of each desktop.
 - The Notes structure and databases: folders, pages, page aliases, blocks, databases, properties, values, views, templates, comments, suggestions, and assets.
 
-The phone must give full offline access to portable Notes, Projects, Calendar, and other synchronized content. Each device runs its own Focus sessions, and no device controls another. [Focus authority](../algorithms/pomodoro/focus-authority.md) owns the execution and evidence rules.
+The phone must give full offline access to portable Notes, Projects, Calendar, and other synchronized content. Each device runs its own Focus sessions, and can ask another device to change the session that device runs. [Focus authority](../algorithms/pomodoro/focus-authority.md) owns the execution and evidence rules.
 
 Related documents:
 
@@ -128,10 +128,10 @@ Every persisted field has an explicit replication classification, and unknown fi
 | Projects, Calendar, Quick notes | Content, relationships, templates, archive, Trash, retained history, favorites | Recents, current selection, navigation, viewport layout |
 | Preferences | Profile, themes, quick-toggle theme pair, language, time format, rhythm defaults, favorites, sidebar orders | Active theme, font family and scale, Calendar view mode, title bar, Notes notification delivery, automatic update notifications and check time, multiline terminal paste confirmation, recents, selection, and collapsed sidebar state |
 | Distraction blocker | Rule definitions, daily usage totals per device, block history, the app list of each phone | Raw usage samples, permissions, application bindings, enforcement state, the native host spool |
-| Music | Library items and metadata, roots, which devices link a folder to each root, locations, source collections, playlists and memberships, snoozes, soundscapes and presets, assignments, artwork, and listening statistics per device | Root binding folder paths, availability and file observations, media bytes, sessions and checkpoints, refresh jobs, current playback, volume, routing |
+| Music | Library items and metadata, the skipped parts of each track, roots, which devices link a folder to each root, locations, source collections, playlists and memberships, snoozes, soundscapes and presets, assignments, artwork, copies of the files of chosen playlists, and listening statistics per device | Root binding folder paths, availability and file observations, the files of the user, sessions and checkpoints, refresh jobs, current playback, volume, routing |
 | Chat | Organizational content and work assignments | Unsent drafts, review history, execution processes, provider configuration, credentials, provider homes, terminals, native trust, paths, caches |
 | Managed assets | Immutable content and metadata | Transfer staging, local availability, caches |
-| Focus | Closed runs with their segments, pauses, and run events; per-device activity rows with the phases of the open run | Open runs, execution state, receipts, heartbeats, adaptive state, local activity sources, native alarms and effects |
+| Focus | Closed runs with their segments, pauses, and run events; per-device activity rows with the phases of the open run and its companion document; per-device control request rows | Open runs, execution state, receipts, heartbeats, adaptive state, local activity sources, native alarms and effects |
 
 Portable preferences live in the vault table `vault_preferences`, so a preference change and its outbound record commit atomically. Each key replicates on its own, and concurrent edits of one key resolve without a visible conflict. The profile picture travels as a managed asset.
 
@@ -223,7 +223,7 @@ Every milestone still needs physical multi-device acceptance on desktop and Andr
 
 | Milestone | Status | Remaining work |
 | --- | --- | --- |
-| Focus correctness and contracts | Partial | Live companion status; remote Focus control is deferred, and each device owns its own runs |
+| Focus correctness and contracts | Partial | Physical acceptance of Focus control between devices; each device executes its own runs |
 | Durable mutation and storage boundaries | Partial | Scoped preferences and capture coverage for the remaining domains |
 | Concurrent secure local sync | Partial | Typed bootstrap |
 | Device enrollment and snapshot bootstrap, with every device writing every synced domain and no vault owner | Implemented | Checkpoints from compacted history (anchor-signed) are planned |

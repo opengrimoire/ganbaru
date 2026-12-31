@@ -17,6 +17,7 @@ private const val METHOD_CURRENT = "currentPomodoro"
 private const val METHOD_CONFIGURE_COPY = "configureFocusCopy"
 private const val METHOD_COPY = "focusCopy"
 private const val KEY_COPY = "copy"
+private const val KEY_WAITS_FOR_RETURN = "waitsForReturn"
 private const val METHOD_RECONCILE = "reconcilePomodoroSchedule"
 private const val KEY_PROJECTION = "projection"
 private const val KEY_SCHEDULE = "schedule"
@@ -54,8 +55,11 @@ internal class PomodoroGuardianClient(private val context: Context) {
     })
   }
 
-  fun cancel(scope: NativeFocusProcessScope) {
-    call(METHOD_CANCEL, Bundle().apply { putLong(FOCUS_SCOPE_PROCESS, scope.processNonce) })
+  fun cancel(scope: NativeFocusProcessScope, waitsForReturn: Boolean) {
+    call(METHOD_CANCEL, Bundle().apply {
+      putLong(FOCUS_SCOPE_PROCESS, scope.processNonce)
+      putBoolean(KEY_WAITS_FOR_RETURN, waitsForReturn)
+    })
   }
 
   fun current(): PomodoroNotificationProjection? {
@@ -142,9 +146,16 @@ class PomodoroGuardianProvider : ContentProvider() {
           Bundle.EMPTY
         }
         METHOD_CANCEL -> {
+          val waitsForReturn = extras?.getBoolean(KEY_WAITS_FOR_RETURN, false) ?: false
           NativeFocusAuthorityProvider.requireProcessScope(extras).publish(
             { processNonce -> NativeFocusAuthorityProvider.isProcessCurrent(appContext, processNonce) },
-          ) { PomodoroNotificationScheduler.cancel(appContext) }
+          ) {
+            if (waitsForReturn) {
+              PomodoroNotificationScheduler.awaitReturn(appContext)
+            } else {
+              PomodoroNotificationScheduler.cancel(appContext)
+            }
+          }
           Bundle.EMPTY
         }
         METHOD_CURRENT -> Bundle().apply {

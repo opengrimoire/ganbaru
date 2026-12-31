@@ -27,18 +27,20 @@ import {
 } from "./lib/pomodoro/blocked-screen";
 import { applyPlatformProfileToDocument, preventOverwriteMode } from "./lib/platform";
 import { installModalKeyboardRouter } from "./lib/modal-focus";
+import { installUndoShortcut } from "./lib/undo-shortcut";
 import { finishDesktopReadiness } from "./lib/windows/desktop-readiness";
 import {
   DESKTOP_SHELL_BACKGROUND_TOKEN,
   readMountedRootBackground,
 } from "./lib/themes/native-background";
-import { mark as perfMark } from "$lib/stores/perf-log.svelte";
+import { pauseLaunch, resumeLaunch } from "$lib/stores/perf-log.svelte";
 import { appRunRequested } from "$lib/benchmark/app-run/marker";
 import { readBootBenchmarkState } from "$lib/benchmark/boot-state";
 
 applyPlatformProfileToDocument();
 preventOverwriteMode();
 installModalKeyboardRouter();
+installUndoShortcut();
 
 interface BenchmarkBootProbe {
   vaultMode?: "user" | "benchmark";
@@ -144,6 +146,12 @@ const appPromise = (async () => {
       target: document.getElementById("app")!,
     });
   }
+  if (windowKind === "dictationStatus") {
+    const { default: DictationStatusWindow } = await import(
+      "$lib/components/dictation/DictationStatusWindow.svelte"
+    );
+    return mount(DictationStatusWindow, { target });
+  }
 
   /** Shows that the vault database stayed busy, with a retry, and resolves when the user retries. */
   async function waitForBusyRetry(): Promise<void> {
@@ -156,10 +164,12 @@ const appPromise = (async () => {
           layout: "fill",
           onRetry: () => {
             void unmount(notice);
+            resumeLaunch();
             resolve();
           },
         },
       });
+      pauseLaunch();
     });
   }
 
@@ -201,15 +211,18 @@ const appPromise = (async () => {
         },
       },
     });
+    pauseLaunch();
     return setupView;
   }
 
   /**
    * Starts preparing the workspace App opens with while a first-use screen shows, and returns how to open App in place
-   * of the screen then: it waits for that preparation, retrying it if it failed, and opens App only once.
+   * of the screen then: it waits for that preparation, retrying it if it failed, and opens App only once. App is
+   * requested once `appRuntimeReady` loaded the config, because its modules read the config cache while they are
+   * evaluated.
    */
   function startDesktopAppOpening(appRuntimeReady: Promise<void>): (currentView?: MountedRoot) => Promise<MountedRoot> {
-    const appModulePromise = import("./App.svelte");
+    const appModulePromise = appRuntimeReady.then(() => import("./App.svelte"));
     void appModulePromise.catch(() => undefined);
     const prepareWorkspace = async () => {
       await appRuntimeReady;
@@ -224,6 +237,7 @@ const appPromise = (async () => {
     let opening: Promise<MountedRoot> | null = null;
     return (currentView) => {
       if (opening) return opening;
+      resumeLaunch();
       opening = Promise.all([appModulePromise, workspacePreparation.catch(prepareWorkspace)])
         .then(async ([{ default: App }]) => {
           await createDefaultsForNewVault();
@@ -232,6 +246,8 @@ const appPromise = (async () => {
         })
         .catch((error: unknown) => {
           opening = null;
+          // The first-use screen stays for another try.
+          if (currentView) pauseLaunch();
           throw error;
         });
       return opening;
@@ -272,6 +288,7 @@ const appPromise = (async () => {
         },
       },
     });
+    pauseLaunch();
     return tourView;
   }
 
@@ -329,28 +346,29 @@ const appPromise = (async () => {
         initialInvitation,
         initialStatus,
         onComplete: async (activeVaultId: string) => {
-          perfMark("boot.onboarding-continue");
           await continueAfterAddDevice(vaultId, activeVaultId, openApp, onboardingView);
         },
       },
     });
-    perfMark("boot.onboarding-mounted");
+    pauseLaunch();
     return onboardingView;
   }
 
   let benchmarkResumePending = false;
   let appModule: Promise<typeof import("./App.svelte")>;
   try {
+    // The config is read in the same round trip as the active vault. Without a vault the read fails and keeps nothing.
+    void ensureConfigLoaded().catch(() => undefined);
     const activeVault = await getActiveVaultInfo();
     if (!activeVault) {
       return await mountVaultSetupView(null);
     }
-    // The shell's chunk loads while the vault's config, language, and themes are read; it is evaluated only once the
-    // active vault identity is set and mounts only after those are applied.
-    appModule = import("./App.svelte");
-    void appModule.catch(() => undefined);
     // A busy database leaves the vault fine, so it is retried here instead of opening setup.
     await loadRetryingBusy(ensureConfigLoaded, waitForBusyRetry);
+    // The shell's chunk loads while the vault's language and themes are read, and mounts only after those are applied.
+    // Its modules read the config cache while they are evaluated, so it is requested once the config is loaded.
+    appModule = import("./App.svelte");
+    void appModule.catch(() => undefined);
     startConfigWindowSync(listenSyncApplied);
     startProfileImageFileSync();
     startProjectPictureFileSync();

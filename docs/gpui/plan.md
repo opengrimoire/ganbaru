@@ -11,13 +11,18 @@
 
 ## Preparation in the current app
 
-This work helps the current app too, so it can ship in small steps before the rewrite:
+**Status: Implemented.** The application services do not depend on Tauri. The [native backend architecture](../architecture/native-backend.md#application-services) describes the result:
 
-- Move logic that does not draw anything from TypeScript to the domain crates.
-- Move services out of the Tauri package when they do not need Tauri.
+- `ganbaru-host` composes the services for any desktop shell. The current app and the headless tests use the same composition.
+- The Tauri package keeps commands, windows, the tray, overlays, dialogs, the updater, the browser preview, and the Android bridges.
+- A check fails when a crate outside the Tauri package starts to depend on Tauri.
+
+Two rules stay valid until the rewrite starts:
+
+- Put new services in Tauri-free crates, and put logic that does not draw anything in Rust when it must be authoritative.
 - Keep feature behavior in specifications, so both interfaces follow one contract.
 
-Move code when it also makes the current app simpler, faster, or safer. Do not move it only for the rewrite.
+The prototype creates a `HostPlatform` with its own surfaces, calls `Host::new`, `recover`, and `start`, and then calls the services directly.
 
 ## Stage 1: prototype
 

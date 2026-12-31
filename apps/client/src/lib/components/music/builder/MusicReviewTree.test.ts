@@ -4,7 +4,7 @@ import { mount, tick, unmount, type ComponentProps } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MusicItemListEntry } from "$lib/music/library/contracts";
 import { createMusicReviewTreeViewState } from "$lib/music/builder/view-state";
-import { reviewTreeOf } from "$lib/music/review/tree.fixtures";
+import { reviewTreeOf, youtubePlaylistCollection } from "$lib/music/review/tree.fixtures";
 import MusicReviewTree from "./MusicReviewTree.svelte";
 
 type TreeProps = ComponentProps<typeof MusicReviewTree>;
@@ -19,7 +19,7 @@ function item(id: string, title: string, relativePath: string): MusicItemListEnt
     localRootId: "root-1", relativePath, sourceCollectionIds: ["source-1"], originalArtworkIdentity: null, artworkOverride: null, youtubeResolutionState: null, spotifyImageId: null, durationMs: null, availability: "available", reviewState: "unreviewed",
     discoveredAtMs: 1, updatedAtMs: 1, version: 1, playlistCount: 0, activeSnoozeCount: 0,
     lastPlayedAtMs: null, playCount: 0, membershipId: null, membershipOrderKey: null,
-    membershipWeight: null, membershipEnabled: null, membershipVersion: null,
+    membershipWeight: null, membershipEnabled: null, membershipVersion: null, fileReceived: false, skipRangeCount: 0,
   };
 }
 
@@ -70,19 +70,19 @@ describe("MusicReviewTree", () => {
   it("keeps every group in reach and opens one at a time", async () => {
     mountGroups();
     await tick();
-    expect(groupHeaders()).toEqual(["Collapse Local (Laptop) (this device)", "Expand Online"]);
+    expect(groupHeaders()).toEqual(["Collapse Local (this device)", "Expand Online"]);
     expect(target?.textContent).toContain("Local 0");
     expect(target?.textContent).not.toContain("Online song");
 
     clickRow("Expand Online");
     await tick();
-    expect(groupHeaders()).toEqual(["Expand Local (Laptop) (this device)", "Collapse Online"]);
+    expect(groupHeaders()).toEqual(["Expand Local (this device)", "Collapse Online"]);
     expect(target?.textContent).toContain("Online song");
     expect(target?.textContent).not.toContain("Local 0");
 
     clickRow("Collapse Online");
     await tick();
-    expect(groupHeaders()).toEqual(["Expand Local (Laptop) (this device)", "Expand Online"]);
+    expect(groupHeaders()).toEqual(["Expand Local (this device)", "Expand Online"]);
     expect(target?.querySelector("[data-review-item-id]")).toBeNull();
   });
 
@@ -104,7 +104,7 @@ describe("MusicReviewTree", () => {
   it("opens the group of the active track, but not again when the user comes back to the tree", async () => {
     mountGroups({ activeItemId: "song" });
     await tick();
-    expect(groupHeaders()).toEqual(["Expand Local (Laptop) (this device)", "Collapse Online"]);
+    expect(groupHeaders()).toEqual(["Expand Local (this device)", "Collapse Online"]);
     if (component) await unmount(component);
     target?.remove();
 
@@ -114,6 +114,40 @@ describe("MusicReviewTree", () => {
     });
     await tick();
     expect(groupHeaders()[1]).toBe("Expand Online");
+  });
+
+  it("keeps the playlist where the user opened a track that another folded playlist also holds", async () => {
+    const shared = {
+      ...item("shared", "Shared", ""), sourceKind: "youtube-video" as const, localRootId: null, relativePath: null,
+      sourceCollectionIds: ["a", "b"],
+    };
+    const onActivate = vi.fn();
+    const onViewStateChange = vi.fn();
+    const mountShared = (props: Partial<TreeProps>): void => {
+      target = document.createElement("div");
+      document.body.append(target);
+      component = mountTree(target, {
+        items: [shared], totalCount: 1, activeItemId: null, onActivate, onViewStateChange,
+        tree: reviewTreeOf([shared], { collections: [youtubePlaylistCollection("a", "Alpha"), youtubePlaylistCollection("b", "Beta")] }),
+        ...props,
+      });
+    };
+    mountShared({});
+    await tick();
+    clickRow("Collapse Alpha");
+    await tick();
+    clickRow("Shared");
+    await tick();
+    expect(onActivate).toHaveBeenCalledWith("shared");
+    const viewState = onViewStateChange.mock.lastCall?.[0];
+    if (component) await unmount(component);
+    target?.remove();
+
+    mountShared({ activeItemId: "shared", viewState });
+    await tick();
+    expect(target?.querySelector('[aria-label="Expand Alpha"]')).not.toBeNull();
+    expect(target?.querySelector('[aria-label="Collapse Beta"]')).not.toBeNull();
+    expect(target?.querySelectorAll('[data-review-item-id="shared"]')).toHaveLength(1);
   });
 
   it("searches every group at once", async () => {
@@ -234,7 +268,7 @@ describe("MusicReviewTree", () => {
       [...target.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")]
         .map((button) => button.getAttribute("aria-label")),
     ).toEqual([
-      "Collapse Local (Laptop) (this device)",
+      "Collapse Local (this device)",
       "Collapse Music",
       "Collapse Games",
       "Collapse Nier",
@@ -408,7 +442,7 @@ describe("MusicReviewTree", () => {
     await tick();
     const row = (name: string) => target?.querySelector(`button[aria-label="Collapse ${name}"]`)?.parentElement;
     expect(row("Album")?.className).toContain("bg-primary/10");
-    expect(row("Local (Laptop) (this device)")?.className).not.toContain("bg-primary/10");
+    expect(row("Local (this device)")?.className).not.toContain("bg-primary/10");
   });
 
   it("adds online music from the Online heading alone, without folding it", async () => {

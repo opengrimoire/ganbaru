@@ -126,6 +126,7 @@ fn malformed_local_asset_columns_are_refused() {
 const OTHER_CLASS: AssetClass = AssetClass {
     name: "fixture/others",
     max_bytes: 1024,
+    bulk: false,
 };
 
 #[test]

@@ -78,6 +78,12 @@ pub const CONTENT_TYPE_EXTENSIONS: &[(&str, &str)] = &[
     ("text/plain", "txt"),
     ("text/csv", "csv"),
     ("text/html", "html"),
+    ("audio/flac", "flac"),
+    ("audio/aac", "aac"),
+    ("audio/aiff", "aiff"),
+    ("audio/opus", "opus"),
+    ("audio/x-ms-wma", "wma"),
+    ("audio/x-ape", "ape"),
 ];
 
 /// A kind of managed file a domain stores, such as Quick note images.
@@ -88,6 +94,10 @@ pub struct AssetClass {
     pub name: &'static str,
     /// Largest file of the class in bytes, at most [`MAX_ASSET_BYTES`].
     pub max_bytes: u32,
+    /// Whether the class holds large files that a device can do without for a while, such as the
+    /// tracks of a playlist. Bulk files transfer after every other file, travel only between
+    /// devices that reach each other directly, and stay out of backups.
+    pub bulk: bool,
 }
 
 impl AssetClass {
@@ -630,6 +640,7 @@ mod tests {
     static CLASS: AssetClass = AssetClass {
         name: "quick-notes/images",
         max_bytes: 100,
+        bulk: false,
     };
 
     #[test]
@@ -697,7 +708,11 @@ mod tests {
 
     #[test]
     fn asset_classes_are_relative_lowercase_paths_within_the_asset_limit() {
-        let class = |name, max_bytes| AssetClass { name, max_bytes };
+        let class = |name, max_bytes| AssetClass {
+            name,
+            max_bytes,
+            bulk: false,
+        };
         assert_eq!(class("profile", 1).problem(), None);
         assert_eq!(class("chat/attachments", MAX_ASSET_BYTES).problem(), None);
         for name in ["", "/abs", "a//b", "a/", "../x", "a/./b", "Upper", "a b"] {

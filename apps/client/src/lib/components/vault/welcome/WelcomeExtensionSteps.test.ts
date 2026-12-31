@@ -72,7 +72,7 @@ describe("welcome screens of the browser extension", () => {
   it("shows the known music state in the first frame and keeps the same row after its own read", async () => {
     await open(WelcomeMusicTabStep);
     const first = notice();
-    expect(first?.textContent).toContain("YouTube music is on");
+    expect(first?.textContent).toContain("YouTube and Spotify music are on");
     expect(target.querySelector("[data-loading='inline']")).toBeNull();
 
     await vi.advanceTimersByTimeAsync(100);
@@ -89,12 +89,13 @@ describe("welcome screens of the browser extension", () => {
     expect(target.querySelectorAll("[data-notice-retry]")).toHaveLength(1);
   });
 
-  it("confirms the service that is on and shows how to turn on the other", async () => {
+  it("confirms the service that is on and offers the other in the same row", async () => {
     native.spotifyAccess = false;
     await open(WelcomeMusicTabStep);
 
+    expect(notices()).toHaveLength(1);
     expect(notices()[0]).toContain("YouTube music is on");
-    expect(notices()[1]).toContain("Turn on Spotify music");
+    expect(notices()[0]).toContain("turn on Spotify music");
     expect(target.querySelectorAll("[data-notice-retry]")).toHaveLength(1);
   });
 
@@ -106,7 +107,7 @@ describe("welcome screens of the browser extension", () => {
     native.youtubeAccess = true;
     await vi.advanceTimersByTimeAsync(2_100);
     await tick();
-    expect(notice()?.textContent).toContain("YouTube music is on");
+    expect(notice()?.textContent).toContain("YouTube and Spotify music are on");
     expect(retry()).toBeNull();
 
     native.youtubeAccess = false;

@@ -25,18 +25,18 @@ fn no_runtime_registers_removed_path_authority_commands() {
 #[test]
 fn mobile_runtime_registers_portable_core_commands() {
     for command in [
-        "chat::organization::access::chat_read_app_agent_settings",
-        "chat::organization::access::chat_update_app_agent_settings",
-        "chat::organization::access::chat_read_project_agent_settings",
-        "chat::organization::access::chat_update_project_agent_settings",
-        "chat::organization::access::chat_read_channel_agent_settings",
-        "chat::organization::access::chat_update_channel_agent_settings",
-        "chat::organization::access::chat_add_channel_agent",
-        "chat::organization::access::chat_remove_channel_agent",
-        "chat::organization::access::chat_preview_channel_membership_removal",
+        "chat::commands::organization::access::chat_read_app_agent_settings",
+        "chat::commands::organization::access::chat_update_app_agent_settings",
+        "chat::commands::organization::access::chat_read_project_agent_settings",
+        "chat::commands::organization::access::chat_update_project_agent_settings",
+        "chat::commands::organization::access::chat_read_channel_agent_settings",
+        "chat::commands::organization::access::chat_update_channel_agent_settings",
+        "chat::commands::organization::access::chat_add_channel_agent",
+        "chat::commands::organization::access::chat_remove_channel_agent",
+        "chat::commands::organization::access::chat_preview_channel_membership_removal",
         "vault::vault_use_default",
         "vault::vault_pick_open",
-        "vault::vault_lock::vault_lock_status",
+        "vault::vault_lock_status",
         "calendar::reads::calendar_load_window",
         "calendar::reads::calendar_load_notification_scheduler_window",
         "calendar::conflicts::calendar_conflicts",
@@ -63,21 +63,31 @@ fn mobile_runtime_registers_portable_core_commands() {
         "notes::notes_list_mention_scope",
         "notes::notes_list_recent_mentions",
         "pomodoro::focus_device_activity",
-        "pomodoro::native_runtime::focus_snapshot",
-        "pomodoro::native_runtime::focus_command",
-        "pomodoro::native_runtime::focus_notification_copy",
-        "pomodoro::native_runtime::focus_subscribe",
-        "pomodoro::native_runtime::focus_renew_subscription",
-        "pomodoro::native_runtime::focus_unsubscribe",
-        "crate::distractions::android::distractions_mobile_update_copy",
-        "crate::distractions::android::distractions_mobile_load_usage_projection",
+        "pomodoro::commands::focus_snapshot",
+        "pomodoro::commands::focus_command",
+        "pomodoro::commands::focus_request_remote_control",
+        "pomodoro::commands::focus_notification_copy",
+        "pomodoro::commands::focus_subscribe",
+        "pomodoro::commands::focus_renew_subscription",
+        "pomodoro::commands::focus_unsubscribe",
+        "crate::distractions::mobile_commands::distractions_mobile_update_copy",
+        "crate::distractions::mobile_commands::distractions_mobile_load_usage_projection",
         "crate::distractions::rule_commands::distractions_rules_save_usage_limit",
-        "music::session::runtime::music_session_subscribe",
-        "music::session::runtime::music_session_read_frame",
-        "music::session::runtime::music_session_acknowledge",
-        "music::session::runtime::music_session_unsubscribe",
+        "crate::distractions::rule_commands::distractions_rules_add_category_limits",
+        "crate::distractions::statistics_commands::distractions_load_statistics",
+        "music::commands::music_session_subscribe",
+        "music::commands::music_session_read_frame",
+        "music::commands::music_session_acknowledge",
+        "music::commands::music_session_unsubscribe",
+        "dictation::dictation_cancel",
+        "dictation::dictation_finish",
+        "dictation::dictation_models",
+        "dictation::dictation_push",
+        "dictation::dictation_set_language",
+        "dictation::dictation_start",
+        "dictation::dictation_transcribe",
+        "dictation::dictation_want_languages",
         "quick_notes::quick_notes_list",
-        "quick_notes::quick_notes_purge_expired_trash",
         "quick_notes::quick_notes_save_checklist",
         "quick_notes::quick_notes_add_reminder",
         "quick_notes::quick_notes_remove_reminder",
@@ -91,6 +101,8 @@ fn mobile_runtime_registers_portable_core_commands() {
         "quick_notes::quick_notes_read_image",
         "quick_notes::quick_notes_import_recording",
         "quick_notes::quick_notes_read_recording",
+        "quick_notes::quick_notes_recording_transcript",
+        "quick_notes::quick_notes_save_recording_transcript",
         "quick_notes::quick_notes_download_image",
         "crate::sync::commands::sync_status",
         "crate::sync::commands::sync_subscribe",
@@ -106,8 +118,8 @@ fn mobile_runtime_registers_portable_core_commands() {
         "crate::sync::commands::sync_quarantine_device",
         "crate::sync::commands::sync_quarantine_lift",
         "crate::sync::commands::sync_authority",
-        "crate::sync::server::sync_server_delivers",
-        "crate::sync::server::sync_server_status",
+        "crate::sync::commands::server::sync_server_delivers",
+        "crate::sync::commands::server::sync_server_status",
         "crate::sync::commands::sync_contests",
         "crate::sync::commands::sync_records_resume",
         "crate::sync::commands::sync_outbox_list",
@@ -115,16 +127,16 @@ fn mobile_runtime_registers_portable_core_commands() {
         "crate::sync::commands::sync_recovery_kit_state",
         "crate::sync::commands::sync_create_recovery_kit",
         "crate::sync::commands::sync_recovery_kit_saved",
-        "crate::sync::connectivity::sync_set_secure_window",
+        "crate::sync::commands::connectivity::sync_set_secure_window",
         "vault::vault_pick_and_write_recovery_kit",
-        "contacts::contacts_list",
-        "contacts::contacts_decode_card_qr",
+        "contacts::commands::contacts_list",
+        "contacts::commands::contacts_decode_card_qr",
         "crate::view_snapshot::view_snapshot",
         "themes::themes_load_all",
-        "music::session::runtime::music_session_command",
+        "music::commands::music_session_command",
         "music::library::commands::music_library_playlist_summaries",
-        "music::root_bindings::music_local_root_bindings",
-        "music::root_bindings::music_local_root_devices",
+        "music::commands::music_local_root_bindings",
+        "music::commands::music_local_root_devices",
         "profile_images::profile_image_asset_data_url",
         "profile_images::profile_image_save_data_url",
         "projects::icons::projects_icon_asset_data_url",
@@ -132,66 +144,66 @@ fn mobile_runtime_registers_portable_core_commands() {
         "projects::structure_commands::projects_reorder_group_projects",
         "vault::vault_pick_and_read_theme_json",
         "vault::vault_pick_and_write_theme_json",
-        "vault::encrypted_backup::vault_backup_to_downloads",
-        "vault::automatic_backup::vault_automatic_backup_status",
-        "vault::automatic_backup::vault_automatic_backup_configure",
-        "vault::automatic_backup::vault_automatic_backup_choose_folder",
-        "vault::automatic_backup::vault_automatic_backup_reset_folder",
-        "vault::automatic_backup::vault_automatic_backup_run_now",
-        "vault::encrypted_backup::vault_inspect_backup",
-        "vault::encrypted_backup::vault_restore_backup",
-        "vault::database_rollback::vault_database_rollbacks",
-        "vault::database_rollback::vault_restore_database_rollback",
-        "vault::database_rollback::vault_dismiss_database_rollback",
-        "vault::replaced_vaults::vault_replaced_backups",
-        "vault::replaced_vaults::vault_export_replaced_backup",
-        "vault::replaced_vaults::vault_delete_replaced_backup",
-        "vault::encrypted_backup::vault_restore_replaced_backup",
-        "vault::kept_folders::vault_kept_folders",
-        "vault::kept_folders::vault_start_new_after_lost_database",
-        "vault::kept_folders::vault_put_back_kept_folder",
-        "crate::sync::server_join::sync_decode_server_qr",
-        "crate::sync::server_join::sync_join_through_server",
-        "crate::sync::server_join::sync_recover_through_server",
+        "vault::commands::vault_backup_to_downloads",
+        "vault::commands::vault_automatic_backup_status",
+        "vault::commands::vault_automatic_backup_configure",
+        "vault::commands::vault_automatic_backup_choose_folder",
+        "vault::commands::vault_automatic_backup_reset_folder",
+        "vault::commands::vault_automatic_backup_run_now",
+        "vault::commands::vault_inspect_backup",
+        "vault::commands::vault_restore_backup",
+        "vault::commands::vault_database_rollbacks",
+        "vault::commands::vault_restore_database_rollback",
+        "vault::commands::vault_dismiss_database_rollback",
+        "vault::commands::vault_replaced_backups",
+        "vault::commands::vault_export_replaced_backup",
+        "vault::commands::vault_delete_replaced_backup",
+        "vault::commands::vault_restore_replaced_backup",
+        "vault::commands::vault_kept_folders",
+        "vault::commands::vault_start_new_after_lost_database",
+        "vault::commands::vault_put_back_kept_folder",
+        "crate::sync::commands::server_join::sync_decode_server_qr",
+        "crate::sync::commands::server_join::sync_join_through_server",
+        "crate::sync::commands::server_join::sync_recover_through_server",
         "navigation::navigation_search_open",
         "navigation::navigation_search_update",
         "navigation::navigation_search_query",
         "navigation::navigation_search_close",
         "navigation::navigation_filter_names",
-        "chat::channels::chat_list_navigation_channels",
-        "chat::channels::chat_search_reference_items",
-        "chat::conflicts::chat_conflicts",
-        "chat::conflicts::chat_resolve_conflict",
-        "chat::provenance::chat_message_provenance",
-        "chat::organization::chat_post_message",
-        "chat::organization::chat_read_project_primary_working_folder",
-        "chat::attachment_commands::chat_import_image",
-        "chat::attachment_commands::chat_import_text_snippet",
-        "chat::attachment_commands::chat_read_attachments",
-        "chat::attachment_commands::chat_attachment_data_url",
-        "chat::organization::chat_read_channel_page",
-        "chat::organization::direct::chat_read_direct_conversation_page",
-        "chat::organization::direct::chat_post_direct_message",
-        "chat::organization::direct::chat_schedule_direct_message",
-        "chat::organization::direct::chat_list_scheduled_direct_messages",
-        "chat::organization::direct::chat_set_direct_conversation_read",
-        "chat::organization::message_edits::chat_edit_message",
-        "chat::organization::message_edits::chat_delete_message",
-        "chat::organization::reactions::chat_toggle_message_reaction",
-        "chat::organization::people::chat_list_conversation_people",
-        "chat::organization::chat_read_reply_thread_page",
-        "chat::organization::chat_cancel_assignment",
-        "chat::organization::chat_list_assignment_inputs",
-        "chat::organization::notices::chat_list_personal_notices",
-        "chat::organization::chat_list_review_queue",
-        "chat::organization::chat_edit_assignment_input",
-        "chat::organization::chat_cancel_assignment_input",
-        "chat::organization::chat_set_assignment_input_held",
-        "chat::organization::chat_steer_assignment_input",
-        "chat::organization::chat_reorder_assignment_inputs",
-        "chat::settings_commands::chat_read_settings",
-        "chat::live_execution::follow::chat_read_live_execution",
-        "chat::live_execution::answer::chat_resolve_remote_approval",
+        "chat::commands::channels::chat_list_navigation_channels",
+        "chat::commands::channels::chat_search_reference_items",
+        "chat::commands::conflicts::chat_conflicts",
+        "chat::commands::conflicts::chat_resolve_conflict",
+        "chat::commands::provenance::chat_message_provenance",
+        "chat::commands::organization::chat_post_message",
+        "chat::commands::organization::chat_read_project_primary_working_folder",
+        "chat::commands::attachment_commands::chat_import_image",
+        "chat::commands::attachment_commands::chat_import_text_snippet",
+        "chat::commands::attachment_commands::chat_read_attachments",
+        "chat::commands::attachment_commands::chat_attachment_data_url",
+        "chat::commands::organization::chat_read_channel_page",
+        "chat::commands::organization::direct::chat_read_direct_conversation_page",
+        "chat::commands::organization::direct::chat_post_direct_message",
+        "chat::commands::organization::direct::chat_schedule_direct_message",
+        "chat::commands::organization::direct::chat_list_scheduled_direct_messages",
+        "chat::commands::organization::direct::chat_set_direct_conversation_read",
+        "chat::commands::organization::message_edits::chat_edit_message",
+        "chat::commands::organization::message_edits::chat_delete_message",
+        "chat::commands::organization::reactions::chat_toggle_message_reaction",
+        "chat::commands::organization::people::chat_list_conversation_people",
+        "chat::commands::organization::chat_read_reply_thread_page",
+        "chat::commands::organization::chat_cancel_assignment",
+        "chat::commands::organization::chat_list_assignment_inputs",
+        "chat::commands::organization::notices::chat_list_personal_notices",
+        "chat::commands::organization::chat_list_review_queue",
+        "chat::commands::organization::chat_edit_assignment_input",
+        "chat::commands::organization::chat_cancel_assignment_input",
+        "chat::commands::organization::chat_set_assignment_input_held",
+        "chat::commands::organization::chat_steer_assignment_input",
+        "chat::commands::organization::chat_reorder_assignment_inputs",
+        "chat::commands::settings_commands::chat_read_settings",
+        "chat::commands::live_execution::follow::chat_read_live_execution",
+        "chat::commands::live_execution::answer::chat_resolve_remote_approval",
     ] {
         assert!(
             MOBILE_RUNTIME.contains(command),
@@ -213,14 +225,14 @@ fn mobile_runtime_answers_every_soundscape_command() {
         "music::library::commands::music_library_remove_soundscape",
         "music::library::commands::music_library_soundscape_state",
         "music::library::commands::music_library_update_soundscape_state",
-        "music::soundscape::music_soundscape_start",
-        "music::soundscape::music_soundscape_pause",
-        "music::soundscape::music_soundscape_resume",
-        "music::soundscape::music_soundscape_stop",
-        "music::soundscape::music_soundscape_set_preset_level",
-        "music::soundscape::music_soundscape_set_levels",
-        "music::soundscape::music_soundscape_recover",
-        "music::soundscape::music_soundscape_snapshot",
+        "music::commands::music_soundscape_start",
+        "music::commands::music_soundscape_pause",
+        "music::commands::music_soundscape_resume",
+        "music::commands::music_soundscape_stop",
+        "music::commands::music_soundscape_set_preset_level",
+        "music::commands::music_soundscape_set_levels",
+        "music::commands::music_soundscape_recover",
+        "music::commands::music_soundscape_snapshot",
         "music::soundscape_service::music_soundscape_watch",
     ] {
         assert!(
@@ -233,15 +245,15 @@ fn mobile_runtime_answers_every_soundscape_command() {
 #[test]
 fn mobile_runtime_excludes_desktop_only_commands() {
     for command in [
-        "chat::send_commands::",
-        "chat::terminal_commands::",
-        "chat::git::",
-        "chat::workspace::commands::",
-        "chat::interaction_commands::",
+        "chat::commands::send_commands::",
+        "chat::commands::terminal_commands::",
+        "chat::commands::git::",
+        "chat::commands::workspace::commands::",
+        "chat::commands::interaction_commands::",
         "chat::preview::",
-        "chat::organization::chat_review_assignment",
-        "chat::organization::chat_remove_custom_agent",
-        "chat::organization::chat_restore_custom_agent",
+        "chat::commands::organization::chat_review_assignment",
+        "chat::commands::organization::chat_remove_custom_agent",
+        "chat::commands::organization::chat_restore_custom_agent",
         "distractions::commands::",
         "crate::sync::commands::sync_take_anchor",
         "crate::sync::commands::sync_promote_device",
@@ -253,9 +265,9 @@ fn mobile_runtime_excludes_desktop_only_commands() {
         "crate::sync::commands::sync_contest_object",
         "crate::sync::commands::sync_late_change_restore",
         "crate::sync::commands::sync_late_change_discard",
-        "crate::sync::server::sync_add_server",
-        "crate::sync::server::sync_remove_server",
-        "crate::sync::companion::",
+        "crate::sync::commands::server::sync_add_server",
+        "crate::sync::commands::server::sync_remove_server",
+        "crate::sync::commands::companion::",
         "crate::sync::commands::sync_remove_device",
         "distractions::state_files::",
         "distractions::usage::",
@@ -263,13 +275,14 @@ fn mobile_runtime_excludes_desktop_only_commands() {
         "distractions::catalog::",
         "distractions::android::distractions_mobile_sync_events",
         "distractions::android::distractions_mobile_list_usage_samples",
+        "dictation::anywhere::",
         "notifications::desktop::show_chat_notification",
         "notifications::desktop::show_event_notification",
         "notifications::desktop::show_list_notification",
         "notifications::desktop::show_project_task_notification",
         "notifications::desktop::show_quick_note_notification",
         "projects::task_commands::projects_list_upcoming_task_reminders",
-        "contacts::contacts_save_card_image",
+        "contacts::commands::contacts_save_card_image",
         "tray::",
         "updates::updater_install_context",
         "updates::updates_check",
@@ -277,9 +290,9 @@ fn mobile_runtime_excludes_desktop_only_commands() {
         "updates::updates_install_package",
         "benchmark::",
         "vault::vault_pick_create",
-        "sync::lan::sync_respond_enrollment",
+        "sync::commands::lan::sync_respond_enrollment",
         "notes::notes_pick_",
-        "notes::working_markdown::",
+        "chat::commands::working_markdown::",
         "notes::notes_import_notion_export_folder",
         "profile_images::profile_image_pick_file",
         "quick_notes::quick_notes_pick_images",
@@ -288,7 +301,7 @@ fn mobile_runtime_excludes_desktop_only_commands() {
         "projects::icons::projects_icon_pick_image_file",
         "projects::icons::projects_icon_download_image_url",
         "projects::icons::projects_icon_asset_path",
-        "music::media_server::music_register_track_artwork",
+        "music::commands::music_register_track_artwork",
         "music::music_reveal_local_file",
         "music::library::commands::music_library_create_relink_plan",
         "music::library::commands::music_library_preview_item_repair",
@@ -306,20 +319,20 @@ fn mobile_runtime_answers_every_collaboration_command_and_refuses_the_desktop_on
         "crate::collaboration::commands::collaboration_mailbox",
         "crate::collaboration::commands::collaboration_invitations",
         "crate::collaboration::commands::collaboration_decline",
-        "crate::collaboration::hidden::collaboration_hide_invitations",
-        "crate::collaboration::scoped::collaboration_scope_access",
-        "crate::collaboration::private_chat::collaboration_private_conversations",
-        "crate::collaboration::private_chat::starts::collaboration_start_direct_conversation",
-        "crate::collaboration::private_chat::starts::collaboration_start_private_channel",
-        "crate::collaboration::private_chat::starts::collaboration_retry_private_start",
-        "crate::collaboration::private_chat::starts::collaboration_discard_private_start",
-        "crate::collaboration::agent_grants::collaboration_agent_access",
-        "crate::collaboration::agent_grants::collaboration_agent_grants",
-        "crate::collaboration::agent_grants::collaboration_publish_agent",
-        "crate::collaboration::agent_grants::collaboration_set_agent_grant",
-        "crate::collaboration::agent_grants::collaboration_revoke_agent_grant",
-        "crate::collaboration::shared::collaboration_shared_scopes",
-        "crate::collaboration::shared::collaboration_delivered_scopes",
+        "crate::collaboration::commands::hidden::collaboration_hide_invitations",
+        "crate::collaboration::commands::scoped::collaboration_scope_access",
+        "crate::collaboration::commands::private_chat::collaboration_private_conversations",
+        "crate::collaboration::commands::starts::collaboration_start_direct_conversation",
+        "crate::collaboration::commands::starts::collaboration_start_private_channel",
+        "crate::collaboration::commands::starts::collaboration_retry_private_start",
+        "crate::collaboration::commands::starts::collaboration_discard_private_start",
+        "crate::collaboration::commands::agent_grants::collaboration_agent_access",
+        "crate::collaboration::commands::agent_grants::collaboration_agent_grants",
+        "crate::collaboration::commands::agent_grants::collaboration_publish_agent",
+        "crate::collaboration::commands::agent_grants::collaboration_set_agent_grant",
+        "crate::collaboration::commands::agent_grants::collaboration_revoke_agent_grant",
+        "crate::collaboration::commands::shared::collaboration_shared_scopes",
+        "crate::collaboration::commands::shared::collaboration_delivered_scopes",
     ];
     let desktop: Vec<&str> = DESKTOP_RUNTIME
         .lines()
@@ -339,7 +352,8 @@ fn mobile_runtime_answers_every_collaboration_command_and_refuses_the_desktop_on
             );
         } else {
             assert!(
-                MOBILE_RUNTIME.contains(&format!("crate::collaboration::mobile::{name},")),
+                MOBILE_RUNTIME
+                    .contains(&format!("crate::collaboration::commands::mobile::{name},")),
                 "mobile must refuse {name} as desktop only"
             );
             assert!(
@@ -361,6 +375,10 @@ const DESKTOP_CAPABILITY: &str = include_str!(concat!(
 const FOCUS_OVERLAY_CAPABILITY: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../capabilities/focus-overlays.json"
+));
+const DICTATION_STATUS_CAPABILITY: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../capabilities/dictation-status.json"
 ));
 const ANDROID_CAPABILITY: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -499,6 +517,7 @@ fn no_capability_grants_the_updater_plugin_commands() {
     for (name, source) in [
         ("desktop", DESKTOP_CAPABILITY),
         ("focus-overlays", FOCUS_OVERLAY_CAPABILITY),
+        ("dictation-status", DICTATION_STATUS_CAPABILITY),
         ("android", ANDROID_CAPABILITY),
     ] {
         let capability = capability(source);
@@ -525,6 +544,7 @@ fn desktop_capabilities_target_webviews_without_window_creation() {
     for (name, source) in [
         ("desktop", DESKTOP_CAPABILITY),
         ("focus-overlays", FOCUS_OVERLAY_CAPABILITY),
+        ("dictation-status", DICTATION_STATUS_CAPABILITY),
     ] {
         let capability = capability(source);
         assert!(
@@ -566,6 +586,17 @@ fn desktop_capabilities_target_webviews_without_window_creation() {
             "focus overlays must not receive {permission}"
         );
     }
+
+    let status = capability(DICTATION_STATUS_CAPABILITY);
+    assert_eq!(
+        status["webviews"],
+        serde_json::json!(["dictation-status-*"])
+    );
+    assert_eq!(
+        status["permissions"],
+        serde_json::json!(["core:event:allow-listen", "core:event:allow-unlisten"]),
+        "the status of a dictation only shows what it is told"
+    );
 
     let android = capability(ANDROID_CAPABILITY);
     assert!(capability_string_permissions(&android).contains(&"app-commands"));
@@ -629,25 +660,69 @@ fn desktop_runtime_registers_the_app_navigation_guard() {
 }
 
 #[test]
-fn desktop_runtime_starts_the_chat_cleanup_service() {
+fn desktop_runtime_registers_the_web_process_recovery() {
     assert!(
-        DESKTOP_RUNTIME.contains("chat::cleanup_service::start(app.handle());"),
-        "permanently deleted Chat files are removed only while the cleanup service runs"
+        DESKTOP_RUNTIME.contains(".plugin(web_process_recovery::init())"),
+        "desktop runtime must reload an app webview whose web process ended"
+    );
+}
+
+/// Asserts that every step occurs once in `source`, in this order.
+fn assert_order(source: &str, steps: &[&str]) {
+    let places: Vec<usize> = steps
+        .iter()
+        .map(|step| {
+            assert_eq!(source.matches(step).count(), 1, "{step} must occur once");
+            source.find(step).unwrap()
+        })
+        .collect();
+    assert!(places.is_sorted(), "steps are out of order: {steps:?}");
+}
+
+#[test]
+fn desktop_setup_recovers_the_vault_before_the_services_start() {
+    let (_, setup) = DESKTOP_RUNTIME.split_once(".setup(|app| {").unwrap();
+    assert_order(
+        setup,
+        &[
+            "select_credential_store();",
+            "vault::secure_app_config_dir(",
+            "super::platform::compose(",
+            "host.recover()?;",
+            "\"during startup\"",
+            "schedule_main_window_reveal_fallback(",
+            "spawn_music_host()",
+            "setup_media_controls(",
+            "restore_stale_shortcuts(",
+            "tray::setup_tray(",
+            "host.start();",
+            "automatic_backup::start(",
+            "refresh_installed(",
+        ],
     );
 }
 
 #[test]
-fn desktop_runtime_starts_the_chat_usage_summary_flush() {
-    assert!(
-        DESKTOP_RUNTIME.contains("chat::usage_summaries::start(app.handle());"),
-        "agent usage reaches other devices only while the flush loop runs"
+fn mobile_setup_configures_background_sync_before_the_services_start() {
+    let (_, setup) = MOBILE_RUNTIME.split_once(".setup(|app| {").unwrap();
+    assert_order(
+        setup,
+        &[
+            "super::platform::compose(",
+            "host.recover()?;",
+            "configure_background_at_start(",
+            "host.start();",
+            "soundscape_service::setup(",
+            "automatic_backup::start(",
+        ],
     );
 }
 
 #[test]
-fn desktop_runtime_starts_the_chat_provider_status_publisher() {
-    assert!(
-        DESKTOP_RUNTIME.contains("chat::provider_status::start(app.handle());"),
-        "enrolled phones see this desktop's providers only while the publish loop runs"
-    );
+fn an_exit_frees_the_vault_after_the_work_ended() {
+    let (_, run) = DESKTOP_RUNTIME
+        .split_once("app.run(move |app_handle, event|")
+        .unwrap();
+    assert_eq!(run.matches("host.finish_before_exit(").count(), 1);
+    assert_eq!(run.matches("host.release();").count(), 1);
 }

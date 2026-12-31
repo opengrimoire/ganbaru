@@ -133,6 +133,8 @@ pub struct DistractionsDesktopAppCandidate {
     pub source: String,
     pub detail: Option<String>,
     pub process_names: Vec<String>,
+    /// Built-in category of the app, when the catalog or its desktop entry names one.
+    pub category: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

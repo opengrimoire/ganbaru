@@ -1,15 +1,21 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import Plus from "@lucide/svelte/icons/plus";
   import Eraser from "@lucide/svelte/icons/eraser";
   import Save from "@lucide/svelte/icons/save";
   import Trash2 from "@lucide/svelte/icons/trash";
   import EventColorPicker from "$lib/components/calendar/EventColorPicker.svelte";
-  import { FALLBACK_COLOR_INDEX, type EventColor } from "$lib/calendar/types";
-  import { EVENT_COLOR_OPTIONS } from "$lib/calendar/utils";
+  import type { EventColor } from "$lib/calendar/types";
+  import { getEventColor } from "$lib/calendar/utils";
   import {
+    distractionsLimitCategories,
+    distractionsLimitCategoryOptions,
+    distractionsLimitEntryDrafts,
+    distractionsLimitName,
+    distractionsLimitEntryHasSource,
+    distractionsLimitProblemMessageKey,
+    emptyDistractionsLimitEntryDraft,
     isProtectedDistractionsDesktopAppName,
-    normalizeDistractionsAppName,
     type DistractionsUsageLimit,
   } from "$lib/distractions";
   import {
@@ -67,12 +73,15 @@
   const usage = getDistractionsUsage();
   const theme = getTheme();
   const phoneApps = createPhoneApps();
+  let saving = $state(false);
+  let destroyed = false;
+
   onMount(() => phoneApps.follow());
+  onDestroy(() => {
+    destroyed = true;
+  });
   const { t } = getLocalization();
   const isAndroid = __GANBARU_BUILD_PLATFORM__ === "android";
-  const SOURCE_COLOR_GRID_COLUMNS = 4;
-  const SOURCE_COLOR_COLUMN_ORDER = [0, 3, 1, 2] as const;
-  const SOURCE_COLOR_PICK_ORDER = createSourceColorPickOrder();
 
   function budgetDurationLabel(minutes: number): string {
     if (minutes < 60) return t("settings.distractions.limits.editor.minutes", minutes);
@@ -135,6 +144,7 @@
   let draftWeeklyBudgetMode = $state<WeeklyBudgetOption>("none");
   let draftWeeklyCustomHours = $state("5");
   let draftEntries = $state<DistractionsUsageLimitEntryDraft[]>([]);
+  let draftCategories = $state.raw<readonly string[]>([]);
   let formError = $state("");
   let desktopAppPickerEntryId = $state<string | null>(null);
   let mobileAppPickerEntryId = $state<string | null>(null);
@@ -147,10 +157,15 @@
   const contentPaddingBottom = $derived(compactLayout ? "1rem" : iconRailLayout ? "1.25rem" : "2rem");
   const limitNameWarning = $derived(limitNameRequirementMessage());
 
+  const categoryOptions = $derived(distractionsLimitCategoryOptions(distractions.customCategories, (key) => t(key)));
+  const chosenCategories = $derived(distractionsLimitCategories(categoryOptions, draftCategories));
+
   const targetLimit = $derived.by<DistractionsUsageLimit | null>(() => {
     if (target.mode !== "edit") return null;
     return distractions.usageLimits.find((limit) => limit.id === target.limitId) ?? null;
   });
+  /** The category that the edited limit belongs to: such a limit keeps the name of that category and always counts it. */
+  const ownerCategory = $derived(targetLimit?.ownerCategory ?? null);
 
   function dailyBudgetModeForMinutes(minutes: number | null): DailyBudgetOption {
     if (minutes === null) return "none";
@@ -203,68 +218,26 @@
     return Math.round(hours * 60);
   }
 
-  function createEntryId(): string {
-    const suffix = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-      ? crypto.randomUUID().replace(/-/g, "").slice(0, 12)
-      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-    return `entry-${suffix}`;
-  }
-
-  function createSourceColorPickOrder(): readonly EventColor[] {
-    const rows = Math.ceil(EVENT_COLOR_OPTIONS.length / SOURCE_COLOR_GRID_COLUMNS);
-    const colors: EventColor[] = [];
-    for (const column of SOURCE_COLOR_COLUMN_ORDER) {
-      for (let row = 0; row < rows; row += 1) {
-        const color = EVENT_COLOR_OPTIONS[(row * SOURCE_COLOR_GRID_COLUMNS) + column];
-        if (typeof color === "number") colors.push(color);
-      }
-    }
-    return colors;
-  }
-
-  function entryColorForIndex(index: number): EventColor {
-    return SOURCE_COLOR_PICK_ORDER[index % SOURCE_COLOR_PICK_ORDER.length] ?? FALLBACK_COLOR_INDEX;
-  }
-
-  function nextEntryColor(): EventColor {
-    const usedColors = new Set(
-      draftEntries
-        .map((entry) => entry.color)
-        .filter((color): color is EventColor => typeof color === "number"),
-    );
-    return SOURCE_COLOR_PICK_ORDER.find((color) => !usedColors.has(color))
-      ?? entryColorForIndex(draftEntries.length);
-  }
-
-  function createEntryDraft(color: EventColor = nextEntryColor()): DistractionsUsageLimitEntryDraft {
-    return {
-      id: createEntryId(),
-      name: "",
-      color,
-      websiteHost: "",
-      mobileAppName: "",
-      mobileAppPackage: "",
-      desktopAppName: "",
-      desktopAppMatchNames: [],
-    };
-  }
-
-  function entryHasAnySource(entry: DistractionsUsageLimitEntryDraft): boolean {
-    return entry.websiteHost.trim() !== ""
-      || entry.mobileAppName.trim() !== ""
-      || entry.desktopAppName.trim() !== "";
-  }
-
   function entryHasAnyField(entry: DistractionsUsageLimitEntryDraft): boolean {
-    return entry.name.trim() !== "" || entryHasAnySource(entry);
+    return entry.name.trim() !== "" || distractionsLimitEntryHasSource(entry);
   }
 
   function activeEntries(): DistractionsUsageLimitEntryDraft[] {
     return draftEntries.filter(entryHasAnyField);
   }
 
+  function toggleCategory(id: string): void {
+    if (id === ownerCategory) return;
+    draftCategories = draftCategories.includes(id)
+      ? draftCategories.filter((category) => category !== id)
+      : [...draftCategories, id];
+    formError = "";
+  }
+
+  /** One category names its limit; more than one source needs a name from the user. */
   function limitNameRequirementMessage(): string {
-    if (activeEntries().length <= 1 || draftName.trim() !== "") return "";
+    if (ownerCategory !== null) return "";
+    if (activeEntries().length + chosenCategories.length <= 1 || draftName.trim() !== "") return "";
     return t("settings.distractions.limits.editor.addLimitNameForMultipleSources");
   }
 
@@ -276,7 +249,8 @@
       draftDailyCustomMinutes = "60";
       draftWeeklyBudgetMode = "none";
       draftWeeklyCustomHours = "5";
-      draftEntries = [createEntryDraft(entryColorForIndex(0))];
+      draftEntries = [];
+      draftCategories = [];
       return;
     }
     const limit = targetLimit;
@@ -286,7 +260,8 @@
       draftDailyCustomMinutes = "60";
       draftWeeklyBudgetMode = "none";
       draftWeeklyCustomHours = "5";
-      draftEntries = [createEntryDraft(entryColorForIndex(0))];
+      draftEntries = [];
+      draftCategories = [];
       formError = t("settings.distractions.limits.editor.limitMissing");
       return;
     }
@@ -295,17 +270,8 @@
     draftDailyCustomMinutes = String(limit.minutesPerDay ?? 60);
     draftWeeklyBudgetMode = weeklyBudgetModeForMinutes(limit.minutesPerWeek);
     draftWeeklyCustomHours = String((limit.minutesPerWeek ?? 300) / 60);
-    draftEntries = limit.entries.map((entry, index) => ({
-      id: entry.id,
-      name: entry.name ?? "",
-      color: entry.color ?? entryColorForIndex(index),
-      websiteHost: entry.websiteHost ?? "",
-      mobileAppName: entry.mobileAppName ?? "",
-      mobileAppPackage: entry.mobileAppPackage ?? "",
-      desktopAppName: entry.desktopAppName ?? "",
-      desktopAppMatchNames: entry.desktopAppMatchNames,
-    }));
-    if (draftEntries.length === 0) draftEntries = [createEntryDraft()];
+    draftEntries = distractionsLimitEntryDrafts(limit.entries);
+    draftCategories = limit.categories;
   }
 
   $effect.pre(() => {
@@ -356,7 +322,7 @@
   }
 
   async function addEntry(): Promise<void> {
-    draftEntries = [...draftEntries, createEntryDraft()];
+    draftEntries = [...draftEntries, emptyDistractionsLimitEntryDraft(draftEntries)];
     formError = "";
     await tick();
     editorScrollEl?.scrollTo({
@@ -385,7 +351,6 @@
 
   function removeEntryImmediately(id: string): void {
     draftEntries = draftEntries.filter((entry) => entry.id !== id);
-    if (draftEntries.length === 0) draftEntries = [createEntryDraft()];
     if (desktopAppPickerEntryId === id) desktopAppPickerEntryId = null;
     if (mobileAppPickerEntryId === id) mobileAppPickerEntryId = null;
     if (pendingDeleteEntryId === id) pendingDeleteEntryId = null;
@@ -460,8 +425,8 @@
         entry.desktopAppName,
         ...entry.desktopAppMatchNames,
       ])
-      .map(normalizeDistractionsAppName)
-      .filter((name): name is string => Boolean(name));
+      .map((name) => name.trim())
+      .filter((name) => name !== "");
   }
 
   function chooseDesktopApp(app: DistractionsAppSelection): void {
@@ -496,27 +461,23 @@
 
   function validatedEntries(): DistractionsUsageLimitEntryDraft[] | null {
     const entries = activeEntries();
-    if (entries.length === 0) {
+    if (entries.length === 0 && chosenCategories.length === 0) {
       formError = t("settings.distractions.limits.editor.addOneSource");
       return null;
     }
-    if (entries.some((entry) => !entryHasAnySource(entry))) {
+    if (entries.some((entry) => !distractionsLimitEntryHasSource(entry))) {
       formError = t("settings.distractions.limits.editor.sourceNeedsTarget");
       return null;
     }
-    for (const entry of entries) {
-      const desktopName = entry.desktopAppName.trim()
-        ? normalizeDistractionsAppName(entry.desktopAppName)
-        : null;
-      if (desktopName && isProtectedDistractionsDesktopAppName(desktopName)) {
-        formError = t("settings.distractions.limits.editor.protectedDesktopApps");
-        return null;
-      }
+    if (entries.some((entry) => isProtectedDistractionsDesktopAppName(entry.desktopAppName))) {
+      formError = t("settings.distractions.limits.editor.protectedDesktopApps");
+      return null;
     }
     return entries;
   }
 
-  function saveLimit(): void {
+  async function saveLimit(): Promise<void> {
+    if (saving) return;
     formError = "";
     const minutesPerDay = parseDraftDailyMinutes();
     if (minutesPerDay === "invalid") {
@@ -534,34 +495,24 @@
     }
     const entries = validatedEntries();
     if (!entries) return;
-    if (entries.length > 1 && draftName.trim() === "") {
-      formError = "";
-      return;
-    }
+    if (limitNameWarning) return;
     const draft = {
-      name: draftName,
+      name: draftName.trim() || (entries.length === 0 ? chosenCategories[0]?.name ?? "" : ""),
       minutesPerDay,
       minutesPerWeek,
       entries,
+      categories: chosenCategories.map((category) => category.id),
     };
-    const result = target.mode === "edit"
-      ? distractions.updateUsageLimit(target.limitId, draft)
-      : distractions.addUsageLimit(draft);
-    if (result === "saved") {
-      void usage.refresh();
-      onDone();
+    saving = true;
+    const problem = await distractions.saveUsageLimit(target.mode === "edit" ? target.limitId : null, draft);
+    saving = false;
+    if (problem) {
+      if (destroyed) distractions.reportEditProblem(problem);
+      else formError = t(distractionsLimitProblemMessageKey(problem));
       return;
     }
-    const messages = {
-      "invalid-name": t("settings.distractions.limits.editor.enterLimitName"),
-      "invalid-minutes": t("settings.distractions.limits.editor.validBudget"),
-      "invalid-budget": t("settings.distractions.limits.editor.chooseBudget"),
-      "invalid-sources": t("settings.distractions.limits.editor.validSources"),
-      "duplicate-source": t("settings.distractions.limits.editor.duplicateSource"),
-      "protected-source": t("settings.distractions.limits.editor.protectedDesktopApps"),
-      missing: t("settings.distractions.limits.editor.limitMissing"),
-    } satisfies Record<Exclude<typeof result, "saved">, string>;
-    formError = messages[result];
+    void usage.refresh();
+    if (!destroyed) onDone();
   }
 </script>
 
@@ -577,9 +528,13 @@
       <div class="flex min-w-0 items-start justify-between gap-3 border-b border-border/70 pb-4">
         <div class="min-w-0">
           <h1 class="truncate text-[1rem] font-semibold text-foreground">
-            {target.mode === "edit"
-              ? t("settings.distractions.limits.editor.editTitle")
-              : t("settings.distractions.limits.editor.addTitle")}
+            {#if targetLimit && ownerCategory !== null}
+              {t("settings.distractions.shared.edit", distractionsLimitName(targetLimit, categoryOptions))}
+            {:else if target.mode === "edit"}
+              {t("settings.distractions.limits.editor.editTitle")}
+            {:else}
+              {t("settings.distractions.limits.editor.addTitle")}
+            {/if}
           </h1>
           <p class="mt-1 max-w-2xl text-[0.866667rem] text-muted-foreground">
             {t("settings.distractions.limits.editor.intro")}
@@ -595,30 +550,32 @@
       <section class="flex flex-col gap-4">
         <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.distractions.limits.editor.limitDetails")}</h2>
 
-        <div class="flex items-center justify-between gap-4 px-1 py-1 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2">
-          <div class="min-w-0 flex-1">
-            <label for="distractions-limit-name" class="text-[0.866667rem] text-foreground">{t("settings.distractions.limits.editor.limitName")}</label>
-            <div class="mt-0.5 text-[0.8rem] text-muted-foreground">{t("settings.distractions.limits.editor.limitNameDescription")}</div>
+        {#if ownerCategory === null}
+          <div class="flex items-center justify-between gap-4 px-1 py-1 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2">
+            <div class="min-w-0 flex-1">
+              <label for="distractions-limit-name" class="text-[0.866667rem] text-foreground">{t("settings.distractions.limits.editor.limitName")}</label>
+              <div class="mt-0.5 text-[0.8rem] text-muted-foreground">{t("settings.distractions.limits.editor.limitNameDescription")}</div>
+            </div>
+            <div class="flex w-72 max-w-full flex-col gap-1 max-[480px]:w-full">
+              <input
+                id="distractions-limit-name"
+                bind:value={draftName}
+                oninput={() => {
+                  formError = "";
+                }}
+                class="field w-full px-2.5 text-[0.8rem] text-foreground"
+                aria-invalid={limitNameWarning ? "true" : "false"}
+                aria-describedby={limitNameWarning ? "distractions-limit-name-warning" : undefined}
+                placeholder={t("settings.distractions.limits.editor.limitNamePlaceholder")}
+              />
+              {#if limitNameWarning}
+                <div id="distractions-limit-name-warning" class="text-[0.733333rem] text-destructive">
+                  {limitNameWarning}
+                </div>
+              {/if}
+            </div>
           </div>
-          <div class="flex w-72 max-w-full flex-col gap-1 max-[480px]:w-full">
-            <input
-              id="distractions-limit-name"
-              bind:value={draftName}
-              oninput={() => {
-                formError = "";
-              }}
-              class="field w-full px-2.5 text-[0.8rem] text-foreground"
-              aria-invalid={limitNameWarning ? "true" : "false"}
-              aria-describedby={limitNameWarning ? "distractions-limit-name-warning" : undefined}
-              placeholder={t("settings.distractions.limits.editor.limitNamePlaceholder")}
-            />
-            {#if limitNameWarning}
-              <div id="distractions-limit-name-warning" class="text-[0.733333rem] text-destructive">
-                {limitNameWarning}
-              </div>
-            {/if}
-          </div>
-        </div>
+        {/if}
 
         <Select
           label={t("settings.distractions.limits.editor.dailyBudget")}
@@ -678,6 +635,39 @@
             />
           </div>
         {/if}
+      </section>
+
+      <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
+
+      <section class="flex flex-col gap-4">
+        <div class="min-w-0 px-1">
+          <h2 class="text-[0.866667rem] font-semibold text-foreground">{t("settings.distractions.limits.editor.categories")}</h2>
+        </div>
+
+        <div class="flex min-w-0 flex-wrap gap-2 px-1">
+          {#each categoryOptions as category (category.id)}
+            {@const chosen = draftCategories.includes(category.id)}
+            <button
+              type="button"
+              aria-pressed={chosen}
+              disabled={category.id === ownerCategory}
+              onclick={() => toggleCategory(category.id)}
+              class={[
+                "flex h-(--control-height) max-w-full items-center gap-2 rounded-full border px-3 text-[0.8rem] disabled:cursor-default",
+                chosen
+                  ? "border-primary bg-primary/10 text-foreground"
+                  : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
+              ]}
+            >
+              <span
+                class={["size-2 shrink-0 rounded-full", !chosen && "opacity-50"]}
+                style="background-color: {getEventColor(category.color, theme.current).bg};"
+                aria-hidden="true"
+              ></span>
+              <span class="truncate">{category.name}</span>
+            </button>
+          {/each}
+        </div>
       </section>
 
       <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
@@ -816,6 +806,7 @@
         <button
           type="button"
           onclick={saveLimit}
+          disabled={saving}
           class="flex h-8 min-h-(--control-height) items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-[0.8rem] font-medium text-primary-foreground transition-colors hover:bg-primary/90"
         >
           <Save size={13} strokeWidth={2.25} />

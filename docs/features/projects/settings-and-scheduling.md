@@ -11,20 +11,21 @@ Project settings can define:
 - Project-local statuses, priorities, tags, and custom fields.
 - Working folders where the platform supports them.
 
-Creating a project or group asks only for its name. New projects use the balanced Pomodoro preset and global idle behavior, with no event name or playlists. They start with a General section and the default statuses and priorities.
+Creating a project or group asks only for its name. New projects use the balanced Pomodoro preset and global idle behavior, with no playlists. They start with a General section and the default statuses and priorities.
 
 ### Event defaults
 
 The [Calendar options](../calendar/views-and-navigation.md#calendar-options) open the event defaults of a project, a group, or events without a project, because they only affect Calendar events. They define:
 
-- Optional event name, and timed duration or all-day behavior. Events take the color of their project or group.
+- Event name, and timed duration or all-day behavior. An empty event name means the name of the project or group. Events without a project then start unnamed.
+- Event color. It follows the color of the project or group until the person chooses another color. The chosen color is personal and other people of a shared project do not get it.
 - Default Pomodoro mode and custom rhythm.
 - Global or own idle behavior.
 - Focus, short break, and long break playlists and soundscapes.
 
-The defaults of a group apply to events assigned to the group itself. Its projects keep their own defaults and never inherit those of the group.
+The defaults of a group apply to events assigned to the group itself. Its projects keep their own defaults and never inherit those of the group, except for the music. A project in a group can use the default music of the group instead of its own. This choice is personal. Until the person chooses, a project follows its group while it has no music of its own.
 
-The defaults for events without a project apply when a new event opens. A time range that the user draws on the grid stays as drawn, so only the name, Focus, and music defaults apply to it.
+The defaults for events without a project apply when a new event opens. A time range that the user draws on the grid stays as drawn, so only the name, color, Focus, and music defaults apply to it.
 
 ### Pictures and colors
 
@@ -82,7 +83,7 @@ Planned: user-defined templates that carry sections, settings, tags, custom fiel
 
 ## Scheduling tasks
 
-Scheduling creates a Calendar event from the task title and the project's color, duration, Pomodoro, idle, and soundtrack defaults. An explicit link connects the task and the event.
+Scheduling creates a Calendar event from the task title and the event color, duration, Pomodoro, idle, and soundtrack defaults of the project. An explicit link connects the task and the event.
 
 - An all-day project default creates an all-day event without Focus configuration.
 - Bulk scheduling creates one independent, linked event per selected task. Timed events in a batch run one after another.

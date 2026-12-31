@@ -74,6 +74,39 @@ describe("Select floating interaction", () => {
     expect(root.querySelector('[role="listbox"]')).toBeNull();
   });
 
+  it("turns several options on and off while the menu stays open, and finds them by either name", async () => {
+    const form = createHost();
+    const onChange = vi.fn();
+    component = mount(Select, {
+      target: form,
+      props: {
+        inline: true, ariaLabel: "Languages", value: "", selected: new Set(["en"]), triggerLabel: "1 language",
+        searchPlaceholder: "Search", onChange,
+        options: [
+          { value: "en", label: "English", summary: "English", unavailableReason: "Always included" },
+          { value: "de", label: "German", summary: "Deutsch" },
+          { value: "fr", label: "French", summary: "Français" },
+        ],
+      },
+    });
+    form.querySelector<HTMLButtonElement>("button")?.click();
+    await tick();
+    const search = root.querySelector<HTMLInputElement>("input");
+    await vi.waitFor(() => expect(document.activeElement).toBe(search));
+    const options = () => [...root.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+    expect(options().map((option) => option.getAttribute("aria-selected"))).toEqual(["true", "false", "false"]);
+    options()[0]?.click();
+    expect(onChange).not.toHaveBeenCalled();
+    if (search) search.value = "deut";
+    search?.dispatchEvent(new Event("input", { bubbles: true }));
+    await tick();
+    expect(options()).toHaveLength(1);
+    options()[0]?.click();
+    await tick();
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("de");
+    expect(root.querySelector('[role="listbox"]')).not.toBeNull();
+  });
+
   it("explains an option through a help icon's tooltip while its name stays the option's text", async () => {
     const form = createHost();
     component = mount(Select, {

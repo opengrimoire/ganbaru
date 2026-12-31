@@ -105,6 +105,16 @@ impl QuickNoteImageFile {
         }
         Ok(format!("{}.{}", self.sha256, kind.extension()))
     }
+
+    /// The suggested download name, `image-{12 digest digits}.{ext}`, and its extension.
+    pub fn download_name(&self) -> Result<(String, String), QuickNoteImageError> {
+        let file_name = self.file_name()?;
+        let (digest, extension) = file_name
+            .split_once('.')
+            .ok_or_else(|| "image file name has no extension".to_string())?;
+        let short = digest.get(..12).unwrap_or(digest);
+        Ok((format!("image-{short}.{extension}"), extension.to_string()))
+    }
 }
 
 /// Stable image file outcomes, independent of diagnostic wording.
@@ -353,4 +363,20 @@ pub fn check_synced_image(asset: &AssetRef, path: &Path) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn download_names_keep_the_type_extension() {
+        let file = QuickNoteImageFile::new("ab".repeat(32), "image/jpeg".into());
+        assert_eq!(
+            file.download_name().unwrap(),
+            ("image-abababababab.jpg".to_string(), "jpg".to_string())
+        );
+        let unsafe_name = QuickNoteImageFile::new("../escape".into(), "image/png".into());
+        assert!(unsafe_name.download_name().is_err());
+    }
 }

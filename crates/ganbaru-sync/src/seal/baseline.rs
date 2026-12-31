@@ -28,6 +28,11 @@
 //! deletion seals at once and the row is never restated, so content deleted after the bind does
 //! not reach new members, and receivers that never knew the row skip the deletion. A row
 //! tombstoned before the bind is never restated either.
+//!
+//! A chat channel its project's owner makes private keeps its base instead, see
+//! [`crate::bind::kept_base`]: every device the space admits holds the project's log, so a row
+//! that log created is covered as it is, whoever wrote it, and a change of it follows the bind.
+//! Only a row the project's log does not carry either is uncovered there.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -75,14 +80,22 @@ pub struct UnrestatableRow {
     pub reason: String,
 }
 
-/// Rows `r` homed in a shared space that no writer of that space created. A row waiting for a
-/// creation an exclusion dropped is not uncovered: its space's log holds that state too.
+/// Rows `r` homed in a shared space that no writer of that space created, nor one of the log
+/// that keeps the space's base. A row waiting for a creation an exclusion dropped is not
+/// uncovered: its space's log holds that state too.
 const UNCOVERED: &str = "r.creation_pending = 0
     AND EXISTS (SELECT 1 FROM sync_spaces s WHERE s.space_id = r.space_id AND s.kind = 'shared')
     AND NOT EXISTS (
         SELECT 1 FROM sync_row_creations c JOIN sync_writers w
             ON w.writer_id = c.writer_id AND w.space_id = r.space_id
         WHERE c.table_id = r.table_id AND c.row_key = r.row_key
+    )
+    AND NOT EXISTS (
+        SELECT 1 FROM sync_binds b
+        JOIN sync_writers w ON w.space_id = b.space_id
+        JOIN sync_row_creations c ON c.writer_id = w.writer_id
+        WHERE b.child_space_id = r.space_id AND b.outcome = 'applied' AND b.base = 'kept'
+            AND c.table_id = r.table_id AND c.row_key = r.row_key
     )";
 
 /// Whether the row `(table, key)` is uncovered, live or tombstoned.
@@ -809,7 +822,8 @@ impl Engine {
     }
 
     /// Checks that the baseline of a share of `root` out of `parent` by the person `sharer`
-    /// would restate every row the share moves, before the share is proposed. Fails with
+    /// would restate every row the share moves, before the share is proposed. A share that keeps
+    /// its rows needs no such check, see [`Self::share_keeps_rows`]. Fails with
     /// [`SyncError::Unrestatable`] naming each row it could not restate: a row another person
     /// created or authored, a device row, an agent's row, and a row naming such a row. Rows
     /// that reach `parent` after this check and before the bind's cutoff are judged the same

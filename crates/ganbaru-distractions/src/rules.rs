@@ -6,195 +6,41 @@ use crate::contracts::{
     DistractionsDesktopRuleIdentity, DistractionsForegroundDesktopAppExpectation,
     DistractionsForegroundDesktopAppStatus,
 };
+use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::LazyLock;
 
-const PROTECTED_DESKTOP_APP_NAMES: &[&str] = &[
-    "Ganbaru",
-    "ganbaru",
-    "ganbaru-dev",
-    "Ganbaru Dev",
-    "Ganbaru (dev)",
-    "org.opengrimoire.ganbaru",
-    "org.opengrimoire.ganbaru.dev",
-    "Activity Monitor",
-    "Advanced Network Configuration",
-    "Calculator",
-    "Characters",
-    "Clocks",
-    "Command Prompt",
-    "Console",
-    "Control Panel",
-    "Disk Utility",
-    "Disk Usage Analyzer",
-    "Disks",
-    "Event Viewer",
-    "Extension Manager",
-    "Extensions",
-    "File Explorer",
-    "Files",
-    "Finder",
-    "Fonts",
-    "GDebi Package Installer",
-    "GNOME System Monitor",
-    "Help",
-    "Htop",
-    "IBus Preferences",
-    "Input Method",
-    "Keychain Access",
-    "Language Support",
-    "Logs",
-    "Notepad",
-    "Passwords and Keys",
-    "Power Statistics",
-    "PowerShell",
-    "Settings",
-    "Startup Applications",
-    "System Monitor",
-    "System Preferences",
-    "System Settings",
-    "Task Manager",
-    "Terminal",
-    "Text Editor",
-    "UXTerm",
-    "Windows Explorer",
-    "Windows PowerShell",
-    "XTerm",
-];
-const PROTECTED_DESKTOP_PROCESS_NAMES: &[&str] = &[
-    "Activity Monitor",
-    "alacritty",
-    "awesome",
-    "bash",
-    "bspwm",
-    "cinnamon",
-    "cinnamon-session",
-    "cmd",
-    "cmd.exe",
-    "conhost.exe",
-    "ControlCenter",
-    "csrss.exe",
-    "dash",
-    "dbus-broker",
-    "dbus-daemon",
-    "dllhost.exe",
-    "Dock",
-    "dwm",
-    "dwm.exe",
-    "electron",
-    "explorer.exe",
-    "Finder",
-    "fish",
-    "flatpak",
-    "fluxbox",
-    "foot",
-    "fvwm",
-    "fvwm3",
-    "ghostty",
-    "gnome-control-center",
-    "gnome-keyring-daemon",
-    "gnome-session-binary",
-    "gnome-shell",
-    "gnome-terminal",
-    "gnome-terminal-server",
-    "gpg-agent",
-    "herbstluftwm",
-    "Hyprland",
-    "i3",
-    "ibus-daemon",
-    "icewm",
-    "icewm-session",
-    "java",
-    "javaw",
-    "javaw.exe",
-    "kgx",
-    "kitty",
-    "konsole",
-    "kwin_wayland",
-    "kwin_x11",
-    "labwc",
-    "launchd",
-    "loginwindow",
-    "lxqt-session",
-    "lxsession",
-    "marco",
-    "mate-session",
-    "mate-terminal",
-    "mmc.exe",
-    "mutter",
-    "niri",
-    "node",
-    "openbox",
-    "pipewire",
-    "pipewire-pulse",
-    "plasmashell",
-    "PowerShell",
-    "powershell.exe",
-    "ptyxis",
-    "pulseaudio",
-    "pwsh",
-    "pwsh.exe",
-    "python",
-    "python3",
-    "python3.11",
-    "python3.12",
-    "pythonw.exe",
-    "qtile",
-    "regedit.exe",
-    "river",
-    "rundll32.exe",
-    "screen",
-    "services.exe",
-    "sh",
-    "ShellExperienceHost.exe",
-    "sihost.exe",
-    "snap",
-    "ssh-agent",
-    "sshd",
-    "StartMenuExperienceHost.exe",
-    "svchost.exe",
-    "sway",
-    "System Settings",
-    "systemd",
-    "SystemUIServer",
-    "taskmgr.exe",
-    "Terminal",
-    "terminator",
-    "tilix",
-    "tmux",
-    "wayfire",
-    "weston",
-    "wezterm",
-    "WindowServer",
-    "WindowsTerminal.exe",
-    "winlogon.exe",
-    "wireplumber",
-    "wscript.exe",
-    "wt.exe",
-    "xdg-desktop-portal",
-    "xdg-desktop-portal-gnome",
-    "xdg-desktop-portal-gtk",
-    "xfce4-session",
-    "xfce4-terminal",
-    "xfdesktop",
-    "xfwm4",
-    "xmonad",
-    "Xorg",
-    "XTerm",
-    "Xwayland",
-    "zsh",
-];
+/// Protected desktop names shared with the frontend rule forms.
+const PROTECTED_DESKTOP_APPS_JSON: &str =
+    include_str!("../../../apps/client/src/lib/distractions/protected-desktop-apps.json");
+
+/// Display names and process names of desktop software that no rule may close.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProtectedDesktopApps {
+    app_names: Vec<String>,
+    process_names: Vec<String>,
+}
+
+/// The case-insensitive keys of every protected desktop name.
+static PROTECTED_DESKTOP_NAME_KEYS: LazyLock<HashSet<String>> = LazyLock::new(|| {
+    let table: ProtectedDesktopApps = serde_json::from_str(PROTECTED_DESKTOP_APPS_JSON)
+        .expect("the embedded protected desktop app table is valid");
+    table
+        .app_names
+        .iter()
+        .chain(&table.process_names)
+        .map(|name| app_name_key(name))
+        .collect()
+});
 
 pub fn app_name_key(name: &str) -> String {
     name.trim().to_lowercase()
 }
 
 pub fn is_protected_desktop_app_name(name: &str) -> bool {
-    let key = app_name_key(name);
-    PROTECTED_DESKTOP_APP_NAMES
-        .iter()
-        .chain(PROTECTED_DESKTOP_PROCESS_NAMES.iter())
-        .any(|protected_name| app_name_key(protected_name) == key)
+    PROTECTED_DESKTOP_NAME_KEYS.contains(&app_name_key(name))
 }
 
 /// Linux keeps at most this many bytes of a process name in `/proc/<pid>/comm`.
@@ -208,10 +54,9 @@ pub fn is_protected_observed_process_name(name: &str) -> bool {
     }
     let key = app_name_key(name);
     key.len() == LINUX_COMM_NAME_BYTES
-        && PROTECTED_DESKTOP_APP_NAMES
+        && PROTECTED_DESKTOP_NAME_KEYS
             .iter()
-            .chain(PROTECTED_DESKTOP_PROCESS_NAMES.iter())
-            .any(|protected_name| app_name_key(protected_name).starts_with(&key))
+            .any(|protected_key| protected_key.starts_with(&key))
 }
 
 /// Keeps the configured match names a rule can vouch for: aliases of the rule's own name, which

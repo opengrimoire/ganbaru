@@ -23,6 +23,7 @@ import {
   musicReviewArtworkDataUrl,
   musicReviewDurationMs,
   musicReviewSource,
+  musicReviewVideoPath,
   nextMusicWeight,
   parseMusicReviewAutoplay,
   sortReviewPlaylists,
@@ -30,7 +31,7 @@ import {
 import type { MusicInspectorDetail, MusicPlaylistSummary } from "$lib/music/library/contracts";
 
 const playlist = (id: string, name: string, orderKey = "a0"): MusicPlaylistSummary => ({
-  id, orderKey, name, icon: "lucide:list-music", shuffleEnabled: true, mixEnabled: false, repeatMode: "all", totalCount: 0,
+  id, orderKey, name, icon: "lucide:list-music", shuffleEnabled: true, mixEnabled: false, repeatMode: "all", syncFiles: false, totalCount: 0,
   eligibleCount: 0, unavailableCount: 0, snoozedCount: 0, localCount: 0, onlineCount: 0, version: 1,
 });
 
@@ -52,7 +53,7 @@ function detail(sourceKind: "local-file" | "youtube-video"): MusicInspectorDetai
       fileSizeBytes: 1, modifiedAtMs: 1, lightweightFingerprint: "a", strongFingerprint: "b",
       availability: "available", lastSeenGeneration: 1, firstSeenAtMs: 1, updatedAtMs: 1,
     }] : [],
-    memberships: [], membershipSkipRanges: [], snoozes: [], signals: [], statistics: null, sourceCollectionIds: [],
+    memberships: [], skipRanges: [], snoozes: [], signals: [], statistics: null, sourceCollectionIds: [],
   };
 }
 
@@ -72,6 +73,19 @@ describe("music review helpers", () => {
       .toMatchObject({ kind: "local-file", path: "/Music/album/song.flac" });
     expect(musicReviewSource(detail("youtube-video"), []))
       .toMatchObject({ kind: "youtube-video", videoId: "abc12345" });
+  });
+
+  it("finds the file of a local video only", () => {
+    const bindings = [{ rootId: "root", folderPath: "/Music", status: "available" as const }];
+    const video = detail("local-file");
+    video.item.mediaKind = "video";
+    const online = detail("youtube-video");
+    online.item.mediaKind = "video";
+
+    expect(musicReviewVideoPath(video, bindings)).toBe("/Music/album/song.flac");
+    expect(musicReviewVideoPath(video, [])).toBeNull();
+    expect(musicReviewVideoPath(detail("local-file"), bindings)).toBeNull();
+    expect(musicReviewVideoPath(online, bindings)).toBeNull();
   });
 
   it("resolves scanner-detected sidecar artwork for review playback", () => {

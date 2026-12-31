@@ -1,10 +1,9 @@
 import { NativeFocusClient, reportIdleOverlayVisible, type FocusControlScope } from "$lib/api/focus";
 import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
-import { FOCUS_VISUAL_INTERVAL_MS, focusDisplayElapsedSeconds, focusDisplayRemainingSeconds, focusNeedsVisualClock, focusPausedPulseAmount, focusSnapshotAgeMs, mergeFocusRailSegments, type FocusIntent, type FocusProjection } from "$lib/pomodoro/native-focus";
+import { FOCUS_EXTENSION_SECONDS, FOCUS_VISUAL_INTERVAL_MS, focusDisplayElapsedSeconds, focusDisplayRemainingSeconds, focusNeedsVisualClock, focusPausedPulseAmount, focusSnapshotAgeMs, mergeFocusRailSegments, type FocusIntent, type FocusProjection, type FocusTakeoverStep } from "$lib/pomodoro/native-focus";
 import { DEFAULT_POMODORO_CONFIG, type PomodoroConfig } from "$lib/pomodoro/rhythm";
 import type { PersistedSegment } from "$lib/calendar/types";
 
-const FOCUS_EXTENSION_SECONDS = 180;
 let projection = $state.raw<FocusProjection | null>(null);
 let segments = $state.raw<PersistedSegment[]>([]);
 let segmentVersion = $state(0);
@@ -97,12 +96,7 @@ export function getPomodoro() {
       return isActive() && snapshot?.segment?.phase === "focus" && !snapshot.focusExtensionUsed
         && (snapshot.mode === "running" || snapshot.mode === "manual_pause");
     },
-    get canPauseResume() {
-      const snapshot = projection?.snapshot;
-      return isActive() && snapshot?.segment?.phase === "focus" && (snapshot.mode === "running" || snapshot.mode === "manual_pause");
-    },
     get pausedPulseAmount() { return projection?.snapshot?.mode === "manual_pause" ? focusPausedPulseAmount(visualNow) : 0; },
-    get formattedTime() { const seconds = remainingSeconds(); return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`; },
     get activeOccurrenceId() { return isActive() ? projection?.snapshot?.run?.occurrenceId ?? null : null; },
     get activeRunId() { return isActive() ? projection?.snapshot?.run?.id ?? null : null; },
     async setAutomaticAdmissionSuppressed(suppressed: boolean) {
@@ -160,6 +154,9 @@ export function getPomodoro() {
     pause() { dispatch({ kind: "pause" }); },
     start() { dispatch({ kind: projection?.snapshot?.mode === "manual_pause" ? "resume" : "advance" }); },
     skip() { dispatch({ kind: "advance" }); },
+    stop() { dispatch({ kind: "stop" }); },
+    /** Continues here the run that another device left when its application quit. */
+    async takeOver(runId: string, step: FocusTakeoverStep) { await command({ kind: "take_over", runId, step }); },
     addFocusTime(seconds: number = FOCUS_EXTENSION_SECONDS) { dispatch({ kind: "extend_focus", seconds }); },
     /** Subscribe and read the startup projection once; native execution reconciles orphans on its own tick. */
     async cleanupOrphans() { await client.initialize(); },

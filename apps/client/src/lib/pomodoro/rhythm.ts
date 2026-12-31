@@ -1,16 +1,19 @@
+import rhythmLimits from "./rhythm-limits.json";
+
 export type PomodoroBreakPhase = "short_break" | "long_break";
 export type PomodoroPhase = "focus" | PomodoroBreakPhase;
 export type PomodoroRhythmSource = "preset" | "custom";
 export type PomodoroPresetKey = "adaptive" | "creative" | "balanced" | "deep" | "extended";
 
-export const MIN_FOCUS_MINUTES = 1;
-export const MAX_FOCUS_MINUTES = 120;
-export const MIN_SHORT_BREAK_MINUTES = 1;
-export const MAX_SHORT_BREAK_MINUTES = 30;
-export const MIN_LONG_BREAK_MINUTES = 1;
-export const MAX_LONG_BREAK_MINUTES = 60;
-export const MIN_RHYTHM_POSITIONS = 1;
-export const MAX_RHYTHM_POSITIONS = 12;
+// `ganbaru_pomodoro` validates saved rhythms with the same table.
+export const MIN_FOCUS_MINUTES = rhythmLimits.focusMinutes.min;
+export const MAX_FOCUS_MINUTES = rhythmLimits.focusMinutes.max;
+export const MIN_SHORT_BREAK_MINUTES = rhythmLimits.shortBreakMinutes.min;
+export const MAX_SHORT_BREAK_MINUTES = rhythmLimits.shortBreakMinutes.max;
+export const MIN_LONG_BREAK_MINUTES = rhythmLimits.longBreakMinutes.min;
+export const MAX_LONG_BREAK_MINUTES = rhythmLimits.longBreakMinutes.max;
+export const MIN_RHYTHM_POSITIONS = rhythmLimits.rhythmPositions.min;
+export const MAX_RHYTHM_POSITIONS = rhythmLimits.rhythmPositions.max;
 
 export interface CountPomodoroRhythm {
   kind: "count";

@@ -145,7 +145,8 @@ impl PreparedArchive {
             source_uid: &row.source_uid, visibility: &row.visibility, priority: row.priority, geo_lat: row.geo_lat, geo_lng: row.geo_lng,
             sequence: row.sequence, guest_can_modify: row.guest_can_modify, guest_can_invite_others: row.guest_can_invite_others,
             guest_can_see_other_guests: row.guest_can_see_other_guests, created_at: &row.created_at, updated_at: &row.updated_at,
-            icalendar_component_id: &row.icalendar_component_id, local_rsvp_status: &row.local_rsvp_status, meeting_enabled: row.meeting_enabled
+            icalendar_component_id: &row.icalendar_component_id, local_rsvp_status: &row.local_rsvp_status, meeting_enabled: row.meeting_enabled,
+            music_output_device: &row.music_output_device
         });
         let id = &row.id;
         for row in &self.metadata.preservation.objects {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import {
@@ -37,6 +37,7 @@
     activeHighlight = "accent",
     touch = TOUCH_PICKERS,
     onSelect,
+    onActiveDateChange,
     onCancel,
   }: {
     selectedDate: string;
@@ -52,6 +53,8 @@
     /** Touch-size presentation: square days that fill the width, and touch-height month arrows. */
     touch?: boolean;
     onSelect: (dateStr: string, source?: "keyboard" | "pointer") => void;
+    /** Reports the highlighted day, at first and each time the arrow keys, a month change, or a pick moves it. */
+    onActiveDateChange?: (dateStr: string) => void;
     onCancel?: (source?: "keyboard" | "pointer") => void;
   } = $props();
 
@@ -190,6 +193,11 @@
     month = nextParts.month;
     yearPageStart = nextParts.year - 4;
     pickerMode = "days";
+  });
+
+  $effect(() => {
+    const date = activeDateStr;
+    untrack(() => onActiveDateChange?.(date));
   });
 
   onMount(() => {
@@ -529,7 +537,7 @@
 
 <div bind:this={pickerEl}>
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="mb-1 flex items-center justify-between" onwheel={handleWheel}>
+<div data-picker-header class="mb-1 flex items-center justify-between" onwheel={handleWheel}>
   {#if pickerMode === "days"}
     <button
       onclick={prevMonth}

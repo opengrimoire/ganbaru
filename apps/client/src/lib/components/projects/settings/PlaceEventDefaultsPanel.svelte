@@ -14,13 +14,14 @@
     eventDefaultsForPlace,
     type EventDefaultsTarget,
   } from "$lib/projects/event-defaults";
+  import { createEventDefaultColor } from "$lib/projects/settings/event-default-color.svelte";
   import { createEventDefaultMusic } from "$lib/projects/settings/event-default-music.svelte";
   import {
     eventDefaultFieldsFromDraft,
     eventDefaultsDraft,
     eventDefaultsDraftDirty,
   } from "$lib/projects/settings/project-draft";
-  import type { EventDefaultValues } from "$lib/projects/types";
+  import type { EventDefaultFields, EventDefaultValues } from "$lib/projects/types";
   import { useProjects } from "$lib/stores/projects.svelte";
   import EventDefaultsForm from "./EventDefaultsForm.svelte";
 
@@ -29,11 +30,14 @@
     title,
     onClose,
     onDirtyChange,
+    onOpenIdleSettings,
   }: {
     place: Exclude<EventDefaultsTarget, { kind: "project" }>;
     title: string;
     onClose: () => void;
     onDirtyChange: (dirty: boolean) => void;
+    /** Opens the global idle settings, where the host can show them. */
+    onOpenIdleSettings?: () => void;
   } = $props();
 
   type SaveState = { phase: "idle" } | { phase: "saving" } | { phase: "failed"; error: string };
@@ -45,13 +49,16 @@
     owner: () => eventDefaultMusicOwner(place),
   });
 
+  const color = createEventDefaultColor(() => place);
+
   const saved = $derived(eventDefaultsForPlace(projects, place) ?? EMPTY_EVENT_DEFAULTS);
   /** The saved defaults the draft was opened with. */
   let loaded = $state.raw<EventDefaultValues>(untrack(() => saved));
   let draft = $state(eventDefaultsDraft(untrack(() => saved)));
   let saveState = $state.raw<SaveState>({ phase: "idle" });
 
-  const dirty = $derived(eventDefaultsDraftDirty(loaded, draft) || music.dirty);
+  const sharedDirty = $derived(eventDefaultsDraftDirty(loaded, draft) || music.dirty);
+  const dirty = $derived(sharedDirty || color.dirty);
 
   void untrack(() => music.load());
 
@@ -61,6 +68,7 @@
     const next = saved;
     untrack(() => {
       loadDraft(next);
+      color.load();
       void music.load();
     });
   });
@@ -85,7 +93,22 @@
     if (saveState.phase === "saving") return;
     loadDraft(saved);
     music.discard();
+    color.discard();
     saveState = { phase: "idle" };
+  }
+
+  /** Saves the shared defaults and the playlists; the event color is saved apart, as a preference of the viewer. */
+  async function saveSharedDefaults(fields: EventDefaultFields): Promise<void> {
+    const savedAssignments = music.dirty ? completeMusicAssignmentDrafts(music.assignments) : null;
+    await projects.saveEventDefaults({
+      ...fields,
+      groupId: place.kind === "group" ? place.id : null,
+      ...(savedAssignments && {
+        musicAssignments: persistedMusicAssignmentDrafts(savedAssignments),
+        musicAssignmentsUpdatedAt: Date.now(),
+      }),
+    });
+    if (savedAssignments) music.markSaved(savedAssignments);
   }
 
   async function save(): Promise<void> {
@@ -95,23 +118,15 @@
       saveState = { phase: "failed", error: t("projects.settings.invalidDuration") };
       return;
     }
-    const savedAssignments = music.dirty ? completeMusicAssignmentDrafts(music.assignments) : null;
     saveState = { phase: "saving" };
     try {
-      await projects.saveEventDefaults({
-        ...fields.value,
-        groupId: place.kind === "group" ? place.id : null,
-        ...(savedAssignments && {
-          musicAssignments: persistedMusicAssignmentDrafts(savedAssignments),
-          musicAssignmentsUpdatedAt: Date.now(),
-        }),
-      });
+      if (sharedDirty) await saveSharedDefaults(fields.value);
     } catch (error) {
       console.error("save event defaults failed", error);
       saveState = { phase: "failed", error: userErrorMessage(error, t("projects.settings.defaultsSaveFailed")) };
       return;
     }
-    if (savedAssignments) music.markSaved(savedAssignments);
+    color.save();
     loadDraft(saved);
     saveState = { phase: "idle" };
   }
@@ -126,6 +141,9 @@
   {title}
   savedPreset={loaded.defaultPomodoroPresetKey}
   {music}
+  {color}
+  {place}
+  {onOpenIdleSettings}
   onDiscard={discard}
   {onClose}
   onSave={() => { void save(); }}

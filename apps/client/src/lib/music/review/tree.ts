@@ -15,6 +15,7 @@ export interface MusicReviewTreeNode {
   /** A heading only groups folders by where they come from: it cannot be selected and the search skips its name. */
   kind: "heading" | "folder";
   name: string;
+  /** The tracks at any depth, each one once also when several folders below hold it. */
   itemIds: string[];
   directItems: MusicItemListEntry[];
   children: MusicReviewTreeNode[];
@@ -22,7 +23,8 @@ export interface MusicReviewTreeNode {
 
 export type MusicReviewTreeRow =
   | { kind: "folder"; depth: number; node: MusicReviewTreeNode }
-  | { kind: "item"; depth: number; item: MusicItemListEntry };
+  /** `folderId` tells apart the rows of a track that several online playlists hold. */
+  | { kind: "item"; depth: number; item: MusicItemListEntry; folderId: string };
 
 export interface MusicReviewTreeSearchResult {
   rows: MusicReviewTreeRow[];
@@ -66,6 +68,10 @@ function freezeFolders(nodes: Iterable<MutableNode>): MusicReviewTreeNode[] {
     .map((node) => freezeFolder(node));
 }
 
+function uniqueItemIds(directItems: readonly MusicItemListEntry[], children: readonly { itemIds: readonly string[] }[]): string[] {
+  return [...new Set([...directItems.map((item) => item.id), ...children.flatMap((child) => child.itemIds)])];
+}
+
 function freezeFolder(node: MutableNode): MusicReviewTreeNode {
   const children = freezeFolders(node.children.values());
   const directItems = [...node.directItems].sort((left, right) => reviewTreeCollator.compare(left.title, right.title));
@@ -75,19 +81,20 @@ function freezeFolder(node: MutableNode): MusicReviewTreeNode {
     name: node.name,
     directItems,
     children,
-    itemIds: [...directItems.map((item) => item.id), ...children.flatMap((child) => child.itemIds)],
+    itemIds: uniqueItemIds(directItems, children),
   };
 }
 
 function heading(id: string, name: string, children: MusicReviewTreeNode[]): MusicReviewTreeNode[] {
   if (children.length === 0) return [];
-  return [{ id, kind: "heading", name, directItems: [], children, itemIds: children.flatMap((child) => child.itemIds) }];
+  return [{ id, kind: "heading", name, directItems: [], children, itemIds: uniqueItemIds([], children) }];
 }
 
 /**
  * Projects review items into one heading per device with its local folders, then the local files of no listed folder,
- * then the online services under their own heading. Every track has one place, so a folder linked on several devices
- * shows under this device, or under the first other device when this one has no folder for it.
+ * then the online services under their own heading. A local track has one place, so a folder linked on several devices
+ * shows under this device, or under the first other device when this one has no folder for it. An online track shows
+ * in every added playlist that holds it, or beside the playlists of its service when none does.
  */
 export function buildMusicReviewTree(
   items: readonly MusicItemListEntry[],
@@ -105,15 +112,26 @@ export function buildMusicReviewTree(
     return { ...device, folders };
   });
   const unlinked = folder("review-folder:unlinked", names.unlinkedFiles);
-  const services = ONLINE_SOURCE_SERVICES.map(({ itemKind, sourceType }) => ({
+  const services = ONLINE_SOURCE_SERVICES.map(({ itemKind, collectionKind, sourceType }) => ({
     itemKind,
-    sourceType,
+    playlists: new Map(collections
+      .filter(({ kind }) => kind === collectionKind)
+      .map(({ id, name }) => [id, folder(`review-playlist:${id}`, name)])),
     node: folder(`review-service:${sourceType}`, names[sourceType]),
   }));
   for (const item of items) {
     const service = services.find(({ itemKind }) => itemKind === item.sourceKind);
     if (service) {
-      service.node.directItems.push(item);
+      const { node, playlists } = service;
+      let placed = false;
+      for (const collectionId of new Set(item.sourceCollectionIds)) {
+        const playlist = playlists.get(collectionId);
+        if (!playlist) continue;
+        playlist.directItems.push(item);
+        node.children.set(collectionId, playlist);
+        placed = true;
+      }
+      if (!placed) node.directItems.push(item);
       continue;
     }
     let parent = roots.get(item.localRootId ?? "") ?? unlinked;
@@ -138,22 +156,53 @@ export function buildMusicReviewTree(
   ];
 }
 
-/** Returns tracks in the same folder-first, title-sorted order shown by the review tree. */
-export function musicReviewTreeItems(nodes: readonly MusicReviewTreeNode[]): MusicItemListEntry[] {
-  const ordered: MusicItemListEntry[] = [];
-  const visit = (entries: readonly MusicReviewTreeNode[]): void => {
-    for (const node of entries) {
-      ordered.push(...node.directItems);
-      visit(node.children);
-    }
-  };
-  visit(nodes);
-  return ordered;
+/** Returns the path from the root to the first node that `matches`, looking only under nodes that hold the track. */
+function reviewTreePath(
+  nodes: readonly MusicReviewTreeNode[],
+  itemId: string,
+  matches: (node: MusicReviewTreeNode) => boolean,
+): MusicReviewTreeNode[] {
+  for (const node of nodes) {
+    if (!node.itemIds.includes(itemId)) continue;
+    if (matches(node)) return [node];
+    const childPath = reviewTreePath(node.children, itemId, matches);
+    if (childPath.length > 0) return [node, ...childPath];
+  }
+  return [];
 }
 
-/** Returns track ids in the same folder-first, title-sorted order shown by the review tree. */
-export function musicReviewTreeItemIds(nodes: readonly MusicReviewTreeNode[]): string[] {
-  return musicReviewTreeItems(nodes).map((item) => item.id);
+function holdsDirectly(node: MusicReviewTreeNode, itemId: string): boolean {
+  return node.directItems.some((item) => item.id === itemId);
+}
+
+/**
+ * Returns every track once, in the order shown by the review tree. A track of several playlists has its place in
+ * `folderId` when that folder holds it, so that review goes on inside the playlist the user opened, and otherwise in
+ * the first folder that holds it.
+ */
+export function musicReviewTreeItems(
+  nodes: readonly MusicReviewTreeNode[],
+  folderId: string | null = null,
+): MusicItemListEntry[] {
+  const inFolder = new Set<string>();
+  const ordered = new Map<string, MusicItemListEntry>();
+  const visit = (entries: readonly MusicReviewTreeNode[], onItem: (item: MusicItemListEntry, node: MusicReviewTreeNode) => void): void => {
+    for (const node of entries) {
+      for (const item of node.directItems) onItem(item, node);
+      visit(node.children, onItem);
+    }
+  };
+  if (folderId !== null) visit(nodes, (item, node) => { if (node.id === folderId) inFolder.add(item.id); });
+  visit(nodes, (item, node) => {
+    if (ordered.has(item.id) || (inFolder.has(item.id) && node.id !== folderId)) return;
+    ordered.set(item.id, item);
+  });
+  return [...ordered.values()];
+}
+
+/** Returns the ids of {@link musicReviewTreeItems}. */
+export function musicReviewTreeItemIds(nodes: readonly MusicReviewTreeNode[], folderId: string | null = null): string[] {
+  return musicReviewTreeItems(nodes, folderId).map((item) => item.id);
 }
 
 /** Selects the first pending track in visible tree order, falling back to the first reviewed track. */
@@ -167,13 +216,14 @@ export function musicUnreviewedItemCount(items: readonly MusicItemListEntry[]): 
   return new Set(items.filter((item) => item.reviewState === "unreviewed").map((item) => item.id)).size;
 }
 
-/** Finds the next unreviewed track in tree order, wrapping once and honoring session skips. */
+/** Finds the next unreviewed track in the order from `folderId`, wrapping once and honoring session skips. */
 export function nextPendingMusicReviewTreeItemId(
   nodes: readonly MusicReviewTreeNode[],
   currentItemId: string,
   skippedItemIds: ReadonlySet<string>,
+  folderId: string | null = null,
 ): string | null {
-  const ordered = musicReviewTreeItems(nodes);
+  const ordered = musicReviewTreeItems(nodes, folderId);
   const currentIndex = ordered.findIndex((item) => item.id === currentItemId);
   for (let offset = 1; offset <= ordered.length; offset += 1) {
     const index = currentIndex >= 0 ? (currentIndex + offset) % ordered.length : offset - 1;
@@ -188,13 +238,14 @@ export function nextPendingMusicReviewTreeItemId(
 export function nextPendingMusicReviewSelectionItemId(
   nodes: readonly MusicReviewTreeNode[],
   selectedItemIds: ReadonlySet<string>,
+  folderId: string | null = null,
 ): string | null {
-  const orderedIds = musicReviewTreeItemIds(nodes);
+  const orderedIds = musicReviewTreeItemIds(nodes, folderId);
   let anchorId = "";
   for (const itemId of orderedIds) {
     if (selectedItemIds.has(itemId)) anchorId = itemId;
   }
-  return nextPendingMusicReviewTreeItemId(nodes, anchorId, selectedItemIds);
+  return nextPendingMusicReviewTreeItemId(nodes, anchorId, selectedItemIds, folderId);
 }
 
 /** Summarizes a tree selection without repeating descendant folder names. */
@@ -222,7 +273,7 @@ export function summarizeMusicReviewTreeSelection(
   collectFolders(tree, false);
 
   const itemsById = new Map(items.map((item) => [item.id, item]));
-  const standaloneTrackLabels = tree.flatMap((node) => node.itemIds)
+  const standaloneTrackLabels = musicReviewTreeItemIds(tree)
     .filter((itemId) => selectedItemIds.has(itemId) && !coveredItemIds.has(itemId))
     .flatMap((itemId) => {
       const item = itemsById.get(itemId);
@@ -269,17 +320,19 @@ export function musicReviewTreeFullySelectedFolderIds(
   return ids;
 }
 
-/** Returns the root-to-leaf folder path containing one review item. */
+/**
+ * Returns the root-to-leaf folder path that ends in the folder where one review item has its place, which is
+ * `folderId` when that folder holds the item.
+ */
 export function musicReviewTreeAncestorFolderIds(
   nodes: readonly MusicReviewTreeNode[],
   itemId: string,
+  folderId: string | null = null,
 ): string[] {
-  for (const node of nodes) {
-    if (!node.itemIds.includes(itemId)) continue;
-    const childPath = musicReviewTreeAncestorFolderIds(node.children, itemId);
-    return [node.id, ...childPath];
-  }
-  return [];
+  const opened = folderId === null ? []
+    : reviewTreePath(nodes, itemId, (node) => node.id === folderId && holdsDirectly(node, itemId));
+  const path = opened.length > 0 ? opened : reviewTreePath(nodes, itemId, (node) => holdsDirectly(node, itemId));
+  return path.map((node) => node.id);
 }
 
 /** Centers an active row only when it is outside the visible tree viewport. */
@@ -303,7 +356,7 @@ export function flattenMusicReviewTree(
   for (const node of nodes) {
     rows.push({ kind: "folder", depth, node });
     if (!expandedIds.has(node.id)) continue;
-    rows.push(...node.directItems.map((item) => ({ kind: "item" as const, depth: depth + 1, item })));
+    rows.push(...node.directItems.map((item) => ({ kind: "item" as const, depth: depth + 1, item, folderId: node.id })));
     rows.push(...flattenMusicReviewTree(node.children, expandedIds, depth + 1));
   }
   return rows;
@@ -335,13 +388,23 @@ function reviewTreeNameMatches(node: MusicReviewTreeNode, query: string): boolea
   return node.kind === "folder" && node.name.toLocaleLowerCase().includes(query);
 }
 
-function reviewTreeMatchCount(node: MusicReviewTreeNode, query: string): number {
-  return Number(reviewTreeNameMatches(node, query))
-    + node.directItems.filter((item) => reviewTreeItemMatches(item, query)).length
-    + node.children.reduce((total, child) => total + reviewTreeMatchCount(child, query), 0);
+/** Counts matching folders and tracks, each track once however many playlists hold it. */
+function reviewTreeMatchCount(nodes: readonly MusicReviewTreeNode[], query: string): number {
+  const itemIds = new Set<string>();
+  let folderCount = 0;
+  const visit = (node: MusicReviewTreeNode): void => {
+    if (reviewTreeNameMatches(node, query)) folderCount += 1;
+    for (const item of node.directItems) {
+      if (reviewTreeItemMatches(item, query)) itemIds.add(item.id);
+    }
+    node.children.forEach(visit);
+  };
+  nodes.forEach(visit);
+  return folderCount + itemIds.size;
 }
 
-interface ReviewTreeNodeSearchResult extends MusicReviewTreeSearchResult {
+interface ReviewTreeNodeSearchResult {
+  rows: MusicReviewTreeRow[];
   itemIds: readonly string[];
 }
 
@@ -355,8 +418,6 @@ function searchReviewTreeNode(
     recordWholeFolderMatches(node, matchingItemIds);
     return {
       rows: flattenMusicReviewTree([node], musicReviewTreeFolderIds([node]), depth),
-      matchCount: reviewTreeMatchCount(node, query),
-      matchingItemIds,
       itemIds: node.itemIds,
     };
   }
@@ -365,22 +426,16 @@ function searchReviewTreeNode(
   const childResults = node.children.map((child) => searchReviewTreeNode(child, query, depth + 1, matchingItemIds));
   const matchingChildren = childResults.filter((result) => result.rows.length > 0);
   if (matchingItems.length === 0 && matchingChildren.length === 0) {
-    return { rows: [], matchCount: 0, matchingItemIds, itemIds: [] };
+    return { rows: [], itemIds: [] };
   }
-  const itemIds = [
-    ...matchingItems.map((item) => item.id),
-    ...matchingChildren.flatMap((result) => result.itemIds),
-  ];
+  const itemIds = uniqueItemIds(matchingItems, matchingChildren);
   matchingItemIds.set(node.id, itemIds);
   return {
     rows: [
       { kind: "folder", depth, node },
-      ...matchingItems.map((item) => ({ kind: "item" as const, depth: depth + 1, item })),
+      ...matchingItems.map((item) => ({ kind: "item" as const, depth: depth + 1, item, folderId: node.id })),
       ...matchingChildren.flatMap((result) => result.rows),
     ],
-    matchCount: matchingItems.length
-      + matchingChildren.reduce((total, result) => total + result.matchCount, 0),
-    matchingItemIds,
     itemIds,
   };
 }
@@ -396,7 +451,7 @@ export function searchMusicReviewTree(
   const results = nodes.map((node) => searchReviewTreeNode(node, query, 0, matchingItemIds));
   return {
     rows: results.flatMap((result) => result.rows),
-    matchCount: results.reduce((total, result) => total + result.matchCount, 0),
+    matchCount: reviewTreeMatchCount(nodes, query),
     matchingItemIds,
   };
 }

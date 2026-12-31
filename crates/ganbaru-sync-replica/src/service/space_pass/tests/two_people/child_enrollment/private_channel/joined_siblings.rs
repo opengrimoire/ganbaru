@@ -5,6 +5,7 @@
 //! enrolls.
 
 use super::*;
+use crate::service::space_pass::tests::two_people::rejoin::remove_bob;
 
 /// The name a second computer of Bob's runs under.
 const SIBLING: &str = "bob-tower";
@@ -150,6 +151,73 @@ fn a_joined_project_and_conversation_reach_a_computer_enrolled_before() {
 #[test]
 fn a_joined_project_and_conversation_reach_a_device_enrolled_later_without_the_person_key() {
     block_on(|| reaches_every_device_of_a_joiner(false, false));
+}
+
+/// Alice removes Bob from the project and invites him again, and he accepts on his desktop.
+/// His second computer comes back with him, whether it ran while he was out, when it drops its
+/// copy, or was offline throughout and still holds the copy of the first join.
+async fn returns_with_its_person(offline: bool) {
+    let relay = start_relay().await;
+    let network = Network::default();
+    let (inviter, mut bob, _) = joined_with_folder(&network, &relay).await;
+    let alice = &inviter.alice;
+    let project = inviter.space();
+    let sibling = link_sibling(&network, &bob, false).await;
+    let joined = settle_sibling(alice, &bob, &sibling, || async {
+        writes_in(&sibling, project).await && sibling.count("projects", "shared").await == 1
+    })
+    .await;
+    assert!(joined, "the sibling joins the project");
+
+    remove_bob(&inviter, &bob).await;
+    if offline {
+        settle_until(
+            alice,
+            &bob,
+            "Bob's desktop dropping the project",
+            || async { bob.device.count("projects", "shared").await == 0 },
+        )
+        .await;
+        assert_eq!(sibling.count("projects", "shared").await, 1);
+    } else {
+        let dropped = settle_sibling(alice, &bob, &sibling, || async {
+            sibling.count("projects", "shared").await == 0
+                && bob.device.count("projects", "shared").await == 0
+        })
+        .await;
+        assert!(dropped, "both computers drop the project");
+    }
+    alice.device.add_task("shared", "task-while-out", 0).await;
+    join(&inviter, &mut bob, &relay, Capabilities::ALL).await;
+
+    let returned = settle_sibling(alice, &bob, &sibling, || async {
+        alice_holds_live(alice, project, sibling.id()).await
+            && writes_in(&sibling, project).await
+            && sibling.count("project_tasks", "task-while-out").await == 1
+    })
+    .await;
+    assert!(
+        returned,
+        "the sibling returns: spaces {:?}",
+        sibling.runtime.space_statuses(),
+    );
+    sibling.add_task("shared", "task-from-tower", 1).await;
+    let written = settle_sibling(alice, &bob, &sibling, || async {
+        alice.device.count("project_tasks", "task-from-tower").await == 1
+            && bob.device.count("project_tasks", "task-from-tower").await == 1
+    })
+    .await;
+    assert!(written, "the returned sibling's task reaches both people");
+}
+
+#[test]
+fn a_computer_that_dropped_the_project_returns_with_its_person() {
+    block_on(|| returns_with_its_person(false));
+}
+
+#[test]
+fn a_computer_that_was_offline_for_the_removal_returns_with_its_person() {
+    block_on(|| returns_with_its_person(true));
 }
 
 /// A computer Bob removes from his personal log before it enrolls never enters the project he

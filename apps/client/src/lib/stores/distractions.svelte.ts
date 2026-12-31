@@ -1,27 +1,19 @@
 import {
+  DEFAULT_DISTRACTIONS_CONFIG,
   isProtectedDistractionsDesktopAppName,
-  distractionsLimitEntrySourceKeys,
-  normalizeDistractionsAppName,
-  normalizeDistractionsConfig,
-  normalizeDistractionsCustomCategoryName,
-  normalizeDistractionsDesktopAppMatchNames,
-  normalizeDistractionsLimitEntryColor,
-  normalizeDistractionsLimitEntryName,
-  normalizeDistractionsMobilePackage,
-  normalizeDistractionsUsageLimitName,
-  normalizeDistractionsHost,
-  parseDistractionsHosts,
   distractionsEditProblem,
   type DistractionsEditProblem,
+  type DistractionsAppPlatform,
   type DistractionsAppRule,
   type DistractionsCategoryId,
   type DistractionsCategoryRule,
   type DistractionsConfig,
   type DistractionsCustomCategory,
+  type DistractionsLimitPeriod,
   type DistractionsDesktopConfig,
   type DistractionsHostList,
   type DistractionsHostRule,
-  type DistractionsLimitEntry,
+  type DistractionsListedApp,
   type DistractionsMobileAppRule,
   type DistractionsMobileConfig,
   type DistractionsMode,
@@ -31,7 +23,9 @@ import {
   type DistractionsUsageLimit,
 } from "$lib/distractions";
 import {
+  addDistractionsCategoryLimits,
   addDistractionsDesktopApp,
+  addDistractionsExceptionApps,
   addDistractionsHosts,
   addDistractionsMobileApp,
   loadDistractionsRules,
@@ -41,8 +35,8 @@ import {
   saveDistractionsUsageLimit,
   setDistractionsRuleEnabled,
   setDistractionsRulesMode,
+  type DistractionsCategoryLimitDraft,
   type DistractionsUsageLimitDraft,
-  type DistractionsUsageLimitEntryDraft,
 } from "$lib/api/distractions";
 import { listenSyncApplied } from "$lib/api/sync";
 import { publishMobileDistractionsConfig } from "$lib/scheduling/mobile-distractions";
@@ -58,38 +52,23 @@ const RULES_SYNC_TABLES: ReadonlySet<string> = new Set([
   "distractions_rules",
   "distractions_settings",
   "distractions_category_rules",
+  "distractions_app_category_rules",
+  "distractions_app_list_rules",
   "distractions_custom_categories",
   "distractions_host_rules",
   "distractions_app_rules",
   "distractions_usage_limits",
   "distractions_usage_limit_entries",
+  "distractions_usage_limit_categories",
 ]);
 
-export type AddDistractionsCustomCategoryResult =
-  | "added"
-  | "invalid-name"
-  | "invalid-hosts"
-  | "duplicate-name";
+/** An own copy of the defaults: reactive state cannot wrap the frozen shared object. */
+function defaultRules(): DistractionsConfig {
+  return structuredClone(DEFAULT_DISTRACTIONS_CONFIG);
+}
 
-export type UpdateDistractionsCustomCategoryResult =
-  | "updated"
-  | "missing"
-  | "invalid-name"
-  | "invalid-hosts"
-  | "duplicate-name";
-
-export type SaveDistractionsUsageLimitResult =
-  | "saved"
-  | "missing"
-  | "invalid-name"
-  | "invalid-minutes"
-  | "invalid-budget"
-  | "invalid-sources"
-  | "duplicate-source"
-  | "protected-source";
-
-let config = $state<DistractionsConfig>(normalizeDistractionsConfig(undefined));
-/** Why the latest rule edit was not saved; the next saved edit clears it. */
+let config = $state<DistractionsConfig>(defaultRules());
+/** Why the latest rule edit without an open form was not saved; the next saved edit clears it. */
 let editProblem = $state<DistractionsEditProblem | null>(null);
 
 /** Edits and reloads run one at a time, in the order they were made. */
@@ -140,6 +119,36 @@ function edit(next: DistractionsConfig | null, run: () => Promise<DistractionsRu
   });
 }
 
+/**
+ * Store what a form submits and answer the form, which stays open on a refusal or failure. The rules appear once the
+ * native command has normalized them.
+ *
+ * @returns Why the edit was not saved, or `null` when it was.
+ */
+function submit(run: () => Promise<DistractionsRulesEditOutcome>): Promise<DistractionsEditProblem | null> {
+  editGeneration += 1;
+  const generation = editGeneration;
+  const answer = queue.then(async (): Promise<DistractionsEditProblem | null> => {
+    let problem: DistractionsEditProblem | null = { kind: "failed" };
+    try {
+      const outcome = await run();
+      problem = distractionsEditProblem(outcome);
+      if (outcome.status === "saved") {
+        editProblem = null;
+        ruleChanges.publish([RULES_CHANGE_KEY]);
+        if (generation === editGeneration) config = outcome.config;
+        return null;
+      }
+    } catch (error) {
+      console.warn("Distractions rule could not be saved", error);
+    }
+    if (generation === editGeneration) await reloadRules();
+    return problem;
+  });
+  queue = answer.then(() => undefined);
+  return answer;
+}
+
 function update(partial: Partial<DistractionsConfig>, run: () => Promise<DistractionsRulesEditOutcome>): void {
   edit({ ...config, ...partial }, run);
 }
@@ -182,13 +191,8 @@ function hostListKey(list: DistractionsHostList): "blockedHosts" | "exceptionHos
   return list === "exception" ? "exceptionHosts" : "allowedHosts";
 }
 
-function addHostsText(list: DistractionsHostList, text: string): boolean {
-  const key = hostListKey(list);
-  const merged = mergeHosts(config[key], text);
-  if (!merged) return false;
-  const hosts = parseDistractionsHosts(text);
-  update({ [key]: merged }, () => addDistractionsHosts(list, hosts));
-  return true;
+function addHostsText(list: DistractionsHostList, text: string): Promise<DistractionsEditProblem | null> {
+  return submit(() => addDistractionsHosts(list, [text]));
 }
 
 function removeListedHost(list: DistractionsHostList, host: string): void {
@@ -221,22 +225,6 @@ function startRulesListeners(): void {
 startRulesListeners();
 queueReload();
 
-function mergeHosts(
-  existingHosts: readonly DistractionsHostRule[],
-  input: string,
-): DistractionsHostRule[] | null {
-  const hosts = parseDistractionsHosts(input);
-  if (hosts.length === 0) return null;
-  const seen = new Set(existingHosts.map((rule) => rule.host));
-  const merged = [...existingHosts];
-  for (const host of hosts) {
-    if (seen.has(host)) continue;
-    seen.add(host);
-    merged.push({ host, enabled: true });
-  }
-  return merged;
-}
-
 function removeHost(
   existingHosts: readonly DistractionsHostRule[],
   host: string,
@@ -250,49 +238,6 @@ function setHostEnabled(
   enabled: boolean,
 ): DistractionsHostRule[] {
   return existingHosts.map((rule) => rule.host === host ? { ...rule, enabled } : rule);
-}
-
-function appRuleKey(name: string): string {
-  return name.toLowerCase();
-}
-
-interface DistractionsAppRuleInput {
-  name: string;
-  matchNames?: readonly string[];
-}
-
-function appRuleFromInput(
-  input: string | DistractionsAppRuleInput,
-): DistractionsAppRule | null {
-  const name = normalizeDistractionsAppName(typeof input === "string" ? input : input.name);
-  if (!name || isProtectedDistractionsDesktopAppName(name)) return null;
-  const seen = new Set<string>();
-  const matchNames: string[] = [];
-  const rawMatchNames = typeof input === "string" ? [name] : [name, ...(input.matchNames ?? [])];
-  for (const rawMatchName of rawMatchNames) {
-    const matchName = normalizeDistractionsAppName(rawMatchName);
-    if (!matchName || isProtectedDistractionsDesktopAppName(matchName)) continue;
-    const key = appRuleKey(matchName);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    matchNames.push(matchName);
-  }
-  return {
-    identity: appRuleKey(name),
-    name,
-    enabled: true,
-    matchNames: matchNames.length > 0 ? matchNames : [name],
-  };
-}
-
-function mergeApps(
-  existingApps: readonly DistractionsAppRule[],
-  input: string | DistractionsAppRuleInput,
-): DistractionsAppRule[] | null {
-  const rule = appRuleFromInput(input);
-  if (!rule) return null;
-  if (existingApps.some((existing) => existing.identity === rule.identity)) return existingApps.slice();
-  return [...existingApps, rule];
 }
 
 function removeApp(
@@ -333,124 +278,6 @@ function removeCustomCategory(
   return customCategories.filter((customCategory) => customCategory.id !== id);
 }
 
-function isDuplicateCustomCategoryName(name: string, currentId: string | null): boolean {
-  const normalizedName = name.toLowerCase();
-  return config.customCategoryStacks.some((customCategory) => (
-    customCategory.id !== currentId && customCategory.name.toLowerCase() === normalizedName
-  ));
-}
-
-function normalizeUsageLimitEntryId(value: string): string | null {
-  const id = value.trim();
-  if (!/^[a-z0-9][a-z0-9_-]{0,79}$/i.test(id)) return null;
-  return id;
-}
-
-function websiteDisplayName(host: string): string {
-  const firstLabel = host.replace(/^www\./, "").split(".", 1)[0] ?? host;
-  if (!firstLabel) return host;
-  return `${firstLabel.charAt(0).toUpperCase()}${firstLabel.slice(1)}`;
-}
-
-function derivedEntryName(entry: DistractionsLimitEntry): string {
-  return entry.name
-    ?? entry.mobileAppName
-    ?? entry.desktopAppName
-    ?? (entry.websiteHost ? websiteDisplayName(entry.websiteHost) : "Daily limit");
-}
-
-function normalizeLimitDraftEntry(
-  draft: DistractionsUsageLimitEntryDraft,
-): DistractionsLimitEntry | "invalid-sources" | "protected-source" {
-  const id = normalizeUsageLimitEntryId(draft.id);
-  if (!id) return "invalid-sources";
-  const name = normalizeDistractionsLimitEntryName(draft.name);
-  const websiteHost = draft.websiteHost.trim()
-    ? normalizeDistractionsHost(draft.websiteHost)
-    : null;
-  const mobileAppName = draft.mobileAppName.trim()
-    ? normalizeDistractionsAppName(draft.mobileAppName)
-    : null;
-  const mobileAppPackage = draft.mobileAppPackage.trim()
-    ? normalizeDistractionsMobilePackage(draft.mobileAppPackage)
-    : null;
-  if (mobileAppPackage && !mobileAppName) return "invalid-sources";
-  const desktopAppName = draft.desktopAppName.trim()
-    ? normalizeDistractionsAppName(draft.desktopAppName)
-    : null;
-  const desktopAppMatchNames = desktopAppName
-    ? normalizeDistractionsDesktopAppMatchNames(
-      desktopAppName,
-      draft.desktopAppMatchNames,
-    )
-    : [];
-  if (!websiteHost && !mobileAppName && !desktopAppName) return "invalid-sources";
-  if (desktopAppName && isProtectedDistractionsDesktopAppName(desktopAppName)) {
-    return "protected-source";
-  }
-  if (desktopAppMatchNames.some(isProtectedDistractionsDesktopAppName)) {
-    return "protected-source";
-  }
-  const color = normalizeDistractionsLimitEntryColor(draft.color);
-  const entry: DistractionsLimitEntry = {
-    id,
-    name,
-    websiteHost,
-    mobileAppName,
-    mobileAppPackage,
-    desktopAppName,
-    desktopAppMatchNames,
-  };
-  return color === null ? entry : { ...entry, color };
-}
-
-function normalizeLimitDraft(
-  draft: DistractionsUsageLimitDraft,
-): SaveDistractionsUsageLimitResult | Omit<DistractionsUsageLimit, "id" | "enabled"> {
-  const minutesPerDay = draft.minutesPerDay === null ? null : Math.trunc(draft.minutesPerDay);
-  const minutesPerWeek = draft.minutesPerWeek === null ? null : Math.trunc(draft.minutesPerWeek);
-  if (
-    minutesPerDay !== null
-    && (!Number.isFinite(draft.minutesPerDay) || minutesPerDay < 1 || minutesPerDay > 24 * 60)
-  ) {
-    return "invalid-minutes";
-  }
-  if (
-    minutesPerWeek !== null
-    && (!Number.isFinite(draft.minutesPerWeek) || minutesPerWeek < 1 || minutesPerWeek > 7 * 24 * 60)
-  ) {
-    return "invalid-minutes";
-  }
-  if (minutesPerDay === null && minutesPerWeek === null) return "invalid-budget";
-  if (draft.entries.length === 0) return "invalid-sources";
-  const seenSources = new Set<string>();
-  const seenEntryIds = new Set<string>();
-  const entries: DistractionsLimitEntry[] = [];
-  for (const draftEntry of draft.entries) {
-    const entry = normalizeLimitDraftEntry(draftEntry);
-    if (entry === "invalid-sources" || entry === "protected-source") return entry;
-    if (seenEntryIds.has(entry.id)) return "duplicate-source";
-    seenEntryIds.add(entry.id);
-    for (const key of distractionsLimitEntrySourceKeys(entry)) {
-      if (seenSources.has(key)) return "duplicate-source";
-      seenSources.add(key);
-    }
-    entries.push(entry);
-  }
-  const firstEntry = entries[0];
-  if (!firstEntry) return "invalid-sources";
-  const explicitName = normalizeDistractionsUsageLimitName(draft.name);
-  if (entries.length > 1 && !explicitName) return "invalid-name";
-  const name = explicitName ?? derivedEntryName(firstEntry);
-  if (!name) return "invalid-name";
-  const normalized: Omit<DistractionsUsageLimit, "id" | "enabled"> = {
-    name,
-    minutesPerDay,
-    entries,
-  };
-  return minutesPerWeek === null ? normalized : { ...normalized, minutesPerWeek };
-}
-
 export function getDistractions() {
   return {
     get enabled(): boolean {
@@ -459,6 +286,10 @@ export function getDistractions() {
     /** Why the latest rule edit was not saved, or `null` once an edit saves. */
     get editProblem(): DistractionsEditProblem | null {
       return editProblem;
+    },
+    /** Shows the problem of a save whose form closed before the answer arrived. */
+    reportEditProblem(problem: DistractionsEditProblem): void {
+      editProblem = problem;
     },
     get mode(): DistractionsMode {
       return config.mode;
@@ -478,6 +309,10 @@ export function getDistractions() {
     get blockedCategories(): readonly DistractionsCategoryRule[] {
       return config.blockedCategories;
     },
+    /** The categories of phone and desktop apps that blocking covers. */
+    get blockedAppCategories(): readonly DistractionsCategoryRule[] {
+      return config.blockedAppCategories;
+    },
     get customCategories(): readonly DistractionsCustomCategory[] {
       return config.customCategoryStacks;
     },
@@ -486,6 +321,10 @@ export function getDistractions() {
     },
     get exceptionHosts(): readonly DistractionsHostRule[] {
       return config.exceptionHosts;
+    },
+    /** Apps that stay open while a category that covers them is blocked. */
+    get exceptionApps(): readonly DistractionsListedApp[] {
+      return config.exceptionApps;
     },
     get allowedHosts(): readonly DistractionsHostRule[] {
       return config.allowedHosts;
@@ -595,42 +434,32 @@ export function getDistractions() {
         setTarget({ kind: "category", id }, enabled),
       );
     },
-    addCustomCategory(
-      nameInput: string,
-      hostsInput: string,
-    ): AddDistractionsCustomCategoryResult {
-      const name = normalizeDistractionsCustomCategoryName(nameInput);
-      if (!name) return "invalid-name";
-      const hosts = parseDistractionsHosts(hostsInput);
-      if (hosts.length === 0) return "invalid-hosts";
-      if (isDuplicateCustomCategoryName(name, null)) return "duplicate-name";
-      edit(null, () => saveDistractionsCustomCategory(null, name, hosts));
-      return "added";
+    setBlockedAppCategoryEnabled(id: DistractionsCategoryId, enabled: boolean): void {
+      update(
+        { blockedAppCategories: setCategoryEnabled(config.blockedAppCategories, id, enabled) },
+        setTarget({ kind: "appCategory", id }, enabled),
+      );
     },
-    updateCustomCategory(
-      id: string,
-      nameInput: string,
-      hostsInput: string,
-    ): UpdateDistractionsCustomCategoryResult {
-      const name = normalizeDistractionsCustomCategoryName(nameInput);
-      if (!name) return "invalid-name";
-      const hosts = parseDistractionsHosts(hostsInput);
-      if (hosts.length === 0) return "invalid-hosts";
-      if (isDuplicateCustomCategoryName(name, id)) return "duplicate-name";
-      let found = false;
-      const customCategoryStacks = config.customCategoryStacks.map((customCategory) => {
-        if (customCategory.id !== id) return customCategory;
-        found = true;
-        const enabledByHost = new Map(customCategory.hosts.map((rule) => [rule.host, rule.enabled]));
-        return {
-          ...customCategory,
-          name,
-          hosts: hosts.map((host) => ({ host, enabled: enabledByHost.get(host) ?? true })),
-        };
-      });
-      if (!found) return "missing";
-      update({ customCategoryStacks }, () => saveDistractionsCustomCategory(id, name, hosts));
-      return "updated";
+    /** Creates a custom category, or replaces the one stored under `id`. */
+    saveCustomCategory(
+      id: string | null,
+      name: string,
+      hosts: readonly string[],
+      apps: readonly DistractionsListedApp[],
+    ): Promise<DistractionsEditProblem | null> {
+      return submit(() => saveDistractionsCustomCategory(id, name, hosts, apps));
+    },
+    /** Keeps apps open while a category that covers them is blocked. */
+    addExceptionApps(apps: readonly DistractionsListedApp[]): void {
+      edit(null, () => addDistractionsExceptionApps(apps));
+    },
+    removeExceptionApp(platform: DistractionsAppPlatform, identity: string): void {
+      update(
+        {
+          exceptionApps: config.exceptionApps.filter((app) => app.platform !== platform || app.identity !== identity),
+        },
+        removeTarget({ kind: "exceptionApp", platform, identity }),
+      );
     },
     removeCustomCategory(id: string): void {
       update(
@@ -644,41 +473,25 @@ export function getDistractions() {
         setTarget({ kind: "customCategory", id }, enabled),
       );
     },
-    addBlockedHostsText(text: string): boolean {
+    /** Blocks the hosts that typed or pasted text names. */
+    addBlockedHostsText(text: string): Promise<DistractionsEditProblem | null> {
       return addHostsText("blocked", text);
     },
-    addExceptionHostsText(text: string): boolean {
+    /** Keeps the hosts that typed or pasted text names open while their parent domain is blocked. */
+    addExceptionHostsText(text: string): Promise<DistractionsEditProblem | null> {
       return addHostsText("exception", text);
     },
-    addAllowedHostsText(text: string): boolean {
+    /** Allows the hosts that typed or pasted text names in whitelist mode. */
+    addAllowedHostsText(text: string): Promise<DistractionsEditProblem | null> {
       return addHostsText("allowed", text);
     },
-    addBlockedAppsText(text: string): boolean {
-      const rule = appRuleFromInput(text);
-      const merged = mergeApps(config.desktop.blockedApps, text);
-      if (!rule || !merged) return false;
-      updateDesktop({ blockedApps: merged }, () => addDistractionsDesktopApp(rule.name, rule.matchNames));
-      return true;
+    /** Blocks a desktop app picked from the installed list. */
+    addBlockedApp(name: string, matchNames: readonly string[]): void {
+      edit(null, () => addDistractionsDesktopApp(name, matchNames));
     },
-    addBlockedApp(name: string, matchNames: readonly string[]): boolean {
-      const rule = appRuleFromInput({ name, matchNames });
-      const merged = mergeApps(config.desktop.blockedApps, { name, matchNames });
-      if (!rule || !merged) return false;
-      updateDesktop({ blockedApps: merged }, () => addDistractionsDesktopApp(rule.name, rule.matchNames));
-      return true;
-    },
-    addBlockedMobileApp(nameInput: string, packageInput: string): boolean {
-      const name = normalizeDistractionsAppName(nameInput);
-      const packageName = normalizeDistractionsMobilePackage(packageInput);
-      if (!name || !packageName) return false;
-      if (config.mobile.blockedApps.some((rule) => (
-        rule.packageName.toLowerCase() === packageName.toLowerCase()
-      ))) return true;
-      updateMobile(
-        { blockedApps: [...config.mobile.blockedApps, { name, packageName, enabled: true }] },
-        () => addDistractionsMobileApp(name, packageName),
-      );
-      return true;
+    /** Blocks an Android app picked from the installed list. */
+    addBlockedMobileApp(name: string, packageName: string): void {
+      edit(null, () => addDistractionsMobileApp(name, packageName));
     },
     removeBlockedHost(host: string): void {
       removeListedHost("blocked", host);
@@ -732,27 +545,23 @@ export function getDistractions() {
         setTarget({ kind: "mobileApp", packageName }, enabled),
       );
     },
-    addUsageLimit(draft: DistractionsUsageLimitDraft): SaveDistractionsUsageLimitResult {
-      const normalized = normalizeLimitDraft(draft);
-      if (typeof normalized === "string") return normalized;
-      edit(null, () => saveDistractionsUsageLimit(null, wholeMinuteDraft(draft)));
-      return "saved";
+    /** Creates a usage limit, or replaces the one stored under `id`. */
+    saveUsageLimit(id: string | null, draft: DistractionsUsageLimitDraft): Promise<DistractionsEditProblem | null> {
+      return submit(() => saveDistractionsUsageLimit(id, wholeMinuteDraft(draft)));
     },
-    updateUsageLimit(id: string, draft: DistractionsUsageLimitDraft): SaveDistractionsUsageLimitResult {
-      const normalized = normalizeLimitDraft(draft);
-      if (typeof normalized === "string") return normalized;
-      let found = false;
-      const items = config.limits.items.map((limit) => {
-        if (limit.id !== id) return limit;
-        found = true;
-        return {
-          ...limit,
-          ...normalized,
-        };
-      });
-      if (!found) return "missing";
-      updateLimits({ items }, () => saveDistractionsUsageLimit(id, wholeMinuteDraft(draft)));
-      return "saved";
+    /**
+     * Gives each category its own limit, unless it has or had one.
+     *
+     * @param limitsOf - Names the limit of each category, given the custom categories as stored when the edit runs.
+     * @param minutes - The daily and the weekly time of every added limit.
+     */
+    addCategoryLimits(
+      limitsOf: (customCategories: readonly DistractionsCustomCategory[]) => readonly DistractionsCategoryLimitDraft[],
+      minutes: Readonly<Record<DistractionsLimitPeriod, number>>,
+    ): Promise<DistractionsEditProblem | null> {
+      return submit(() =>
+        addDistractionsCategoryLimits(limitsOf(config.customCategoryStacks), minutes.day, minutes.week)
+      );
     },
     removeUsageLimit(id: string): void {
       updateLimits(
@@ -767,7 +576,7 @@ export function getDistractions() {
       );
     },
     reset(): void {
-      edit(normalizeDistractionsConfig(undefined), resetDistractionsRules);
+      edit(defaultRules(), resetDistractionsRules);
     },
   };
 }

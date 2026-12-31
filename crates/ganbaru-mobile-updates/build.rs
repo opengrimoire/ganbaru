@@ -8,6 +8,9 @@ fn main() {
         "prepareDownloads",
         "fetch",
         "install",
+        "postNotice",
+        "clearNotice",
+        "takeNoticeTap",
     ])
     .android_path("android")
     .build();

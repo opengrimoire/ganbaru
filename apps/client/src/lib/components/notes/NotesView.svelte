@@ -322,11 +322,11 @@
     return pageId === null || notesPageRootsSettled(pageRoots.read(pageId));
   }
 
-  // A page's shared roots decide its title actions, so they are read as soon as a pane selects it, alongside the page, and
-  // before the pane renders, so a page that lands at once still waits for its access with it.
+  // A page's shared roots decide its title actions, so they are read as soon as a pane starts opening it, alongside
+  // the page and before the pane renders, so a page that lands at once still waits for its access with it.
   $effect.pre(() => {
     for (const pane of notes.editorPanes) {
-      const pageId = pane.store.selectedPageId;
+      const pageId = pane.store.heldPageId ?? pane.store.selectedPageId;
       if (rootsReadPageIds.get(pane.id) === pageId) continue;
       rootsReadPageIds.set(pane.id, pageId);
       if (pageId) untrack(() => pageRoots.refresh(pageId));
@@ -503,7 +503,7 @@
   // The main pane and the selected project have to agree. A note of another project opened from the project's own
   // notes takes the tab to that project. Otherwise the selected project leads, so a note or shell left from another
   // project is replaced by the selected project's notes. Unsaved working Markdown is kept, and a tab restoring its
-  // place selects its project before its note, so alignment waits for the restore to end.
+  // place brings its own project and note, so alignment waits for the restore to end.
   $effect(() => {
     if (!inProject || workingMarkdownDirty || workspaceTabs.restoring) return;
     const projectId = projects.selectedProjectId;
@@ -773,9 +773,6 @@
       selectedPage={topBarSelectedPage}
       {creationFolderId}
       showInactiveProjects={projects.showInactiveProjects}
-      onShowInactiveProjectsChange={(value) => {
-        projects.showInactiveProjects = value;
-      }}
       onProjectSelected={handleProjectSelected}
       onShowHome={showProjectHome}
       onOpenExplorer={mobileLayout ? () => { mobileExplorerPanelOpen = true; } : undefined}

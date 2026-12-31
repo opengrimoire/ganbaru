@@ -1,13 +1,19 @@
-import type { MusicGeneratedNoiseKind, MusicSoundscapeDefinition } from "./contracts";
+import { BUNDLED_RECORDINGS, GENERATED_SOUND_KINDS, type MusicSoundscapeDefinition } from "./contracts";
 
-/** Present the gentlest rain-like texture first without changing stored identities. */
-export const RAIN_NOISE_ORDER: readonly MusicGeneratedNoiseKind[] = ["brown", "pink", "white"];
+/** Built-in sounds in the order lists show them: the recorded places come just before the air of a room. */
+const BUILT_IN_ORDER: readonly string[] = GENERATED_SOUND_KINDS.flatMap((kind) => kind === "ventilation" ? [...BUNDLED_RECORDINGS, kind] : [kind]);
 
-/** Return generated sounds in their deliberate low-to-high intensity order. */
-export function orderedGeneratedSounds(definitions: readonly MusicSoundscapeDefinition[]): MusicSoundscapeDefinition[] {
+/** Position of a built-in sound in lists. A recording from a newer version comes last. */
+function builtInRank(definition: MusicSoundscapeDefinition): number {
+  const rank = BUILT_IN_ORDER.indexOf(definition.generatedKind ?? definition.bundledIdentity ?? "");
+  return rank < 0 ? BUILT_IN_ORDER.length : rank;
+}
+
+/** Return the sounds that come with the app, generated and recorded, in the order lists show them. */
+export function orderedBuiltInSounds(definitions: readonly MusicSoundscapeDefinition[]): MusicSoundscapeDefinition[] {
   return definitions
-    .filter((entry) => entry.sourceKind === "generated-noise")
-    .sort((left, right) => RAIN_NOISE_ORDER.indexOf(left.generatedKind ?? "brown") - RAIN_NOISE_ORDER.indexOf(right.generatedKind ?? "brown"));
+    .filter((entry) => entry.sourceKind !== "local-loop")
+    .sort((left, right) => builtInRank(left) - builtInRank(right));
 }
 
 /**

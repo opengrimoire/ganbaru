@@ -1,0 +1,60 @@
+[package]
+name = "ganbaru-distractions-services"
+version = "0.1.0"
+description = "The distraction owner of a Ganbaru vault: observation, close authorization, usage accounting, and rule publication"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+
+[lib]
+doctest = false
+
+[features]
+# The Android contracts on desktop targets, for the tests of dependent crates.
+test-support = []
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono = { workspace = true }
+ganbaru-civil-time = { workspace = true }
+ganbaru-distractions = { workspace = true }
+ganbaru-pomodoro = { workspace = true }
+ganbaru-sync = { workspace = true }
+ganbaru-vault = { workspace = true }
+jiff = { workspace = true }
+rustls = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+base64 = { workspace = true }
+ganbaru-atomic-files = { workspace = true }
+
+[target.'cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true }
+wayland-client = { workspace = true }
+wayland-protocols-wlr = { workspace = true }
+x11rb = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { workspace = true }
+objc2-app-kit = { workspace = true }
+objc2-foundation = { workspace = true }
+
+[dev-dependencies]
+ganbaru-db = { workspace = true, features = ["test-support"] }
+ganbaru-vault = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

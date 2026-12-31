@@ -4,11 +4,11 @@
   hides its checkboxes, which keeps the bottom toolbar within a phone's width.
 -->
 <script lang="ts">
+  import FileVolume from "@lucide/svelte/icons/file-volume";
   import Brush from "@lucide/svelte/icons/brush";
   import Camera from "@lucide/svelte/icons/camera";
   import ImagePlus from "@lucide/svelte/icons/image-plus";
   import ListChecks from "@lucide/svelte/icons/list-checks";
-  import Mic from "@lucide/svelte/icons/mic";
   import Plus from "@lucide/svelte/icons/plus";
   import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -75,7 +75,7 @@
         <Brush strokeWidth={1.5} aria-hidden="true" /><span class="min-w-0 flex-1 truncate">{t("quickNotes.drawing.add")}</span>
       </button>
       <button type="button" role="menuitem" class="menu-item" onclick={() => choose(onAddRecording)}>
-        <Mic strokeWidth={1.5} aria-hidden="true" /><span class="min-w-0 flex-1 truncate">{t("quickNotes.recordings.add")}</span>
+        <FileVolume strokeWidth={1.5} aria-hidden="true" /><span class="min-w-0 flex-1 truncate">{t("quickNotes.recordings.add")}</span>
       </button>
       <button type="button" role="menuitem" class="menu-item" onclick={() => choose(onToggleChecklist)}>
         <ListChecks strokeWidth={1.5} aria-hidden="true" />

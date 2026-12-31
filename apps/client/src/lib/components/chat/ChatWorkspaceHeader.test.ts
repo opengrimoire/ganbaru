@@ -44,6 +44,11 @@ const projectState = vi.hoisted(() => {
     icon: "🌐",
     sortOrder: 1,
   };
+  const views = [
+    { id: "view-list-1", projectId: project.id, viewType: "list" as const, orderKey: "a", name: "Backlog", createdAt: "", updatedAt: "" },
+    { id: "view-chat-1", projectId: project.id, viewType: "chat" as const, orderKey: "b", name: "Talk", createdAt: "", updatedAt: "" },
+    { id: "view-list-2", projectId: secondProject.id, viewType: "list" as const, orderKey: "a", name: "Launch plan", createdAt: "", updatedAt: "" },
+  ];
   const store = {
     selectedProjectId: project.id as string | null,
     selectedProject: project,
@@ -67,6 +72,13 @@ const projectState = vi.hoisted(() => {
     addProject: vi.fn(async () => project),
     ensureLoaded: vi.fn(async () => undefined),
     isProjectStarred: () => false,
+    views,
+    contentViewTypes: ["notes", "chat"],
+    activeViewId: "view-chat-1",
+    viewsForProject: (projectId: string) => views.filter((entry) => entry.projectId === projectId),
+    isViewStarred: () => false,
+    selectView: vi.fn(),
+    addView: vi.fn(),
   };
   return { store, group };
 });
@@ -312,7 +324,7 @@ describe("ChatWorkspaceHeader", () => {
     groupTrigger?.click();
     await tick();
     expect(document.querySelector(".project-picker-panel")).not.toBeNull();
-    expect(document.querySelector<HTMLInputElement>('.project-picker-panel input')?.placeholder).toBe("Search channels");
+    expect(document.querySelector(".project-picker-panel input")).toBeNull();
 
     projectTrigger?.click();
     await tick();
@@ -430,14 +442,9 @@ describe("ChatWorkspaceHeader", () => {
     expect(picker?.textContent).not.toContain("secret");
     expect(picker?.querySelector("[data-chat-direct-create]")?.textContent).toContain("New direct message");
 
-    const search = picker?.querySelector<HTMLInputElement>("input");
-    search!.value = "car";
-    search!.dispatchEvent(new Event("input", { bubbles: true }));
-    await tick();
-    const filtered = [...document.querySelectorAll<HTMLButtonElement>("[data-chat-direct-picker] [data-chat-direct-option]")];
-    expect(filtered.map((option) => option.textContent?.trim())).toEqual(["Carol"]);
+    expect(picker?.querySelector("input")).toBeNull();
 
-    filtered[0]?.click();
+    (options[1] as HTMLButtonElement | undefined)?.click();
     await tick();
     expect(chat.directConversation).toMatchObject({
       conversationId: "conversation:carol",
@@ -536,13 +543,7 @@ describe("ChatWorkspaceHeader", () => {
     expect(channelPicker?.textContent).toContain("design");
     expect(channelPicker?.querySelectorAll("[data-chat-channel-option]")).toHaveLength(2);
     expect(channelTrigger?.querySelector("svg")?.getAttribute("stroke-width")).toBe("1.5");
-    const search = channelPicker?.querySelector<HTMLInputElement>("input");
-    expect(search).not.toBeNull();
-    search!.value = "design";
-    search!.dispatchEvent(new Event("input", { bubbles: true }));
-    await tick();
-    expect(channelPicker?.querySelectorAll("[data-chat-channel-option]")).toHaveLength(1);
-    expect(channelPicker?.querySelector("[data-chat-channel-option]")?.textContent).toContain("design");
+    expect(channelPicker?.querySelector("input")).toBeNull();
   });
 
   it("leaves a private channel out of the project's channel navigator", async () => {
@@ -557,7 +558,7 @@ describe("ChatWorkspaceHeader", () => {
     expect(options[0]?.textContent).toContain("general");
   });
 
-  it("cascades from a hovered project to that project's channels", async () => {
+  it("cascades from a hovered project to that project's views", async () => {
     const target = setup(true);
     target.querySelector<HTMLButtonElement>("[data-chat-project-trigger]")?.click();
     await tick();
@@ -569,14 +570,13 @@ describe("ChatWorkspaceHeader", () => {
     await tick();
     await tick();
 
-    const channelPicker = document.querySelector("[data-chat-channel-picker]");
-    expect(channelPicker?.textContent).toContain("research");
-    expect(channelPicker?.textContent).not.toContain("general");
-    expect(channelPicker?.querySelector("input")).toBeNull();
-    expect(target.querySelectorAll('[role="dialog"] input')).toHaveLength(1);
+    const viewsPanel = document.querySelector('[data-project-navigator-views="project-2"]');
+    expect(viewsPanel?.textContent).toContain("Launch plan");
+    expect(viewsPanel?.textContent).not.toContain("Backlog");
+    expect(target.querySelectorAll('[role="dialog"] input')).toHaveLength(0);
   });
 
-  it("keeps the full group to project to channel hover hierarchy", async () => {
+  it("keeps the full group to project to views hover hierarchy, whose Chat view leads to its channels", async () => {
     const target = setup(true);
     target.querySelector<HTMLButtonElement>("[data-chat-group-trigger]")?.click();
     await tick();
@@ -595,9 +595,10 @@ describe("ChatWorkspaceHeader", () => {
     await tick();
     await tick();
 
-    expect(document.querySelector("[data-chat-channel-picker]")?.textContent).toContain("general");
-    expect(target.querySelectorAll('[role="dialog"] input')).toHaveLength(1);
-    expect(target.querySelectorAll('.project-picker-panel.fixed input, [data-chat-channel-picker] input')).toHaveLength(0);
+    const viewsPanel = document.querySelector('[data-project-navigator-views="project-1"]');
+    expect(viewsPanel?.textContent).toContain("Backlog");
+    expect(viewsPanel?.querySelector('[data-project-view-id="view-chat-1"]')?.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(target.querySelectorAll('[role="dialog"] input')).toHaveLength(0);
   });
 
   it("reveals the chat segment editor when renaming from an expanded explorer", () => {

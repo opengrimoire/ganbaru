@@ -1,8 +1,10 @@
 import type { PersistedSegment } from "$lib/calendar/types";
 import { mapSyncDeviceRef, type SyncDeviceRef } from "$lib/api/sync";
+import { focusPhaseElapsedMs, type FocusMode } from "./native-focus";
 import type { ActivePomodoroState, TimelineEvent } from "./segments";
 import {
   readArray,
+  readBoolean,
   readEnum,
   readNonNegativeSafeInteger,
   readNullable,
@@ -22,6 +24,24 @@ export const FOCUS_SYNC_TOPIC = "focus";
 const SEGMENT_PHASES = ["focus", "short_break", "long_break"] as const;
 const SEGMENT_STATUSES = ["active", "completed", "interrupted"] as const;
 const PAUSE_REASONS = ["manual", "idle", "suspend"] as const;
+
+const FOCUS_MODES = [
+  "stopped", "running", "manual_pause", "idle_pause", "idle_failed", "suspended", "return_wait", "expired",
+] as const satisfies readonly FocusMode[];
+const CONTROL_INTENTS = [
+  "pause", "resume", "stop", "advance", "skip_break", "extend_break", "extend_focus",
+] as const;
+const CONTROL_STATES = ["pending", "rejected", "timed_out"] as const;
+const CONTROL_REJECTIONS = ["wrong_run", "state_changed", "not_allowed"] as const;
+
+/** A change that one device can ask another to make to its run. */
+export type FocusControlIntent = (typeof CONTROL_INTENTS)[number];
+
+/** The request this device made last for a run on another device. */
+export type FocusControlStatus =
+  | { state: "pending"; intent: FocusControlIntent; requestId: string; expiresAtMs: number }
+  | { state: "rejected"; intent: FocusControlIntent; code: (typeof CONTROL_REJECTIONS)[number] }
+  | { state: "timed_out"; intent: FocusControlIntent };
 
 /** One pause of a phase another device published. */
 export interface FocusActivityPause {
@@ -58,6 +78,12 @@ export interface FocusOtherDeviceActivity {
   runId: string | null;
   /** Null when the device does not publish its phases. */
   segment: FocusActivitySegment | null;
+  /** Absent or null when the device does not answer control requests. */
+  mode?: FocusMode | null;
+  /** Whether the application of the device quit with the run open, so only a device that takes it over continues it. */
+  released: boolean;
+  /** Absent or null when no request for this run is pending or failed. */
+  control?: FocusControlStatus | null;
 }
 
 function readPause(value: unknown, label: string): FocusActivityPause {
@@ -93,6 +119,26 @@ function readSegment(value: unknown, label: string): FocusActivitySegment {
   };
 }
 
+function readMode(value: unknown, label: string): FocusMode {
+  return readEnum(value, FOCUS_MODES, label);
+}
+
+function readControl(value: unknown, label: string): FocusControlStatus {
+  const control = readRecord(value, label);
+  const state = readEnum(control.state, CONTROL_STATES, `${label}.state`);
+  const intent = readEnum(control.intent, CONTROL_INTENTS, `${label}.intent`);
+  switch (state) {
+    case "pending": return {
+      state,
+      intent,
+      requestId: readString(control.requestId, `${label}.requestId`),
+      expiresAtMs: readSafeInteger(control.expiresAtMs, `${label}.expiresAtMs`),
+    };
+    case "rejected": return { state, intent, code: readEnum(control.code, CONTROL_REJECTIONS, `${label}.code`) };
+    case "timed_out": return { state, intent };
+  }
+}
+
 function readActivity(value: unknown, label: string): FocusOtherDeviceActivity {
   const row = readRecord(value, label);
   return {
@@ -106,6 +152,9 @@ function readActivity(value: unknown, label: string): FocusOtherDeviceActivity {
     updatedAtMs: readSafeInteger(row.updatedAtMs, `${label}.updatedAtMs`),
     runId: readNullable(row.runId, `${label}.runId`, readString),
     segment: readNullable(row.segment, `${label}.segment`, readSegment),
+    mode: readNullable(row.mode ?? null, `${label}.mode`, readMode),
+    released: readBoolean(row.released, `${label}.released`),
+    control: readNullable(row.control ?? null, `${label}.control`, readControl),
   };
 }
 
@@ -124,15 +173,6 @@ export function parseFocusDeviceActivity(value: unknown): FocusOtherDeviceActivi
  */
 export function focusActivityChanged(tables: readonly string[]): boolean {
   return tables.includes(FOCUS_SYNC_TOPIC);
-}
-
-/** Time a phase has run at `nowMs`, without its pauses and never past its chosen duration. */
-function phaseElapsedMs(segment: FocusActivitySegment, nowMs: number): number {
-  const endMs = segment.actualEndMs ?? nowMs;
-  const pausedMs = segment.pauses.reduce(
-    (total, pause) => total + Math.max(0, (pause.endedAtMs ?? endMs) - pause.startedAtMs), 0,
-  );
-  return Math.min(segment.chosenDurationMs, Math.max(0, endMs - segment.actualStartMs - pausedMs));
 }
 
 /**
@@ -160,7 +200,7 @@ export function otherDevicePomodoroState(
   if (!newest?.segment || newest.runId === null || !event) return null;
   const { segment } = newest;
   const instant = (ms: number): string => new Date(ms).toISOString();
-  const elapsedMs = phaseElapsedMs(segment, nowMs);
+  const elapsedMs = focusPhaseElapsedMs(segment, nowMs);
   return {
     activeOccurrenceId: event.id,
     segments: [{

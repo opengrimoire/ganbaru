@@ -1,5 +1,6 @@
 [workspace]
 resolver = "3"
+exclude = ["third-party/tinyasr"]
 members = [
   "apps/client/src-tauri",
   "apps/client/src-tauri/app",
@@ -8,12 +9,16 @@ members = [
   "crates/ganbaru-chat",
   "crates/ganbaru-chat-contracts",
   "crates/ganbaru-chat-providers",
+  "crates/ganbaru-chat-services",
+  "crates/ganbaru-peers",
   "crates/ganbaru-civil-time",
   "crates/ganbaru-collaboration",
   "crates/ganbaru-db",
+  "crates/ganbaru-dictation",
   "crates/ganbaru-distractions",
   "crates/ganbaru-distractions-authority",
   "crates/ganbaru-sync-network",
+  "crates/ganbaru-host",
   "crates/ganbaru-image-metadata",
   "crates/ganbaru-sync-firewall",
   "crates/ganbaru-mobile-documents",
@@ -25,11 +30,16 @@ members = [
   "crates/ganbaru-music",
   "crates/ganbaru-music-library",
   "crates/ganbaru-music-player",
+  "crates/ganbaru-music-services",
   "crates/ganbaru-native-messaging",
   "crates/ganbaru-navigation",
+  "crates/ganbaru-notifications",
   "crates/ganbaru-notes",
   "crates/ganbaru-package-update",
   "crates/ganbaru-contacts",
+  "crates/ganbaru-distractions-services",
+  "crates/ganbaru-focus-services",
+  "crates/ganbaru-people",
   "crates/ganbaru-pomodoro",
   "crates/ganbaru-projects",
   "crates/ganbaru-quick-notes",
@@ -38,8 +48,13 @@ members = [
   "crates/ganbaru-sync-contracts",
   "crates/ganbaru-sync-replica",
   "crates/ganbaru-server",
+  "crates/ganbaru-soundscape-synthesis",
   "crates/ganbaru-themes",
+  "crates/ganbaru-vault",
+  "crates/ganbaru-vault-backup",
+  "crates/ganbaru-system-typing",
   "crates/ganbaru-voice-capture",
+  "crates/ganbaru-web-client",
   "crates/ganbaru-working-folders",
   "crates/ganbaru-youtube-tab",
 ]
@@ -73,13 +88,18 @@ ganbaru-atomic-files = { path = "crates/ganbaru-atomic-files" }
 ganbaru-calendar = { path = "crates/ganbaru-calendar" }
 ganbaru-chat = { path = "crates/ganbaru-chat", default-features = false }
 ganbaru-chat-contracts = { path = "crates/ganbaru-chat-contracts" }
+ganbaru-peers = { path = "crates/ganbaru-peers" }
+ganbaru-chat-services = { path = "crates/ganbaru-chat-services" }
 ganbaru-chat-providers = { path = "crates/ganbaru-chat-providers" }
 ganbaru-civil-time = { path = "crates/ganbaru-civil-time" }
 ganbaru-db = { path = "crates/ganbaru-db" }
+# The default `engine` feature links the recognizer, which only the helper and Android do.
+ganbaru-dictation = { path = "crates/ganbaru-dictation", default-features = false }
 ganbaru-distractions = { path = "crates/ganbaru-distractions" }
 ganbaru-distractions-authority = { path = "crates/ganbaru-distractions-authority" }
 ganbaru-sync-network = { path = "crates/ganbaru-sync-network" }
 ganbaru-image-metadata = { path = "crates/ganbaru-image-metadata" }
+ganbaru-web-client = { path = "crates/ganbaru-web-client" }
 ganbaru-mobile-documents = { path = "crates/ganbaru-mobile-documents" }
 ganbaru-mobile-distractions = { path = "crates/ganbaru-mobile-distractions" }
 ganbaru-mobile-media = { path = "crates/ganbaru-mobile-media" }
@@ -89,12 +109,18 @@ ganbaru-mobile-updates = { path = "crates/ganbaru-mobile-updates" }
 ganbaru-music = { path = "crates/ganbaru-music" }
 ganbaru-music-library = { path = "crates/ganbaru-music-library" }
 ganbaru-music-player = { path = "crates/ganbaru-music-player" }
+ganbaru-music-services = { path = "crates/ganbaru-music-services" }
 ganbaru-notes = { path = "crates/ganbaru-notes" }
+ganbaru-notifications = { path = "crates/ganbaru-notifications" }
 ganbaru-package-update = { path = "crates/ganbaru-package-update" }
-# The app depends on ganbaru-collaboration without features: `test-shareable-scopes` is for
+# Every crate depends on ganbaru-collaboration without features: `test-shareable-scopes` is for
 # dev-dependencies only, and the crate refuses to compile it in a release build.
 ganbaru-collaboration = { path = "crates/ganbaru-collaboration" }
 ganbaru-contacts = { path = "crates/ganbaru-contacts" }
+ganbaru-distractions-services = { path = "crates/ganbaru-distractions-services" }
+ganbaru-focus-services = { path = "crates/ganbaru-focus-services" }
+ganbaru-host = { path = "crates/ganbaru-host" }
+ganbaru-people = { path = "crates/ganbaru-people" }
 ganbaru-pomodoro = { path = "crates/ganbaru-pomodoro" }
 ganbaru-projects = { path = "crates/ganbaru-projects" }
 ganbaru-quick-notes = { path = "crates/ganbaru-quick-notes" }
@@ -103,7 +129,11 @@ ganbaru-sync = { path = "crates/ganbaru-sync" }
 ganbaru-sync-contracts = { path = "crates/ganbaru-sync-contracts" }
 ganbaru-sync-replica = { path = "crates/ganbaru-sync-replica" }
 ganbaru-server = { path = "crates/ganbaru-server" }
+ganbaru-soundscape-synthesis = { path = "crates/ganbaru-soundscape-synthesis" }
 ganbaru-themes = { path = "crates/ganbaru-themes" }
+ganbaru-vault = { path = "crates/ganbaru-vault" }
+ganbaru-vault-backup = { path = "crates/ganbaru-vault-backup" }
+ganbaru-system-typing = { path = "crates/ganbaru-system-typing" }
 ganbaru-voice-capture = { path = "crates/ganbaru-voice-capture" }
 ganbaru-navigation = { path = "crates/ganbaru-navigation" }
 ganbaru-working-folders = { path = "crates/ganbaru-working-folders" }
@@ -112,6 +142,8 @@ ganbaru-youtube-tab = { path = "crates/ganbaru-youtube-tab" }
 gstreamer = "0.25.4"
 # Pure Rust RNNoise; the Linux voice capture suppresses steady background noise with it.
 nnnoiseless = { version = "0.5.2", default-features = false }
+# GLib bindings gtk already uses; dictation talks to the input method service with its D-Bus client.
+gio = "0.18"
 gtk = "0.18"
 hpke = { version = "=0.14.1", default-features = false, features = ["alloc", "getrandom", "x25519", "chacha"] }
 hyper = { version = "1.10.1", default-features = false, features = ["http1", "server"] }
@@ -195,9 +227,12 @@ tauri-build = { version = "~2.7.4", features = [] }
 tauri-plugin-dialog = "2.8.3"
 tauri-plugin-fs = "2.7.1"
 tauri-plugin-opener = "2.7.2"
+tauri-plugin-global-shortcut = "2.4.1"
 tauri-plugin-notification = "2.7.0"
 tauri-plugin-single-instance = "2.5.4"
 tauri-plugin-updater = { version = "2.14.0", default-features = false, features = ["rustls-tls"] }
+# The offline speech recognizer of Telegram, copied from a reviewed commit (third-party/README.md).
+tinyasr = { path = "third-party/tinyasr" }
 tokio = { version = "1.48", default-features = false, features = ["fs", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring"] }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
@@ -219,11 +254,14 @@ windows = { version = "0.62", features = [
   "Win32_System_Memory",
   "Win32_System_JobObjects",
   "Win32_System_LibraryLoader",
+  "Win32_System_Ole",
   "Win32_System_Power",
   "Win32_System_ProcessStatus",
   "Win32_System_SystemInformation",
   "Win32_System_Threading",
+  "Win32_System_Variant",
   "Win32_System_WinRT",
+  "Win32_UI_Accessibility",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
 ] }
@@ -254,6 +292,16 @@ opt-level = 3
 # Every database test copies a migrated template and runs its statements against this bundle.
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3
+
+# A generated layer computes 48,000 frames each second, which is too slow for real time when unoptimized.
+[profile.dev.package.ganbaru-soundscape-synthesis]
+opt-level = 3
+
+# Live speech recognition cannot keep up with a speaking person when unoptimized.
+[profile.dev.package.tinyasr]
+opt-level = 3
+overflow-checks = false
+debug-assertions = false
 
 # Sync tests sign, hash, and seal every record and bind every statement through these crates.
 [profile.dev.package.ring]

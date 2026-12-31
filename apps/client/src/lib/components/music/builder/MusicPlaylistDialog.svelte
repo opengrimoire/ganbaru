@@ -5,8 +5,10 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import IconPicker from "$lib/components/icon-picker/IconPicker.svelte";
   import Select from "$lib/components/ui/Select.svelte";
+  import Switch from "$lib/components/ui/Switch.svelte";
   import MusicPlaylistIcon from "./MusicPlaylistIcon.svelte";
   import MusicBuilderDialog from "./MusicBuilderDialog.svelte";
+  import MusicFileSyncSummary from "./MusicFileSyncSummary.svelte";
   import type { MusicPlaylistController, MusicPlaylistDraft } from "$lib/music/playlists/controller.svelte";
   import type { MusicPlaybackMode, MusicRepeatMode } from "$lib/music/library/contracts";
 
@@ -34,6 +36,11 @@
   let playbackMode = $state<MusicPlaybackMode>("shuffle");
   let repeatMode = $state<MusicRepeatMode>("all");
   let replacementPlaylistId = $state("");
+  let syncFiles = $state(false);
+  let step = $state<"form" | "confirm-sync">("form");
+  const summary = $derived(playlists.find((entry) => entry.id === controller.detail?.id));
+  /** A playlist of online tracks only has no files to sync. */
+  const offersFileSync = $derived(mode === "edit" && (syncFiles || Boolean(controller.detail?.syncFiles) || !summary || summary.localCount > 0 || summary.onlineCount === 0));
   const replacementOptions = $derived([
     { value: "", label: t("music.builder.safeNoPlaylist") },
     ...playlists
@@ -48,11 +55,13 @@
       icon = detail.icon;
       playbackMode = detail.mixEnabled ? "mix" : detail.shuffleEnabled ? "shuffle" : "in-order";
       repeatMode = detail.repeatMode;
+      syncFiles = detail.syncFiles;
       if (mode === "delete" && !controller.deleteImpact) void controller.inspectDelete();
     }
   });
 
   function title(): string {
+    if (step === "confirm-sync") return t("music.builder.syncFilesTitle");
     if (mode === "edit") return t("music.builder.editPlaylistTitle");
     if (mode === "duplicate") return t("music.builder.duplicatePlaylistTitle");
     return t("music.builder.deletePlaylistTitle");
@@ -83,6 +92,13 @@
       if (playlistId) onSaved(playlistId);
       return;
     }
+    if (step === "form" && syncFiles && !controller.detail?.syncFiles) {
+      step = "confirm-sync";
+      void controller.inspectFileSync();
+      return;
+    }
+    // The file choice goes first: an Undo of the other fields then keeps it.
+    if (!await controller.setFileSync(syncFiles)) return;
     if (await controller.update(draft) && controller.detail) onSaved(controller.detail.id);
   }
 </script>
@@ -91,12 +107,14 @@
   title={title()}
   titleId="music-playlist-dialog-title"
   size="small"
-  role={mode === "delete" ? "alertdialog" : "dialog"}
+  role={mode === "delete" || step === "confirm-sync" ? "alertdialog" : "dialog"}
   dismissDisabled={controller.saving}
   onDismiss={onClose}
 >
     <div>
-      {#if mode === "delete"}
+      {#if step === "confirm-sync"}
+        <MusicFileSyncSummary read={controller.fileSyncSize} onRetry={() => { void controller.inspectFileSync(); }} />
+      {:else if mode === "delete"}
         {#if controller.deleteImpact}
           <p class="text-xs leading-relaxed">{t("music.builder.deletePlaylistWarning", controller.detail?.name ?? "")}</p>
           <dl class="mt-3 grid grid-cols-2 border-y border-border py-2 text-xs sm:grid-cols-3">
@@ -157,13 +175,22 @@
               </div>
             {/if}
           </div>
+          {#if offersFileSync}
+            <div class="mt-4 flex min-h-9 items-center justify-between gap-3">
+              <div class="min-w-0">
+                <p class="text-xs font-medium">{t("music.builder.syncFiles")}</p>
+                {#if controller.detail?.syncFiles && !syncFiles}<p class="mt-0.5 text-xs text-muted-foreground">{t("music.builder.syncFilesOffHint")}</p>{/if}
+              </div>
+              <Switch checked={syncFiles} ariaLabel={t("music.builder.syncFiles")} disabled={controller.saving} onChange={(value) => syncFiles = value} />
+            </div>
+          {/if}
         {/if}
       {/if}
       {#if controller.error}<Notice class="mt-3 text-xs" message={controller.error} />{/if}
     </div>
 
     {#snippet footer()}
-      <button type="button" onclick={onClose} disabled={controller.saving} class="min-h-10 rounded-md border border-border bg-card px-3.5 py-2 text-sm font-medium hover:bg-accent disabled:opacity-50">{t("music.builder.cancel")}</button>
-      <button type="button" onclick={() => { void save(); }} disabled={controller.saving || (mode !== "delete" && !name.trim()) || (mode === "delete" && !controller.deleteImpact)} class={mode === "delete" ? "min-h-10 rounded-md border border-destructive bg-destructive px-3.5 py-2 text-sm font-medium text-destructive-foreground hover:bg-destructive/90 disabled:opacity-50" : "min-h-10 rounded-md border border-border bg-primary px-3.5 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"}>{mode === "delete" ? t("music.builder.deletePlaylist") : t("music.builder.savePlaylist")}</button>
+      <button type="button" onclick={step === "confirm-sync" ? () => { step = "form"; } : onClose} disabled={controller.saving} class="min-h-10 rounded-md border border-border bg-card px-3.5 py-2 text-sm font-medium hover:bg-accent disabled:opacity-50">{step === "confirm-sync" ? t("music.builder.syncFilesBack") : t("music.builder.cancel")}</button>
+      <button type="button" onclick={() => { void save(); }} disabled={controller.saving || (mode !== "delete" && !name.trim()) || (mode === "delete" && !controller.deleteImpact) || (step === "confirm-sync" && controller.fileSyncSize?.phase !== "ready")} class={mode === "delete" ? "min-h-10 rounded-md border border-destructive bg-destructive px-3.5 py-2 text-sm font-medium text-destructive-foreground hover:bg-destructive/90 disabled:opacity-50" : "min-h-10 rounded-md border border-border bg-primary px-3.5 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"}>{mode === "delete" ? t("music.builder.deletePlaylist") : step === "confirm-sync" ? t("music.builder.syncFilesConfirm") : t("music.builder.savePlaylist")}</button>
     {/snippet}
 </MusicBuilderDialog>

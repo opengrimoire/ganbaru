@@ -158,11 +158,21 @@ export class ChatChannelNavigationController {
     return [...channels.values()].sort(compareChannels);
   }
 
+  /**
+   * A channel this pane holds, of any project: the shown project's listings first, then the active channels of every
+   * project navigation has read, then the archives read for pickers.
+   */
   find(channelId: ChatChannelId): ChatChannelRead | null {
     return [...this.activeChannels, ...this.archivedChannels]
       .find((channel) => channel.id === channelId)
+      ?? this.navigationChannels.find((channel) => channel.id === channelId)
       ?? Object.values(this.archivedNavigation).flat().find((channel) => channel.id === channelId)
       ?? null;
+  }
+
+  /** Whether `activeChannels` holds the active channels of `projectId`. */
+  hasLoadedProject(projectId: string): boolean {
+    return this.loadedProjectId === projectId;
   }
 
   async loadProject(projectId: string): Promise<boolean> {

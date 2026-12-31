@@ -197,18 +197,38 @@ Founding rules:
 
 - A page or folder child needs the parent's owner on the anchoring device.
 - Any active member founds a private Chat channel, with `manage_channels`, or a direct conversation, from their desktop, which anchors it.
-- A child keeps the membership kind it was founded with.
-- A scope that holds rows another person or an agent created is refused. Restating those rows into the child is not built.
+- A child keeps the membership kind it was founded with. A private Chat channel is the exception, as [Opening a private channel](#opening-a-private-channel) describes.
+- A scope that holds rows another person or an agent created is refused, because the founder cannot restate them. An open Chat channel that becomes private is the exception. Its child [keeps the rows as the project's log signed them](../../algorithms/sync/spaces.md#kept-base).
+- Only the project's owner makes an open channel private, on the desktop that anchors the project.
+- The people who stay are recorded on that desktop before the child exists. Until each is admitted, their devices hear that the channel is catching up, never that it does not list them.
+- A device drops a channel only when the person who anchors it answers that it does not list the device's person. The answer names the project, the channel, and the device. A device ignores an answer from anyone it did not ask.
 
 The share dialog shows the reason a scope cannot be shared, from the same checks the command runs. The command still refuses on its own.
 
 The remaining child gaps limit availability only, and none shows a row to a person the child does not count. A device that lacks a relay path or the person key in the child holds none of its rows until the gap closes.
+
+### Opening a private channel
+
+A private channel can open to its whole project, and close again. The entry is signed into the channel's own log.
+
+- Only an admin of the channel opens it. The project's owner and managers cannot, because opening shows the channel's whole history to everyone in the project.
+- The project's people get no authority over the opened channel through the project. The channel's admins keep it.
+- An agent grant that covers everyone in the channel also covers the people who arrive with the project. The confirmation says so.
+- Only the channel's owner closes it, on the desktop that anchors it. That desktop first grants the people who stay access of their own, and ends the direct grants of the others. The closing entry comes last, so an interrupted change leaves the channel open and never keeps a person nobody chose.
+- A device purges the channel when its person does not stay. It enrolls again when the channel lists the person again, as after a new invitation.
 
 ### Invitations, devices, and stopping
 
 Only the device that polls the person mailbox and anchors the space issues an invitation. It sends the invitation to the invitee's mailbox when their card names one, and otherwise returns it for a code or QR.
 
 A person's other devices, including later ones, join the person's shared spaces through personal device enrollments ([Synchronization](../sync.md)).
+
+A person who lost their access can be invited again, and comes back on the devices they used before:
+
+- Each device enrolls again under the same keys, with a fresh writer. Its operations from before the removal keep their cutoff.
+- Only a device that left together with its person returns. A device that was removed by itself never does.
+- A device that was offline for the removal still holds its earlier copy. The new join takes that copy over only when the log enrolls the device again, and only against a head that the anchor reports directly.
+- A new invitation never deletes a copy by itself. Only a log that no longer lists the device does.
 
 Stopping sharing needs the owner on the anchoring device. Transferring ownership refuses a space that parents other spaces. Withdrawing an invitation queues the removal before it saves the revoked record, so a restart never leaves the invitation revoked with the invitee still admitted. A command that reports a failure cancels its queued entry, so the failure never takes effect later.
 
@@ -299,6 +319,10 @@ These hold in the current build and keep every invariant above unless a line say
 ### Shared content
 
 - Sharing a channel or conversation shares every earlier revision of edited messages.
+- Making a channel private protects what is written afterwards. Messages from before stay in the project's log, which every project member's device holds, people who join later included. The app does not show them there, but a modified client can read them.
+- A device of a person left out keeps showing the channel until it reaches the channel's anchor or relay.
+- A channel that closes again keeps only later messages from the people left out. Their devices received the earlier history while it was open.
+- A device learns that a channel opened when it next asks the channel's anchor, at most 10 minutes after both are online.
 - Agent work items in a shared channel show members the kind and timing of the owner's agent work, though not its content.
 - A channel reference keeps its label when it names a channel outside the space, so the message carries that channel's name (invariant 12).
 - A conversation whose project the invitee does not hold lands on their devices with no project and no channel.

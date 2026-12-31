@@ -1,7 +1,7 @@
 import type {
   LocalRootBinding,
   MusicItemAvailability,
-  MusicMembershipSkipRange,
+  MusicSkipRange,
   MusicPlaylistPlaybackEntry,
   MusicWeight,
   MusicYouTubeResolutionState,
@@ -9,7 +9,7 @@ import type {
 import { resolveLocalMusicPath } from "$lib/music/platform-paths";
 import { fromThousandths } from "$lib/music/thousandths";
 import { isOnlineMusicSourceKind, onlineResolutionAllowsPlayback } from "$lib/music/online-eligibility";
-import { localFileSourceFromPath, spotifyTrackSourceFromId, youtubeVideoSourceFromId, type MusicSource } from "$lib/music/sources";
+import { localFileSourceFromPath, receivedFileSource, spotifyTrackSourceFromId, youtubeVideoSourceFromId, type MusicSource } from "$lib/music/sources";
 import { compareOrderKeyThenId } from "$lib/utils/order-key";
 
 export type MusicPlaylistSkipReason =
@@ -35,7 +35,7 @@ export interface MusicSavedQueueEntry {
   enabled: boolean;
   snoozedUntil: number | null;
   snoozedIndefinitely: boolean;
-  skipRanges: MusicMembershipSkipRange[];
+  skipRanges: MusicSkipRange[];
   /** Volume multiplier from 0 to 1, converted from stored thousandths. */
   volume: number | null;
   /** Playback rate multiplier from 0.25 to 2, converted from stored thousandths. */
@@ -182,9 +182,18 @@ function playbackSource(
       reason: "invalid-source",
     };
   }
-  if (!entry.rootId || !entry.relativePath) return { source: null, reason: "unbound-root" };
-  const folder = bindingPaths.get(entry.rootId);
-  if (!folder) return { source: null, reason: "unbound-root" };
+  const folder = entry.rootId ? bindingPaths.get(entry.rootId) : null;
+  if (!folder || !entry.relativePath) {
+    if (!entry.fileReceived) return { source: null, reason: "unbound-root" };
+    return {
+      source: {
+        ...receivedFileSource(entry.relativePath, entry.title, entry.artworkOverride),
+        startMs: entry.startMs,
+        endMs: entry.endMs,
+      },
+      reason: "invalid-source",
+    };
+  }
   const path = resolveLocalMusicPath(folder, entry.relativePath);
   const originalSidecar = entry.originalArtworkIdentity?.startsWith("sidecar:")
     ? entry.originalArtworkIdentity.slice("sidecar:".length)

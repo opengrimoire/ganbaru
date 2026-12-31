@@ -10,12 +10,12 @@ The tables fall into five groups. "Derived" means the engine rebuilds the table 
 
 | Table | Holds |
 | --- | --- |
-| `sync_spaces` | The spaces the vault takes part in: exactly one personal space, whose id derives from the vault id, and shared spaces. A shared space names its parent space, but not as a foreign key, because a guest holds a child space without its parent. `charter` holds the person-signed charter, revision 0 of the authorization log. Sync refuses to start while the database holds another vault's space, until Reset sync state clears it. |
+| `sync_spaces` | The spaces the vault takes part in: exactly one personal space, whose id derives from the vault id, and shared spaces. A shared space names its parent space, but not as a foreign key, because a guest holds a child space without its parent. `membership` says whether a child follows the people of its parent (`inherit`) or keeps its own list (`explicit`). The bind in the parent's log sets it, and `membership_revision` is null then. An entry in the child's own log can replace it, and `membership_revision` holds the revision of that entry. `charter` holds the person-signed charter, revision 0 of the authorization log. Sync refuses to start while the database holds another vault's space, until Reset sync state clears it. |
 | `sync_apply_state` | A singleton `applying` flag that suppresses capture while the engine materializes remote changes. |
 | `sync_capture` | Local changes not yet sealed, one row per changed domain row. A [deletion hold](../../algorithms/sync/README.md#deletion-holds) keeps a delete and its cascade unsealed until it ends. |
 | `sync_seeded_tables` | Replicated tables whose existing rows capture has already seeded. |
 | `sync_scopes` | The only record of which row roots a shared space, at most one per space. A scope is pending until an authorization revision binds it. |
-| `sync_binds`, `sync_bind_cutoffs` | Derived. The bind entries of each space's selected chain. A bind applies once its scope is active at that revision. |
+| `sync_binds`, `sync_bind_cutoffs` | Derived. The bind entries of each space's selected chain. A bind applies once its scope is active at that revision. `base` records whether the child [restates, keeps, or dropped](../../algorithms/sync/spaces.md#kept-base) the rows it moved. |
 | `sync_held_roots` | Local. Scope roots that the device keeps out of every seal until a bind applies them or the person releases them. Snapshot copies and Reset sync state keep it. |
 
 ### Writers and operations
@@ -129,11 +129,11 @@ Every other trigger on a synced, local, or engine table declares a policy in its
 - Portable preferences, with the profile picture in the `profile` class.
 - User themes with their owned token and palette tables.
 - Contacts with contact requests and the contact card.
-- The Music library (tables 48 to 63), with artwork in the `music/artwork` class.
+- The Music library (tables 48 to 63), with artwork in the `music/artwork` class and the files of chosen playlists in the `music/tracks` class.
 - Projects with working folder bindings (tables 96 to 114), with images in the `project-icons` class.
 - Calendar (tables 160 to 166) with its task and event links.
-- Distraction rules (tables 272 to 277), daily usage totals (278), block history (279, published with its closed Focus run), and phone app lists (280, written only by the phone each row names).
-- Focus history (tables 224 to 227): closed runs with their rows and events, and one activity row per device.
+- Distraction rules (tables 272 to 277 and 281 to 283), daily usage totals (278), block history (279, published with its closed Focus run), and phone app lists (280, written only by the phone each row names).
+- Focus history (tables 224 to 228): closed runs with their rows and events, and one activity row and one control request row per device.
 - Notes structure, databases, comments, suggestions, and assets (tables 289 to 300, 302, and 304 to 309), with bytes in the `notes/page-icons`, `notes/page-covers`, and `notes/files` classes.
 - Chat identity and agent settings (tables 352 to 354, 357, and 358).
 - Chat conversations, channels, memberships, and approvals (tables 360 to 362 and 364 to 366), and channel notes (400).

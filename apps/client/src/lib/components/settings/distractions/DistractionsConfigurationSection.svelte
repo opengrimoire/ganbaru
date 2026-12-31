@@ -1,9 +1,10 @@
 <script lang="ts">
-  import type { DistractionsMode } from "$lib/distractions";
+  import type { DistractionsMode, DistractionsStatisticsScope } from "$lib/distractions";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn } from "$lib/utils";
   import DistractionsModeSelector from "./DistractionsModeSelector.svelte";
   import SwitchField from "$lib/components/ui/SwitchField.svelte";
+  import DistractionsStatisticsButton from "./statistics/DistractionsStatisticsButton.svelte";
 
   type ScheduleToggle = "enabled" | "focus" | "shortBreaks" | "longBreaks" | "pause";
 
@@ -25,6 +26,7 @@
     modeDescription = "Choose how listed websites are handled",
     blacklistDescription = "Blocks listed websites",
     whitelistDescription = "Only allows listed websites",
+    statisticsScope,
     onScheduleChange,
     onModeChange,
   }: {
@@ -45,6 +47,8 @@
     modeDescription?: string;
     blacklistDescription?: string;
     whitelistDescription?: string;
+    /** The part of the blocker whose statistics open from the right of the title. */
+    statisticsScope?: DistractionsStatisticsScope;
     onScheduleChange: (toggle: ScheduleToggle, checked: boolean) => void;
     onModeChange?: (mode: DistractionsMode) => void;
   } = $props();
@@ -53,7 +57,10 @@
 </script>
 
 <section class="flex flex-col gap-4">
-  <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{title}</h2>
+  <div class="flex min-h-(--control-height) items-center justify-between gap-3 px-1">
+    <h2 class="min-w-0 text-[0.866667rem] font-semibold text-foreground">{title}</h2>
+    {#if statisticsScope}<DistractionsStatisticsButton scope={statisticsScope} />{/if}
+  </div>
   <div class="flex flex-col gap-3">
     <SwitchField
       label={enabledLabel}

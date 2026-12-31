@@ -52,7 +52,7 @@ vi.mock("$lib/stores/music-player.svelte", () => ({ getMusicPlayer: () => player
 
 const evening: MusicSoundscapePreset = {
   id: "evening", name: "Evening", icon: "lucide:moon", level: 0.8,
-  sounds: [{ soundscapeId: "rain", level: 1 }, { soundscapeId: "cafe", level: 0.6 }],
+  sounds: [{ soundscapeId: "rain", level: 1, variation: 0.3, pauseSeconds: 30 }, { soundscapeId: "cafe", level: 0.6, variation: 0, pauseSeconds: 30 }],
   createdAtMs: 1, updatedAtMs: 1, version: 3,
 };
 
@@ -132,12 +132,12 @@ describe("Soundscape preset editor", () => {
     soundTile("Porch rain").click();
     await tick();
     expect(soundTile("Café").getAttribute("aria-pressed")).toBe("true");
-    expect(lastPreview()).toEqual({ sounds: [{ soundscapeId: "cafe", level: 1 }, { soundscapeId: "rain", level: 1 }], level: DEFAULT_SOUNDSCAPE_PRESET_LEVEL });
+    expect(lastPreview()).toEqual({ sounds: [{ soundscapeId: "cafe", level: 1, variation: 0, pauseSeconds: 30 }, { soundscapeId: "rain", level: 1, variation: 0, pauseSeconds: 30 }], level: DEFAULT_SOUNDSCAPE_PRESET_LEVEL });
     expect(playPreset).not.toHaveBeenCalled();
     saveButton().click();
     await vi.waitFor(() => expect(onDone).toHaveBeenCalled());
     expect(savePreset).toHaveBeenCalledWith(expect.objectContaining({
-      name: "Deep focus", level: DEFAULT_SOUNDSCAPE_PRESET_LEVEL, sounds: [{ soundscapeId: "cafe", level: 1 }, { soundscapeId: "rain", level: 1 }], expectedVersion: null,
+      name: "Deep focus", level: DEFAULT_SOUNDSCAPE_PRESET_LEVEL, sounds: [{ soundscapeId: "cafe", level: 1, variation: 0, pauseSeconds: 30 }, { soundscapeId: "rain", level: 1, variation: 0, pauseSeconds: 30 }], expectedVersion: null,
     }));
   });
 
@@ -153,7 +153,7 @@ describe("Soundscape preset editor", () => {
     await tick();
     saveButton().click();
     await vi.waitFor(() => expect(savePreset).toHaveBeenCalledTimes(1));
-    expect(savePreset.mock.calls[0][0]).toMatchObject({ id: "evening", sounds: [{ soundscapeId: "cafe", level: 0.6 }], level: 0.8, expectedVersion: 3 });
+    expect(savePreset.mock.calls[0][0]).toMatchObject({ id: "evening", sounds: [{ soundscapeId: "cafe", level: 0.6, variation: 0, pauseSeconds: 30 }], level: 0.8, expectedVersion: 3 });
   });
 
   it("saves against the latest stored version after the level was moved elsewhere", async () => {
@@ -169,22 +169,65 @@ describe("Soundscape preset editor", () => {
     slide("Soundscape level", 30);
     slide("Café level", 25);
     await tick();
-    expect(lastPreview()).toEqual({ sounds: [{ soundscapeId: "rain", level: 1 }, { soundscapeId: "cafe", level: 0.25 }], level: 1.3 });
+    expect(lastPreview()).toEqual({ sounds: [{ soundscapeId: "rain", level: 1, variation: 0.3, pauseSeconds: 30 }, { soundscapeId: "cafe", level: 0.25, variation: 0, pauseSeconds: 30 }], level: 1.3 });
     expect(setPresetLevel).not.toHaveBeenCalled();
     saveButton().click();
     await vi.waitFor(() => expect(savePreset).toHaveBeenCalledTimes(1));
-    expect(savePreset.mock.calls[0][0]).toMatchObject({ level: 1.3, sounds: [{ soundscapeId: "rain", level: 1 }, { soundscapeId: "cafe", level: 0.25 }] });
+    expect(savePreset.mock.calls[0][0]).toMatchObject({ level: 1.3, sounds: [{ soundscapeId: "rain", level: 1, variation: 0.3, pauseSeconds: 30 }, { soundscapeId: "cafe", level: 0.25, variation: 0, pauseSeconds: 30 }] });
   });
 
-  it("shows a level row only for picked sounds", async () => {
+  it("previews and saves how much each sound varies on its own", async () => {
+    await render(evening);
+    expect(slider("Porch rain variation").value).toBe("30");
+    slide("Café variation", 45);
+    await tick();
+    const sounds = [evening.sounds[0], { soundscapeId: "cafe", level: 0.6, variation: 0.45, pauseSeconds: 30 }];
+    expect(lastPreview()).toEqual({ sounds, level: 0.8 });
+    saveButton().click();
+    await vi.waitFor(() => expect(savePreset).toHaveBeenCalledTimes(1));
+    expect(savePreset.mock.calls[0][0]).toMatchObject({ sounds });
+  });
+
+  it("asks before discarding a changed variation", async () => {
+    const onDone = await render(evening);
+    slide("Porch rain variation", 60);
+    await tick();
+    cancelButton().click();
+    await tick();
+    expect(onDone).not.toHaveBeenCalled();
+    slide("Porch rain variation", 30);
+    confirmButton("Keep editing").click();
+    await tick();
+    cancelButton().click();
+    expect(onDone).toHaveBeenCalledWith(null);
+  });
+
+  it("previews and saves the pause of a layer that comes now and then, and offers none for the others", async () => {
+    const thunder: MusicSoundscapeDefinition = { ...sound("generated-thunder", "Thunder"), sourceKind: "generated-noise", generatedKind: "thunder", localPath: null };
+    definitions = [...baseDefinitions, thunder];
+    const far = { soundscapeId: thunder.id, level: 0.6, variation: 0.4, pauseSeconds: 600 };
+    await render({ ...evening, sounds: [evening.sounds[0], far] });
+    expect(slider("Porch rain pause")).toBeNull();
+    expect(slider("Thunder pause").getAttribute("aria-valuetext")).toBe("10 min");
+    slide("Thunder pause", 0);
+    await tick();
+    const sounds = [evening.sounds[0], { ...far, pauseSeconds: 15 }];
+    expect(lastPreview()).toEqual({ sounds, level: 0.8 });
+    saveButton().click();
+    await vi.waitFor(() => expect(savePreset).toHaveBeenCalledTimes(1));
+    expect(savePreset.mock.calls[0][0]).toMatchObject({ sounds });
+  });
+
+  it("shows level and variation only for picked sounds, which start full and steady", async () => {
     await render(evening);
     expect(slider("Fireplace level")).toBeNull();
     soundTile("Fireplace").click();
     await tick();
     expect(slider("Fireplace level").value).toBe("100");
+    expect(slider("Fireplace variation").value).toBe("0");
   });
 
-  it("lists generated noise before local layers in one list", async () => {
+  it("lists generated sounds before local layers in one list", async () => {
     const brown: MusicSoundscapeDefinition = { ...sound("generated-brown-noise", "Brown noise"), sourceKind: "generated-noise", generatedKind: "brown", localPath: null };
     definitions = [...baseDefinitions, brown];
     await render();
@@ -226,7 +269,7 @@ describe("Soundscape preset editor", () => {
 
   it("explains the sound limit only once it is reached", async () => {
     definitions = Array.from({ length: 17 }, (_, index) => sound(`sound-${index}`, `Sound ${index}`));
-    await render({ ...evening, sounds: definitions.slice(0, 15).map((entry) => ({ soundscapeId: entry.id, level: 1 })) });
+    await render({ ...evening, sounds: definitions.slice(0, 15).map((entry) => ({ soundscapeId: entry.id, level: 1, variation: 0, pauseSeconds: 30 })) });
     expect(document.body.querySelector('[role="status"]')).toBeNull();
     soundTile("Sound 15").click();
     await tick();

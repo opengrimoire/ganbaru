@@ -1,11 +1,10 @@
 <script lang="ts">
-  import { isOnlineMusicSourceKind } from "$lib/music/online-eligibility";
+  import { isOnlineMusicSourceKind, musicItemPlaysHere } from "$lib/music/online-eligibility";
   import { overflowTooltip } from "$lib/utils/overflow-tooltip";
   import { onDestroy, tick, type Snippet } from "svelte";
   import Check from "@lucide/svelte/icons/check";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import ChevronUp from "@lucide/svelte/icons/chevron-up";
-  import Disc3 from "@lucide/svelte/icons/disc-3";
   import Eye from "@lucide/svelte/icons/eye";
   import EyeOff from "@lucide/svelte/icons/eye-off";
   import ListPlus from "@lucide/svelte/icons/list-plus";
@@ -13,6 +12,7 @@
   import Pencil from "@lucide/svelte/icons/pencil";
   import Pause from "@lucide/svelte/icons/pause";
   import Play from "@lucide/svelte/icons/play";
+  import Scissors from "@lucide/svelte/icons/scissors";
   import Slash from "@lucide/svelte/icons/slash";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import X from "@lucide/svelte/icons/x";
@@ -26,6 +26,7 @@
   import type { MusicBulkEditController } from "$lib/music/builder/bulk-edit-controller.svelte";
   import type { MusicLibraryController } from "$lib/music/library/controller.svelte";
   import type { MusicReviewAuditionController } from "$lib/music/review/audition.svelte";
+  import { followMusicSkipParts } from "$lib/music/review/skip-parts-playback.svelte";
   import type { MusicReviewController } from "$lib/music/review/controller.svelte";
   import type { MusicReviewWorkspaceViewState } from "$lib/music/builder/view-state";
   import type { MusicSourcesController } from "$lib/music/sources/controller.svelte";
@@ -35,9 +36,11 @@
     isMusicReviewEditableTarget,
     musicReviewArtworkDataUrl,
     musicReviewDurationMs,
+    musicReviewVideoPath,
   } from "$lib/music/review";
   import {
     firstMusicReviewTreeItemId,
+    musicReviewTreeItemIds,
     nextPendingMusicReviewSelectionItemId,
     nextPendingMusicReviewTreeItemId,
     summarizeMusicReviewTreeSelection,
@@ -48,6 +51,8 @@
   import MusicPlaylistCreateForm from "./MusicPlaylistCreateForm.svelte";
   import MusicPlaylistManager from "./MusicPlaylistManager.svelte";
   import MusicPlaylistPicker from "./MusicPlaylistPicker.svelte";
+  import MusicReviewArtwork from "./MusicReviewArtwork.svelte";
+  import MusicSkipMarks from "./MusicSkipMarks.svelte";
 
   let {
     items,
@@ -62,12 +67,15 @@
     active = true,
     selectedItemIds,
     selectedFolderIds,
+    openedFolderId = null,
     onClearSelection,
     autoplay,
     onAutoplayChange,
     onEditPlaylist,
     onDeletePlaylist,
     onReorderPlaylists,
+    onSkipParts,
+    skipPartsOpen = false,
     issue = null,
     repairAvailable = true,
     onRepairIssue = () => undefined,
@@ -89,12 +97,18 @@
     active?: boolean;
     selectedItemIds: string[];
     selectedFolderIds: string[];
+    /** The folder where the user opened a track, whose order review follows. */
+    openedFolderId?: string | null;
     onClearSelection: () => void;
     autoplay: boolean;
     onAutoplayChange: (value: boolean) => void;
     onEditPlaylist: (playlistId: string) => void;
     onDeletePlaylist: (playlistId: string) => void;
     onReorderPlaylists: (playlistIds: string[]) => Promise<boolean>;
+    /** Opens the dialog that chooses which parts of a track play. */
+    onSkipParts: (item: MusicItemListEntry) => void;
+    /** Whether that dialog is open. It plays the track whole and takes the keyboard. */
+    skipPartsOpen?: boolean;
     issue?: MusicIssue | null;
     repairAvailable?: boolean;
     onRepairIssue?: (issue: MusicIssue) => void;
@@ -108,12 +122,10 @@
   } = $props();
 
   const { t, locale } = getLocalization();
-  let surface = $state<HTMLElement | null>(null);
   let lastSelectedId = $state<string | null>(null);
   let lastAutoplayedId = $state<string | null>(null);
   let checklistRoot = $state<HTMLElement | null>(null);
   let prefetchedArtworkUrls = $state<Record<string, string>>({});
-  let prefetchedArtworkReadyIds = $state<Set<string>>(new Set());
   let artworkPrefetchGeneration = 0;
   let preparingNext = $state(false);
   let ignoreConfirmOpen = $state(false);
@@ -155,7 +167,7 @@
   const reviewItemsFullyLoaded = $derived(
     library.currentWindow.items.length >= library.currentWindow.totalCount,
   );
-  const reviewItemIds = $derived(reviewTree.flatMap((node) => node.itemIds));
+  const reviewItemIds = $derived(musicReviewTreeItemIds(reviewTree, openedFolderId));
   const initialReviewItemId = $derived(reviewItemsFullyLoaded
     ? firstMusicReviewTreeItemId(reviewTree)
     : null);
@@ -199,6 +211,7 @@
     || (reviewPlayerReady && player.tabLoading)
   )));
   const prefetchedArtworkUrl = $derived(item ? prefetchedArtworkUrls[item.id] ?? null : null);
+  const reviewVideoPath = $derived(detail ? musicReviewVideoPath(detail, sources.bindings) : null);
   const previewDurationMs = $derived(musicReviewDurationMs(
     reviewPlayerReady ? player.snapshot.durationMs : null,
     detail?.item.durationMs ?? item?.durationMs ?? null,
@@ -206,6 +219,12 @@
   const seekSliderProgress = $derived(reviewPlayerReady && player.progressMax > 0
     ? `${Math.min(100, Math.max(0, (player.progressValue / player.progressMax) * 100))}%`
     : "0%");
+  const skipParts = $derived(detail?.skipRanges ?? []);
+
+  const seeker = followMusicSkipParts(() => player, () => ({
+    active: active && reviewPlayerReady && !skipPartsOpen,
+    parts: skipParts,
+  }));
 
   $effect(() => {
     const validItemIds = new Set(items.map((item) => item.id));
@@ -251,11 +270,6 @@
   }
 
   $effect(() => {
-    if (!active || !surface) return;
-    return player.claimSurface("playlist-builder-review", surface, 100);
-  });
-
-  $effect(() => {
     const nextId = item?.id ?? null;
     if (selectionMode || !nextId || nextId === lastSelectedId) return;
     lastSelectedId = nextId;
@@ -276,7 +290,6 @@
       }));
       if (generation !== artworkPrefetchGeneration) return;
       prefetchedArtworkUrls = Object.fromEntries(entries.filter((entry) => entry !== null));
-      prefetchedArtworkReadyIds = new Set(details.map((entry) => entry.item.id));
     });
   });
 
@@ -295,10 +308,7 @@
     viewState.membershipBaselines = { ...viewState.membershipBaselines, [detail.item.id]: membershipSignature };
   });
 
-  onDestroy(() => {
-    inspector.clear();
-  });
-
+  onDestroy(() => inspector.clear());
 
   /** Closes the compact playlist sheet; managing ends with it, keeping the order saved so far, so the builder never stays locked behind a closed sheet. */
   function closePlaylistSheet(): void {
@@ -345,12 +355,11 @@
   async function ensureReviewArtwork(itemId: string | null): Promise<void> {
     if (!itemId) return;
     const details = await inspector.prefetch([itemId]);
-    if (prefetchedArtworkReadyIds.has(itemId)) return;
+    if (prefetchedArtworkUrls[itemId]) return;
     const entry = details.find((candidate) => candidate.item.id === itemId);
     if (!entry) return;
     const url = await loadDecodedReviewArtwork(entry);
     if (url) prefetchedArtworkUrls = { ...prefetchedArtworkUrls, [itemId]: url };
-    prefetchedArtworkReadyIds = new Set([...prefetchedArtworkReadyIds, itemId]);
   }
 
   async function finishReviewState(reviewState: "unreviewed" | "reviewed" | "ignored"): Promise<void> {
@@ -403,10 +412,10 @@
     try {
       const fromItemId = item.id;
       const skipped = new Set(sessionSkippedIds).add(item.id);
-      let nextItemId = nextPendingMusicReviewTreeItemId(reviewTree, item.id, skipped);
+      let nextItemId = nextPendingMusicReviewTreeItemId(reviewTree, item.id, skipped, openedFolderId);
       if (!nextItemId) {
         viewState.sessionSkippedIds = [];
-        nextItemId = nextPendingMusicReviewTreeItemId(reviewTree, item.id, new Set());
+        nextItemId = nextPendingMusicReviewTreeItemId(reviewTree, item.id, new Set(), openedFolderId);
       } else {
         viewState.sessionSkippedIds = [...skipped];
       }
@@ -448,7 +457,7 @@
   async function saveSelectionAndContinue(): Promise<void> {
     if (!selectionReady || !selectionNeedsSave || bulk.saving || preparingNext) return;
     const savedItemIds = new Set(selectedIdSet);
-    const nextItemId = nextPendingMusicReviewSelectionItemId(reviewTree, savedItemIds);
+    const nextItemId = nextPendingMusicReviewSelectionItemId(reviewTree, savedItemIds, openedFolderId);
     preparingNext = true;
     try {
       if (!await bulk.saveReviewSelection()) return;
@@ -467,7 +476,7 @@
   async function ignoreSelection(): Promise<void> {
     if (!selectionCanIgnore || bulk.saving || preparingNext) return;
     const ignoredItemIds = new Set(selectedIdSet);
-    const nextItemId = nextPendingMusicReviewSelectionItemId(reviewTree, ignoredItemIds);
+    const nextItemId = nextPendingMusicReviewSelectionItemId(reviewTree, ignoredItemIds, openedFolderId);
     preparingNext = true;
     try {
       if (!await bulk.ignoreReviewSelection()) return;
@@ -513,7 +522,7 @@
   }
 
   function handleKeydown(event: KeyboardEvent): void {
-    if (!active || viewState.managingPlaylists) return;
+    if (!active || viewState.managingPlaylists || skipPartsOpen) return;
     if (event.isComposing || event.altKey || isMusicReviewEditableTarget(event.target)) return;
     const modified = event.ctrlKey || event.metaKey;
     if (selectionMode) {
@@ -537,9 +546,9 @@
     } else if (modified) {
       return;
     } else if (event.key === "ArrowLeft") {
-      event.preventDefault(); void player.seekByMs(-10_000);
+      event.preventDefault(); seeker.seekBy(-10_000);
     } else if (event.key === "ArrowRight") {
-      event.preventDefault(); void player.seekByMs(10_000);
+      event.preventDefault(); seeker.seekBy(10_000);
     } else if (event.key === "ArrowUp") {
       event.preventDefault(); void player.adjustVolume(0.05);
     } else if (event.key === "ArrowDown") {
@@ -551,7 +560,7 @@
     } else if (event.key === "-" || event.code === "NumpadSubtract") {
       event.preventDefault(); void player.setRate(clampRate(player.snapshot.rate - 0.25));
     } else if (!event.shiftKey && /^[07-9]$/.test(event.key) && player.snapshot.durationMs) {
-      event.preventDefault(); void player.seekToMs(Math.round(player.snapshot.durationMs * Number(event.key) / 10));
+      event.preventDefault(); seeker.seekTo(Math.round(player.snapshot.durationMs * Number(event.key) / 10));
     }
   }
 </script>
@@ -640,7 +649,10 @@
             {/if}
             {autoplay ? t("music.builder.reviewAutoplayOn") : t("music.builder.reviewAutoplayOff")}
           </button>
-          <button type="button" onclick={toggleIgnore} aria-pressed={ignoreActive} disabled={!detail || review.actionBusy || preparingNext} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-foreground hover:bg-secondary">{#if ignoreActive}<EyeOff size={13} />{:else}<Eye size={13} />{/if}{ignoreActionLabel}</button>
+          {#if item && musicItemPlaysHere(item)}
+            <button type="button" onclick={() => onSkipParts(item)} aria-haspopup="dialog" disabled={!detail} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-foreground transition-colors hover:bg-secondary"><Scissors size={13} />{t("music.skipParts.title")}</button>
+          {/if}
+          <button type="button" onclick={toggleIgnore} aria-pressed={ignoreActive} disabled={!detail|| review.actionBusy || preparingNext} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-foreground hover:bg-secondary">{#if ignoreActive}<EyeOff size={13} />{:else}<Eye size={13} />{/if}{ignoreActionLabel}</button>
         {/if}
       </div>
     </div>
@@ -666,31 +678,7 @@
       </div>
     {:else if item}
       <div class="review-player mt-4 flex min-w-0 items-center gap-4">
-        <div bind:this={surface} class:review-media-youtube={item.sourceKind === "youtube-video"} class="review-media relative grid h-28 w-28 shrink-0 place-items-center overflow-hidden rounded-xl">
-          {#if isOnlineMusicSourceKind(item.sourceKind)}
-            {#if prefetchedArtworkUrl}
-              <img src={prefetchedArtworkUrl} alt="" class="absolute inset-0 h-full w-full object-contain" draggable="false" />
-            {:else if !player.currentSource || !reviewPlayerReady}
-              <div class="grid h-full w-full place-items-center rounded-xl bg-primary/10 text-primary">
-                <Disc3 size={38} strokeWidth={1.3} />
-              </div>
-            {/if}
-          {:else if item.sourceKind === "local-file" && !player.localHasVideo}
-            {#if prefetchedArtworkUrl}
-              <img src={prefetchedArtworkUrl} alt="" class="absolute inset-0 h-full w-full object-contain" draggable="false" onload={() => player.handleArtworkLoaded()} />
-            {:else if reviewPlayerReady && player.currentArtworkUrl}
-              <img src={player.currentArtworkUrl} alt="" class="absolute inset-0 h-full w-full object-contain" draggable="false" onload={() => player.handleArtworkLoaded()} onerror={() => player.handleArtworkError()} />
-            {:else}
-              <div class="grid h-full w-full place-items-center rounded-xl bg-primary/10 text-primary">
-                <Disc3 size={38} strokeWidth={1.3} />
-              </div>
-            {/if}
-          {:else if !player.currentSource || !reviewPlayerReady}
-            <div class="grid h-full w-full place-items-center rounded-xl bg-primary/10 text-primary">
-              <Disc3 size={38} strokeWidth={1.3} />
-            </div>
-          {/if}
-        </div>
+        <MusicReviewArtwork {item} {player} ready={reviewPlayerReady} artworkUrl={prefetchedArtworkUrl} videoPath={reviewVideoPath} surfaceOwner="playlist-builder-review" surfacePriority={100} {active} />
 
         <div class="min-w-0 flex-1">
           <div class="min-w-0">
@@ -707,7 +695,10 @@
 
           <div class="mt-4 flex items-center gap-3">
             <div class="min-w-0 flex-1 text-xs tabular-nums text-muted-foreground">
-              <input type="range" min="0" max={reviewPlayerReady ? player.progressMax : previewDurationMs} value={reviewPlayerReady ? player.progressValue : 0} disabled={!reviewPlayerReady} oninput={(event) => { void player.seekToMs(Number(event.currentTarget.value)); }} class="sound-slider block w-full" style={`--sound-slider-end: ${seekSliderProgress}; --sound-slider-hit-height: 1rem; --sound-slider-track-height: 0.3rem;`} aria-label={t("music.seek")} />
+              <div class="relative">
+                <input type="range" min="0" max={reviewPlayerReady ? player.progressMax : previewDurationMs} value={reviewPlayerReady ? player.progressValue : 0} disabled={!reviewPlayerReady} oninput={(event) => seeker.seekTo(Number(event.currentTarget.value))} class="sound-slider block w-full" style={`--sound-slider-end: ${seekSliderProgress}; --sound-slider-hit-height: 1rem; --sound-slider-track-height: 0.3rem;`} aria-label={t("music.seek")} />
+                <MusicSkipMarks parts={skipParts} durationMs={previewDurationMs} height="0.5rem" />
+              </div>
               <div class="mt-1 flex justify-between">
                 <span>{formatPlaybackTime(reviewPlayerReady ? player.snapshot.positionMs : 0)}</span>
                 <span>{formatPlaybackTime(previewDurationMs)}</span>
@@ -794,21 +785,22 @@
   .review-main { min-height: 0; }
   .review-audition { flex: 0 0 auto; }
   .review-classify { min-height: 14rem; flex: 1 1 0; }
-  .review-play { display: grid; height: 2.5rem; width: 2.5rem; place-items: center; border-radius: 9999px; background: var(--primary); color: var(--primary-foreground); }
+  /* Whole pixels, with an even rest around the icon, keep the turning loader centered: WebKitGTK draws a turning icon only at whole pixels. */
+  .review-play { display: grid; height: 38px; width: 38px; place-items: center; border-radius: 9999px; background: var(--primary); color: var(--primary-foreground); }
   .review-play:disabled { opacity: 0.4; }
   .review-action { display: inline-flex; min-height: 2.25rem; align-items: center; justify-content: center; gap: 0.375rem; border-radius: 0.5rem; padding: 0 0.5rem; font-size: var(--text-xs); font-weight: 600; }
   .review-action:disabled { cursor: not-allowed; }
   .review-action:disabled:not(.review-save) { opacity: 0.4; }
-  .review-media-youtube { width: calc(7rem * 16 / 9); }
   .review-controls-locked :global(button),
   .review-controls-locked :global(input),
   .review-controls-locked :global([role="button"]) { cursor: not-allowed !important; opacity: 0.38; }
   @container (width < 620px) {
-    .review-toolbar { gap: 0.375rem; }
-    .review-toolbar-actions { flex-wrap: nowrap; column-gap: 0.125rem; }
+    /* The actions take a line of their own when they leave too little room for the progress. */
+    .review-toolbar { flex-wrap: wrap; gap: 0 0.375rem; }
+    .review-toolbar > p { flex-basis: 7rem; }
+    .review-toolbar-actions { column-gap: 0.125rem; justify-content: flex-start; }
     .review-toolbar-action { gap: 0.25rem; padding-inline: 0.375rem; }
     .review-audition { padding: 0.625rem; }
-    .review-media-youtube { height: calc(9.3333rem * 9 / 16); width: 9.3333rem; }
   }
   /* The compact workspace scrolls as a whole on short screens, while the browser keeps a bounded height of its own. */
   .review-compact { overflow-y: auto; }
@@ -816,8 +808,7 @@
   @container (width < 380px) {
     .review-player { align-items: flex-start; }
     .review-media { height: 5rem; width: 5rem; }
-    .review-media-youtube { height: calc(6.6667rem * 9 / 16); width: 6.6667rem; }
-    .review-play { height: 2rem; width: 2rem; }
+    .review-play { height: 30px; width: 30px; }
   }
   @container (width >= 620px) and (width < 860px) {
     .review-classify { min-height: 15rem; }

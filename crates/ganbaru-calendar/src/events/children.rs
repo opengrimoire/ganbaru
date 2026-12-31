@@ -199,6 +199,10 @@ pub(super) async fn apply_update_field(
         CalendarEventUpdateField::PlaylistId(value) => {
             update_optional_text(tx, id, "playlist_id", value.as_deref()).await
         }
+        CalendarEventUpdateField::MusicOutputDevice(value) => {
+            let device = value.as_ref().map(AsRef::as_ref);
+            update_optional_text(tx, id, "music_output_device", device).await
+        }
         CalendarEventUpdateField::Color(value) => {
             update_optional_i64(tx, id, "color", *value).await
         }

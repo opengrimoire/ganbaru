@@ -15,6 +15,8 @@ const access: ScopeAccess = {
   invitationsReady: true,
   isChild: false,
   shareBlock: null,
+  privateBlock: null,
+  channelPrivacy: null,
   earlierShares: [],
   channelFrozen: false,
 };

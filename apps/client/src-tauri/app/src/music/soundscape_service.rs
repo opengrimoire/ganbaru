@@ -14,7 +14,32 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ganbaru_mobile_media::{MobileMediaExt, MobileSoundscapeStatus};
 use tauri::{Manager, ipc::Channel};
 
-use super::soundscape::{self, NativeControl, SoundscapeStatus};
+use super::handles;
+use ganbaru_music_services::soundscape::{
+    Soundscape, SoundscapeError, SoundscapeSnapshot, SoundscapeStatus,
+};
+
+/// A listener's playback choice made outside the webview.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum NativeControl {
+    Pause,
+    Resume,
+    Stop,
+}
+
+/// Applies a listener's choice from outside the webview from a blocking context.
+fn apply_native_control(
+    app: &tauri::AppHandle,
+    control: NativeControl,
+) -> Result<SoundscapeSnapshot, SoundscapeError> {
+    let service = handles::service(app).map_err(SoundscapeError::validation)?;
+    let soundscape = service.soundscape();
+    match control {
+        NativeControl::Pause => soundscape.pause(),
+        NativeControl::Stop => soundscape.stop(),
+        NativeControl::Resume => soundscape.resume(|| service.background_output_guard()),
+    }
+}
 
 /// The webview channel that hears soundscape playback changes made outside the webview.
 #[derive(Default)]
@@ -58,8 +83,8 @@ enum ServiceEvent {
     Unsuspend,
 }
 
-/// Connects the engine to the soundscape service. Call once after the engine state is managed.
-pub(crate) fn setup(app: &tauri::AppHandle) {
+/// Connects the engine to the soundscape service. Call once, with the engine of this app.
+pub(crate) fn setup(app: &tauri::AppHandle, soundscape: &Soundscape) {
     app.manage(SoundscapeWatch::default());
     let (sender, receiver) = mpsc::channel::<SoundscapeStatus>();
     let forward_app = app.clone();
@@ -70,12 +95,9 @@ pub(crate) fn setup(app: &tauri::AppHandle) {
         eprintln!("start soundscape service forwarder: {error}");
         return;
     }
-    soundscape::observe_status(
-        app,
-        Box::new(move |status| {
-            let _ = sender.send(status);
-        }),
-    );
+    soundscape.observe_status(Box::new(move |status| {
+        let _ = sender.send(status);
+    }));
 }
 
 /// Gives the service each status it has not shown yet, attaching its control channel first.
@@ -134,21 +156,24 @@ async fn handle_event(app: &tauri::AppHandle, event: ServiceEvent) {
         ServiceEvent::Resume => (NativeControl::Resume, true),
         ServiceEvent::Stop => (NativeControl::Stop, false),
         ServiceEvent::Suspend => {
-            soundscape::pause_with_music(app);
+            if let Some(service) = handles::try_service(app) {
+                service.soundscape().pause_with_music();
+            }
             return;
         }
         ServiceEvent::Unsuspend => {
-            if let Ok(guard) = super::session::runtime::background_output_guard(app) {
-                soundscape::resume_with_music(app, guard);
+            if let Some(service) = handles::try_service(app)
+                && let Ok(guard) = service.background_output_guard()
+            {
+                service.soundscape().resume_with_music(guard);
             }
             return;
         }
     };
     let control_app = app.clone();
-    let applied = tauri::async_runtime::spawn_blocking(move || {
-        soundscape::apply_native_control(&control_app, control)
-    })
-    .await;
+    let applied =
+        tauri::async_runtime::spawn_blocking(move || apply_native_control(&control_app, control))
+            .await;
     match applied {
         Ok(Ok(_)) => {}
         Ok(Err(error)) => {

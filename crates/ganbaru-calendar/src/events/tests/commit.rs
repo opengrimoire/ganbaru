@@ -273,6 +273,7 @@ fn end_now_detach_completion_and_receipt_commit_or_roll_back_together() {
             commitment: calendar.commitment,
             planned_blocks: Vec::new(),
             device_id: None,
+            peer_runs: Vec::new(),
             local_time: None,
         };
         let before = focus_execute_command_tx(
@@ -453,6 +454,7 @@ fn enable_focus_configuration_start_and_receipts_are_atomic_after_an_earlier_run
                 commitment: calendar.commitment,
                 planned_blocks: Vec::new(),
                 device_id: None,
+                peer_runs: Vec::new(),
                 local_time: None,
             };
             let result = focus_execute_command_tx(&mut tx, &command, &context).await;
@@ -1035,6 +1037,7 @@ fn active_detach_and_recurrence_creation_share_atomic_focus_identity_and_receipt
                 commitment: calendar.commitment,
                 planned_blocks: Vec::new(),
                 device_id: None,
+                peer_runs: Vec::new(),
                 local_time: None,
             };
             let before = focus_execute_command_tx(
@@ -1086,6 +1089,7 @@ fn active_detach_and_recurrence_creation_share_atomic_focus_identity_and_receipt
                     commitment: Some(commitment),
                     planned_blocks: Vec::new(),
                     device_id: None,
+                    peer_runs: Vec::new(),
                     local_time: None,
                 };
                 if inject_failure {

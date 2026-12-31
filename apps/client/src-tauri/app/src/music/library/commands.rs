@@ -1,22 +1,54 @@
 use crate::db::connect_sqlite;
-#[cfg(desktop)]
-use crate::music::path_authority::{MusicPathKind, authorize};
 use ganbaru_music_library::*;
+#[cfg(desktop)]
+use ganbaru_music_services::library_files;
+use ganbaru_music_services::library_transfer;
+#[cfg(not(target_os = "ios"))]
+use ganbaru_music_services::soundscape_library;
+#[cfg(not(target_os = "ios"))]
+use ganbaru_music_services::track_files::{self, TrackChange};
+use ganbaru_vault::access::VaultAccess;
 
 fn connection_error(error: String) -> MusicLibraryError {
     MusicLibraryError::runtime("open music library", error)
 }
 
-/// Runs a library operation that opens, decodes, or walks local files on a blocking thread, so a slow or stalled path never holds an async runtime worker.
-#[cfg(not(target_os = "ios"))]
-async fn run_file_work<T, F>(operation: F) -> MusicLibraryResult<T>
-where
-    T: Send + 'static,
-    F: std::future::Future<Output = MusicLibraryResult<T>> + Send + 'static,
-{
-    tauri::async_runtime::spawn_blocking(move || tauri::async_runtime::block_on(operation))
-        .await
-        .map_err(|error| MusicLibraryError::runtime("run music file work", error))?
+fn vault(app: &tauri::AppHandle) -> MusicLibraryResult<VaultAccess> {
+    crate::vault::access(app).map_err(connection_error)
+}
+
+/// Brings the synced files in step after a change that can add, move, or remove some.
+fn after_library_change<T>(
+    app: &tauri::AppHandle,
+    result: MusicLibraryResult<T>,
+) -> MusicLibraryResult<T> {
+    #[cfg(not(target_os = "ios"))]
+    if result.is_ok()
+        && let Some(music) = crate::music::handles::try_service(app)
+    {
+        track_files::schedule(music, TrackChange::Settled);
+    }
+    result
+}
+
+/// Does the same as [`after_library_change`] once a refresh ended.
+fn after_refresh(
+    app: &tauri::AppHandle,
+    result: MusicLibraryResult<MusicRefreshJobProgress>,
+) -> MusicLibraryResult<MusicRefreshJobProgress> {
+    match result {
+        Ok(progress)
+            if matches!(
+                progress.state,
+                MusicRefreshJobState::Completed
+                    | MusicRefreshJobState::Partial
+                    | MusicRefreshJobState::Cancelled
+            ) =>
+        {
+            after_library_change(app, Ok(progress))
+        }
+        other => other,
+    }
 }
 
 #[tauri::command]
@@ -25,23 +57,19 @@ pub async fn music_library_start_local_refresh(
     db_url: String,
     request: MusicLocalRefreshRequest,
 ) -> MusicLibraryResult<MusicRefreshJobProgress> {
-    let pool = connect_sqlite(app.clone(), db_url)
-        .await
-        .map_err(connection_error)?;
     #[cfg(target_os = "android")]
-    return super::mobile_refresh::start(&app, &pool, request).await;
-    #[cfg(desktop)]
     {
-        let request = bind_refresh_request(&app, request)?;
-        let progress = ganbaru_music_library::local_refresh::prepare(&pool, &request).await?;
-        let refresh_pool = pool.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            let _ = tauri::async_runtime::block_on(
-                ganbaru_music_library::local_refresh::run_prepared(&refresh_pool, request),
-            );
-        });
-        Ok(progress)
+        let pool = connect_sqlite(app.clone(), db_url)
+            .await
+            .map_err(connection_error)?;
+        let started = super::mobile_refresh::start(&app, &pool, request).await;
+        after_refresh(&app, started)
     }
+    #[cfg(desktop)]
+    after_refresh(
+        &app,
+        library_files::start_refresh(&vault(&app)?, &db_url, request).await,
+    )
 }
 
 #[tauri::command]
@@ -50,13 +78,14 @@ pub async fn music_library_refresh_progress(
     db_url: String,
     job_id: String,
 ) -> MusicLibraryResult<MusicRefreshJobProgress> {
-    let pool = connect_sqlite(app, db_url)
+    let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
     #[cfg(target_os = "android")]
-    return super::mobile_refresh::progress(&pool, &job_id).await;
+    let progress = ganbaru_music_library::document_tree_refresh::progress(&pool, &job_id).await;
     #[cfg(desktop)]
-    ganbaru_music_library::local_refresh::progress(&pool, &job_id).await
+    let progress = ganbaru_music_library::local_refresh::progress(&pool, &job_id).await;
+    after_refresh(&app, progress)
 }
 
 #[tauri::command]
@@ -70,7 +99,8 @@ pub async fn music_library_cancel_refresh(
         .await
         .map_err(connection_error)?;
     #[cfg(target_os = "android")]
-    return super::mobile_refresh::cancel(&pool, &job_id, cancelled_at).await;
+    return ganbaru_music_library::document_tree_refresh::cancel(&pool, &job_id, cancelled_at)
+        .await;
     #[cfg(desktop)]
     ganbaru_music_library::local_refresh::cancel(&pool, &job_id, cancelled_at).await
 }
@@ -86,7 +116,7 @@ pub async fn music_library_upsert_youtube_video(
         .map_err(connection_error)?;
     let written = ganbaru_music_library::youtube::upsert_video(&pool, request).await?;
     #[cfg(desktop)]
-    super::super::youtube_tab::open_or_log(&app).await;
+    crate::music::handles::open_tab_or_log(&app).await;
     Ok(written)
 }
 
@@ -113,7 +143,7 @@ pub async fn music_library_apply_youtube_playlist_snapshot(
         .map_err(connection_error)?;
     let written = ganbaru_music_library::youtube::apply_playlist_snapshot(&pool, request).await?;
     #[cfg(desktop)]
-    super::super::youtube_tab::open_or_log(&app).await;
+    crate::music::handles::open_tab_or_log(&app).await;
     Ok(written)
 }
 
@@ -128,8 +158,14 @@ pub async fn music_library_upsert_spotify_track(
         .map_err(connection_error)?;
     let written = ganbaru_music_library::spotify::upsert_track(&pool, request).await?;
     #[cfg(desktop)]
-    super::super::youtube_tab::open_or_log(&app).await;
+    crate::music::handles::open_tab_or_log(&app).await;
     Ok(written)
+}
+
+/// Reads what a typed link leads to, without using the network.
+#[tauri::command]
+pub fn music_link_read(input: String) -> ganbaru_music_library::source_link::MusicLinkReading {
+    ganbaru_music_library::source_link::read_music_link(&input).into()
 }
 
 #[tauri::command]
@@ -155,7 +191,7 @@ pub async fn music_library_apply_spotify_playlist_snapshot(
         .map_err(connection_error)?;
     let written = ganbaru_music_library::spotify::apply_playlist_snapshot(&pool, request).await?;
     #[cfg(desktop)]
-    super::super::youtube_tab::open_or_log(&app).await;
+    crate::music::handles::open_tab_or_log(&app).await;
     Ok(written)
 }
 
@@ -166,17 +202,7 @@ pub async fn music_library_create_relink_plan(
     db_url: String,
     request: MusicRelinkPlanRequest,
 ) -> MusicLibraryResult<MusicRelinkPlanSummary> {
-    let folder = request.replacement_folder_path.clone();
-    let check = app.clone();
-    tauri::async_runtime::spawn_blocking(move || authorize(&check, &folder, MusicPathKind::Folder))
-        .await
-        .map_err(|error| MusicLibraryError::runtime("authorize relink folder", error))?
-        .map_err(|error| path_error("replacementFolderPath", error))?;
-    let pool = connect_sqlite(app, db_url)
-        .await
-        .map_err(connection_error)?;
-    run_file_work(async move { ganbaru_music_library::relink::create_plan(&pool, request).await })
-        .await
+    library_files::create_relink_plan(&vault(&app)?, &db_url, request).await
 }
 
 #[cfg(desktop)]
@@ -201,10 +227,11 @@ pub async fn music_library_apply_relink_plan(
     db_url: String,
     request: MusicRelinkApplyRequest,
 ) -> MusicLibraryResult<MusicRelinkPlanSummary> {
-    let pool = connect_sqlite(app, db_url)
+    let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
-    ganbaru_music_library::relink::apply_plan(&pool, request).await
+    let result = ganbaru_music_library::relink::apply_plan(&pool, request).await;
+    after_library_change(&app, result)
 }
 
 #[cfg(desktop)]
@@ -239,10 +266,11 @@ pub async fn music_library_remove_source(
     db_url: String,
     request: MusicSourceRemovalRequest,
 ) -> MusicLibraryResult<MusicSourceRemovalImpact> {
-    let pool = connect_sqlite(app, db_url)
+    let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
-    ganbaru_music_library::source_lifecycle::remove_source(&pool, request).await
+    let result = ganbaru_music_library::source_lifecycle::remove_source(&pool, request).await;
+    after_library_change(&app, result)
 }
 
 #[tauri::command]
@@ -306,15 +334,41 @@ pub async fn music_library_playlist_delete_impact(
 }
 
 #[tauri::command]
+pub async fn music_library_playlist_file_sync_size(
+    app: tauri::AppHandle,
+    db_url: String,
+    playlist_id: String,
+) -> MusicLibraryResult<MusicPlaylistFileSyncSize> {
+    let pool = connect_sqlite(app, db_url)
+        .await
+        .map_err(connection_error)?;
+    ganbaru_music_library::track_files::playlist_file_sync_size(&pool, &playlist_id).await
+}
+
+#[tauri::command]
+pub async fn music_library_set_playlist_file_sync(
+    app: tauri::AppHandle,
+    db_url: String,
+    request: MusicPlaylistFileSyncWrite,
+) -> MusicLibraryResult<MusicWriteReceipt> {
+    let pool = connect_sqlite(app.clone(), db_url)
+        .await
+        .map_err(connection_error)?;
+    let result = ganbaru_music_library::track_files::set_playlist_file_sync(&pool, request).await;
+    after_library_change(&app, result)
+}
+
+#[tauri::command]
 pub async fn music_library_delete_playlist(
     app: tauri::AppHandle,
     db_url: String,
     request: MusicPlaylistDelete,
 ) -> MusicLibraryResult<MusicPlaylistDeleteImpact> {
-    let pool = connect_sqlite(app, db_url)
+    let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
-    ganbaru_music_library::writes::delete_playlist(&pool, request).await
+    let result = ganbaru_music_library::writes::delete_playlist(&pool, request).await;
+    after_library_change(&app, result)
 }
 
 #[tauri::command]
@@ -360,10 +414,11 @@ pub async fn music_library_upsert_memberships(
     db_url: String,
     request: MusicBulkMembershipWrite,
 ) -> MusicLibraryResult<Vec<MusicWriteReceipt>> {
-    let pool = connect_sqlite(app, db_url)
+    let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
-    ganbaru_music_library::writes::upsert_memberships(&pool, request).await
+    let result = ganbaru_music_library::writes::upsert_memberships(&pool, request).await;
+    after_library_change(&app, result)
 }
 
 #[tauri::command]
@@ -372,10 +427,11 @@ pub async fn music_library_bulk_edit_memberships(
     db_url: String,
     request: MusicBulkMembershipEdit,
 ) -> MusicLibraryResult<MusicBulkMembershipResult> {
-    let pool = connect_sqlite(app, db_url)
+    let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
-    ganbaru_music_library::playlist_edits::bulk_edit_memberships(&pool, request).await
+    let result = ganbaru_music_library::playlist_edits::bulk_edit_memberships(&pool, request).await;
+    after_library_change(&app, result)
 }
 
 #[tauri::command]
@@ -446,10 +502,12 @@ pub async fn music_library_apply_review_selection(
     db_url: String,
     request: MusicReviewSelectionWrite,
 ) -> MusicLibraryResult<MusicReviewSelectionResult> {
-    let pool = connect_sqlite(app, db_url)
+    let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
-    ganbaru_music_library::playlist_edits::apply_review_selection(&pool, request).await
+    let result =
+        ganbaru_music_library::playlist_edits::apply_review_selection(&pool, request).await;
+    after_library_change(&app, result)
 }
 
 #[tauri::command]
@@ -465,15 +523,22 @@ pub async fn music_library_bulk_snooze(
 }
 
 #[tauri::command]
-pub async fn music_library_save_advanced_membership(
+pub async fn music_library_save_item_skip_ranges(
     app: tauri::AppHandle,
     db_url: String,
-    request: MusicAdvancedMembershipWrite,
-) -> MusicLibraryResult<MusicAdvancedMembershipReceipt> {
-    let pool = connect_sqlite(app, db_url)
+    request: MusicItemSkipRangesWrite,
+) -> MusicLibraryResult<MusicItemSkipRanges> {
+    let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
-    ganbaru_music_library::writes::save_advanced_membership(&pool, request).await
+    let saved = ganbaru_music_library::writes::save_item_skip_ranges(&pool, request).await?;
+    if let Some(music) = crate::music::handles::try_service(&app)
+        && let Err(error) = music.skip_ranges_changed(saved.item_id.clone())
+    {
+        // The save holds either way, and the next queue reads it.
+        eprintln!("music library: {error}");
+    }
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -482,10 +547,11 @@ pub async fn music_library_remove_memberships(
     db_url: String,
     request: MusicMembershipRemove,
 ) -> MusicLibraryResult<()> {
-    let pool = connect_sqlite(app, db_url)
+    let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
-    ganbaru_music_library::writes::remove_memberships(&pool, request).await
+    let result = ganbaru_music_library::writes::remove_memberships(&pool, request).await;
+    after_library_change(&app, result)
 }
 
 #[tauri::command]
@@ -500,34 +566,6 @@ pub async fn music_library_remove_snooze(
     ganbaru_music_library::writes::remove_snooze(&pool, request).await
 }
 
-/// Parsing and serialization run on one bounded native worker, never on a WebView thread.
-static MUSIC_TRANSFER_WORKERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-
-fn ensure_active_vault(app: &tauri::AppHandle, expected_id: &str) -> MusicLibraryResult<()> {
-    let active_vault_id = crate::vault::active_vault_id(app).map_err(connection_error)?;
-    if active_vault_id != expected_id {
-        return Err(MusicLibraryError::conflict(
-            "The active vault changed during Music transfer",
-        ));
-    }
-    Ok(())
-}
-
-/// Loads the active vault's device-local root bindings from native state.
-fn transfer_bindings(app: &tauri::AppHandle) -> MusicLibraryResult<Vec<transfer::TransferBinding>> {
-    let vault_id = crate::vault::active_vault_id(app)
-        .map_err(|error| MusicLibraryError::runtime("resolve transfer vault", error))?;
-    let state = crate::vault::read_app_state(app)
-        .map_err(|error| MusicLibraryError::runtime("read music root bindings", error))?;
-    transfer::bindings(
-        state
-            .music_root_bindings
-            .get(&vault_id)
-            .into_iter()
-            .flatten(),
-    )
-}
-
 #[tauri::command]
 pub async fn music_library_preview_transfer(
     app: tauri::AppHandle,
@@ -535,23 +573,7 @@ pub async fn music_library_preview_transfer(
     vault_id: String,
     source: MusicTransferSource,
 ) -> MusicLibraryResult<MusicTransferPreview> {
-    let permit = MUSIC_TRANSFER_WORKERS
-        .try_acquire()
-        .map_err(|_| MusicLibraryError::conflict("Another Music transfer is being prepared"))?;
-    ensure_active_vault(&app, &vault_id)?;
-    let pool = connect_sqlite(app.clone(), db_url)
-        .await
-        .map_err(connection_error)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let _permit = permit;
-        ensure_active_vault(&app, &vault_id)?;
-        let bindings = transfer_bindings(&app)?;
-        tauri::async_runtime::block_on(ganbaru_music_library::transfer::preview(
-            &pool, &source, &bindings,
-        ))
-    })
-    .await
-    .map_err(|error| MusicLibraryError::runtime("prepare Music transfer", error))?
+    library_transfer::preview_transfer(&vault(&app)?, &db_url, vault_id, source).await
 }
 
 #[tauri::command]
@@ -561,32 +583,16 @@ pub async fn music_library_commit_transfer(
     vault_id: String,
     request: MusicTransferCommit,
 ) -> MusicLibraryResult<MusicInterchangeImportResult> {
-    let permit = MUSIC_TRANSFER_WORKERS
-        .try_acquire()
-        .map_err(|_| MusicLibraryError::conflict("Another Music transfer is being prepared"))?;
-    ensure_active_vault(&app, &vault_id)?;
-    let pool = connect_sqlite(app.clone(), db_url)
-        .await
-        .map_err(connection_error)?;
-    #[cfg(desktop)]
-    let session_app = app.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        let _permit = permit;
-        ensure_active_vault(&app, &vault_id)?;
-        let bindings = transfer_bindings(&app)?;
-        tauri::async_runtime::block_on(ganbaru_music_library::transfer::commit(
-            &pool, request, &bindings,
-        ))
-    })
-    .await
-    .map_err(|error| MusicLibraryError::runtime("commit Music transfer", error))??;
-    // A transfer may bring Calendar soundtrack assignments, which the sleeping Calendar check
-    // only notices when woken.
-    #[cfg(desktop)]
-    if let Err(error) = crate::music::session::calendar_changed(&session_app) {
-        eprintln!("wake the Calendar soundtrack check after a Music transfer: {error}");
-    }
-    Ok(result)
+    let result = library_transfer::commit_transfer(
+        &vault(&app)?,
+        #[cfg(desktop)]
+        crate::music::handles::try_service(&app),
+        &db_url,
+        vault_id,
+        request,
+    )
+    .await;
+    after_library_change(&app, result)
 }
 
 #[tauri::command]
@@ -596,34 +602,12 @@ pub async fn music_library_export_transfer(
     vault_id: String,
     request: MusicTransferExport,
 ) -> MusicLibraryResult<bool> {
-    let permit = MUSIC_TRANSFER_WORKERS
-        .try_acquire()
-        .map_err(|_| MusicLibraryError::conflict("Another Music transfer is being prepared"))?;
-    ensure_active_vault(&app, &vault_id)?;
-    let pool = connect_sqlite(app.clone(), db_url)
-        .await
-        .map_err(connection_error)?;
-    let format = request.format;
-    let worker_app = app.clone();
-    let contents = tauri::async_runtime::spawn_blocking(move || {
-        let _permit = permit;
-        ensure_active_vault(&worker_app, &vault_id)?;
-        let bindings = transfer_bindings(&worker_app)?;
-        tauri::async_runtime::block_on(ganbaru_music_library::transfer::export(
-            &pool, &request, &bindings,
-        ))
-    })
-    .await
-    .map_err(|error| MusicLibraryError::runtime("prepare Music export", error))??;
-    let extension = match format {
-        MusicTransferFormat::Json => "json",
-        MusicTransferFormat::M3u8 => "m3u8",
-    };
+    let file = library_transfer::export_transfer(&vault(&app)?, &db_url, vault_id, request).await?;
     crate::music::music_pick_and_write_interchange_file(
         app,
         "ganbaru-music-playlists".to_string(),
-        contents,
-        extension.to_string(),
+        file.contents,
+        file.extension.to_string(),
     )
     .await
     .map_err(|error| MusicLibraryError::runtime("save Music export", error))
@@ -727,14 +711,7 @@ pub async fn music_library_preview_item_repair(
     item_id: String,
     file_path: String,
 ) -> MusicLibraryResult<MusicItemRepairPreview> {
-    authorize_file(&app, file_path.clone(), "filePath").await?;
-    let pool = connect_sqlite(app, db_url)
-        .await
-        .map_err(connection_error)?;
-    run_file_work(async move {
-        ganbaru_music_library::item_repair::preview(&pool, &item_id, &file_path).await
-    })
-    .await
+    library_files::preview_item_repair(&vault(&app)?, &db_url, item_id, file_path).await
 }
 
 #[cfg(desktop)]
@@ -744,33 +721,8 @@ pub async fn music_library_apply_item_repair(
     db_url: String,
     request: MusicItemRepairApply,
 ) -> MusicLibraryResult<MusicWriteReceipt> {
-    // Repair binds a new root to the chosen file's own folder, so the request must name
-    // exactly that file's parent and name before the folder is granted.
-    let folder = std::path::PathBuf::from(&request.folder_path);
-    let mut names = std::path::Path::new(&request.relative_path).components();
-    let (Some(std::path::Component::Normal(_)), None) = (names.next(), names.next()) else {
-        return Err(MusicLibraryError::validation(
-            "relativePath",
-            "must be the repaired file name",
-        ));
-    };
-    let file = folder.join(&request.relative_path);
-    authorize_file(&app, file.to_string_lossy().into_owned(), "folderPath").await?;
-    let pool = connect_sqlite(app.clone(), db_url)
-        .await
-        .map_err(connection_error)?;
-    let receipt =
-        run_file_work(
-            async move { ganbaru_music_library::item_repair::apply(&pool, request).await },
-        )
-        .await?;
-    tauri::async_runtime::spawn_blocking(move || {
-        crate::music::path_authority::grant_path(&app, MusicPathKind::Folder, &folder)
-    })
-    .await
-    .map_err(|error| MusicLibraryError::runtime("grant repaired folder", error))?
-    .map_err(|error| MusicLibraryError::runtime("grant repaired folder", error))?;
-    Ok(receipt)
+    let result = library_files::apply_item_repair(&vault(&app)?, &db_url, request).await;
+    after_library_change(&app, result)
 }
 
 #[cfg(desktop)]
@@ -781,10 +733,11 @@ pub async fn music_library_undo_item_repair(
     location_id: String,
     root_id: String,
 ) -> MusicLibraryResult<()> {
-    let pool = connect_sqlite(app, db_url)
+    let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
-    ganbaru_music_library::item_repair::undo(&pool, &location_id, &root_id).await
+    let result = ganbaru_music_library::item_repair::undo(&pool, &location_id, &root_id).await;
+    after_library_change(&app, result)
 }
 
 #[tauri::command]
@@ -818,26 +771,7 @@ pub async fn music_library_soundscapes(
     app: tauri::AppHandle,
     db_url: String,
 ) -> MusicLibraryResult<Vec<MusicSoundscapeDefinition>> {
-    let (_, local_paths) = soundscape_paths(&app)?;
-    let pool = connect_sqlite(app, db_url)
-        .await
-        .map_err(connection_error)?;
-    run_file_work(async move {
-        ganbaru_music_library::soundscapes::definitions(&pool, &local_paths).await
-    })
-    .await
-}
-
-/// The active vault ID with this device's local soundscape paths for it.
-#[cfg(not(target_os = "ios"))]
-fn soundscape_paths(
-    app: &tauri::AppHandle,
-) -> MusicLibraryResult<(String, std::collections::BTreeMap<String, String>)> {
-    let vault_id = crate::vault::active_vault_id(app)
-        .map_err(|error| MusicLibraryError::runtime("resolve soundscape vault", error))?;
-    let paths = crate::music::soundscape_paths::paths(app, &vault_id)
-        .map_err(|error| MusicLibraryError::runtime("read soundscape paths", error))?;
-    Ok((vault_id, paths))
+    soundscape_library::definitions(&vault(&app)?, &db_url).await
 }
 
 #[cfg(not(target_os = "ios"))]
@@ -908,73 +842,22 @@ pub async fn music_library_upsert_soundscape(
     db_url: String,
     request: MusicSoundscapeWrite,
 ) -> MusicLibraryResult<MusicSoundscapeDefinition> {
-    let (vault_id, local_paths) = soundscape_paths(&app)?;
-    let stored_path = local_paths.get(&request.id).cloned();
-    if let Some(local_path) = &request.local_path {
-        if !crate::music::is_soundscape_audio_path(std::path::Path::new(local_path)) {
-            return Err(MusicLibraryError::validation(
-                "localPath",
-                "must be a supported audio file",
-            ));
-        }
-        authorize_soundscape_file(&app, local_path).await?;
-    }
-    let pool = connect_sqlite(app.clone(), db_url)
-        .await
-        .map_err(connection_error)?;
-    let previous_path = stored_path.clone();
-    let saved = run_file_work(async move {
-        ganbaru_music_library::soundscapes::upsert(&pool, request, stored_path.as_deref()).await
-    })
-    .await?;
-    // The row commits first; if this write fails, the sound reads as missing until its file is
-    // picked again, and no unchanged row is ever pointed at a different file.
-    if let Some(path) = saved
-        .local_path
-        .as_deref()
-        .filter(|path| previous_path.as_deref() != Some(*path))
-    {
-        crate::music::soundscape_paths::set_path(&app, &vault_id, &saved.id, path)
-            .map_err(|error| MusicLibraryError::runtime("save soundscape path", error))?;
+    let saved = soundscape_library::upsert(
+        &vault(&app)?,
+        &db_url,
+        request,
         #[cfg(target_os = "android")]
+        {
+            let app = app.clone();
+            move |path| crate::music::soundscape_loops::authorize(&app, path).map(|_| ())
+        },
+    )
+    .await?;
+    #[cfg(target_os = "android")]
+    if saved.file_changed {
         crate::music::soundscape_loops::prune(&app).await;
     }
-    Ok(saved)
-}
-
-/// Admits a loop file the listener picked on this desktop and renews its grant, so later picks
-/// do not evict a loop still in use.
-#[cfg(desktop)]
-async fn authorize_soundscape_file(
-    app: &tauri::AppHandle,
-    local_path: &str,
-) -> MusicLibraryResult<()> {
-    authorize_file(app, local_path.to_string(), "localPath").await?;
-    let grant_app = app.clone();
-    let path = std::path::PathBuf::from(local_path);
-    tauri::async_runtime::spawn_blocking(move || {
-        crate::music::path_authority::grant_path(&grant_app, MusicPathKind::File, &path)
-    })
-    .await
-    .map_err(|error| MusicLibraryError::runtime("renew background audio grant", error))?
-    .map_err(|error| MusicLibraryError::runtime("renew background audio grant", error))
-}
-
-/// Admits only this device's copy of a picked audio document.
-#[cfg(target_os = "android")]
-async fn authorize_soundscape_file(
-    app: &tauri::AppHandle,
-    local_path: &str,
-) -> MusicLibraryResult<()> {
-    let app = app.clone();
-    let path = std::path::PathBuf::from(local_path);
-    tauri::async_runtime::spawn_blocking(move || {
-        crate::music::soundscape_loops::authorize(&app, &path)
-    })
-    .await
-    .map_err(|error| MusicLibraryError::runtime("check background audio file", error))?
-    .map(|_| ())
-    .map_err(|error| MusicLibraryError::validation("localPath", error))
+    Ok(saved.definition)
 }
 
 #[cfg(not(target_os = "ios"))]
@@ -985,14 +868,7 @@ pub async fn music_library_remove_soundscape(
     soundscape_id: String,
     expected_version: i64,
 ) -> MusicLibraryResult<()> {
-    let vault_id = crate::vault::active_vault_id(&app)
-        .map_err(|error| MusicLibraryError::runtime("resolve soundscape vault", error))?;
-    let pool = connect_sqlite(app.clone(), db_url)
-        .await
-        .map_err(connection_error)?;
-    ganbaru_music_library::soundscapes::remove(&pool, &soundscape_id, expected_version).await?;
-    crate::music::soundscape_paths::clear_path(&app, &vault_id, &soundscape_id)
-        .map_err(|error| MusicLibraryError::runtime("forget soundscape path", error))?;
+    soundscape_library::remove(&vault(&app)?, &db_url, &soundscape_id, expected_version).await?;
     #[cfg(target_os = "android")]
     crate::music::soundscape_loops::prune(&app).await;
     Ok(())
@@ -1021,113 +897,4 @@ pub async fn music_library_update_soundscape_state(
         .await
         .map_err(connection_error)?;
     ganbaru_music_library::soundscapes::update_state(&pool, request).await
-}
-
-/// Maps a refused Music path to a path-free validation error on the named field.
-#[cfg(desktop)]
-fn path_error(
-    field: &str,
-    error: crate::music::path_authority::MusicPathError,
-) -> MusicLibraryError {
-    MusicLibraryError::validation(field, error.message())
-}
-
-/// Replaces the webview's refresh folders with this device's root bindings for the active
-/// vault, so a scan only ever reads folders the user chose here.
-#[cfg(desktop)]
-fn bind_refresh_request(
-    app: &tauri::AppHandle,
-    request: MusicLocalRefreshRequest,
-) -> MusicLibraryResult<MusicLocalRefreshRequest> {
-    let vault_id = crate::vault::active_vault_id(app)
-        .map_err(|error| MusicLibraryError::runtime("resolve active vault", error))?;
-    let state = crate::vault::read_app_state(app)
-        .map_err(|error| MusicLibraryError::runtime("read music root bindings", error))?;
-    apply_native_bindings(request, state.music_root_bindings.get(&vault_id))
-}
-
-#[cfg(desktop)]
-fn apply_native_bindings(
-    mut request: MusicLocalRefreshRequest,
-    bindings: Option<&std::collections::BTreeMap<String, String>>,
-) -> MusicLibraryResult<MusicLocalRefreshRequest> {
-    request.folder_path = bindings
-        .and_then(|bindings| bindings.get(&request.root_id))
-        .cloned()
-        .ok_or_else(|| MusicLibraryError::validation("rootId", "has no folder on this device"))?;
-    request.available_roots = bindings
-        .into_iter()
-        .flatten()
-        .map(|(root_id, folder_path)| MusicAvailableRootPath {
-            root_id: root_id.clone(),
-            folder_path: folder_path.clone(),
-        })
-        .collect();
-    Ok(request)
-}
-
-/// Authorizes a webview file path off the async runtime, because `stat` can block on
-/// network shares.
-#[cfg(desktop)]
-async fn authorize_file(
-    app: &tauri::AppHandle,
-    path: String,
-    field: &str,
-) -> MusicLibraryResult<()> {
-    let app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || authorize(&app, &path, MusicPathKind::File))
-        .await
-        .map_err(|error| MusicLibraryError::runtime("authorize music file", error))?
-        .map(|_| ())
-        .map_err(|error| path_error(field, error))
-}
-
-#[cfg(all(test, desktop))]
-mod tests {
-    use super::*;
-    use std::collections::BTreeMap;
-
-    fn request(root_id: &str, folder_path: &str) -> MusicLocalRefreshRequest {
-        MusicLocalRefreshRequest {
-            job_id: "job".into(),
-            root_id: root_id.into(),
-            collection_id: "collection".into(),
-            folder_path: folder_path.into(),
-            available_roots: vec![MusicAvailableRootPath {
-                root_id: "forged".into(),
-                folder_path: "/".into(),
-            }],
-            requested_at_ms: 0,
-        }
-    }
-
-    #[test]
-    fn refresh_scans_only_the_native_binding_whatever_the_request_names() {
-        let bindings = BTreeMap::from([
-            ("soundtracks".to_string(), "/music/soundtracks".to_string()),
-            ("ambient".to_string(), "/music/ambient".to_string()),
-        ]);
-        let bound = apply_native_bindings(request("soundtracks", "/"), Some(&bindings)).unwrap();
-        assert_eq!(bound.folder_path, "/music/soundtracks");
-        let mut roots: Vec<_> = bound
-            .available_roots
-            .iter()
-            .map(|root| (root.root_id.as_str(), root.folder_path.as_str()))
-            .collect();
-        roots.sort();
-        assert_eq!(
-            roots,
-            [
-                ("ambient", "/music/ambient"),
-                ("soundtracks", "/music/soundtracks")
-            ]
-        );
-    }
-
-    #[test]
-    fn refresh_of_a_root_unbound_on_this_device_is_refused() {
-        let bindings = BTreeMap::from([("ambient".to_string(), "/music/ambient".to_string())]);
-        assert!(apply_native_bindings(request("soundtracks", "/music"), Some(&bindings)).is_err());
-        assert!(apply_native_bindings(request("soundtracks", "/music"), None).is_err());
-    }
 }

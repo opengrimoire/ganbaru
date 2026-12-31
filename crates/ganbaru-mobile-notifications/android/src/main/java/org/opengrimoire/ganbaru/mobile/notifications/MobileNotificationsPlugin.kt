@@ -63,6 +63,7 @@ internal class QuickNoteReminderBatchArgs {
   var reminders: List<QuickNoteReminderArgs> = listOf()
 }
 
+@InvokeArg
 internal class PomodoroNotificationPhaseArgs {
   lateinit var id: String
   lateinit var phase: String
@@ -71,6 +72,7 @@ internal class PomodoroNotificationPhaseArgs {
   var endsAtEpochMs: Long = 0
 }
 
+@InvokeArg
 internal class PomodoroNotificationCopyArgs {
   lateinit var channelName: String
   lateinit var channelDescription: String
@@ -81,11 +83,16 @@ internal class PomodoroNotificationCopyArgs {
   lateinit var longBreakTitle: String
   lateinit var pausedText: String
   lateinit var resumeLabel: String
+  lateinit var returnLabel: String
   lateinit var focusCompleteTitle: String
   lateinit var breakCompleteTitle: String
   lateinit var sessionCompleteText: String
+  lateinit var pausedReminderTitle: String
+  lateinit var pausedReminderBody: String
+  lateinit var dismissPromptsLabel: String
 }
 
+@InvokeArg
 internal class PomodoroNotificationStateArgs {
   lateinit var runId: String
   lateinit var eventId: String
@@ -95,10 +102,11 @@ internal class PomodoroNotificationStateArgs {
   var generatedAtEpochMs: Long = 0
   var isRunning: Boolean = false
   var isResumable: Boolean = false
+  var remindsPaused: Boolean = false
   var pauseLiftsBlocking: Boolean = false
   var remainingSeconds: Int = 0
   var totalSeconds: Int = 0
-  lateinit var configJson: String
+  var configJson: String? = null
   var phases: List<PomodoroNotificationPhaseArgs> = listOf()
   lateinit var copy: PomodoroNotificationCopyArgs
 }
@@ -112,8 +120,10 @@ internal class PomodoroNotificationUpdateArgs {
 }
 
 @InvokeArg
-internal class FocusNotificationProcessArgs {
+internal class PomodoroNotificationCancelArgs {
   var processNonce: Long = 0
+  /** Whether the run waits for the user after a finished phase, so the boundary alerts stay. */
+  var waitsForReturn: Boolean = false
 }
 
 @InvokeArg
@@ -122,6 +132,7 @@ internal class FocusNotificationCopyArgs {
   var processNonce: Long = 0
 }
 
+@InvokeArg
 internal class PomodoroReminderArgs {
   lateinit var id: String
   lateinit var eventId: String
@@ -424,10 +435,10 @@ class MobileNotificationsPlugin(private val activity: Activity) : Plugin(activit
   @Command
   fun cancelPomodoroNotification(invoke: Invoke) {
     try {
-      val args = invoke.parseArgs(FocusNotificationProcessArgs::class.java)
+      val args = invoke.parseArgs(PomodoroNotificationCancelArgs::class.java)
       val scope = NativeFocusProcessScope(args.processNonce)
       scope.publish(NativeFocusAuthority::processOrUnavailable) {
-        PomodoroGuardianClient(activity).cancel(scope)
+        PomodoroGuardianClient(activity).cancel(scope, args.waitsForReturn)
       }
       invoke.resolve()
     } catch (error: Exception) {
@@ -672,8 +683,9 @@ class MobileNotificationsPlugin(private val activity: Activity) : Plugin(activit
 private fun PomodoroNotificationCopyArgs.toCopy(): PomodoroNotificationCopy =
   PomodoroNotificationCopy(
     channelName, channelDescription, alertsChannelName, alertsChannelDescription,
-    focusTitle, shortBreakTitle, longBreakTitle, pausedText, resumeLabel,
+    focusTitle, shortBreakTitle, longBreakTitle, pausedText, resumeLabel, returnLabel,
     focusCompleteTitle, breakCompleteTitle, sessionCompleteText,
+    pausedReminderTitle, pausedReminderBody, dismissPromptsLabel,
   )
 
 private fun PomodoroNotificationStateArgs.toProjection(): PomodoroNotificationProjection =
@@ -686,6 +698,7 @@ private fun PomodoroNotificationStateArgs.toProjection(): PomodoroNotificationPr
     generatedAtEpochMs = generatedAtEpochMs,
     isRunning = isRunning,
     isResumable = isResumable,
+    remindsPaused = remindsPaused,
     pauseLiftsBlocking = pauseLiftsBlocking,
     remainingSeconds = remainingSeconds,
     totalSeconds = totalSeconds,
@@ -699,20 +712,7 @@ private fun PomodoroNotificationStateArgs.toProjection(): PomodoroNotificationPr
         endsAtEpochMs = phase.endsAtEpochMs,
       )
     },
-    copy = PomodoroNotificationCopy(
-      channelName = copy.channelName,
-      channelDescription = copy.channelDescription,
-      alertsChannelName = copy.alertsChannelName,
-      alertsChannelDescription = copy.alertsChannelDescription,
-      focusTitle = copy.focusTitle,
-      shortBreakTitle = copy.shortBreakTitle,
-      longBreakTitle = copy.longBreakTitle,
-      pausedText = copy.pausedText,
-      resumeLabel = copy.resumeLabel,
-      focusCompleteTitle = copy.focusCompleteTitle,
-      breakCompleteTitle = copy.breakCompleteTitle,
-      sessionCompleteText = copy.sessionCompleteText,
-    ),
+    copy = copy.toCopy(),
   )
 
 private fun PomodoroNotificationProjection.toResponse(): JSObject = JSObject().apply {
@@ -725,6 +725,7 @@ private fun PomodoroNotificationProjection.toResponse(): JSObject = JSObject().a
   put("generatedAtEpochMs", generatedAtEpochMs)
   put("isRunning", isRunning)
   put("isResumable", isResumable)
+  put("remindsPaused", remindsPaused)
   put("pauseLiftsBlocking", pauseLiftsBlocking)
   put("remainingSeconds", remainingSeconds)
   put("totalSeconds", totalSeconds)

@@ -160,6 +160,11 @@ fn backup_archive_carries_the_snapshot_database_and_the_bundle_layout_only() {
         let registry = DatabasePoolRegistry::default();
         let pool = create_vault(&registry, &root.join(DATABASE_FILE)).await;
         add_note(&mut *acquire(&pool).await, "backed-up").await;
+        for class in ["tracks", "artwork"] {
+            let folder = root.join("assets/music").join(class);
+            std::fs::create_dir_all(&folder).expect("create asset folder");
+            std::fs::write(folder.join("file.bin"), b"asset").expect("write asset");
+        }
         write_layout(&root);
         let archive = directory.path().join("vault.ganbaru-backup");
 
@@ -174,7 +179,12 @@ fn backup_archive_carries_the_snapshot_database_and_the_bundle_layout_only() {
         .expect("create backup archive");
 
         let names = archive_names(&archive);
-        for expected in [DATABASE_FILE, VAULT_MANIFEST_FILE, "projects/alpha/plan.md"] {
+        for expected in [
+            DATABASE_FILE,
+            VAULT_MANIFEST_FILE,
+            "projects/alpha/plan.md",
+            "assets/music/artwork/file.bin",
+        ] {
             assert!(names.iter().any(|name| name == expected), "{expected}");
         }
         for excluded in [
@@ -182,6 +192,7 @@ fn backup_archive_carries_the_snapshot_database_and_the_bundle_layout_only() {
             ".git/HEAD",
             "notes/page.md",
             "ganbaru.sqlite-wal",
+            "assets/music/tracks/file.bin",
         ] {
             assert!(!names.iter().any(|name| name == excluded), "{excluded}");
         }

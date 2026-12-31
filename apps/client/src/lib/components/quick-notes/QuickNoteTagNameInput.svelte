@@ -40,7 +40,7 @@
     onSubmit: () => void;
     onCancel: () => void;
     /** Runs when focus leaves the input for somewhere outside it and its leading controls. */
-    onBlur: () => void;
+    onBlur?: () => void;
   } = $props();
 
   let form = $state<HTMLFormElement | null>(null);
@@ -67,7 +67,7 @@
   }}
   onfocusout={(event) => {
     if (event.relatedTarget instanceof Node && form?.contains(event.relatedTarget)) return;
-    onBlur();
+    onBlur?.();
   }}
 >
   {@render leading?.()}

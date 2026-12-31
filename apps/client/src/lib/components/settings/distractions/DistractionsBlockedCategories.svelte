@@ -4,7 +4,7 @@
   import { cn } from "$lib/utils";
   import {
     DISTRACTIONS_CATEGORY_DEFINITIONS,
-    getDistractionsCategoryDefinition,
+    distractionsCategoryLabelKey,
     type DistractionsCategoryId,
     type DistractionsCustomCategory,
   } from "$lib/distractions";
@@ -13,7 +13,12 @@
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import DeferredDialog from "$lib/components/ui/DeferredDialog.svelte";
 
-  /** The preset and custom website categories that blocking covers, with a dialog that adds or edits a custom one. */
+  /**
+   * The preset and custom categories that blocking covers, with a dialog that adds or edits a custom one. The presets
+   * have one switch for websites and another for apps, and a custom category has one for all it holds.
+   */
+  let { kind }: { kind: "websites" | "apps" } = $props();
+
   const distractions = getDistractions();
   const { t } = getLocalization();
 
@@ -35,13 +40,20 @@
   /** The category the dialog edits, with `null` for a new one, or `null` while it is closed. */
   let dialogTarget = $state<{ category: DistractionsCustomCategory | null } | null>(null);
 
+  const presetRules = $derived(kind === "apps" ? distractions.blockedAppCategories : distractions.blockedCategories);
+
   function categoryEnabled(categoryId: DistractionsCategoryId): boolean {
-    return distractions.blockedCategories.find((rule) => rule.id === categoryId)?.enabled ?? false;
+    return presetRules.find((rule) => rule.id === categoryId)?.enabled ?? false;
+  }
+
+  function setCategoryEnabled(categoryId: DistractionsCategoryId, enabled: boolean): void {
+    if (kind === "apps") distractions.setBlockedAppCategoryEnabled(categoryId, enabled);
+    else distractions.setBlockedCategoryEnabled(categoryId, enabled);
   }
 
   function requestCategoryEnabledChange(categoryId: DistractionsCategoryId, enabled: boolean): void {
     if (enabled) {
-      distractions.setBlockedCategoryEnabled(categoryId, true);
+      setCategoryEnabled(categoryId, true);
       return;
     }
     pendingAction = {
@@ -82,34 +94,13 @@
   }
 
   function categoryLabel(categoryId: DistractionsCategoryId): string {
-    switch (categoryId) {
-      case "social-media":
-        return t("settings.distractions.browser.categoryLabel.socialMedia");
-      case "streaming":
-        return t("settings.distractions.browser.categoryLabel.streaming");
-      case "news":
-        return t("settings.distractions.browser.categoryLabel.news");
-      case "sports":
-        return t("settings.distractions.browser.categoryLabel.sports");
-      case "nsfw":
-        return t("settings.distractions.browser.categoryLabel.nsfw");
-      case "gambling":
-        return t("settings.distractions.browser.categoryLabel.gambling");
-      case "gaming":
-        return t("settings.distractions.browser.categoryLabel.gaming");
-      case "shopping":
-        return t("settings.distractions.browser.categoryLabel.shopping");
-      case "dating":
-        return t("settings.distractions.browser.categoryLabel.dating");
-      case "trading":
-        return t("settings.distractions.browser.categoryLabel.trading");
-    }
+    return t(distractionsCategoryLabelKey(categoryId));
   }
 
   function confirmPendingAction(): void {
     if (!pendingAction) return;
     if (pendingAction.target === "category") {
-      distractions.setBlockedCategoryEnabled(pendingAction.action.categoryId, false);
+      setCategoryEnabled(pendingAction.action.categoryId, false);
     } else {
       const { type, customCategoryId } = pendingAction.action;
       if (type === "disable") {
@@ -133,11 +124,7 @@
 
   function pendingActionTitle(action: PendingAction): string {
     if (action.target === "category") {
-      const category = getDistractionsCategoryDefinition(action.action.categoryId);
-      return t(
-        "settings.distractions.browser.allowCategoryTitle",
-        category ? categoryLabel(category.id) : "category",
-      );
+      return t("settings.distractions.browser.allowCategoryTitle", categoryLabel(action.action.categoryId));
     }
     const customCategory = findCustomCategory(action.action.customCategoryId);
     const name = customCategory?.name ?? t("settings.distractions.browser.customCategoryFallback");
@@ -145,13 +132,29 @@
       ? t("settings.distractions.browser.allowCategoryTitle", name)
       : t("settings.distractions.browser.deleteCategoryTitle", name);
   }
+
+  function pendingActionMessage(action: PendingAction): string {
+    if (!disables(action)) return t("settings.distractions.shared.cannotBeUndone");
+    if (action.target === "category") {
+      return kind === "apps"
+        ? t("settings.distractions.apps.categoryDisableMessage")
+        : t("settings.distractions.browser.categoryDisableMessage");
+    }
+    const customCategory = findCustomCategory(action.action.customCategoryId);
+    if (!customCategory?.apps.length) return t("settings.distractions.browser.categoryDisableMessage");
+    return customCategory.hosts.length > 0
+      ? t("settings.distractions.apps.mixedCategoryDisableMessage")
+      : t("settings.distractions.apps.categoryDisableMessage");
+  }
 </script>
 
 <div class="flex flex-col gap-2 px-1 py-1">
   <div class="min-w-0">
     <h3 class="text-[0.866667rem] text-foreground">{t("settings.distractions.browser.blockedCategories")}</h3>
     <div class="mt-0.5 text-[0.8rem] text-muted-foreground">
-      {t("settings.distractions.browser.blockedCategoriesDescription")}
+      {kind === "apps"
+        ? t("settings.distractions.apps.blockedCategoriesDescription")
+        : t("settings.distractions.browser.blockedCategoriesDescription")}
     </div>
   </div>
 
@@ -228,7 +231,7 @@
 {#if pendingAction}
   <ConfirmDialog
     title={pendingActionTitle(pendingAction)}
-    message={t(disables(pendingAction) ? "settings.distractions.browser.categoryDisableMessage" : "settings.distractions.shared.cannotBeUndone")}
+    message={pendingActionMessage(pendingAction)}
     confirmLabel={t(disables(pendingAction) ? "settings.distractions.shared.disableAction" : "settings.distractions.shared.deleteAction")}
     cancelLabel={t("settings.distractions.shared.cancelAction")}
     onConfirm={confirmPendingAction}

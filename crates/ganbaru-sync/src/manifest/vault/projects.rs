@@ -38,6 +38,7 @@ pub const ADAPTER: &str = "projects";
 pub const ICON_CLASS: AssetClass = AssetClass {
     name: "project-icons",
     max_bytes: MAX_ICON_FILE_BYTES,
+    bulk: false,
 };
 
 /// `project_groups`.

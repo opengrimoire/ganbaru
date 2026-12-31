@@ -4,22 +4,23 @@
 //! remote run always arrives closed. Every device writes one activity row naming what it is
 //! focusing on and the phases of its open run, at each run transition and never on heartbeat.
 //! Other devices read it to draw the open run in the Calendar, to warn before a second start, and
-//! to skip an occurrence during automatic admission. Execution state, command receipts, and the
-//! adaptive model stay on the device. Ids 228 to 271 are reserved.
+//! to skip an occurrence during automatic admission. Every device also owns one control request
+//! row, which can ask the device that executes a run to act on it. Execution state, command
+//! receipts, and the adaptive model stay on the device. Ids 229 to 271 are reserved.
 
 use ganbaru_sync_contracts::bounds::MAX_ROW_KEY_BYTES;
 use ganbaru_sync_contracts::{GroupId, TableId};
 
 use crate::domains::focus::{
-    MAX_ACTIVITY_SEGMENTS_CHARS, MAX_ENUM_CHARS, MAX_RHYTHM_STEPS, MAX_SEGMENT_PAUSES,
-    MAX_TEXT_CHARS,
+    MAX_ACTIVITY_COMPANION_CHARS, MAX_ACTIVITY_SEGMENTS_CHARS, MAX_ENUM_CHARS, MAX_RHYTHM_STEPS,
+    MAX_SEGMENT_PAUSES, MAX_TEXT_CHARS,
 };
 use crate::manifest::vault::calendar::{ARCHIVES_TABLE, EVENTS_TABLE};
 use crate::manifest::{
     ColumnSpec, ColumnType, Deletion, DeviceTable, DomainManifest, DomainTrigger, GroupSpec,
     GroupStorage, MergeKind, OnDelete, OwnedBound, OwnedCodec, OwnedOrder, OwnedTable,
-    PublishedWith, ReferenceColumn, RowKeyRule, RowOwner, TableIdRange, TableSpec, TriggerPolicy,
-    group_id,
+    PublishedWith, ReferenceColumn, Resolution, RowKeyRule, RowOwner, TableIdRange, TableSpec,
+    TriggerPolicy, group_id,
 };
 
 /// Domain name for Focus.
@@ -36,6 +37,8 @@ pub const SEGMENTS_TABLE: TableId = TableId(225);
 pub const RUN_EVENTS_TABLE: TableId = TableId(226);
 /// `pomodoro_device_activity`.
 pub const DEVICE_ACTIVITY_TABLE: TableId = TableId(227);
+/// `pomodoro_control_requests`.
+pub const CONTROL_REQUESTS_TABLE: TableId = TableId(228);
 
 /// Publication predicate of a run: closed runs replicate and are never reopened.
 pub const RUN_PUBLISHED: &str = "ended_at IS NOT NULL";
@@ -98,6 +101,16 @@ pub mod activity_group {
     pub const ACTIVITY: GroupId = group_id(0);
     /// The phases of the device's open run.
     pub const SEGMENTS: GroupId = group_id(1);
+    /// The facts another device needs to follow the open run.
+    pub const COMPANION: GroupId = group_id(2);
+}
+
+/// Control request field groups.
+pub mod control_request_group {
+    use super::{GroupId, group_id};
+
+    /// The whole pending request, which changes and merges as one value.
+    pub const REQUEST: GroupId = group_id(0);
 }
 
 /// A hidden, non-recoverable group without references.
@@ -183,6 +196,16 @@ const fn optional_text(name: &'static str) -> ColumnSpec {
         name,
         ty: ColumnType::OptionalText {
             max_chars: MAX_TEXT_CHARS,
+        },
+    }
+}
+
+/// An optional identifier held as plain text, because its row may be absent here.
+const fn optional_identifier(name: &'static str) -> ColumnSpec {
+    ColumnSpec {
+        name,
+        ty: ColumnType::OptionalText {
+            max_chars: MAX_ROW_KEY_BYTES,
         },
     }
 }
@@ -563,7 +586,7 @@ pub const RUN_EVENTS: TableSpec = TableSpec {
 /// write it, which every replica enforces, at each run transition and never on heartbeat; a row
 /// past `expires_at_ms` means the device was last seen then. `run_id` is plain text because the
 /// run it names is still open and unpublished. `segments_json` holds the phases of that run and
-/// is null without one.
+/// is null without one. `companion_json` holds one versioned document that sync does not interpret.
 pub const DEVICE_ACTIVITY: TableSpec = TableSpec {
     id: DEVICE_ACTIVITY_TABLE,
     name: "pomodoro_device_activity",
@@ -578,12 +601,7 @@ pub const DEVICE_ACTIVITY: TableSpec = TableSpec {
             MergeKind::Coupled,
             &[
                 enumerated("state"),
-                ColumnSpec {
-                    name: "run_id",
-                    ty: ColumnType::OptionalText {
-                        max_chars: MAX_ROW_KEY_BYTES,
-                    },
-                },
+                optional_identifier("run_id"),
                 optional_text("occurrence_id"),
                 optional_text("event_title"),
                 optional_integer("phase_started_at_ms", 0, i64::MAX),
@@ -603,7 +621,56 @@ pub const DEVICE_ACTIVITY: TableSpec = TableSpec {
                 },
             }],
         ),
+        group(
+            activity_group::COMPANION,
+            "companion",
+            MergeKind::Register,
+            &[ColumnSpec {
+                name: "companion_json",
+                ty: ColumnType::OptionalText {
+                    max_chars: MAX_ACTIVITY_COMPANION_CHARS,
+                },
+            }],
+        ),
     ],
+    ..BASE
+};
+
+/// `pomodoro_control_requests`, keyed by the stable id of the requesting device, the only device
+/// that may write the row. A null `request_id` means that no request is pending. The target
+/// device and the run are plain text, because the run is still open on the target and unpublished.
+pub const CONTROL_REQUESTS: TableSpec = TableSpec {
+    id: CONTROL_REQUESTS_TABLE,
+    name: "pomodoro_control_requests",
+    key_column: "device_id",
+    owner: Some(RowOwner::KeyIsDevice {
+        device_column: "device_id",
+    }),
+    groups: &[group(
+        control_request_group::REQUEST,
+        "request",
+        MergeKind::Register,
+        &[
+            optional_identifier("request_id"),
+            optional_identifier("target_device_id"),
+            optional_identifier("run_id"),
+            optional_enumerated("intent"),
+            optional_integer("seconds", 0, i64::MAX),
+            optional_integer("seen_updated_at_ms", 0, i64::MAX),
+            integer("updated_at_ms", 0, i64::MAX),
+        ],
+    )],
+    resolutions: &[Resolution::WithinGroup {
+        columns: &[
+            "request_id",
+            "target_device_id",
+            "run_id",
+            "intent",
+            "seconds",
+            "seen_updated_at_ms",
+        ],
+        group: control_request_group::REQUEST,
+    }],
     ..BASE
 };
 
@@ -629,7 +696,13 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         first: 224,
         last: 271,
     },
-    tables: &[RUNS, SEGMENTS, RUN_EVENTS, DEVICE_ACTIVITY],
+    tables: &[
+        RUNS,
+        SEGMENTS,
+        RUN_EVENTS,
+        DEVICE_ACTIVITY,
+        CONTROL_REQUESTS,
+    ],
     derived: &[],
     local: &[
         DeviceTable {

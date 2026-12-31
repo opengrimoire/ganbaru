@@ -1,7 +1,7 @@
-use super::connect_notes;
-use super::guard::{self, Item, NoteWrite};
-use ganbaru_notes::data_sources::row_hierarchy::{self, NoteDataSourceRowParentUpdate};
+use super::{connect_notes, history_timer};
+use ganbaru_notes::data_sources::row_hierarchy::NoteDataSourceRowParentUpdate;
 use ganbaru_notes::data_sources::row_page;
+use ganbaru_notes::guarded;
 use ganbaru_notes::models::{NoteDataSourceRowPageCreate, NoteLoadedPage};
 use tauri::{AppHandle, Runtime};
 
@@ -14,15 +14,17 @@ pub async fn notes_create_data_source_subitem<R: Runtime>(
     parent_row_page_id: String,
     request: NoteDataSourceRowPageCreate,
 ) -> Result<super::project_history::NotesMutationResultDto<NoteLoadedPage>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    let rows = [
-        Item::data_source(&data_source_id),
-        Item::page(&parent_row_page_id),
-    ];
-    guard::require(&pool, &rows, NoteWrite::Content).await?;
-    let value =
-        row_hierarchy::create_subitem(&pool, &data_source_id, &parent_row_page_id, request).await?;
-    super::project_history::mutation_result(&pool, value).await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(
+        &app,
+        guarded::rows::create_data_source_subitem(
+            &pool,
+            &data_source_id,
+            &parent_row_page_id,
+            request,
+        )
+        .await,
+    )
 }
 
 /// Persist one source-scoped parent relationship after native cycle and depth validation.
@@ -34,14 +36,12 @@ pub async fn notes_update_data_source_row_parent<R: Runtime>(
     row_page_id: String,
     update: NoteDataSourceRowParentUpdate,
 ) -> Result<super::project_history::NotesMutationResultDto<()>, String> {
-    let pool = connect_notes(app, db_url).await?;
-    let rows: Vec<Item> = [Item::data_source(&data_source_id), Item::page(&row_page_id)]
-        .into_iter()
-        .chain(update.parent_row_page_id.as_deref().map(Item::page))
-        .collect();
-    guard::require(&pool, &rows, NoteWrite::Content).await?;
-    row_hierarchy::set_row_parent(&pool, &data_source_id, &row_page_id, update).await?;
-    super::project_history::mutation_result(&pool, ()).await
+    let pool = connect_notes(app.clone(), db_url).await?;
+    history_timer::follow(
+        &app,
+        guarded::rows::update_data_source_row_parent(&pool, &data_source_id, &row_page_id, update)
+            .await,
+    )
 }
 
 /// Load one row page with computed property values, its source schema, parent, and sub-items.

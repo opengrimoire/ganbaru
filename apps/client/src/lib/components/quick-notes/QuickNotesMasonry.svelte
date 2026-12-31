@@ -13,6 +13,8 @@
     type MasonryPosition,
     type QuickNoteMasonryDensity,
   } from "$lib/quick-notes/masonry";
+  import type { CardRect } from "$lib/quick-notes/card-navigation";
+  import { quickNoteReorderStep } from "$lib/quick-notes/shortcuts";
   import type { Theme } from "$lib/themes";
   import { TouchHoldArbiter, touchMovedBeyondSlop } from "$lib/utils/touch-hold";
   import QuickNoteCard from "./QuickNoteCard.svelte";
@@ -62,7 +64,7 @@
     onColor: (note: QuickNote, color: QuickNote["color"]) => void;
     onBackground: (note: QuickNote, background: QuickNote["background"]) => void;
     onTag: (note: QuickNote, tagId: string | null) => void;
-    onCreateTag: (name: string, color: EventColor) => Promise<QuickNoteTag>;
+    onCreateTag: (name: string, color: EventColor, background: QuickNote["background"]) => Promise<QuickNoteTag>;
     onAddReminder: (note: QuickNote, remindAtMs: number) => void;
     onRemoveReminder: (note: QuickNote, remindAtMs: number) => void;
     onArchive: (note: QuickNote) => void;
@@ -514,6 +516,34 @@
     onReorder(visualOrder, noteId, visualOrder.indexOf(noteId));
   }
 
+  function reorderFromKeyboard(event: KeyboardEvent, noteId: string): void {
+    const step = reorderable ? quickNoteReorderStep(event) : null;
+    if (step === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    keyboardMove(noteId, step);
+  }
+
+  /**
+   * The area of every card in the coordinates of the scrolled content whose top left corner shows at `origin` in the
+   * window. It comes from the layout rather than the elements, which can still be moving to it.
+   */
+  export function cardRects(origin: { left: number; top: number }): CardRect[] {
+    if (!container) return [];
+    const bounds = container.getBoundingClientRect();
+    return visualOrder.flatMap((id) => {
+      const position = positions[id];
+      if (!position) return [];
+      return [{
+        id,
+        left: bounds.left - origin.left + position.left,
+        top: bounds.top - origin.top + position.top,
+        width: position.width,
+        height: heights.get(id) ?? 120,
+      }];
+    });
+  }
+
   function wrapperStyle(noteId: string, position: MasonryPosition | undefined): string {
     if (drag?.noteId === noteId) {
       return `position: fixed; left: ${drag.clientX - drag.grabX}px; top: ${drag.clientY - drag.grabY}px; width: ${drag.width}px; height: ${drag.height}px; transform: none; z-index: 70;`;
@@ -537,6 +567,14 @@
   /** Android long presses open a context menu that would interrupt a touch hold. */
   function blockMobileContextMenu(event: MouseEvent): void {
     if (mobileLayout) event.preventDefault();
+  }
+
+  /** A right click selects the note, whose actions then show in the panel's bar in place of a context menu. */
+  function selectFromContextMenu(event: MouseEvent & { currentTarget: HTMLDivElement }, noteId: string): void {
+    if (mobileLayout || !onSelect) return;
+    event.preventDefault();
+    event.currentTarget.focus({ preventScroll: true });
+    onSelect(noteId);
   }
 
   onMount(() => {
@@ -588,9 +626,13 @@
 <div bind:this={container} class="relative w-full" style="height: {layoutHeight}px;" role="list" oncontextmenu={blockMobileContextMenu}>
   {#each elementNotes as note (note.id)}
     {@const position = positions[note.id]}
+    <!-- The element with the focus takes the reorder keys, so a note keeps them wherever its focus rests. -->
+    <!-- The selection outline is on a pseudo-element: when the outline of the note itself goes away, WebKitGTK leaves parts of the selection circle painted. -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
       use:measure={note.id}
-      class={`absolute left-0 top-0 ${animateLayout || drag || settling ? "will-change-transform" : ""} ${drag?.noteId === note.id ? "cursor-grabbing opacity-95 shadow-2xl" : settling?.noteId === note.id ? "quick-note-drop-settling opacity-95 shadow-2xl" : reorderable ? "cursor-grab" : ""} ${(animateLayout || drag || settling) && drag?.noteId !== note.id && settling?.noteId !== note.id && handoffId !== note.id ? "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out" : ""} ${selectedIds.has(note.id) ? "rounded-xl outline-2 outline-offset-2 outline-primary" : ""}`}
+      class={`absolute left-0 top-0 outline-none ${animateLayout || drag || settling ? "will-change-transform" : ""} ${drag?.noteId === note.id ? "cursor-grabbing opacity-95 shadow-2xl" : settling?.noteId === note.id ? "quick-note-drop-settling opacity-95 shadow-2xl" : reorderable ? "cursor-grab" : ""} ${(animateLayout || drag || settling) && drag?.noteId !== note.id && settling?.noteId !== note.id && handoffId !== note.id ? "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out" : ""} ${selectedIds.has(note.id) ? "rounded-xl after:pointer-events-none after:absolute after:inset-0 after:rounded-xl after:outline-2 after:outline-offset-2 after:outline-primary" : ""}`}
+      tabindex="-1"
       data-quick-note-id={note.id}
       data-quick-note-dragged={suppressClickFor === note.id || undefined}
       style={wrapperStyle(note.id, position)}
@@ -600,17 +642,17 @@
       onpointerup={(event) => finishPointer(event, false)}
       onpointercancel={(event) => finishPointer(event, true)}
       onclickcapture={(event) => suppressDraggedClick(event, note.id)}
+      oncontextmenu={(event) => selectFromContextMenu(event, note.id)}
+      onkeydown={(event) => reorderFromKeyboard(event, note.id)}
     >
       <QuickNoteCard
         {note}
         {collection}
-        {reorderable}
         {theme}
         {tags}
         {untaggedColor}
         {mobileLayout}
         onOpen={() => onOpen(note)}
-        onMove={(direction) => keyboardMove(note.id, direction)}
         onPin={(pinned) => onPin(note, pinned)}
         onColor={(color) => onColor(note, color)}
         onBackground={(background) => onBackground(note, background)}

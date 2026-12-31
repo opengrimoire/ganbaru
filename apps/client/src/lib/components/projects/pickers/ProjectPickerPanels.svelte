@@ -3,8 +3,6 @@
   import Plus from "@lucide/svelte/icons/plus";
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
-  import Eye from "@lucide/svelte/icons/eye";
-  import EyeOff from "@lucide/svelte/icons/eye-off";
   import Search from "@lucide/svelte/icons/search";
   import Trash2 from "@lucide/svelte/icons/trash";
   import X from "@lucide/svelte/icons/x";
@@ -58,7 +56,6 @@
   } from "$lib/projects/lists";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
-  import SidebarOrderMenu from "$lib/components/ui/SidebarOrderMenu.svelte";
   import StarredIconBadge from "$lib/components/ui/StarredIconBadge.svelte";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { cn, type MaybePromise } from "$lib/utils";
@@ -97,18 +94,16 @@
     boundsSelector = null,
     zIndexClass = "z-61",
     showInactiveProjects = false,
-    showInactiveToggle = false,
-    showOrderMenu = false,
     showClearProject = false,
     showLifecycleBadges = false,
     closeOnProjectCreate = false,
     showProjectChildren = false,
     activeProjectId = null,
     projectSearch = $bindable(""),
+    showSearch = true,
     searchPlaceholder = undefined,
     searchResults = undefined,
     searchResultCount = 0,
-    onShowInactiveProjectsChange = undefined,
     onProjectSelected,
     onProjectOpenInNewTab = undefined,
     onProjectCreated = undefined,
@@ -139,22 +134,20 @@
     boundsSelector?: string | null;
     zIndexClass?: string;
     showInactiveProjects?: boolean;
-    showInactiveToggle?: boolean;
-    /** Show the button that picks the order of groups and projects, shared with the Projects sidebar. */
-    showOrderMenu?: boolean;
     showClearProject?: boolean;
     showLifecycleBadges?: boolean;
     closeOnProjectCreate?: boolean;
     showProjectChildren?: boolean;
     activeProjectId?: string | null;
     projectSearch?: string;
+    /** Whether the header holds the search field. Without it the header keeps only its buttons. */
+    showSearch?: boolean;
     /** Placeholder and mobile search title when the search finds something other than projects. */
     searchPlaceholder?: string;
     /** Renders the results of a non-empty search in place of matching projects; the parent reads the bound `projectSearch`. */
     searchResults?: Snippet;
     /** Rows `searchResults` renders, used to size the panel before it is measured. */
     searchResultCount?: number;
-    onShowInactiveProjectsChange?: (value: boolean) => void;
     onProjectSelected: (project: Project) => MaybePromise<void>;
     /** Open a project in a tab of its own on a middle click or Ctrl+click; rows ignore those gestures without it. */
     onProjectOpenInNewTab?: (project: Project, intent: OpenInNewTabIntent) => void;
@@ -238,6 +231,10 @@
   });
   const normalizedSearch = $derived(normalizeProjectSearch(projectSearch));
   const searchActive = $derived(normalizedSearch.length > 0);
+  /** Whether the header row holds a control. Without one the desktop panel starts at its first row. */
+  const headerHasControls = $derived(
+    showSearch || (showClearProject && Boolean(selectedProjectId || groupChoice?.selectedGroupId)),
+  );
   const groups = $derived.by(() => projects.visibleGroups());
   const visibleGroups = $derived.by(() => groups.filter(groupVisible));
   /** Projects outside every group, listed as rows of their own after the groups. */
@@ -1076,7 +1073,7 @@
   )}
   style={panelStyle}
 >
-  <div bind:this={panelHeaderElement} class={mobileLayout ? "border-b border-border/70 p-2" : "px-1.5 pb-0.5 pt-1.5"}>
+  <div bind:this={panelHeaderElement} class={mobileLayout ? "border-b border-border/70 p-2" : headerHasControls ? "px-1.5 pb-0.5 pt-1.5" : ""}>
     {#if mobileLayout}
       <div class="flex min-h-14 items-center gap-1">
         {#if mode === "groups" && activeGroup && !searchActive}
@@ -1110,59 +1107,24 @@
         {/if}
       </div>
     {/if}
+    {#if headerHasControls}
     <div class={cn(
-      "field flex items-center gap-1.5",
-      mobileLayout ? "min-h-12 rounded-xl pl-3" : "py-0 pl-2 pr-1",
+      "flex items-center gap-1.5",
+      showSearch ? "field" : "justify-end",
+      showSearch && (mobileLayout ? "min-h-12 rounded-xl pl-3" : "py-0 pl-2 pr-1"),
     )}>
-      <Search size={mobileLayout ? 18 : 13} strokeWidth={iconStrokeWidth} class="shrink-0 text-popover-foreground/60" />
-      <input
-        type="search"
-        value={projectSearch}
-        oninput={(event) => updateProjectSearch(event.currentTarget.value)}
-        placeholder={searchPlaceholder ?? t("calendar.eventPanel.searchProjects")}
-        class={cn(
-          "project-picker-search field-bare text-popover-foreground",
-          mobileLayout && "h-12 text-base",
-        )}
-      />
-      {#if showOrderMenu || showInactiveToggle}
-        <div class="flex shrink-0 items-center">
-          {#if showOrderMenu}
-            <SidebarOrderMenu
-              order={preferences.projectsSidebarOrder}
-              label={t("projects.navigator.sortGroupsAndProjects")}
-              buttonClass={cn(
-                "flex shrink-0 items-center justify-center text-popover-foreground/60 hover:bg-accent hover:text-accent-foreground",
-                mobileLayout ? "h-12 w-12 rounded-xl" : "h-6 w-6 rounded",
-              )}
-              activeClass="bg-accent text-accent-foreground"
-              iconSize={mobileLayout ? 18 : 13}
-              {iconStrokeWidth}
-              menuZIndexClass="z-90"
-              onSelect={(order) => { if (order) preferences.setProjectsSidebarOrder(order); }}
-            />
-          {/if}
-          {#if showInactiveToggle}
-            <button
-              type="button"
-              class={cn(
-                "flex shrink-0 items-center justify-center text-popover-foreground/60 hover:bg-accent hover:text-accent-foreground",
-                mobileLayout ? "h-12 w-12 rounded-xl" : "h-6 w-6 rounded",
-              )}
-              aria-label={showInactiveProjects ? t("projects.navigator.hideInactive") : t("projects.navigator.showInactive")}
-              title={showInactiveProjects ? t("projects.navigator.hideInactive") : t("projects.navigator.showInactive")}
-              onclick={() => {
-                onShowInactiveProjectsChange?.(!showInactiveProjects);
-              }}
-            >
-              {#if showInactiveProjects}
-                <EyeOff size={mobileLayout ? 18 : 13} strokeWidth={iconStrokeWidth} />
-              {:else}
-                <Eye size={mobileLayout ? 18 : 13} strokeWidth={iconStrokeWidth} />
-              {/if}
-            </button>
-          {/if}
-        </div>
+      {#if showSearch}
+        <Search size={mobileLayout ? 18 : 13} strokeWidth={iconStrokeWidth} class="shrink-0 text-popover-foreground/60" />
+        <input
+          type="search"
+          value={projectSearch}
+          oninput={(event) => updateProjectSearch(event.currentTarget.value)}
+          placeholder={searchPlaceholder ?? t("calendar.eventPanel.searchProjects")}
+          class={cn(
+            "project-picker-search field-bare text-popover-foreground",
+            mobileLayout && "h-12 text-base",
+          )}
+        />
       {/if}
       {#if mobileLayout && searchActive}
         <button
@@ -1187,6 +1149,7 @@
         </button>
       {/if}
     </div>
+    {/if}
   </div>
 
   <div class="relative min-h-0 flex-1">
@@ -1195,7 +1158,9 @@
       use:scrollEdgeFadeAction
       class={cn(
         "hide-scrollbar h-full min-h-0 overflow-y-auto",
-        mobileLayout ? "overscroll-contain px-1 py-2" : "pb-1 pt-0.5",
+        mobileLayout
+          ? "overscroll-contain px-1 py-2"
+          : headerHasControls ? "pb-1 pt-0.5" : "pb-1 pt-(--floating-padding)",
         groupScrollable && "pr-2",
       )}
     >

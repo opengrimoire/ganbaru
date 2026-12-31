@@ -7,7 +7,8 @@
     { value?: string; label: string; placeholder?: string; clearLabel: string; onClose?: () => void; inline?: boolean; focusOnMount?: boolean } = $props();
   let input: HTMLInputElement;
 
-  onMount(() => { if (focusOnMount) input.focus(); });
+  // A panel's field mounts before the panel moves beside its trigger, so revealing it would scroll the view behind.
+  onMount(() => { if (focusOnMount) input.focus({ preventScroll: true }); });
 </script>
 
 <div class={inline ? "min-w-0 flex-1" : "shrink-0 px-2 pb-2"}>

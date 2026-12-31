@@ -1,3 +1,5 @@
+import attachmentLimits from "./attachment-limits.json";
+
 /**
  * Pasted or dropped text of at least this many UTF-8 bytes becomes a text attachment instead of
  * draft text. Below it a paste stays readable inline; above it the message would dominate the
@@ -6,13 +8,20 @@
 export const LARGE_PASTE_ATTACHMENT_BYTES = 32 * 1024;
 
 /**
- * The largest text attachment, in UTF-8 bytes. It mirrors `MAX_TEXT_SNIPPET_BYTES` in the Tauri
- * attachment commands, which refuse anything larger, so a pasted log fits.
+ * The largest text attachment, in UTF-8 bytes. The native attachment commands refuse anything
+ * larger; `ganbaru_chat_contracts::attachment_limits` is held to the same table.
  */
-export const MAX_TEXT_SNIPPET_BYTES = 1024 * 1024;
+export const MAX_TEXT_SNIPPET_BYTES = attachmentLimits.maxTextSnippetBytes;
 
 /** Where incoming text goes: into the draft, into a text attachment, or nowhere because it is too large. */
 export type PastedTextPlacement = "inline" | "attachment" | "too_large";
+
+/** What the composer says about text it cleaned or refused. */
+export interface ComposerTextNotice {
+  tone: "neutral" | "warning";
+  role: "alert" | "status";
+  message: string;
+}
 
 const encoder = new TextEncoder();
 

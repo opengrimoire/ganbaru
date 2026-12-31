@@ -2,7 +2,32 @@ import { fromThousandths, toThousandths } from "$lib/music/thousandths";
 import { parseProjectIcon, serializeProjectIcon } from "$lib/projects/icons/values";
 
 export type MusicSoundscapeSourceKind = "generated-noise" | "local-loop" | "bundled-loop";
-export type MusicGeneratedNoiseKind = "white" | "pink" | "brown";
+/** Sounds the app generates, in the order lists show them: rain from light to near, weather and water, animals, fire, a room, a train, then plain noise from low to high. */
+export const GENERATED_SOUND_KINDS = [
+  "rain-distant",
+  "rain-steady",
+  "rain-heavy",
+  "rain-leaves",
+  "rain-window",
+  "rain-dripping",
+  "thunder",
+  "wind",
+  "stream",
+  "waves",
+  "birds",
+  "crickets",
+  "owl",
+  "fire",
+  "ventilation",
+  "train",
+  "brown",
+  "pink",
+  "white",
+] as const;
+export type MusicGeneratedNoiseKind = (typeof GENERATED_SOUND_KINDS)[number];
+/** Recordings of real places that ship with the app, for sounds that generation cannot make real. */
+export const BUNDLED_RECORDINGS = ["cafe", "reading-room"] as const;
+export type MusicBundledRecording = (typeof BUNDLED_RECORDINGS)[number];
 export type MusicSoundscapeAvailability = "available" | "missing" | "unsupported";
 export type MusicSoundscapeStatus = "idle" | "playing" | "paused" | "error";
 export const MAX_SOUNDSCAPE_LAYERS = 16;
@@ -50,10 +75,20 @@ export const DEFAULT_SOUNDSCAPE_PRESET_LEVEL = 1;
 /** Highest share of the preset level one sound plays at. */
 const MAX_SOUNDSCAPE_PRESET_SOUND_LEVEL = 1;
 
-/** One sound in a preset mix with its share of the preset level, from 0 (silent) to 1 (full). */
+/** Strongest natural variation of a sound in a preset. */
+const MAX_SOUNDSCAPE_PRESET_SOUND_VARIATION = 1;
+/** Shortest and longest average pause of a sound that comes now and then, in seconds. */
+export const SOUNDSCAPE_PAUSE_SECONDS = { min: 15, max: 1800 } as const;
+
+/** One sound in a preset mix. */
 export interface MusicSoundscapePresetSound {
   soundscapeId: string;
+  /** Share of the preset level, from 0 (silent) to 1 (full). */
   level: number;
+  /** How far the sound drifts and swells on its own while it plays, from 0 (steady) to 1. */
+  variation: number;
+  /** Seconds that a sound which comes now and then rests on average; other sounds ignore it. */
+  pauseSeconds: number;
 }
 
 /**
@@ -82,10 +117,12 @@ export interface MusicSoundscapePresetWrite {
   updatedAtMs: number;
 }
 
-/** A preset sound as the save command takes it, with its level in thousandths. */
+/** A preset sound as the save command takes it, with its level and variation in thousandths. */
 export interface MusicSoundscapePresetSoundWire {
   soundscapeId: string;
   levelMilli: number;
+  variationMilli: number;
+  pauseSeconds: number;
 }
 
 /** A preset save as the command takes it, with levels in thousandths. */
@@ -100,7 +137,12 @@ export function presetWriteWire(write: MusicSoundscapePresetWrite): MusicSoundsc
   return {
     ...fields,
     levelMilli: toThousandths(presetLevel),
-    sounds: sounds.map((sound) => ({ soundscapeId: sound.soundscapeId, levelMilli: toThousandths(sound.level) })),
+    sounds: sounds.map((sound) => ({
+      soundscapeId: sound.soundscapeId,
+      levelMilli: toThousandths(sound.level),
+      variationMilli: toThousandths(sound.variation),
+      pauseSeconds: sound.pauseSeconds,
+    })),
   };
 }
 
@@ -117,12 +159,21 @@ export interface MusicSoundscapeSnapshot {
   errorCode: string | null;
 }
 
-export interface MusicSoundscapeStartLayer {
-  sourceId: string;
-  generatedKind: MusicGeneratedNoiseKind | null;
-  localPath: string | null;
+/** The adjustable part of a playing layer. */
+export interface MusicSoundscapeLayerLevel {
   /** Share of the preset level, from 0 to 1. */
   level: number;
+  /** How much the level varies on its own while the layer plays, from 0 to 1. */
+  variation: number;
+  /** Seconds that a sound which comes now and then rests on average; other sounds ignore it. */
+  pauseSeconds: number;
+}
+
+export interface MusicSoundscapeStartLayer extends MusicSoundscapeLayerLevel {
+  sourceId: string;
+  generatedKind: MusicGeneratedNoiseKind | null;
+  bundledIdentity: string | null;
+  localPath: string | null;
 }
 
 export interface MusicSoundscapeStartRequest extends MusicSoundscapeStartLayer {
@@ -134,7 +185,7 @@ export interface MusicSoundscapeStartRequest extends MusicSoundscapeStartLayer {
 }
 
 const sourceKinds = new Set<MusicSoundscapeSourceKind>(["generated-noise", "local-loop", "bundled-loop"]);
-const generatedKinds = new Set<MusicGeneratedNoiseKind>(["white", "pink", "brown"]);
+const generatedKinds = new Set<MusicGeneratedNoiseKind>(GENERATED_SOUND_KINDS);
 const availability = new Set<MusicSoundscapeAvailability>(["available", "missing", "unsupported"]);
 const statuses = new Set<MusicSoundscapeStatus>(["idle", "playing", "paused", "error"]);
 
@@ -197,6 +248,12 @@ function levelFromMilli(value: unknown, max: number, label: string): number {
   if (milli < 0 || milli > toThousandths(max)) throw new Error(`${label} is out of range`);
   return fromThousandths(milli);
 }
+/** A stored average pause, checked against its range. */
+function pauseSeconds(value: unknown, label: string): number {
+  const seconds = integer(value, label);
+  if (seconds < SOUNDSCAPE_PAUSE_SECONDS.min || seconds > SOUNDSCAPE_PAUSE_SECONDS.max) throw new Error(`${label} is out of range`);
+  return seconds;
+}
 function presetSounds(value: unknown, label: string): MusicSoundscapePresetSound[] {
   if (!Array.isArray(value)) throw new Error(`${label} is invalid`);
   const sounds = value.map((entry, index) => {
@@ -204,6 +261,8 @@ function presetSounds(value: unknown, label: string): MusicSoundscapePresetSound
     return {
       soundscapeId: text(sound.soundscapeId, `${label}[${index}].soundscapeId`),
       level: levelFromMilli(sound.levelMilli, MAX_SOUNDSCAPE_PRESET_SOUND_LEVEL, `${label}[${index}].levelMilli`),
+      variation: levelFromMilli(sound.variationMilli, MAX_SOUNDSCAPE_PRESET_SOUND_VARIATION, `${label}[${index}].variationMilli`),
+      pauseSeconds: pauseSeconds(sound.pauseSeconds, `${label}[${index}].pauseSeconds`),
     };
   });
   if (new Set(sounds.map((sound) => sound.soundscapeId)).size !== sounds.length) throw new Error(`${label} repeats a sound`);

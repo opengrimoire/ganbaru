@@ -8,6 +8,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { perfLog, snapshot as perfSnapshot, type PerfLogEntry } from "$lib/stores/perf-log.svelte";
+import { launchElapsedMs } from "$lib/diagnostics/launch-time";
 import { categorizeMemoryProcessName } from "$lib/diagnostics/memory-report";
 import type { BootTimings, SampleLabel, SamplePoint } from "./types";
 import {
@@ -190,7 +191,7 @@ export function captureBootTimings(): BootTimings {
   const launchTargetMs = usablePaintMs ?? firstPaintMs;
   const launchTotalMs = launchTargetMs === undefined || perfLog.shellStartupMs === null
     ? undefined
-    : Math.max(0, perfLog.shellStartupMs + launchTargetMs - baseMs);
+    : launchElapsedMs(baseMs - perfLog.shellStartupMs, launchTargetMs, perfLog.launchPauses);
   return launchTotalMs === undefined ? { marks } : { marks, launchTotalMs };
 }
 

@@ -125,3 +125,34 @@ export async function installMobileUpdate(
     throw toMobileUpdateError(error);
   }
 }
+
+/** The page event Android sends when a tap on the update notification brings the running app forward. */
+export const MOBILE_UPDATE_NOTICE_TAPPED_EVENT = "ganbaru:update-notice-tapped";
+
+/** The system notification that offers a newer version, with its texts in the app's language. */
+export interface MobileUpdateNotice {
+  readonly version: string;
+  readonly title: string;
+  readonly body: string;
+  readonly channelName: string;
+  readonly channelDescription: string;
+}
+
+/**
+ * Post the notification for a newer version in place of the one for an older version, or remove it. Android posts each
+ * version once, so a notification the person removed does not return.
+ *
+ * @param notice The offered version, or null when this build is the newest one.
+ */
+export async function syncMobileUpdateNotice(notice: MobileUpdateNotice | null): Promise<void> {
+  await invoke("mobile_update_sync_notice", { notice });
+}
+
+/**
+ * Whether a tap on the update notification opened the app since the last call.
+ *
+ * @returns True once per tap.
+ */
+export async function takeMobileUpdateNoticeTap(): Promise<boolean> {
+  return (await invoke<unknown>("mobile_update_take_notice_tap")) === true;
+}

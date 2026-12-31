@@ -1,6 +1,6 @@
 # Music library and sources
 
-The Music library records media from local folders and from YouTube and Spotify links, never media bytes. The library, sources, and playlists sync. Folder bindings and availability stay on each device.
+The Music library records media from local folders and from YouTube and Spotify links. Media files stay where the user keeps them. The library, sources, and playlists sync, and a playlist can also [sync its local files](#synced-files). Folder bindings and availability stay on each device.
 
 ## Canonical model
 
@@ -18,6 +18,7 @@ The user selects a folder, and the app scans supported audio and video files wit
 The library stores a stable root plus a relative location and file metadata, to detect moved, missing, changed, or ambiguous media. Refresh keeps user-authored title, artist, album, artwork, review, snooze, and playlist choices when it can still establish identity.
 
 - Refresh is incremental on desktop and Android. A file whose stored size and modification time both match is only marked as seen. Only new or changed files are inspected and rewritten.
+- On desktop, a refresh also reads the duration of an unchanged file that has none stored.
 - On desktop, a refresh looks again for a cover for unchanged files without an embedded one, because nearby images can change.
 - Missing files stay visible with a repair path. Relinking previews its effect, can be cancelled, and never silently binds ambiguous matches.
 
@@ -31,6 +32,22 @@ The folder chosen for a root is device-local state, not vault data. A root witho
 - A root linked only on another device shows as Not on this device with a Choose folder action. Its tracks are listed but do not play here.
 - When synced changes bring new or changed locations for a root bound on this desktop, the app refreshes that root shortly after. On Android, availability catches up at the next refresh of that source.
 
+### Synced files
+
+A playlist with local tracks can sync their files, so the tracks play on devices that link no folder for them. The choice is off by default. The dialog that edits a playlist holds it.
+
+- Turning it on first shows the number of tracks and the current size on each device, and says that the size grows with the playlist. It also shows how much already syncs with other playlists, and what does not sync.
+- Turning it off removes the received copies from the other devices, unless another playlist still syncs the track. The user's own files are never touched.
+- The choice belongs to the playlist, so it applies to every device of the vault. A duplicated playlist starts with the choice off.
+- Each track has one copy per device, however many playlists contain it.
+- A desktop shares the user's file in place and stores no second copy. Android shares a copy in the vault, because the system gives access to documents, not to files.
+- Only audio files of at most 64 MiB sync. Videos and larger files stay on their device.
+- Copies travel between the user's devices on the local network, after all other files. They never pass through a relay, and backups leave them out. Reason: they are large, and the original stays with the user.
+- A device stops receiving copies when less than 1 GiB of free space would remain.
+- When the shared file changes, the device that shared it publishes the new version. A second device with a different file for the same track never replaces it.
+
+The file of a linked folder plays first. A received copy plays when this device has no file of its own for the track.
+
 ## Local sources on Android
 
 Android uses the system directory-tree picker and keeps the granted read permission. It stores the tree identity plus relative document identities, and never creates desktop-style absolute paths. Scans are bounded by item count and depth and run off the main thread. The user repairs a lost permission by selecting the folder again. Android currently supports audio only, not local video.
@@ -38,6 +55,8 @@ Android uses the system directory-tree picker and keeps the granted read permiss
 ## YouTube sources
 
 On desktop, users can add YouTube video and playlist links. Playlist links resolve into canonical video items, so Ganbaru owns queue order without a YouTube Data API key.
+
+One native reader decides what a typed link and an M3U8 line lead to. It does not use the network. A link without `https://` works too.
 
 - A single video resolves through the keyless oEmbed metadata of YouTube.
 - A playlist resolves in the browser. The [extension](../distractions/browser.md#music-tabs) opens the playlist in a short-lived tab, reads the list that the page shows, and closes the tab. Reading a playlist therefore needs a connected browser.

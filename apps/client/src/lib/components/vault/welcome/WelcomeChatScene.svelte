@@ -19,6 +19,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
+  import AudioLines from "@lucide/svelte/icons/audio-lines";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Clock3 from "@lucide/svelte/icons/clock-3";
   import FileText from "@lucide/svelte/icons/file-text";
@@ -28,6 +29,7 @@
   import MessageCircle from "@lucide/svelte/icons/message-circle";
   import MessageSquare from "@lucide/svelte/icons/message-square";
   import MessageSquareShare from "@lucide/svelte/icons/message-square-share";
+  import Mic from "@lucide/svelte/icons/mic";
   import MessagesSquare from "@lucide/svelte/icons/messages-square";
   import PanelBottom from "@lucide/svelte/icons/panel-bottom";
   import PanelLeft from "@lucide/svelte/icons/panel-left";
@@ -375,13 +377,14 @@
   </div>
 {/snippet}
 
-<!-- A composer's footer: its tools, and Send, or Stop while Opus works on the message's assignment. -->
+<!-- A composer's footer: its tools, and Send, or dictation while it is empty, or Stop while Opus works on the message's assignment. -->
 {#snippet footer(prefix: string, inThread: boolean, hasContent: boolean, press: number)}
   <div class="composer-footer">
     <div class="composer-tools">
       <span class={cn("tool-button", hovered(`${prefix}:attach`) && "hovered")} data-scene-hover={`${prefix}:attach`}><Plus size={16} /></span>
       {#if mobileShell}<span class="tool-button"><Smile size={15} /></span>{/if}
       <span class={cn("tool-button", hovered(`${prefix}:schedule`) && "hovered")} data-scene-hover={`${prefix}:schedule`}><Clock3 size={15} /></span>
+      <span class="tool-button"><Mic size={15} /></span>
       {#if inThread}
         <span class={cn("tool-button", hovered(`${prefix}:share`) && "hovered")} data-scene-hover={`${prefix}:share`}><MessageSquareShare size={15} /></span>
       {/if}
@@ -390,12 +393,12 @@
       <span class="send-button" style={pressStyle(0, hovered(`${prefix}:send`))} data-scene-hover={`${prefix}:send`}><Square size={13} /></span>
     {:else}
       <span
-        class={cn("send-button", !hasContent && "disabled")}
+        class="send-button"
         data-cursor={inThread ? undefined : "chat-send"}
         data-scene-hover={`${prefix}:send`}
         style={pressStyle(press, hasContent && hovered(`${prefix}:send`))}
       >
-        <ArrowUp size={16} />
+        {#if hasContent}<ArrowUp size={16} />{:else}<AudioLines size={16} />{/if}
       </span>
     {/if}
   </div>
@@ -742,7 +745,6 @@
   .tool-button { display: grid; width: 1.9rem; height: 1.9rem; flex: 0 0 auto; place-items: center; border-radius: 0.5rem; color: var(--muted-foreground); }
   .tool-button.hovered { background: var(--accent); color: var(--foreground); }
   .send-button { position: relative; display: grid; width: 1.9rem; height: 1.9rem; flex: 0 0 auto; place-items: center; border-radius: 999px; background: color-mix(in srgb, var(--primary) 92%, transparent); color: var(--primary-foreground); box-shadow: 0 2px 7px color-mix(in srgb, var(--primary) 22%, transparent); }
-  .send-button.disabled { opacity: 0.45; }
 
   /*
    * The phone composer rests as one row, with its first tool and Send at the ends of a pill, and grows by `--expand` into

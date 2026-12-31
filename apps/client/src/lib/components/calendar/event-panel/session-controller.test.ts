@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { WINDOW_TEXT_CHARS } from "$lib/calendar/db-rows";
+import { NO_EVENT_PLACE } from "$lib/calendar/event-place";
 import type { CalendarEvent } from "$lib/calendar/types";
+import { savePersonalEventColor } from "$lib/projects/event-default-color";
 import { EMPTY_EVENT_DEFAULTS } from "$lib/projects/event-defaults";
 import { NO_PROJECT_EVENT_DEFAULTS_ID, type EventDefaults, type Project, type ProjectGroup } from "$lib/projects/types";
 import {
@@ -259,6 +261,18 @@ describe("EventPanelSessionController", () => {
     expect(session.pomodoroEnabled).toBe(true);
   });
 
+  it("carries the music output device through the draft and keeps it when the project changes", () => {
+    const selected = project();
+    const { session } = controller(selected, { mode: "edit" });
+    session.initializeEdit(event("plain"));
+    expect(session.saveData().musicOutputDevice).toBe("desktop");
+    session.initializeEdit(event("phone", { musicOutputDevice: "mobile" }));
+    session.handlePlaceSelect({ kind: "project", id: selected.id });
+    expect(session.saveData().musicOutputDevice).toBe("mobile");
+    session.initializeCreate({ musicOutputDevice: "mobile" }, "2026-07-12 09:00", "2026-07-12 10:00", false);
+    expect(session.changesPayload().musicOutputDevice).toBe("mobile");
+  });
+
   it("takes the color of the selected project", () => {
     const existing = project({ color: 2 });
     const { session } = controller(existing);
@@ -267,6 +281,38 @@ describe("EventPanelSessionController", () => {
     session.handlePlaceSelect({ kind: "project", id: existing.id });
 
     expect(session.color).toBe(2);
+  });
+
+  it("takes the color the person chose for a place over the color of its avatar", () => {
+    const existing = project({ color: 2 });
+    const { session } = controller(existing, { groups: [group({ color: 4 })] });
+    session.initializeCreate({}, "2026-07-12 09:00", "2026-07-12 10:00", false);
+    savePersonalEventColor({ kind: "project", id: existing.id }, 9);
+    savePersonalEventColor(NO_EVENT_PLACE, 7);
+    try {
+      session.handlePlaceSelect({ kind: "project", id: existing.id });
+      expect(session.color).toBe(9);
+      session.handlePlaceSelect({ kind: "group", id: "group-1" });
+      expect(session.color).toBe(4);
+      session.handlePlaceSelect(NO_EVENT_PLACE);
+      expect(session.color).toBe(7);
+    } finally {
+      savePersonalEventColor({ kind: "project", id: existing.id }, undefined);
+      savePersonalEventColor(NO_EVENT_PLACE, undefined);
+    }
+  });
+
+  it("keeps the color of an existing event that leaves its project", () => {
+    const existing = project({ color: 2 });
+    const { session } = controller(existing, { mode: "edit" });
+    session.initializeEdit(event("colored", { projectId: existing.id, color: 3 }));
+    savePersonalEventColor(NO_EVENT_PLACE, 7);
+    try {
+      session.handlePlaceSelect(NO_EVENT_PLACE);
+      expect(session.color).toBe(3);
+    } finally {
+      savePersonalEventColor(NO_EVENT_PLACE, undefined);
+    }
   });
 
   it("moves a new event to a group with the color and defaults of the group", () => {
@@ -303,6 +349,33 @@ describe("EventPanelSessionController", () => {
 
     expect(session.title).toBe("Mine");
     expect(session.endTime).toBe("09:30");
+  });
+
+  it("names a new event after its project or group where no default name is saved", () => {
+    const unnamed = project({ id: "project-1", name: "Thesis", defaultEventName: null });
+    const { session } = controller(unnamed, { groups: [group()] });
+    session.initializeCreate({}, "2026-07-12 09:00", "2026-07-12 09:30", false);
+
+    session.handlePlaceSelect({ kind: "project", id: "project-1" });
+    expect(session.title).toBe("Thesis");
+    session.handlePlaceSelect({ kind: "group", id: "group-1" });
+    expect(session.title).toBe("Work");
+    session.handlePlaceSelect({ kind: "none" });
+    expect(session.title).toBe("");
+
+    session.title = "Mine";
+    session.handlePlaceSelect({ kind: "project", id: "project-1" });
+    expect(session.title).toBe("Mine");
+  });
+
+  it("keeps the name of an existing event that moves to another place", () => {
+    const unnamed = project({ id: "project-1", name: "Thesis", defaultEventName: null });
+    const { session } = controller(unnamed, { groups: [group()], mode: "edit" });
+    session.initializeEdit(event("named", { title: "Work", projectGroupId: "group-1" }));
+
+    session.handlePlaceSelect({ kind: "project", id: "project-1" });
+
+    expect(session.title).toBe("Work");
   });
 
   it("replaces a name filled in by the previous place and keeps a typed one", () => {

@@ -1,7 +1,15 @@
+use super::super::queue::DeviceFiles;
 use crate::session::{models::*, persistence, policy::*, queue};
 use crate::{MusicListeningOutcome, MusicListeningUpdate, MusicSelectionKind};
 use sqlx::SqlitePool;
 use std::collections::BTreeMap;
+
+fn library_files() -> DeviceFiles {
+    DeviceFiles {
+        roots: BTreeMap::from([("root".to_string(), "/library".to_string())]),
+        vault_root: None,
+    }
+}
 
 async fn pool() -> SqlitePool {
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
@@ -126,7 +134,7 @@ async fn native_music_recovery_is_device_scoped_and_excludes_resolved_paths() {
     let mut transaction = pool.begin().await.unwrap();
     queue::load_queue(
         &mut transaction,
-        &BTreeMap::new(),
+        &DeviceFiles::default(),
         &definition,
         &mut state,
         10,
@@ -193,7 +201,7 @@ async fn native_music_canonical_queue_rejects_unknown_duplicates_and_excess_work
         assert!(
             queue::load_queue(
                 &mut transaction,
-                &BTreeMap::new(),
+                &DeviceFiles::default(),
                 &definition,
                 &mut state,
                 10
@@ -209,7 +217,7 @@ async fn native_music_canonical_queue_rejects_unknown_duplicates_and_excess_work
     };
     queue::load_queue(
         &mut transaction,
-        &BTreeMap::new(),
+        &DeviceFiles::default(),
         &definition,
         &mut state,
         10,
@@ -239,7 +247,7 @@ async fn native_music_queue_sources_prefer_edited_artist_and_album_over_tags() {
     let mut transaction = pool.begin().await.unwrap();
     queue::load_queue(
         &mut transaction,
-        &BTreeMap::new(),
+        &DeviceFiles::default(),
         &definition,
         &mut state,
         10,
@@ -280,7 +288,7 @@ async fn native_music_queue_binds_files_with_a_colon_in_their_path() {
     let mut transaction = pool.begin().await.unwrap();
     queue::load_queue(
         &mut transaction,
-        &BTreeMap::from([("root".to_string(), "/library".to_string())]),
+        &library_files(),
         &definition,
         &mut state,
         10,
@@ -332,7 +340,7 @@ async fn native_music_queue_carries_the_stored_cover_of_each_item() {
     let mut transaction = pool.begin().await.unwrap();
     queue::load_queue(
         &mut transaction,
-        &BTreeMap::from([("root".to_string(), "/library".to_string())]),
+        &library_files(),
         &definition,
         &mut state,
         10,
@@ -483,6 +491,83 @@ fn native_music_relaunch_after_a_finished_shuffle_pass_starts_a_new_one_elsewher
     assert!(!restored.shuffle.contains(&left));
 }
 
+/// Puts the preview of one track in place of the queue, as Review does.
+fn preview(state: &mut SessionPolicy) {
+    let mut track = queued(1, PlaybackOrder::InOrder);
+    std::sync::Arc::make_mut(&mut track.queue)[0].item_id = Some("previewed".into());
+    state.queue = track.queue;
+    state.owner = SessionOwner::Review;
+    state.definition = Some(SessionQueueIntent::ReviewItem {
+        item_id: "previewed".into(),
+    });
+    state.current = Some(0);
+    state.position_ms = 5_000;
+    state.history.clear();
+    state.shuffle.clear();
+    state.revision += 1;
+    state.generation += 1;
+}
+
+#[test]
+fn a_checkpoint_during_review_keeps_the_queue_that_review_set_aside() {
+    let mut state = queued(5, PlaybackOrder::Shuffle);
+    state.initial(None, None, true, 100);
+    state.position_ms = 42_000;
+    let before = persistence::checkpoint(&state);
+    state.apply(SessionIntent::SuspendReview, 200);
+    preview(&mut state);
+    let saved = persistence::checkpoint(&state);
+    assert_eq!(
+        (saved.revision, saved.generation),
+        (state.revision, state.generation)
+    );
+    assert_eq!(saved.queue, before.queue);
+    assert_eq!(saved.selected_entry_id, before.selected_entry_id);
+    assert_eq!(saved.remaining_shuffle, before.remaining_shuffle);
+    assert_eq!(saved.position_ms, 42_000);
+}
+
+#[test]
+fn a_checkpoint_of_a_review_that_set_nothing_aside_has_no_queue() {
+    let mut state = SessionPolicy::new("session".into(), 1);
+    state.apply(SessionIntent::SuspendReview, 100);
+    preview(&mut state);
+    let saved = persistence::checkpoint(&state);
+    assert_eq!((saved.queue, saved.selected_entry_id), (None, None));
+}
+
+#[tokio::test]
+async fn a_queue_knows_when_its_tracks_last_started_on_any_device() {
+    let pool = pool().await;
+    let state = SessionPolicy::new("session".into(), 1);
+    for (device, occurred_at) in [("laptop", 700), ("phone", 900), ("mini", 800)] {
+        let mut started = transition();
+        started.listening[0].occurred_at = occurred_at;
+        persistence::commit(&pool, device, &state, &started, None, 1_000)
+            .await
+            .unwrap();
+    }
+    let mut state = SessionPolicy::new("session".into(), 1);
+    let definition = SessionQueueIntent::LibraryItems {
+        item_ids: vec!["item".into()],
+        selected_item_id: None,
+        name: "Queue".into(),
+    };
+    let mut transaction = pool.begin().await.unwrap();
+    queue::load_queue(
+        &mut transaction,
+        &library_files(),
+        &definition,
+        &mut state,
+        1_000,
+    )
+    .await
+    .unwrap();
+    transaction.rollback().await.unwrap();
+    assert_eq!(state.heard.get("item"), Some(&900));
+    pool.close().await;
+}
+
 #[test]
 fn native_music_relaunch_with_one_eligible_track_reselects_it_from_its_start() {
     let mut state = queued(1, PlaybackOrder::Mix);
@@ -585,4 +670,121 @@ fn native_music_restored_tab_selection_waits_for_a_browser_and_then_plays() {
             }]
         );
     }
+}
+
+#[cfg(not(target_os = "android"))]
+#[tokio::test]
+async fn native_music_queue_plays_a_received_copy_only_without_the_own_file() {
+    let pool = pool().await;
+    let digest = "a".repeat(64);
+    sqlx::query("UPDATE music_library_items SET file_sha256 = ?, file_content_type = 'audio/mpeg', file_byte_size = 10")
+        .bind(&digest)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let definition = SessionQueueIntent::LibraryItems {
+        item_ids: vec!["item".into()],
+        selected_item_id: None,
+        name: "Queue".into(),
+    };
+    let files = DeviceFiles {
+        vault_root: Some("/vault".into()),
+        ..library_files()
+    };
+    let path = async || {
+        let mut state = SessionPolicy::new("session".into(), 1);
+        let mut transaction = pool.begin().await.unwrap();
+        queue::load_queue(&mut transaction, &files, &definition, &mut state, 10)
+            .await
+            .unwrap();
+        transaction.rollback().await.unwrap();
+        state.queue[0].source.path.clone()
+    };
+    assert_eq!(
+        path().await,
+        None,
+        "a copy that did not arrive does not play"
+    );
+    sqlx::query("UPDATE music_library_items SET file_received = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        path().await,
+        Some(format!("/vault/assets/music/tracks/{digest}.mp3"))
+    );
+    sqlx::raw_sql(
+        "INSERT INTO music_local_roots (id, name, created_at_ms, updated_at_ms) VALUES ('root', 'Music', 1, 1);
+         INSERT INTO music_local_locations (id, item_id, root_id, relative_path, availability, first_seen_at_ms, updated_at_ms) VALUES ('location', 'item', 'root', 'own.mp3', 'available', 1, 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(path().await.as_deref(), Some("/library/own.mp3"));
+}
+
+#[tokio::test]
+async fn queues_skip_the_marked_parts_of_their_tracks_except_in_review() {
+    let pool = pool().await;
+    sqlx::raw_sql(
+        "INSERT INTO music_playlists (id, name, created_at_ms, updated_at_ms, order_key)
+         VALUES ('playlist', 'Focus', 1, 1, 'a0');
+         INSERT INTO music_playlist_memberships
+            (id, playlist_id, item_id, order_key, created_at_ms, updated_at_ms)
+         VALUES ('membership', 'playlist', 'item', 'a0', 1, 1);
+         INSERT INTO music_item_skip_ranges (item_id, ordinal, start_ms, end_ms)
+         VALUES ('item', 0, 1000, 2000), ('item', 1, 3000, 4000);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut transaction = pool.begin().await.unwrap();
+    let marked = vec![
+        SessionSkipRange {
+            start_ms: 1_000,
+            end_ms: 2_000,
+        },
+        SessionSkipRange {
+            start_ms: 3_000,
+            end_ms: 4_000,
+        },
+    ];
+    for (definition, expected) in [
+        (
+            SessionQueueIntent::SavedPlaylist {
+                playlist_id: "playlist".into(),
+                explicit_item_id: None,
+                avoid_item_id: None,
+            },
+            marked.clone(),
+        ),
+        (
+            SessionQueueIntent::LibraryItems {
+                item_ids: vec!["item".into()],
+                selected_item_id: None,
+                name: "Queue".into(),
+            },
+            marked,
+        ),
+        (
+            SessionQueueIntent::ReviewItem {
+                item_id: "item".into(),
+            },
+            Vec::new(),
+        ),
+    ] {
+        let mut state = SessionPolicy::new("session".into(), 1);
+        queue::load_queue(
+            &mut transaction,
+            &DeviceFiles::default(),
+            &definition,
+            &mut state,
+            10,
+        )
+        .await
+        .unwrap();
+        assert_eq!(state.queue[0].skip_ranges, expected);
+    }
+    transaction.rollback().await.unwrap();
+    pool.close().await;
 }

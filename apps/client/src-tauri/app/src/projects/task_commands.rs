@@ -1,4 +1,4 @@
-use ganbaru_projects::task_commands;
+use ganbaru_projects::guarded;
 #[cfg(desktop)]
 use ganbaru_projects::task_reminders::{ProjectTaskReminder, list_upcoming_task_reminders};
 use ganbaru_projects::{
@@ -7,9 +7,7 @@ use ganbaru_projects::{
 };
 use tauri::{AppHandle, Runtime};
 
-use super::guard;
 use crate::db::connect_sqlite;
-use ganbaru_sync::manifest::vault::projects::CHECKLIST_TABLE;
 
 #[tauri::command]
 pub async fn projects_create_task<R: Runtime>(
@@ -18,8 +16,7 @@ pub async fn projects_create_task<R: Runtime>(
     task: ProjectTaskCreate,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
-    guard::require_request(&pool, &task).await?;
-    task_commands::create_task(&pool, task).await
+    guarded::tasks::create_task(&pool, task).await
 }
 
 #[tauri::command]
@@ -29,8 +26,7 @@ pub async fn projects_update_task<R: Runtime>(
     task: ProjectTaskUpdate,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
-    guard::require_request(&pool, &task).await?;
-    task_commands::update_task(&pool, task).await
+    guarded::tasks::update_task(&pool, task).await
 }
 
 #[tauri::command]
@@ -40,8 +36,7 @@ pub async fn projects_create_checklist_item<R: Runtime>(
     item: ProjectChecklistItemCreate,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
-    guard::require_request(&pool, &item).await?;
-    task_commands::create_checklist_item(&pool, item).await
+    guarded::tasks::create_checklist_item(&pool, item).await
 }
 
 #[tauri::command]
@@ -51,8 +46,7 @@ pub async fn projects_update_checklist_item<R: Runtime>(
     item: ProjectChecklistItemUpdate,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
-    guard::require_request(&pool, &item).await?;
-    task_commands::update_checklist_item(&pool, item).await
+    guarded::tasks::update_checklist_item(&pool, item).await
 }
 
 #[tauri::command]
@@ -62,8 +56,7 @@ pub async fn projects_delete_checklist_item<R: Runtime>(
     item_id: String,
 ) -> Result<ProjectsMutationRows, String> {
     let pool = connect_sqlite(app, db_url).await?;
-    guard::require_row(&pool, CHECKLIST_TABLE, &item_id).await?;
-    task_commands::delete_checklist_item(&pool, item_id).await
+    guarded::tasks::delete_checklist_item(&pool, item_id).await
 }
 
 #[cfg(desktop)]

@@ -5,7 +5,7 @@ import {
   parseFocusDeviceActivity,
   type FocusOtherDeviceActivity,
 } from "./device-activity";
-import { focusActivityLine, focusActivityLines } from "./device-activity-text";
+import { focusActivityDeviceName } from "./session-text";
 
 function wire(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -19,6 +19,7 @@ function wire(overrides: Record<string, unknown> = {}): Record<string, unknown> 
     updatedAtMs: 1_500,
     runId: "run",
     segment: null,
+    released: false,
     ...overrides,
   };
 }
@@ -44,9 +45,30 @@ describe("parseFocusDeviceActivity", () => {
       updatedAtMs: 1_500,
       runId: "run",
       segment: null,
+      mode: null,
+      released: false,
+      control: null,
     });
     expect(rows[1].device.deviceLabel).toBeNull();
     expect(rows[1].eventTitle).toBeNull();
+  });
+
+  it("reads the detailed mode and the request of this device", () => {
+    const control = { state: "pending", intent: "pause", requestId: "request", expiresAtMs: 61_000 };
+    const parse = (overrides: Record<string, unknown>) => parseFocusDeviceActivity([wire(overrides)])[0];
+    expect(parse({ mode: "idle_pause", control })).toMatchObject({ mode: "idle_pause", control });
+    expect(parse({ control: { state: "rejected", intent: "stop", code: "wrong_run" } }).control)
+      .toEqual({ state: "rejected", intent: "stop", code: "wrong_run" });
+    expect(parse({ control: { state: "timed_out", intent: "resume" } }).control)
+      .toEqual({ state: "timed_out", intent: "resume" });
+
+    expect(parse({ mode: "manual_pause", released: true }).released).toBe(true);
+
+    expect(() => parse({ mode: "dancing" })).toThrow("mode");
+    expect(() => parse({ released: null })).toThrow("released");
+    expect(() => parse({ control: { ...control, expiresAtMs: null } })).toThrow("expiresAtMs");
+    expect(() => parse({ control: { state: "rejected", intent: "stop", code: "because" } })).toThrow("code");
+    expect(() => parse({ control: { state: "timed_out", intent: "start" } })).toThrow("intent");
   });
 
   it("accepts the newest phase and rejects one it cannot draw", () => {
@@ -78,30 +100,11 @@ describe("parseFocusDeviceActivity", () => {
   });
 });
 
-describe("focusActivityLine", () => {
-  it("names the device and its event for each state", () => {
-    expect(focusActivityLine(translate, activity())).toBe("Laptop is focusing on Write");
-    expect(focusActivityLine(translate, activity({ state: "long_break" }))).toBe("Laptop is on a break from Write");
-    expect(focusActivityLine(translate, activity({ state: "paused" }))).toBe("Laptop paused Write");
-  });
-
-  it("falls back for unlabeled devices and blank or missing event titles", () => {
+describe("focusActivityDeviceName", () => {
+  it("names the device, or says that it is another one when it has no label", () => {
     const unlabeled = activity({ device: { deviceId: "phone", deviceLabel: null, ownDevice: false } });
-    expect(focusActivityLine(translate, unlabeled)).toBe("Another device is focusing on Write");
-    expect(focusActivityLine(translate, activity({ eventTitle: "  " }))).toBe("Laptop is focusing");
-    expect(focusActivityLine(translate, activity({ state: "short_break", eventTitle: null }))).toBe("Laptop is on a break");
-  });
-});
-
-describe("focusActivityLines", () => {
-  it("keeps each device's newest row, newest device first", () => {
-    const lines = focusActivityLines(translate, [
-      activity({ eventTitle: "Old", updatedAtMs: 1_000 }),
-      activity({ device: { deviceId: "phone", deviceLabel: "Phone", ownDevice: false }, updatedAtMs: 1_200 }),
-      activity({ eventTitle: "New", updatedAtMs: 2_000 }),
-    ]);
-    expect(lines).toEqual(["Laptop is focusing on New", "Phone is focusing on Write"]);
-    expect(focusActivityLines(translate, [])).toEqual([]);
+    expect(focusActivityDeviceName(translate, activity())).toBe("Laptop");
+    expect(focusActivityDeviceName(translate, unlabeled)).toBe("Another device");
   });
 });
 

@@ -83,8 +83,9 @@ export function pickFixedPopoverTop(
 }
 
 /**
- * Places a fixed panel beside the surface that opened it: on its right when the panel fits there, else on its left, and
- * otherwise below or above it.
+ * Places a fixed panel beside the surface that opened it: on its left when the panel fits there, else on its right, and
+ * otherwise below or above it. The left comes first because note backgrounds draw at the right, where the panel would hide
+ * them.
  *
  * @param host The surface the panel must not cover.
  * @param rowTop The top of the row that opened the panel, which the panel lines up with while it stays on screen.
@@ -103,14 +104,68 @@ export function pickBesidePanelPosition(
   inset = 8,
 ): { left: number; top: number } {
   const besideTop = clamp(rowTop, inset, viewport.height - inset - panel.height);
-  const rightLeft = host.right + gap;
-  if (rightLeft + panel.width + inset <= viewport.width) return { left: rightLeft, top: besideTop };
-  const leftLeft = host.left - gap - panel.width;
-  if (leftLeft >= inset) return { left: leftLeft, top: besideTop };
+  const besideLeft = pickBesideLeft(host, panel.width, viewport.width, "left", gap, inset);
+  if (besideLeft !== null) return { left: besideLeft, top: besideTop };
   return {
     left: clamp(host.left, inset, viewport.width - inset - panel.width),
     top: pickFixedPopoverTop(host, panel.height, viewport.height, "below", gap, inset),
   };
+}
+
+/** The left of a panel on the preferred side of `host` when it fits there, else on the other, or null when neither side has room. */
+function pickBesideLeft(
+  host: Pick<SelectPopoverRect, "right" | "left">,
+  panelWidth: number,
+  viewportWidth: number,
+  preferred: "left" | "right",
+  gap: number,
+  inset: number,
+): number | null {
+  const right = host.right + gap;
+  const left = host.left - gap - panelWidth;
+  const fitsRight = right + panelWidth + inset <= viewportWidth;
+  const fitsLeft = left >= inset;
+  if (fitsRight && (preferred === "right" || !fitsLeft)) return right;
+  return fitsLeft ? left : null;
+}
+
+/**
+ * Places a fixed menu so it never covers the control that opened it. A menu opened from a row of another floating
+ * surface goes beside that surface, level with the row. Without such a surface, or when neither side of it has room, the
+ * menu goes below the control, or above it when only that side fits, or else on the roomier side with a height to scroll
+ * within.
+ *
+ * @param trigger The control that opened the menu.
+ * @param menu The menu's full size, before any height limit.
+ * @param viewport The size of the area the menu may occupy.
+ * @param host The floating surface the control sits in, if any.
+ * @param gap Space between the menu and the control or surface.
+ * @param inset Space kept between the menu and the viewport edges.
+ * @returns The menu's left and top in viewport pixels, and the height it may take.
+ */
+export function pickMenuPosition(
+  trigger: SelectPopoverRect,
+  menu: { width: number; height: number },
+  viewport: { width: number; height: number },
+  host: Pick<SelectPopoverRect, "right" | "left"> | null = null,
+  gap = 4,
+  inset = 8,
+): { left: number; top: number; maxHeight: number } {
+  const besideLeft = host ? pickBesideLeft(host, menu.width, viewport.width, "right", gap, inset) : null;
+  if (besideLeft !== null) {
+    const maxHeight = Math.max(0, viewport.height - inset * 2);
+    const top = clamp(trigger.top, inset, viewport.height - inset - Math.min(menu.height, maxHeight));
+    return { left: besideLeft, top, maxHeight };
+  }
+  const { left, top, maxHeight } = pickSelectPopoverGeometry({
+    triggerRect: trigger,
+    boundaryRect: { top: 0, left: 0, right: viewport.width, bottom: viewport.height, ...viewport },
+    contentHeight: menu.height,
+    contentWidth: menu.width,
+    gap,
+    inset,
+  });
+  return { left, top, maxHeight };
 }
 
 function clamp(value: number, min: number, max: number): number {

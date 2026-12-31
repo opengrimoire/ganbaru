@@ -37,9 +37,29 @@ fn hot_domain_queries_use_expected_indexes() {
                 "idx_distractions_usage_samples_date_source",
             ),
             (
+                "Distractions statistics totals",
+                "SELECT source_key FROM distractions_usage_totals WHERE local_date >= '2026-07-01' AND local_date <= '2026-07-11' AND device_id <> 'device:a' ORDER BY local_date DESC, device_id DESC LIMIT 50",
+                "idx_distractions_usage_totals_date_device",
+            ),
+            (
+                "Distractions statistics blocks",
+                "SELECT source_key FROM distractions_block_events WHERE occurred_at >= '2026-07-01' AND occurred_at < '2026-07-11' ORDER BY occurred_at DESC LIMIT 50",
+                "idx_distractions_block_events_occurred",
+            ),
+            (
                 "open Pomodoro run",
                 "SELECT id FROM pomodoro_runs WHERE ended_at IS NULL LIMIT 1",
                 "idx_pomodoro_runs_open",
+            ),
+            (
+                "last Pomodoro run of an occurrence",
+                "SELECT end_reason, MAX(started_at) FROM pomodoro_runs WHERE original_event_id = 'occurrence-1' AND current_occurrence_id IS NULL AND ended_at IS NOT NULL",
+                "idx_pomodoro_runs_original_event",
+            ),
+            (
+                "last Pomodoro run of a moved occurrence",
+                "SELECT end_reason, MAX(started_at) FROM pomodoro_runs WHERE current_occurrence_id = 'occurrence-1' AND ended_at IS NOT NULL",
+                "idx_pomodoro_runs_current_occurrence",
             ),
             (
                 "active Pomodoro segment",

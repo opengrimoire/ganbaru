@@ -1,4 +1,8 @@
-import { completeMusicAssignmentDrafts, musicAssignmentDraftsEqual } from "$lib/music/assignment-draft";
+import {
+  completeMusicAssignmentDrafts,
+  musicAssignmentDraftsEqual,
+  persistedMusicAssignmentDrafts,
+} from "$lib/music/assignment-draft";
 import type { MusicContextAssignmentDraft } from "$lib/music/context-assignment";
 import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
 import { getMusicContextAssignments, getMusicPlaylistSummaries } from "$lib/music/platform-library";
@@ -71,6 +75,10 @@ export function createEventDefaultMusic(options: { available: boolean; owner: ()
     /** Whether the saved assignments are known, so the draft can be edited. */
     get ready(): boolean {
       return read.saved !== null;
+    },
+    /** Whether the owner has music saved, as opposed to none at all. */
+    get hasSaved(): boolean {
+      return read.saved !== null && persistedMusicAssignmentDrafts(read.saved).length > 0;
     },
     get dirty(): boolean {
       return dirty;

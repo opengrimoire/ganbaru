@@ -55,7 +55,7 @@ function listItem(id: string, reviewState: MusicReviewState): MusicItemListEntry
     relativePath: `${id}.flac`, sourceCollectionIds: ["source"], originalArtworkIdentity: null, artworkOverride: null,
     youtubeResolutionState: null, spotifyImageId: null, durationMs: 1_000, availability: "available", reviewState,
     discoveredAtMs: 1, updatedAtMs: 1, version: 1, playlistCount: 0, activeSnoozeCount: 0, lastPlayedAtMs: null, playCount: 0,
-    membershipId: null, membershipOrderKey: null, membershipWeight: null, membershipEnabled: null, membershipVersion: null,
+    membershipId: null, membershipOrderKey: null, membershipWeight: null, membershipEnabled: null, membershipVersion: null, fileReceived: false, skipRangeCount: 0,
   };
 }
 
@@ -69,7 +69,7 @@ function detail(entry: MusicItemListEntry): MusicInspectorDetail {
       durationMs: entry.durationMs, availability: entry.availability, reviewState: entry.reviewState,
       reviewChangedAtMs: null, reviewDeferredUntilMs: null, discoveredAtMs: 1, updatedAtMs: 1, version: 1,
     },
-    locations: [], memberships: [], membershipSkipRanges: [], snoozes: [], signals: [], statistics: null, sourceCollectionIds: [],
+    locations: [], memberships: [], skipRanges: [], snoozes: [], signals: [], statistics: null, sourceCollectionIds: [],
   };
 }
 
@@ -142,6 +142,8 @@ describe("MusicReviewWorkspace preparing the next item", () => {
     });
     const sources = { bindings: [] } as unknown as MusicSourcesController;
     const viewState = $state(createMusicReviewWorkspaceViewState());
+    /** The page around Review, which owns the dialog of the skipped parts. */
+    const skipParts = $state({ open: false, onOpen: vi.fn((_item: MusicItemListEntry) => { skipParts.open = true; }) });
 
     target = document.createElement("div");
     document.body.append(target);
@@ -165,13 +167,15 @@ describe("MusicReviewWorkspace preparing the next item", () => {
         onEditPlaylist: vi.fn(),
         onDeletePlaylist: vi.fn(),
         onReorderPlaylists: vi.fn(async () => true),
+        onSkipParts: skipParts.onOpen,
+        get skipPartsOpen() { return skipParts.open; },
         viewState,
         compact,
       },
     });
     await settle();
     expect(inspector.detail?.item.id).toBe(currentId);
-    return { library, inspector, previousId, nextId, nextArtwork, viewState };
+    return { library, inspector, previousId, nextId, nextArtwork, viewState, skipParts };
   }
 
   function actionButton(label: string): HTMLButtonElement {
@@ -255,5 +259,29 @@ describe("MusicReviewWorkspace preparing the next item", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("marks the skipped parts and leaves the keyboard to the dialog that edits them", async () => {
+    const { library, inspector, skipParts } = await mountOnMiddleItem("unreviewed");
+    const current = library.selectedItem!;
+    inspector.setSkipRanges(current.id, [{ startMs: 200, endMs: 800 }]);
+    await settle();
+    expect(target?.querySelectorAll("[data-skip-mark]")).toHaveLength(1);
+
+    [...target!.querySelectorAll<HTMLButtonElement>(".review-toolbar-action")]
+      .find((button) => button.textContent?.trim() === "Skip parts")!
+      .click();
+    await settle();
+    expect(skipParts.onOpen).toHaveBeenCalledExactlyOnceWith(current);
+
+    selectPreviousWithKeyboard();
+    await settle();
+    expect(library.selectedItem?.id).toBe(current.id);
+
+    skipParts.open = false;
+    await settle();
+    selectPreviousWithKeyboard();
+    await settle();
+    expect(library.selectedItem?.id).not.toBe(current.id);
   });
 });

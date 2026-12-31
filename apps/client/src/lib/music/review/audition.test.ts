@@ -34,7 +34,7 @@ function detail(): MusicInspectorDetail {
       fileSizeBytes: 1, modifiedAtMs: 1, lightweightFingerprint: "a", strongFingerprint: "b",
       availability: "available", lastSeenGeneration: 1, firstSeenAtMs: 1, updatedAtMs: 1,
     }],
-    memberships: [], membershipSkipRanges: [], snoozes: [], signals: [], statistics: null, sourceCollectionIds: [],
+    memberships: [], skipRanges: [], snoozes: [], signals: [], statistics: null, sourceCollectionIds: [],
   };
 }
 

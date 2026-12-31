@@ -1,10 +1,14 @@
 //! Pure browser decisions and stable rule fingerprints.
 
 use crate::config::{
-    BUILT_IN_CATEGORIES_JSON, BuiltInCategory, DistractionsConfig, DistractionsMode, UsageLimit,
-    UsageLimitEntry, built_in_category, normalize_host_rule, usage_limit_entry_source_keys,
+    DistractionsConfig, DistractionsMode, UsageLimit, UsageLimitEntry,
+    usage_limit_entry_source_keys,
 };
 use crate::snapshot::{LimitState, LimitStateItem};
+use ganbaru_distractions_authority::website_categories::{
+    WEBSITE_CATEGORIES_JSON, host_matches_rule, normalize_host_rule, website_category,
+};
+use serde::Serialize;
 
 /// A rule result whose display label never determines its persistence semantics.
 #[derive(Debug, PartialEq, Eq)]
@@ -16,9 +20,59 @@ pub(super) enum HostDecision {
     OutsideWhitelist,
     BlockedHost(String),
     CustomCategory(String),
-    BuiltInCategory(String),
-    DailyLimit(String),
-    WeeklyLimit(String),
+    BuiltInCategory { id: String, label: String },
+    DailyLimit(ExhaustedLimit),
+    WeeklyLimit(ExhaustedLimit),
+}
+
+/// The usage limit whose budget ran out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ExhaustedLimit {
+    pub(super) name: String,
+    /// The category that the limit belongs to and is named after.
+    pub(super) owner_category: Option<String>,
+    pub(super) limit_seconds: i64,
+    /// Last local date that the exhausted budget covers.
+    pub(super) window_end_local_date: String,
+}
+
+impl ExhaustedLimit {
+    fn new(limit: &UsageLimit, total: &LimitStateItem) -> Self {
+        Self {
+            name: limit.name.clone(),
+            owner_category: limit.owner_category.clone(),
+            limit_seconds: total.limit_seconds,
+            window_end_local_date: total.window_end_local_date.clone(),
+        }
+    }
+}
+
+/// What blocks a site, for the block page to name it in the language of the browser.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub(super) enum BlockSource {
+    /// One of the blocked websites.
+    Website,
+    /// The allowed websites, which leave the site out.
+    NotAllowed,
+    Category {
+        id: String,
+    },
+    CustomCategory {
+        name: String,
+    },
+    Limit {
+        name: String,
+        /// The category that the limit belongs to and is named after.
+        category: Option<String>,
+        period: &'static str,
+        limit_seconds: i64,
+        window_end_local_date: String,
+    },
 }
 
 impl HostDecision {
@@ -31,7 +85,7 @@ impl HostDecision {
             Self::OutsideWhitelist
             | Self::BlockedHost(_)
             | Self::CustomCategory(_)
-            | Self::BuiltInCategory(_)
+            | Self::BuiltInCategory { .. }
             | Self::DailyLimit(_)
             | Self::WeeklyLimit(_) => true,
         }
@@ -47,9 +101,32 @@ impl HostDecision {
             Self::OutsideWhitelist => Some("not in whitelist".to_string()),
             Self::BlockedHost(host) => Some(format!("blocked host: {host}")),
             Self::CustomCategory(name) => Some(format!("custom stack: {name}")),
-            Self::BuiltInCategory(name) => Some(format!("category: {name}")),
-            Self::DailyLimit(name) => Some(format!("daily limit: {name}")),
-            Self::WeeklyLimit(name) => Some(format!("weekly limit: {name}")),
+            Self::BuiltInCategory { label, .. } => Some(format!("category: {label}")),
+            Self::DailyLimit(limit) => Some(format!("daily limit: {}", limit.name)),
+            Self::WeeklyLimit(limit) => Some(format!("weekly limit: {}", limit.name)),
+        }
+    }
+
+    /// What the block page names as the cause, or `None` for a site that stays open.
+    pub(super) fn block_source(&self) -> Option<BlockSource> {
+        let limit_source = |limit: &ExhaustedLimit, period| BlockSource::Limit {
+            name: limit.name.clone(),
+            category: limit.owner_category.clone(),
+            period,
+            limit_seconds: limit.limit_seconds,
+            window_end_local_date: limit.window_end_local_date.clone(),
+        };
+        match self {
+            Self::Allowed
+            | Self::SafetyAllowlist
+            | Self::WhitelistedHost(_)
+            | Self::ExceptionHost(_) => None,
+            Self::OutsideWhitelist => Some(BlockSource::NotAllowed),
+            Self::BlockedHost(_) => Some(BlockSource::Website),
+            Self::CustomCategory(name) => Some(BlockSource::CustomCategory { name: name.clone() }),
+            Self::BuiltInCategory { id, .. } => Some(BlockSource::Category { id: id.clone() }),
+            Self::DailyLimit(limit) => Some(limit_source(limit, "day")),
+            Self::WeeklyLimit(limit) => Some(limit_source(limit, "week")),
         }
     }
 
@@ -63,7 +140,7 @@ impl HostDecision {
     pub(super) fn rule_kind(&self) -> Option<&'static str> {
         match self {
             Self::DailyLimit(_) | Self::WeeklyLimit(_) => Some("usage_limit"),
-            Self::BuiltInCategory(_) => Some("category"),
+            Self::BuiltInCategory { .. } => Some("category"),
             Self::CustomCategory(_) => Some("custom_category"),
             Self::BlockedHost(_) | Self::OutsideWhitelist => Some("domain"),
             Self::Allowed
@@ -141,11 +218,14 @@ pub(super) fn decide_url(
                 }
             }
             for category_id in &config.blocked_category_ids {
-                let Some(category) = built_in_category(category_id) else {
+                let Some(category) = website_category(category_id) else {
                     continue;
                 };
-                if category_matches_url(host, url, category) {
-                    return HostDecision::BuiltInCategory(category.label.clone());
+                if category.matches(host, url) {
+                    return HostDecision::BuiltInCategory {
+                        id: category.id.clone(),
+                        label: category.label.clone(),
+                    };
                 }
             }
             HostDecision::Allowed
@@ -166,9 +246,9 @@ fn decide_url_limit(
     });
     match exhausted {
         Some((limit, total)) if total.period == "week" => {
-            HostDecision::WeeklyLimit(limit.name.clone())
+            HostDecision::WeeklyLimit(ExhaustedLimit::new(limit, total))
         }
-        Some((limit, _)) => HostDecision::DailyLimit(limit.name.clone()),
+        Some((limit, total)) => HostDecision::DailyLimit(ExhaustedLimit::new(limit, total)),
         None => HostDecision::Allowed,
     }
 }
@@ -193,13 +273,7 @@ pub(super) fn host_limits<'a>(
                 .limits
                 .items
                 .iter()
-                .filter(move |limit| {
-                    limit.enabled
-                        && limit
-                            .entries
-                            .iter()
-                            .any(|entry| limit_entry_matches_host(entry, host))
-                })
+                .filter(move |limit| limit.enabled && limit_counts_host(limit, host, config))
                 .flat_map(move |limit| {
                     state
                         .limits
@@ -221,51 +295,23 @@ fn total_matches_limit(total: &LimitStateItem, limit: &UsageLimit) -> bool {
         && minutes.is_some_and(|minutes| minutes.checked_mul(60) == Some(total.limit_seconds))
 }
 
+/// Whether an entry or a category of `limit` covers `host`.
+fn limit_counts_host(limit: &UsageLimit, host: &str, config: &DistractionsConfig) -> bool {
+    limit
+        .entries
+        .iter()
+        .any(|entry| limit_entry_matches_host(entry, host))
+        || limit
+            .categories
+            .iter()
+            .any(|category| config.category_websites.contains(category, host))
+}
+
 fn limit_entry_matches_host(entry: &UsageLimitEntry, host: &str) -> bool {
     entry
         .website_host
         .as_deref()
         .is_some_and(|source_host| host_matches_rule(host, source_host))
-}
-
-fn category_matches_url(host: &str, url: Option<&str>, category: &BuiltInCategory) -> bool {
-    if category
-        .allowed_hosts
-        .iter()
-        .any(|allowed_host| host_matches_rule(host, allowed_host))
-    {
-        return false;
-    }
-    if category
-        .hosts
-        .iter()
-        .any(|category_host| host_matches_rule(host, category_host))
-    {
-        return true;
-    }
-    // The space keeps the text around a removed word from joining into a new keyword.
-    let searched_host = category
-        .allowed_domain_words
-        .iter()
-        .fold(host.to_string(), |text, word| text.replace(word, " "));
-    if category
-        .domain_keywords
-        .iter()
-        .any(|keyword| searched_host.contains(keyword))
-    {
-        return true;
-    }
-    if !host_matches_rule(host, "reddit.com") {
-        return false;
-    }
-    let Some(subreddit) = url.and_then(reddit_subreddit_from_url) else {
-        return false;
-    };
-    category.reddit_subreddits.contains(&subreddit)
-        || category
-            .reddit_subreddit_keywords
-            .iter()
-            .any(|keyword| subreddit.contains(keyword))
 }
 
 pub(super) fn feed_fingerprint(hash: &mut u64, value: &str) {
@@ -294,7 +340,7 @@ pub(super) fn rules_fingerprint(
 ) -> String {
     let mut hash = 14_695_981_039_346_656_037_u64;
     feed_fingerprint(&mut hash, "built_in_categories");
-    feed_fingerprint(&mut hash, BUILT_IN_CATEGORIES_JSON);
+    feed_fingerprint(&mut hash, WEBSITE_CATEGORIES_JSON);
     feed_fingerprint(&mut hash, config.mode.as_str());
     feed_fingerprint_bool(&mut hash, config.enabled);
     feed_fingerprint_bool(&mut hash, config.blocking.block_during_focus);
@@ -340,6 +386,7 @@ pub(super) fn rules_fingerprint(
                 feed_fingerprint(&mut hash, &key);
             }
         }
+        feed_fingerprint_list(&mut hash, "limit_category", &limit.categories);
     }
     if let Some(limit_state) = limit_state {
         feed_fingerprint(&mut hash, &limit_state.local_date);
@@ -368,28 +415,6 @@ pub(super) fn host_from_url(url: &str) -> Option<String> {
         .and_then(|value| value.split_once(']').map(|(host, _)| host))
         .unwrap_or_else(|| after_user.split(':').next().unwrap_or_default());
     normalize_host_rule(host)
-}
-
-pub(super) fn host_matches_rule(host: &str, rule_host: &str) -> bool {
-    host == rule_host
-        || host
-            .strip_suffix(rule_host)
-            .is_some_and(|prefix| prefix.ends_with('.'))
-}
-
-fn reddit_subreddit_from_url(url: &str) -> Option<String> {
-    let (_, rest) = url.split_once("://")?;
-    let path_start = rest.find('/')?;
-    let path = rest[path_start..]
-        .split(['?', '#'])
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let subreddit = path.strip_prefix("/r/")?.split('/').next()?;
-    if subreddit.is_empty() {
-        return None;
-    }
-    Some(subreddit.to_string())
 }
 
 fn is_safety_allowed_host(host: &str) -> bool {

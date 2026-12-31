@@ -7,6 +7,7 @@ import type {
   ProviderInstanceRead,
   VersionedJson,
 } from "./contracts";
+import secretNames from "./secret-names.json";
 import { isLoopbackHostname } from "./workspace/loopback";
 
 export type ProviderEnvironmentValueType = "text" | "secret" | "inherit";
@@ -39,35 +40,11 @@ const INSTANCE_ID_PATTERN = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
 const ENVIRONMENT_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const MAX_ARGUMENTS = 64;
 
-/**
- * Name segments that mark an environment variable as secret-like; mirrors
- * `ganbaru_chat_contracts::secret_names::SECRET_NAME_SEGMENTS`. Plurals such as `TOKENS` are left out
- * so limits like `MAX_THINKING_TOKENS` stay ordinary.
- */
-const SECRET_NAME_SEGMENTS: ReadonlySet<string> = new Set([
-  "APIKEY",
-  "AUTH",
-  "CREDENTIAL",
-  "CREDENTIALS",
-  "KEY",
-  "PASSPHRASE",
-  "PASSWD",
-  "PASSWORD",
-  "PAT",
-  "SECRET",
-  "TOKEN",
-]);
+/** Name segments that mark an environment variable as secret-like. `ganbaru_chat_contracts::secret_names` reads the same table. */
+const SECRET_NAME_SEGMENTS: ReadonlySet<string> = new Set(secretNames.secretSegments);
 
-/**
- * Variables that carry a vendor account's sign-in token; mirrors
- * `ganbaru_chat_contracts::secret_names::VENDOR_SIGN_IN_TOKEN_VARIABLES`.
- */
-const VENDOR_SIGN_IN_TOKEN_VARIABLES: ReadonlySet<string> = new Set([
-  "ANTHROPIC_OAUTH_TOKEN",
-  "CLAUDE_CODE_OAUTH_TOKEN",
-  "CURSOR_AUTH_TOKEN",
-  "GROK_AUTH",
-]);
+/** Variables that carry a vendor account's sign-in token, from the same table. */
+const VENDOR_SIGN_IN_TOKEN_VARIABLES: ReadonlySet<string> = new Set(secretNames.vendorSignInTokenVariables);
 
 /** Family identifier of the generic Agent Client Protocol integration. */
 export const GENERIC_ACP_FAMILY_ID: ProviderFamilyId = "acp";

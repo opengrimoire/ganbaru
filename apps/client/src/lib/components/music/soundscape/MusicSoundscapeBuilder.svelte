@@ -5,7 +5,7 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { MusicSoundscapeDefinition, MusicSoundscapePreset } from "$lib/music/soundscape/contracts";
-  import { NEW_LAYER_ICON, orderedGeneratedSounds, SOUNDSCAPE_CHIP_CLASS, soundscapeChipBackground } from "$lib/music/soundscape/presentation";
+  import { NEW_LAYER_ICON, orderedBuiltInSounds, SOUNDSCAPE_CHIP_CLASS, soundscapeChipBackground } from "$lib/music/soundscape/presentation";
   import { presetDisplayName, soundDisplayName } from "$lib/music/soundscape/presets";
   import { getSoundscapeStore } from "$lib/stores/soundscape.svelte";
   import { portal } from "$lib/utils/portal";
@@ -32,7 +32,7 @@
     onPlaybackStart?: () => void;
   } = $props();
 
-  const generated = $derived(orderedGeneratedSounds(soundscape.definitions));
+  const builtIn = $derived(orderedBuiltInSounds(soundscape.definitions));
   const local = $derived(soundscape.definitions.filter((entry) => entry.sourceKind === "local-loop"));
 
   async function addLoop(replace?: MusicSoundscapeDefinition): Promise<void> {
@@ -114,10 +114,10 @@
     <section aria-labelledby="soundscape-layers">
       <div class="mb-2 flex h-8 items-center gap-2"><h2 id="soundscape-layers" class="min-w-0 flex-1 truncate text-sm font-semibold">{t("music.soundscape.layers")}</h2></div>
       <div class="flex flex-wrap gap-1.5 text-sm">
-        {#each generated as definition (definition.id)}
+        {#each builtIn as definition (definition.id)}
           {@const playing = soundscape.playingLayerId === definition.id}
           {@const name = soundDisplayName(definition, t)}
-          <MusicSoundscapeChip icon={definition.icon} label={name} active={playing} ariaLabel={playing ? t("music.soundscape.stopLayer", name) : t("music.soundscape.play", name)} tooltip={playing ? t("music.soundscape.stopHint") : undefined} disabled={soundscape.saving} onclick={() => playLayer(definition)} />
+          <MusicSoundscapeChip icon={definition.icon} label={name} active={playing} ariaLabel={playing ? t("music.soundscape.stopLayer", name) : t("music.soundscape.play", name)} tooltip={playing ? t("music.soundscape.stopHint") : undefined} disabled={soundscape.saving || definition.availability !== "available"} onclick={() => playLayer(definition)} />
         {/each}
         {#each local as definition (definition.id)}
           <MusicSoundscapeLocalRow {definition} onRepair={(entry) => { void addLoop(entry); }} onRemove={(entry) => pendingDelete = entry} {onPlaybackStart} />

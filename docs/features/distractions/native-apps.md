@@ -4,7 +4,7 @@ Desktop and Android enforce selected applications through different operating-sy
 
 ## Shared safety rules
 
-- Only explicitly selected applications can be targets.
+- Only applications that the user selected, or that belong to a category the user left on, can be targets.
 - Selection records a platform identity plus a user-facing label. On Android the identity is the package name. On desktop it is the application name, and the process names come from the installed application catalog at enforcement time, not from the vault.
 - Protected applications are rejected at selection and enforcement time.
 - Stale, disabled, removed, mismatched, or unauthorized rules perform no destructive action.
@@ -18,9 +18,22 @@ Application discovery is on demand. The picker excludes system and basic utility
 A desktop rule stores its identity, application name, and normalized match names.
 
 - A local add derives the identity from the name, but a synced row may carry another one. Settings actions and close authorization use the stored identity and never recompute it.
+- A blocked [app category](rules-and-activation.md#app-categories) adds the installed applications that it matches. The same protected-app policy applies to them.
 - Such a rule stays removable, and any rule can always be disabled. A rule that names a protected app cannot be enabled.
 - The vault configuration never chooses process names. Enforcement uses only the rule's own name and the process names that the installed application catalog lists for it, including entries the picker hides in the current session. A typed rule therefore matches its own name, and a picked app also matches its desktop entry's executable.
 - Generic runtimes, shell hosts, session services (systemd, PipeWire, agents), multiplexers, terminal emulators, and compositors are protected and never sufficient targets, because closing them could affect unrelated work.
+
+### Store games
+
+The blocker recognizes an installed game by the folder that its program runs from, because process names of games vary and Proton games share the Wine loader. The app picker also lists these games.
+
+- **Steam** games are read from the install records of every Steam library, on Linux and Windows. The type that Steam itself caches for each app leaves out tools, software, videos, and soundtracks. A short shipped list also leaves out programs that Steam types as games.
+- **Epic Games and GOG** games are read from Heroic Games Launcher on Linux and Windows, and from the Epic Games Launcher on Windows.
+- Only the program of a process decides. A shell or file manager that works inside a game folder is not the game, and neither are crash reporters and anti-cheat services.
+- An unreadable or unknown store file leaves its games out and changes nothing else. The blocker reads these files only on the computer and never asks a store.
+- A process with the name of an app exception stays out of every category, also when it is a store game.
+
+Current limits: games that Lutris or the Linux version of the Epic Games Launcher installed are known only when the catalog or a desktop entry lists them. On a Wayland compositor that reports only the application ID of the active window, a native Linux game counts only when the catalog lists it. macOS does not recognize store games.
 
 ### Linux session guard
 

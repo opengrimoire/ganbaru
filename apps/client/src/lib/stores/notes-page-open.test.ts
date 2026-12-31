@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { NOTES_PAGE_HOLD_LIMIT_MS } from "$lib/notes/pages/page-hold";
 import { applyBlockUpdate, createBlockUpdate, createBlockWrite } from "$lib/notes/blocks/factory";
 import { notesDatabaseSession } from "$lib/notes/database/session.svelte";
 import type { NotesCompoundEdit, NotesCompoundEditResult } from "$lib/api/notes/compound-edits";
@@ -22,6 +23,8 @@ const backend = vi.hoisted(() => ({
   hydrated: new Map<string, NotesBlock>(),
   frontier: async (_ids: readonly string[]): Promise<NotesBlockFrontier> => ({ blocks: [] }),
   databaseReference: async (_id: string): Promise<NotesDatabaseReference> => { throw new Error("Missing database fixture"); },
+  /** What a page read waits for before it answers; a rejection fails the read. */
+  beforeOpen: async (_pageId: string): Promise<void> => undefined,
   record(name: string, ids?: readonly string[]): void {
     this.calls.push({ name, ids });
   },
@@ -143,6 +146,7 @@ vi.mock("$lib/api/notes", async (importOriginal) => {
     },
     openNotesPage: async (pageId: string) => {
       backend.record("open");
+      await backend.beforeOpen(pageId);
       const response = backend.pages.get(pageId);
       if (!response) throw new Error("missing page fixture");
       return response;
@@ -613,6 +617,115 @@ describe("Notes critical page opening", () => {
     }
     await notes.selectPage(null);
     expect(Object.keys(notes.blocksById)).toHaveLength(0);
+  });
+
+  describe("keeping the open page while the next one is read", () => {
+    /** A page read that answers when the test says so. */
+    function gateOpen(): { release: () => void; fail: (error: Error) => void } {
+      let release: () => void = () => undefined;
+      let fail: (error: Error) => void = () => undefined;
+      const gate = new Promise<void>((resolve, reject) => {
+        release = resolve;
+        fail = reject;
+      });
+      backend.beforeOpen = () => gate;
+      return { release, fail };
+    }
+
+    beforeEach(async () => {
+      backend.frontier = async () => ({ blocks: [] });
+      backend.beforeOpen = async () => undefined;
+      await notes.selectPage(null);
+      await notes.selectPage(pageAId);
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      backend.beforeOpen = async () => undefined;
+    });
+
+    it("replaces the open page with the next one in one step when the read answers within the limit", async () => {
+      const gate = gateOpen();
+      const selected: Array<string | null | undefined> = [];
+      backend.clear();
+      const selection = notes.selectPage(pageBId, { onSelected: () => selected.push(notes.loadedPage?.id) });
+      await vi.advanceTimersByTimeAsync(NOTES_PAGE_HOLD_LIMIT_MS - 1);
+
+      expect(notes.selectedPageId).toBe(pageAId);
+      expect(notes.loadedPage?.id).toBe(pageAId);
+      expect(notes.primaryContentReady).toBe(true);
+      expect(notes.heldPageId).toBe(pageBId);
+      expect(selected).toEqual([]);
+
+      gate.release();
+      await selection;
+
+      expect(selected).toHaveLength(1);
+      expect(notes.selectedPageId).toBe(pageBId);
+      expect(notes.loadedPage?.id).toBe(pageBId);
+      expect(notes.primaryContentReady).toBe(true);
+      expect(notes.heldPageId).toBeNull();
+      expect(backend.count("open")).toBe(1);
+    });
+
+    it("shows the loading state of the next page once the limit passes, and reads it only once", async () => {
+      const gate = gateOpen();
+      backend.clear();
+      const selection = notes.selectPage(pageBId);
+      await vi.advanceTimersByTimeAsync(NOTES_PAGE_HOLD_LIMIT_MS);
+
+      expect(notes.selectedPageId).toBe(pageBId);
+      expect(notes.primaryContentReady).toBe(false);
+      expect(notes.heldPageId).toBeNull();
+
+      gate.release();
+      await selection;
+
+      expect(notes.loadedPage?.id).toBe(pageBId);
+      expect(notes.primaryContentReady).toBe(true);
+      expect(backend.count("open")).toBe(1);
+    });
+
+    it("shows a failed read on the next page instead of leaving the open page in its place", async () => {
+      const gate = gateOpen();
+      const selection = notes.selectPage(pageBId);
+      const outcome = selection.then(() => "opened", () => "failed");
+      gate.fail(new Error("read failed"));
+
+      expect(await outcome).toBe("failed");
+      expect(notes.selectedPageId).toBe(pageBId);
+      expect(notes.primaryContentReady).toBe(false);
+      expect(notes.heldPageId).toBeNull();
+    });
+
+    it("drops a held selection that a later one replaces", async () => {
+      const gate = gateOpen();
+      const selected = vi.fn();
+      const first = notes.selectPage(pageBId, { onSelected: selected });
+      await vi.advanceTimersByTimeAsync(1);
+      const second = notes.selectPage(null);
+      gate.release();
+      await Promise.all([first, second]);
+
+      expect(selected).not.toHaveBeenCalled();
+      expect(notes.selectedPageId).toBeNull();
+      expect(notes.heldPageId).toBeNull();
+    });
+
+    it("selects at once when the pane shows no page", async () => {
+      await notes.selectPage(null);
+      const gate = gateOpen();
+      const selection = notes.selectPage(pageBId);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(notes.selectedPageId).toBe(pageBId);
+      expect(notes.heldPageId).toBeNull();
+
+      gate.release();
+      await selection;
+      expect(notes.loadedPage?.id).toBe(pageBId);
+    });
   });
 
 });

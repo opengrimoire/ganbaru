@@ -97,6 +97,7 @@
   import { useNotesWorkspace } from "$lib/stores/notes.svelte";
   import type { NotesEditorStore } from "$lib/stores/notes/editor-session.svelte";
   import { provideNotesEditor, provideNotesPageAccess } from "./editor-context";
+  import DictationControl from "$lib/components/dictation/DictationControl.svelte";
   import { notesReadOnlyFence } from "./read-only-fence";
   import { getNotesPageRoots } from "$lib/stores/notes-page-roots.svelte";
   import { getSharedScopes } from "$lib/stores/shared-scopes.svelte";
@@ -1277,8 +1278,14 @@
         {/if}
       {/if}
     {/snippet}
+    {#snippet dictationControl()}
+      {#if pageAccess.edit}
+        <DictationControl place={editorRoot} buttonClass={actionButtonClass()} iconSize={16} iconStrokeWidth={noteActionIconStrokeWidth} />
+      {/if}
+    {/snippet}
     {#if isPeekMode}
       <div class="absolute right-3 top-2 z-40 flex items-center gap-0.5 rounded-md border border-border bg-popover/95 p-0.5 shadow-sm" data-notes-peek-controls>
+        {@render dictationControl()}
         {#if discussionsButtonVisible}
           {@render discussionsTrigger()}
         {/if}
@@ -1371,6 +1378,9 @@
         </div>
         {#if discussionsButtonVisible && !isPeekMode}
           {@render discussionsTrigger()}
+        {/if}
+        {#if !isPeekMode}
+          {@render dictationControl()}
         {/if}
         <ShareEntry
           scope={{ kind: "notes_page", rootKey: page.id }}

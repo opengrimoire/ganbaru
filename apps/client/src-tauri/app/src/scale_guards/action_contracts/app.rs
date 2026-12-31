@@ -3,24 +3,25 @@
 use super::{Run, content, planning};
 use crate::benchmark::seeded_vault::SEEDED_VAULT_ID;
 use crate::scale_guards::actions::{done, week_view};
-use crate::sync::SyncRuntime;
-use crate::sync::host::HeadlessHost;
-use crate::vault::process_managers::ProcessManagers;
+use ganbaru_peers::sync::SyncRuntime;
+use ganbaru_peers::sync::host::HeadlessHost;
 use ganbaru_projects::workspace;
 use ganbaru_sync_replica::service::test_support::ServicePasses;
+use ganbaru_vault::process_managers::ProcessManagers;
 use std::path::Path;
 
 /// The backend calls of a desktop start that read the vault, in their order (`App.svelte` and
 /// `lib/windows/desktop-workspace-readiness.ts`): the project workspace, the Notes shell and
 /// the Chat prewarm (`stores/chat.svelte.ts`), the personal notices, the Focus owner's first tick
-/// (`src-tauri/app/src/pomodoro/native_runtime.rs`, which recovers and then writes a heartbeat),
+/// (`crates/ganbaru-focus-services/src/runtime.rs`, which recovers and then writes a heartbeat),
 /// the one read-only snapshot of the Focus attachment (`lib/api/focus.ts`), and the week, which
 /// loads alongside the Focus attachment.
 ///
 /// The frontend sends some of them at once; one connection runs them in turn, so their costs
 /// add up either way. Left out are the reads this contract set does not compose: the calendar
 /// list, Chat settings, agents, working folders, turn recovery and participant, Quick notes
-/// reminders, the trash purge, distraction usage, Music, and restored workspace tabs.
+/// reminders, distraction usage, Music, restored workspace tabs, and the first passes of the
+/// job timers, which start when the window shows its content.
 pub(super) async fn desktop_boot(run: &mut Run) -> u64 {
     let pool = run.pool.clone();
     run.calls
@@ -58,7 +59,13 @@ impl SyncPasses {
         Self {
             host: done(
                 "open the sync host",
-                HeadlessHost::open_with(config_dir, &ProcessManagers::default()),
+                HeadlessHost::open_with(
+                    config_dir,
+                    &ProcessManagers::for_tests(),
+                    ganbaru_host::vault_pools(),
+                    &ganbaru_host::SYNC_DOMAINS,
+                    env!("GANBARU_APP_VERSION"),
+                ),
             ),
             passes: ServicePasses::new(&runtime),
             runtime,
@@ -148,7 +155,7 @@ pub(super) async fn sync_status(run: &mut Run) -> u64 {
 /// so the open counts toward the time only.
 pub(super) async fn vault_open(run: &mut Run) -> u64 {
     run.service = None;
-    let registry = crate::db::vault_pools();
+    let registry = ganbaru_host::vault_pools();
     done("close the vault", registry.close_path(&run.database).await);
     run.pool = run
         .calls

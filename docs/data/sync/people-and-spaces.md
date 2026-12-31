@@ -58,7 +58,7 @@ A private Chat channel moves its anchor between its admins instead. A channel ca
 
 The device key of a device signs its person device entry. The entry carries the device's TLS certificate and a proof made with that certificate's key, and every replica verifies it. So a TLS fingerprint enters the log only together with proof of its key.
 
-- The log refuses, for its whole life, a device id, device key, or TLS fingerprint that it ever held.
+- The log refuses, for its whole life, a device id, device key, or TLS fingerprint that it ever held. The one exception is a device that left together with its person: it enrolls again under the same keys [once the person is back](../security/collaboration.md#invitations-devices-and-stopping).
 - Every replica refuses a charter, an enrollment, or a person device entry whose device id does not derive from its TLS fingerprint.
 - A charter and an enrollment carry no key proof. So a space's owner can still name another installation's id there. See the [known limits](../security/collaboration.md#anchor-and-authority).
 - Pairing and member admission hold a peer's claimed id to the certificate it presents in the same way.
@@ -85,7 +85,7 @@ A device live in a shared parent joins each child space that the parent binds, w
 
 The device then fetches the child's checkpoint from that anchor and imports it against the charter digest of the bind. The anchor refuses the checkpoint to a device that the parent removed or is removing.
 
-A device that cannot reach the child's anchor on the LAN asks through the parent's relay. This needs a desktop anchor, and the requester must be a contact of the person whose device anchors the child. The anchor applies the same gate, and grants a one-time checkpoint download only when both spaces name the same relay. It drops replayed requests and answers no refusal. A space whose sharer has no relay moves changes between people only over direct links to its anchor. An anchor server counts as a relay here only while its [companion relay](../sync.md#companion-relay) is on.
+A device that cannot reach the child's anchor on the LAN asks through the parent's relay. This needs a desktop anchor, and the requester must be a contact of the person whose device anchors the child. The anchor applies the same gate, and grants a one-time checkpoint download only when both spaces name the same relay. It drops replayed requests. It answers a refusal only to a live device of a parent member whom the child does not list, so that device can [drop a channel made private](../../algorithms/sync/spaces.md#kept-base). It answers nothing to any other request it refuses. A space whose sharer has no relay moves changes between people only over direct links to its anchor. An anchor server counts as a relay here only while its [companion relay](../sync.md#companion-relay) is on.
 
 A device without the person key, or one the parent's anchor enrolled, does not ask on its own. It reaches a child through the personal enrollments, once another device of its person that holds the key is live there.
 
@@ -116,6 +116,15 @@ A space parent entry makes a top-level shared space the child of another shared 
 - With `inherit`, the anchor mirrors the parent's people. The space keeps its own direct grants.
 - The anchor repeats those checks on every mirror pass, because the parent can change hands or close later. A parent that fails them gives no inherited grants.
 - The entry changes only whose people the space follows, not where its rows live.
+
+A space membership entry changes who belongs to a private Chat channel. `inherit` opens the channel to its whole project, and `explicit` closes it again. A device of a channel admin signs it.
+
+- It is valid only in a channel that a bind of its project made private, and only when it changes who belongs. A direct conversation, a page, a project, and an adopted space refuse it.
+- The anchor sequences `inherit` only while it holds the project's log, the bind is still there, and the project is open.
+- The entry changes only whose people the channel follows, not its rows, its log, its key history, or its anchor.
+- While the channel is open, its anchor mirrors the project's people, without `invite`, `manage_members`, and `manage_space`. So only the channel's own admins run it, before and after it opens.
+- An opened channel admits no person from outside the project.
+- After the channel closes, the next mirror pass removes every inherited grant, and the channel gets a new key.
 
 A device live in the parent enrolls in an adopted space through the same child enrollment, after it asks the parent's anchor over the LAN. Asking through the relay is planned.
 
@@ -191,7 +200,7 @@ Every operation past the cutoff becomes a late change. Someone who still holds t
 An authorization log entry is a signed operation for the [anchored authority](../sync.md#topology-and-authority). It holds a signed proposal and what the anchor adds when it orders it. Entries chain by hash from a space charter that the person key signs, and every replica verifies and applies the chain.
 
 - Admin proposals enroll, remove, set a role, resolve late rows, and hand over the anchor. [Sync authority](authority.md) owns them.
-- Person and space entries admit, change access, remove, add or remove a person's device, set a space parent, and close a space. The proposing device signs them.
+- Person and space entries admit, change access, remove, add or remove a person's device, set a space parent, change who belongs to a channel, and close a space. The proposing device signs them.
 - Entry kinds that a build does not know pass through unchanged.
 
 ## Contacts and contact requests

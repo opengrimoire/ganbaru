@@ -11,6 +11,7 @@ import {
   parseBindings,
   parseCollections,
   parseDeleteImpact,
+  parsePlaylistFileSyncSize,
   parseInspectorDetail,
   parseItemRepairPreview,
   parseMusicCount,
@@ -30,7 +31,7 @@ import {
   parseWriteReceipt,
   parseSpotifySnapshotResult,
   parseYouTubeSnapshotResult,
-  parseAdvancedMembershipReceipt,
+  parseMusicItemSkipRanges,
   type LocalRootBinding,
   type MusicLocalRootDevices,
   type MusicBulkMembershipWrite,
@@ -38,8 +39,8 @@ import {
   type MusicBulkMembershipResult,
   type MusicBulkReviewWrite,
   type MusicBulkSnoozeWrite,
-  type MusicAdvancedMembershipWrite,
-  type MusicAdvancedMembershipReceipt,
+  type MusicItemSkipRanges,
+  type MusicSkipRange,
   type MusicInspectorDetail,
   type MusicInterchangeImportResult,
   type MusicItemRepairApply,
@@ -58,6 +59,8 @@ import {
   type MusicPlaylistCreate,
   type MusicPlaylistDelete,
   type MusicPlaylistDeleteImpact,
+  type MusicPlaylistFileSyncSize,
+  type MusicPlaylistFileSyncWrite,
   type MusicPlaylistDuplicate,
   type MusicPlaylistSummary,
   type MusicPlaylistUpdate,
@@ -193,6 +196,12 @@ export const duplicateMusicPlaylist = (request: MusicPlaylistDuplicate): Promise
   call("music_library_duplicate_playlist", databaseArgs({ request }), parseWriteReceipt);
 export const getMusicPlaylistDeleteImpact = (playlistId: string): Promise<MusicPlaylistDeleteImpact> =>
   call("music_library_playlist_delete_impact", databaseArgs({ playlistId }), parseDeleteImpact);
+/** What syncing the local files of a playlist transfers now. */
+export const getMusicPlaylistFileSyncSize = (playlistId: string): Promise<MusicPlaylistFileSyncSize> =>
+  call("music_library_playlist_file_sync_size", databaseArgs({ playlistId }), parsePlaylistFileSyncSize);
+/** Chooses whether the local files of a playlist sync to the other devices of the user. */
+export const setMusicPlaylistFileSync = (request: MusicPlaylistFileSyncWrite): Promise<MusicWriteReceipt> =>
+  call("music_library_set_playlist_file_sync", databaseArgs({ request }), parseWriteReceipt);
 export const deleteMusicPlaylist = (request: MusicPlaylistDelete): Promise<MusicPlaylistDeleteImpact> =>
   call("music_library_delete_playlist", databaseArgs({ request }), parseDeleteImpact);
 export const setMusicReviewState = (request: MusicReviewWrite): Promise<MusicWriteReceipt> =>
@@ -267,8 +276,9 @@ export const bulkSnoozeMusicItems = (request: MusicBulkSnoozeWrite): Promise<Mus
     if (typeof value !== "object" || value === null || !("changedCount" in value) || typeof value.changedCount !== "number") throw new Error("bulk snooze result must contain changedCount");
     return { changedCount: value.changedCount };
   });
-export const saveMusicAdvancedMembership = (request: MusicAdvancedMembershipWrite): Promise<MusicAdvancedMembershipReceipt> =>
-  call("music_library_save_advanced_membership", databaseArgs({ request }), parseAdvancedMembershipReceipt);
+/** Replaces the parts of a track that playback skips. */
+export const saveMusicItemSkipRanges = (itemId: string, ranges: readonly MusicSkipRange[]): Promise<MusicItemSkipRanges> =>
+  call("music_library_save_item_skip_ranges", databaseArgs({ request: { itemId, ranges } }), parseMusicItemSkipRanges);
 export const removeMusicMemberships = (request: MusicMembershipRemove): Promise<void> =>
   call("music_library_remove_memberships", databaseArgs({ request }), parseVoid);
 export const removeMusicSnooze = (snoozeId: string): Promise<void> =>

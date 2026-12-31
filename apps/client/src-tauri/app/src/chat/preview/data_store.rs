@@ -8,8 +8,8 @@
 //! would bring back its in-memory session.
 
 use super::*;
-use crate::chat::device_state::{read_active_device_scope, update_active_device_scope};
-use crate::chat::internal_mcp::secure_random_hex;
+use ganbaru_chat_services::device_state::{read_active_device_scope, update_active_device_scope};
+use ganbaru_chat_services::internal_mcp::secure_random_hex;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -61,7 +61,7 @@ pub(super) async fn preview_data_directory(
     let working_folder_id = repository::thread_working_folder(pool, thread_id).await?;
     let root = active_preview_root(app)?;
     let fresh = secure_random_hex(GENERATION_BYTES)?;
-    let generation = update_active_device_scope(app, |scope| {
+    let generation = update_active_device_scope(crate::chat::handles::store(app), |scope| {
         let entry = scope
             .preview_data_stores
             .entry(working_folder_id.clone())
@@ -91,7 +91,7 @@ pub(crate) fn discard_preview_data<R: tauri::Runtime>(
     folders: Option<&[ProjectWorkingFolderId]>,
 ) -> ChatResult<()> {
     let root = active_preview_root(app)?;
-    let removed = update_active_device_scope(app, |scope| {
+    let removed = update_active_device_scope(crate::chat::handles::store(app), |scope| {
         let removed = match folders {
             Some(folders) => folders
                 .iter()
@@ -129,7 +129,7 @@ fn active_preview_root<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> ChatResu
 /// by a crash between rotating a token and deleting its directory. It runs before the first
 /// preview of a vault in each app run, when no web context can be using them.
 fn remove_orphaned_directories<R: tauri::Runtime>(app: &tauri::AppHandle<R>, root: &Path) {
-    let Ok(scope) = read_active_device_scope(app) else {
+    let Ok(scope) = read_active_device_scope(crate::chat::handles::store(app)) else {
         return;
     };
     let referenced = scope

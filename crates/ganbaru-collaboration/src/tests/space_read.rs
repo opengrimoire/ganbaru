@@ -11,7 +11,7 @@ use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::{AccessLevel, Capabilities, ScopeKind, SpaceId};
 use sqlx::SqlitePool;
 
-async fn pool() -> SqlitePool {
+pub(super) async fn pool() -> SqlitePool {
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
         .max_connections(1)
         .connect("sqlite::memory:")
@@ -27,11 +27,11 @@ async fn pool() -> SqlitePool {
     pool
 }
 
-fn space(tag: u8) -> SpaceId {
+pub(super) fn space(tag: u8) -> SpaceId {
     SpaceId::from_slice(&[tag; 16]).unwrap()
 }
 
-async fn insert_space(
+pub(super) async fn insert_space(
     pool: &SqlitePool,
     id: SpaceId,
     kind: &str,

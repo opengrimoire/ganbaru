@@ -13,8 +13,9 @@ use crate::codec;
 use crate::hooks::{ChangeSink, HookFuture, Hooks, MaterializeHook};
 use crate::manifest::TableSpec;
 use crate::manifest::vault::focus::{
-    ADAPTER, DEVICE_ACTIVITY_TABLE, DOMAIN, PAUSES, RUN_EVENTS_TABLE, RUNS_TABLE, SEGMENTS_TABLE,
-    SEQUENCE_STEPS, activity_group, run_event_group, run_group, segment_group,
+    ADAPTER, CONTROL_REQUESTS_TABLE, DEVICE_ACTIVITY_TABLE, DOMAIN, PAUSES, RUN_EVENTS_TABLE,
+    RUNS_TABLE, SEGMENTS_TABLE, SEQUENCE_STEPS, activity_group, control_request_group,
+    run_event_group, run_group, segment_group,
 };
 
 /// Most characters of a free text column: a title, date, occurrence id, or reason.
@@ -34,6 +35,9 @@ pub const MAX_ACTIVITY_SEGMENTS: usize = 64;
 
 /// Most characters of the published phases of an open run.
 pub const MAX_ACTIVITY_SEGMENTS_CHARS: usize = 64 * 1024;
+
+/// Most characters of the document that lets another device follow an open run.
+pub const MAX_ACTIVITY_COMPANION_CHARS: usize = 16 * 1024;
 
 /// Change topic of every Focus table, so the app refreshes Focus once per apply.
 pub const TOPIC: &str = "focus";
@@ -108,6 +112,16 @@ pub mod allowed {
     pub const ACTIVITY_STATES: &[&str] = &["idle", "focus", "short_break", "long_break", "paused"];
     /// Activity states of a device with an open run.
     pub const RUNNING_ACTIVITY_STATES: &[&str] = &["focus", "short_break", "long_break", "paused"];
+    /// `pomodoro_control_requests.intent`, the kinds of Focus command that act on an open run.
+    pub const CONTROL_INTENTS: &[&str] = &[
+        "pause",
+        "resume",
+        "stop",
+        "advance",
+        "skip_break",
+        "extend_break",
+        "extend_focus",
+    ];
 }
 
 fn one_of(field: &Field, allowed: &[&str], what: &'static str) -> Result<(), AdapterError> {
@@ -290,10 +304,58 @@ fn validate_activity_segments(value: &Value) -> Result<(), AdapterError> {
     Ok(())
 }
 
+/// The companion document is any well-formed JSON. The devices that read it interpret its version,
+/// so a document of a later version stays valid here.
+fn validate_activity_companion(value: &Value) -> Result<(), AdapterError> {
+    const INVALID: AdapterError = AdapterError("focus activity companion");
+    match fields(value, "focus activity companion")? {
+        [Field::Null] => Ok(()),
+        [Field::Text(json)] => serde_json::from_str::<serde::de::IgnoredAny>(json)
+            .map(|_| ())
+            .map_err(|_| INVALID),
+        _ => Err(INVALID),
+    }
+}
+
+/// A pending request names itself, its target device, run, and intent, and the activity it saw.
+/// A row without one holds none of the request columns.
+fn validate_control_request(group: GroupId, value: &Value) -> Result<(), AdapterError> {
+    if group != control_request_group::REQUEST {
+        return Ok(());
+    }
+    let [request, target, run, intent, seconds, seen, _] = fields(value, "focus control request")?;
+    if matches!(request, Field::Null) {
+        return match [target, run, intent, seconds, seen] {
+            [
+                Field::Null,
+                Field::Null,
+                Field::Null,
+                Field::Null,
+                Field::Null,
+            ] => Ok(()),
+            _ => Err(AdapterError("focus control request")),
+        };
+    }
+    for id in [request, target, run] {
+        match id {
+            Field::Text(id) if !id.trim().is_empty() => {}
+            _ => return Err(AdapterError("focus control request identity")),
+        }
+    }
+    one_of(intent, allowed::CONTROL_INTENTS, "focus control intent")?;
+    match seen {
+        Field::Integer(_) => Ok(()),
+        _ => Err(AdapterError("focus control request activity")),
+    }
+}
+
 /// An idle row names no run; a running row names its run and phase times.
 fn validate_activity(group: GroupId, value: &Value) -> Result<(), AdapterError> {
     if group == activity_group::SEGMENTS {
         return validate_activity_segments(value);
+    }
+    if group == activity_group::COMPANION {
+        return validate_activity_companion(value);
     }
     if group != activity_group::ACTIVITY {
         return Ok(());
@@ -336,8 +398,8 @@ impl DomainAdapter for FocusAdapter {
         Ok(Vec::new())
     }
 
-    /// A closed run's Calendar link and a device's activity each have one writer at a time, so
-    /// clocks decide.
+    /// A closed run's Calendar link, a device's activity, and its control request each have one
+    /// writer at a time, so clocks decide.
     fn priority(&self, _table: TableId, _group: GroupId, _value: &Value) -> u8 {
         0
     }
@@ -351,6 +413,8 @@ impl DomainAdapter for FocusAdapter {
             validate_run_event(group, value)
         } else if table == DEVICE_ACTIVITY_TABLE {
             validate_activity(group, value)
+        } else if table == CONTROL_REQUESTS_TABLE {
+            validate_control_request(group, value)
         } else {
             Ok(())
         }
@@ -521,6 +585,75 @@ mod tests {
         };
         assert_eq!(activity_segments(&many(MAX_ACTIVITY_SEGMENTS)), Ok(()));
         assert!(activity_segments(&many(MAX_ACTIVITY_SEGMENTS + 1)).is_err());
+    }
+
+    #[test]
+    fn focus_activity_companion_is_any_well_formed_document() {
+        let companion = |field: Field| {
+            FocusAdapter.validate(
+                DEVICE_ACTIVITY_TABLE,
+                activity_group::COMPANION,
+                &value(vec![field]),
+            )
+        };
+        assert_eq!(companion(Field::Null), Ok(()));
+        assert_eq!(companion(text(r#"{"version":9,"later":[1]}"#)), Ok(()));
+        for invalid in ["", "{", r#"{"version":1} trailing"#] {
+            assert!(companion(text(invalid)).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn focus_control_requests_are_whole_or_absent() {
+        let check = |fields: Vec<Field>| {
+            FocusAdapter.validate(
+                CONTROL_REQUESTS_TABLE,
+                control_request_group::REQUEST,
+                &value(fields),
+            )
+        };
+        let pending = vec![
+            text("request-1"),
+            text("device-b"),
+            text("run-1"),
+            text("extend_focus"),
+            Field::Integer(300),
+            Field::Integer(10),
+            Field::Integer(20),
+        ];
+        let absent: Vec<Field> = (0..6)
+            .map(|_| Field::Null)
+            .chain([Field::Integer(20)])
+            .collect();
+        let with = |fields: &[Field], index: usize, field: Field| {
+            let mut changed = fields.to_vec();
+            changed[index] = field;
+            changed
+        };
+        assert_eq!(check(pending.clone()), Ok(()));
+        assert_eq!(check(absent.clone()), Ok(()));
+        assert_eq!(check(with(&pending, 4, Field::Null)), Ok(()));
+        for intent in allowed::CONTROL_INTENTS {
+            assert_eq!(check(with(&pending, 3, text(intent))), Ok(()), "{intent}");
+        }
+        for intent in ["start_scheduled", "set_idle_timeout", "Pause"] {
+            assert!(check(with(&pending, 3, text(intent))).is_err(), "{intent}");
+        }
+        for index in [0, 1, 2, 3, 5] {
+            assert!(
+                check(with(&pending, index, Field::Null)).is_err(),
+                "{index}"
+            );
+        }
+        for index in 0..6 {
+            assert!(
+                check(with(&absent, index, pending[index].clone())).is_err(),
+                "{index}"
+            );
+        }
+        for index in 0..3 {
+            assert!(check(with(&pending, index, text(" "))).is_err(), "{index}");
+        }
     }
 
     #[test]

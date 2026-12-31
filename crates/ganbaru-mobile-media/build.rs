@@ -12,6 +12,7 @@ fn main() {
         "attachSoundscape",
         "updateSoundscape",
         "viewSnapshot",
+        "assetLocation",
     ])
     .android_path("android")
     .build();

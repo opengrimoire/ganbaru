@@ -3,9 +3,12 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 
 type CurrentWindow = ReturnType<typeof getCurrentWindow>;
 
+/** What native code decides for a close request of the desktop shell: this window closes alone, or the app quits. */
+type NativeCloseVerdict = "dismiss" | "quit";
+
 export interface TitleBarWindowControllerContext {
   window: CurrentWindow;
-  /** Count the other app windows on screen, so closing the last one asks to quit the app instead. */
+  /** Count the other app windows on screen, so closing the last one with an app control asks to quit the app instead. */
   otherOpenWindows: () => Promise<number>;
   /** Remember this window's tabs in the shared reopen history and stop saving them, right before it goes. */
   releaseWindow: () => void;
@@ -27,6 +30,8 @@ export function createTitleBarWindowController(
   context: TitleBarWindowControllerContext,
 ) {
   let isMaximized = $state(false);
+  /** The answer in flight to a close request of the desktop shell, so a repeated request does not start a second one. */
+  let nativeClose: Promise<void> | null = null;
 
   async function benchmarkBlocksClose(): Promise<boolean> {
     if (context.benchmarkLocked()) return true;
@@ -73,6 +78,13 @@ export function createTitleBarWindowController(
     context.requestCloseConfirmation();
   }
 
+  /** Quit the app after this window saved its pending edits. */
+  function quit(): void {
+    context.closeConfirmation();
+    if (context.themeEditOpen()) void context.cancelThemeEdit();
+    void invoke("force_quit");
+  }
+
   async function confirmClose(): Promise<void> {
     if (context.benchmarkLocked()) {
       context.closeConfirmation();
@@ -85,9 +97,59 @@ export function createTitleBarWindowController(
       context.reportError("Failed to save pending edits before closing:", error);
       return;
     }
-    context.closeConfirmation();
-    if (context.themeEditOpen()) void context.cancelThemeEdit();
-    void invoke("force_quit");
+    quit();
+  }
+
+  /** Whether this window keeps itself open against a close request of the desktop shell. */
+  async function refusesNativeClose(): Promise<boolean> {
+    if (context.resetConfirmationOpen()) return true;
+    if (await benchmarkBlocksClose()) {
+      void context.ensureBenchmarkOverlay();
+      return true;
+    }
+    return context.resetConfirmationOpen();
+  }
+
+  async function settleNativeClose(): Promise<void> {
+    try {
+      if (await refusesNativeClose()) {
+        await invoke("decline_close_request");
+        return;
+      }
+      try {
+        await context.beforeClose();
+      } catch (error) {
+        await invoke("decline_close_request");
+        context.reportError("Failed to save pending edits before closing:", error);
+        return;
+      }
+      const verdict = await invoke<NativeCloseVerdict | null>("complete_close_request");
+      if (verdict === "quit") {
+        quit();
+      } else if (verdict === "dismiss") {
+        context.releaseWindow();
+        await context.dismissWindow();
+      }
+    } catch (error) {
+      context.reportError("Failed to answer the close request of the desktop shell:", error);
+    }
+  }
+
+  /**
+   * Answer a close request of the desktop shell, such as Quit in a dock or Alt+F4, without the quit dialog: the
+   * request already says what the person wants. Native code hears first that this page answers, because it closes
+   * a window whose page stays silent. It then decides between closing this window and quitting the app, since a
+   * dock asks every window at once.
+   */
+  function answerNativeClose(): void {
+    void invoke("acknowledge_close_request").catch((error: unknown) => {
+      context.reportError("Failed to acknowledge the close request of the desktop shell:", error);
+    });
+    if (nativeClose) return;
+    const settling = settleNativeClose().finally(() => {
+      if (nativeClose === settling) nativeClose = null;
+    });
+    nativeClose = settling;
   }
 
   $effect(() => {
@@ -99,7 +161,7 @@ export function createTitleBarWindowController(
     }).then((unlisten) => { cleanupResize = unlisten; });
     void context.window.onCloseRequested((event) => {
       event.preventDefault();
-      void requestClose();
+      answerNativeClose();
     }).then((unlisten) => { cleanupClose = unlisten; });
     return () => {
       cleanupResize?.();

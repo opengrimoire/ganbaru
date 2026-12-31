@@ -43,3 +43,30 @@ export function distractionsEditProblem(outcome: DistractionsRulesEditOutcome): 
 export function distractionsEditProblemMessageKey(problem: DistractionsEditProblem): DistractionsEditStatusKey {
   return problem.kind === "failed" ? "settings.distractions.editStatus.failed" : REFUSAL_MESSAGE_KEYS[problem.reason];
 }
+
+/**
+ * The localized message key that explains to a limit form why the limit was not saved.
+ *
+ * @param problem - The refusal or failure of the save.
+ * @returns A catalog key that names the field to correct, or the general explanation.
+ */
+export function distractionsLimitProblemMessageKey(problem: DistractionsEditProblem) {
+  switch (problem.kind === "refused" ? problem.reason : null) {
+    case "invalid-name":
+      return "settings.distractions.limits.editor.enterLimitName";
+    case "invalid-minutes":
+      return "settings.distractions.limits.editor.validBudget";
+    case "invalid-budget":
+      return "settings.distractions.limits.editor.chooseBudget";
+    case "invalid-sources":
+      return "settings.distractions.limits.editor.validSources";
+    case "duplicate-source":
+      return "settings.distractions.limits.editor.duplicateSource";
+    case "protected-source":
+      return "settings.distractions.limits.editor.protectedDesktopApps";
+    case "missing":
+      return "settings.distractions.limits.editor.limitMissing";
+    default:
+      return distractionsEditProblemMessageKey(problem);
+  }
+}

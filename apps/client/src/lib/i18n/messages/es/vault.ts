@@ -182,6 +182,29 @@ export const vaultSetup = {
   websites: {
     headline: "¿Qué sitios web te distraen?",
   },
+  apps: {
+    headline: "¿Qué apps te distraen?",
+    blockedApps: "Apps bloqueadas",
+    blockedAppsDescription: "Se bloquean además de las categorías",
+    exceptionsDescription: "Siempre disponibles",
+  },
+  ownLimits: {
+    headline: "Límites de tiempo compartidos entre sitios web, apps y dispositivos",
+    time: (hours: number, minutes: number) =>
+      [hours > 0 ? `${hours} h` : "", minutes > 0 ? `${minutes} min` : ""].filter(Boolean).join(" "),
+    timePerDay: (time: string) => `${time} al día`,
+    timePerWeek: (time: string) => `${time} a la semana`,
+    timeFor: (name: string) => `Tiempo diario de ${name}`,
+    weeklyTimeFor: (name: string) => `Tiempo semanal de ${name}`,
+    limitFor: (name: string) => `Límite de ${name}`,
+    dailyTime: "Tiempo diario",
+    weeklyTime: "Tiempo semanal",
+    hours: "Horas",
+    minutes: "Minutos",
+    more: (unit: string) => `Más ${unit.toLowerCase()}`,
+    less: (unit: string) => `Menos ${unit.toLowerCase()}`,
+    newLimit: "Nuevo límite",
+  },
   extension: {
     headline: "Instala la extensión para bloquear sitios web",
     installed: "La extensión está instalada y conectada.",
@@ -210,6 +233,11 @@ export const vaultSetup = {
     headline: "Reproduce YouTube y Spotify en tu navegador",
     installFirst: "Después de instalar la extensión, activa la música de YouTube o de Spotify en ella.",
     turnOn: "Activa la música de YouTube o de Spotify en la extensión de Ganbaru.",
+    on: "La música de YouTube y de Spotify está activada.",
+    onlyOn: {
+      youtube: "La música de YouTube está activada, y también puedes activar la de Spotify en la extensión de Ganbaru.",
+      spotify: "La música de Spotify está activada, y también puedes activar la de YouTube en la extensión de Ganbaru.",
+    },
   },
   agents: {
     headline: "Usa los agentes de IA que ya tienes",
@@ -219,7 +247,7 @@ export const vaultSetup = {
   },
   about: {
     headline: "Gratis y de código abierto",
-    body: "Tus datos se quedan en tus dispositivos y se sincronizan directamente entre ellos, sin cuentas, anuncios ni telemetría. App y código son tuyos para siempre.",
+    body: "Tus datos se quedan en tus dispositivos y se sincronizan directamente entre ellos, sin inicio de sesión, anuncios ni telemetría. App y código son tuyos para siempre.",
     sceneDescription:
       "Una breve animación del repositorio público del código fuente de Ganbaru en un navegador, con sus archivos y su licencia AGPL 3.0 a la vista. Un clic en Star le da una estrella al repositorio.",
   },
@@ -290,8 +318,8 @@ export const dataFolderError = {
 } as const satisfies MessageShape<typeof enDataFolderError>;
 
 export const language = {
-  preferenceLabel: "Idioma",
-  preferenceDescription: "Elige el idioma de la aplicación.",
+  preferenceLabel: "Idioma de la interfaz",
+  preferenceDescription: "Idioma de los menús, botones y mensajes",
   systemOption: "Idioma del sistema",
 } as const satisfies MessageShape<typeof enLanguage>;
 

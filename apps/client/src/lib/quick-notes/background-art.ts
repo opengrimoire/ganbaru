@@ -389,17 +389,6 @@ const cityBack = street([
   { left: 150, width: 34, height: 128, roof: "step", glazing: "grid" },
 ], [52, 38, 46, 34], [112, 146, 96, 130, 164, 104], 14);
 
-/** Orbits of an atom: one flat ellipse turned three ways. */
-function orbits(cx: number, cy: number, rx: number, ry: number): string {
-  return [0, 60, 120].map((turn) => ellipse(cx, cy, rx, ry, turn)).join("");
-}
-
-/** A test tube hanging from its lip at `top`, and the liquid in it from `level` down. */
-function testTube(x: number, top: number, bottom: number, level: number): { glass: string; liquid: string } {
-  const tube = (from: number): string => `M${x} ${from}V${bottom - 8}a8 8 0 0 0 16 0V${from}Z`;
-  return { glass: `${tube(top)}${roundRect(x - 2.5, top - 3, 21, 5, 2.5)}`, liquid: tube(level) };
-}
-
 /** A simple head and shoulders in profile standing on `base`, facing left (`facing` -1) or right (1). */
 function profileHead(x: number, base: number, scale: number, facing: number): string {
   const p = (px: number, py: number): string => `${fixed(x - facing * px * scale)} ${fixed(base + py * scale)}`;
@@ -552,8 +541,6 @@ function thoughtTrail(pieces: number, from: number, to: number): QuickNoteBackgr
     stroke: 2.4,
   }));
 }
-
-const tubes = [testTube(160, 178, 242, 206), testTube(182, 178, 242, 218), testTube(204, 178, 242, 196)];
 
 /** The edges of the canvas in the art scene, whose painting continues what stands behind it. */
 const CANVAS = { left: 136, top: 36, right: 276, bottom: 236 } as const;
@@ -963,6 +950,136 @@ function bookShelf(): QuickNoteBackgroundShape[] {
   return [...covers.map((d, index) => ({ d, tone: BOOK_TONES[index] })), { d: marks, tone: 0.09 }];
 }
 
+/** The height at which the liquid stands in every glass of the science scene, since one tube joins them all. */
+const LIQUID_LEVEL = 200;
+/** The middle of the wide glass that the axolotl soaks in. */
+const AXOLOTL_MIDDLE = 254;
+
+/**
+ * A glass standing on the tube. A round one is as wide to both sides of its middle as `wall` says from
+ * the tube up, and a coil is a narrow pipe that winds along `wall`. Each has a point at the liquid level.
+ */
+interface Glass {
+  kind: "round" | "coil";
+  /** Half of the room that the glass takes. */
+  reach: number;
+  wall: readonly Point[];
+  bubbles: readonly { x: number; y: number; radius: number }[];
+}
+
+const FLASK: Glass = {
+  kind: "round",
+  reach: 34,
+  wall: [[8, 272], [8, 266], [33, 248], [15, LIQUID_LEVEL], [10, 176], [10, 126], [13, 116]],
+  bubbles: [{ x: -10, y: 246, radius: 3.4 }, { x: 9, y: 238, radius: 2.4 }, { x: -2, y: 222, radius: 2 }],
+};
+const BULB: Glass = {
+  kind: "round",
+  reach: 34,
+  wall: [[8, 272], [8, 262], [33, 228], [10, LIQUID_LEVEL], [10, 142], [13, 132]],
+  bubbles: [{ x: -9, y: 232, radius: 3.2 }, { x: 8, y: 220, radius: 2.2 }],
+};
+const PEARLS: Glass = {
+  kind: "round",
+  reach: 21,
+  wall: [[8, 272], [8, 264], [20, 248], [8, 232], [20, 216], [8, LIQUID_LEVEL], [20, 184], [8, 168], [20, 152], [8, 136], [10, 122]],
+  bubbles: [],
+};
+const JAR: Glass = {
+  kind: "round",
+  reach: 19,
+  wall: [[8, 272], [8, 266], [18, 254], [18, LIQUID_LEVEL], [18, 174]],
+  bubbles: [{ x: -6, y: 236, radius: 2.8 }, { x: 5, y: 218, radius: 2 }],
+};
+const FUNNEL: Glass = {
+  kind: "round",
+  reach: 32,
+  wall: [[8, 272], [8, 246], [21, LIQUID_LEVEL], [31, 166]],
+  bubbles: [],
+};
+const COIL: Glass = {
+  kind: "coil",
+  reach: 24,
+  wall: [[0, 272], [0, 264], [15, 252], [-15, 235], [15, 218], [-15, LIQUID_LEVEL], [15, 182], [-15, 165], [0, 150], [0, 128]],
+  bubbles: [],
+};
+const TUB: Glass = {
+  kind: "round",
+  reach: 58,
+  wall: [[8, 272], [8, 268], [55, 246], [57, LIQUID_LEVEL], [55, 181]],
+  bubbles: [{ x: -43, y: 212, radius: 4 }, { x: 44, y: 206, radius: 2.6 }, { x: -40, y: 228, radius: 2.4 }],
+};
+
+/** The glasses in the box with their middles, and the ones that repeat to the far left, both from right to left. */
+const GLASSES_NEAR: readonly (readonly [glass: Glass, middle: number])[] = [
+  [JAR, 393], [COIL, 343], [TUB, AXOLOTL_MIDDLE], [FLASK, 155], [PEARLS, 93], [FUNNEL, 33],
+];
+const GLASSES_FAR: readonly Glass[] = [BULB, JAR, COIL, FLASK, FUNNEL, PEARLS];
+const GLASS_GAP = 7;
+/** The widths of the pipe of a coil and of the liquid in it. */
+const COIL_PIPE = 15;
+const COIL_LIQUID = 9;
+
+/** A smooth line through `points` that runs straight up or down at each of them, continued from the first one. */
+function upright(points: readonly Point[]): string {
+  return points.slice(1).map(([x, y], index) => {
+    const [fromX, fromY] = points[index];
+    const half = fixed((fromY + y) / 2);
+    return `C${fixed(fromX)} ${half} ${fixed(x)} ${half} ${fixed(x)} ${fixed(y)}`;
+  }).join("");
+}
+
+/** The outline of a round glass, or of what fills it when it is drawn `inset` from the wall. */
+function roundGlass(middle: number, wall: readonly Point[], inset = 0): string {
+  const right = wall.map(([out, y]): Point => [middle + out - inset, y]);
+  const left = wall.map(([out, y]): Point => [middle - out + inset, y]).reverse();
+  return `M${fixed(right[0][0])} ${right[0][1]}${upright(right)}L${fixed(left[0][0])} ${left[0][1]}${upright(left)}Z`;
+}
+
+/** The path that a coil winds along. */
+function coilPath(middle: number, wall: readonly Point[]): string {
+  const path = wall.map(([out, y]): Point => [middle + out, y]);
+  return `M${fixed(path[0][0])} ${path[0][1]}${upright(path)}`;
+}
+
+/** All glasses across the whole width, split into the parts that share a tone. */
+const glassware = (() => {
+  const placed = [...GLASSES_NEAR];
+  const [leftmost, leftmostMiddle] = placed[placed.length - 1];
+  let right = leftmostMiddle - leftmost.reach - GLASS_GAP;
+  for (let index = 0; right > FAR_LEFT; index++) {
+    const glass = GLASSES_FAR[index % GLASSES_FAR.length];
+    placed.push([glass, right - glass.reach]);
+    right -= 2 * glass.reach + GLASS_GAP;
+  }
+  const parts = { glass: "", liquid: "", coils: "", coilLiquid: "", coilAir: "", rims: "", bubbles: "" };
+  for (const [{ kind, wall, bubbles }, middle] of placed) {
+    const wet = wall.filter(([, y]) => y >= LIQUID_LEVEL);
+    const [mouth, top] = wall[wall.length - 1];
+    if (kind === "coil") {
+      parts.coils += coilPath(middle, wall);
+      parts.coilLiquid += coilPath(middle, wet);
+      // The liquid ends in a round cap, so the empty pipe above it cuts it level.
+      parts.coilAir += rect(middle + wet[wet.length - 1][0] - COIL_PIPE / 2, LIQUID_LEVEL - 7, COIL_PIPE, 7);
+      parts.rims += roundRect(middle + mouth - 11, top - 9, 22, 5, 2.5);
+    } else {
+      parts.glass += roundGlass(middle, wall);
+      parts.liquid += roundGlass(middle, wet, 3);
+      parts.rims += roundRect(middle - mouth - 3, top - 4, 2 * mouth + 6, 5, 2.5);
+    }
+    parts.bubbles += bubbles.map(({ x, y, radius }) => circle(middle + x, y, radius)).join("");
+  }
+  return parts;
+})();
+
+/** A feathery gill that points to the right from its root. */
+const GILL = "M0 -5Q6.3 -11.5 8.5 -5Q14.8 -11 17 -4.5Q23.3 -10.5 25.5 -4Q31.8 -10 34 0Q31.8 10 25.5 3.5Q23.3 10.5 17 4Q14.8 11 8.5 4.5Q6.3 11.5 0 5Z";
+
+/** The gills on both sides of the axolotl's head. */
+const axolotlGills = ([[138, 46, 1], [149, 14, 1.09], [160, -16, 0.94]] as const)
+  .map(([y, rise, scale]) => place(GILL, AXOLOTL_MIDDLE + 36, y, -rise, scale) + place(GILL, AXOLOTL_MIDDLE - 36, y, 180 + rise, scale))
+  .join("");
+
 export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, QuickNoteBackgroundScene>> = Object.freeze({
   clouds: {
     focus: { x: 196, y: 104, size: 196 },
@@ -1119,26 +1236,27 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
     ],
   },
   science: {
-    focus: { x: 184, y: 76, size: 204 },
+    focus: { x: 154, y: 92, size: 200 },
     shapes: [
-      { d: surface(256), tone: 0.07 },
-      { d: `${circle(-44, 230, 22)}${rect(-50, 186, 12, 28)}${roundRect(-53, 182, 18, 6, 3)}M2 206h40v42q0 8 -8 8h-24q-8 0 -8 -8Z`, tone: 0.1 },
-      { d: "M-65.2 236A22 22 0 0 0 -22.8 236ZM4 226h36v22q0 6 -6 6h-24q-6 0 -6 -6Z", tone: 0.21 },
-      { d: "M34 250L48 188", tone: 0.27, stroke: 2.4 },
-      { d: `${roundRect(-60, 250, 32, 6, 3)}`, tone: 0.28 },
-      { d: "M4 214h8M4 222h5M4 230h8M4 238h5", tone: 0.28, stroke: 1.4 },
-      { d: "M106 250C126 232 124 202 102 190", tone: 0.2, stroke: 8 },
-      { d: `${place(roundRect(-6.5, -40, 13, 50, 3), 94, 212, -24)}${rect(70, 226, 36, 5)}`, tone: 0.26 },
-      { d: `${place(roundRect(-8.5, -48, 17, 9, 3), 94, 212, -24)}${place(roundRect(-4, 10, 8, 6, 2), 94, 212, -24)}${roundRect(62, 248, 60, 8, 3)}`, tone: 0.31 },
-      { d: orbits(192, 122, 40, 14), tone: 0.15, stroke: 2 },
-      { d: `${circle(192, 122, 7)}${circle(232, 122, 3.6)}${circle(172, 87.4, 3.6)}${circle(172, 156.6, 3.6)}`, tone: 0.26 },
-      { d: tubes.map((tube) => tube.glass).join(""), tone: 0.1 },
-      { d: tubes.map((tube) => tube.liquid).join(""), tone: 0.21 },
-      { d: `${roundRect(146, 196, 84, 7, 2)}${rect(150, 200, 5, 52)}${rect(221, 200, 5, 52)}${roundRect(144, 248, 88, 8, 3)}`, tone: 0.28 },
-      { d: `M288 168L246 244Q241 256 254 256H346Q359 256 354 244L312 168V130H288Z${roundRect(283, 123, 34, 8, 4)}`, tone: 0.11 },
-      { d: "M267 206L246 244Q241 256 254 256H346Q359 256 354 244L333 206Z", tone: 0.22 },
-      { d: `${circle(284, 228, 5)}${circle(312, 238, 3.4)}${circle(300, 216, 2.6)}${circle(326, 222, 2.2)}`, tone: 0.11 },
-      { d: `${circle(300, 106, 5.5)}${circle(311, 88, 4)}${circle(297, 74, 2.8)}`, tone: 0.16 },
+      { d: surface(284), tone: 0.12 },
+      // The glasses on the tube that joins them.
+      { d: glassware.coils, tone: 0.075, stroke: COIL_PIPE },
+      { d: glassware.glass, tone: 0.075 },
+      { d: rect(FAR_LEFT, 267, RIGHT - FAR_LEFT + 20, 18), tone: 0.075 },
+      { d: glassware.coilLiquid, tone: 0.17, stroke: COIL_LIQUID },
+      { d: glassware.coilAir, tone: 0.075 },
+      { d: glassware.liquid, tone: 0.17 },
+      { d: rect(FAR_LEFT, 270, RIGHT - FAR_LEFT + 20, 12), tone: 0.17 },
+      // The axolotl, with its chin on the rim of its glass.
+      { d: place("M14 236C34 246 50 238 47 222C46 215 40 213 36 217C40 224 34 232 20 226Z", AXOLOTL_MIDDLE, 0), tone: 0.26 },
+      { d: place("M-22 168C-33 188 -38 216 -30 232C-22 248 22 248 30 232C38 216 33 188 22 168Z", AXOLOTL_MIDDLE, 0), tone: 0.23 },
+      { d: glassware.rims, tone: 0.24 },
+      { d: axolotlGills, tone: 0.28 },
+      { d: place("M0 113C27 113 47 127 47 149C47 168 28 176 0 176C-28 176 -47 168 -47 149C-47 127 -27 113 0 113Z", AXOLOTL_MIDDLE, 0), tone: 0.19 },
+      { d: circle(AXOLOTL_MIDDLE - 27, 145, 3.8) + circle(AXOLOTL_MIDDLE + 27, 145, 3.8), tone: 0.38 },
+      { d: place("M-11 153Q-5.5 160 0 154Q5.5 160 11 153", AXOLOTL_MIDDLE, 0), tone: 0.36, stroke: 2.5 },
+      { d: ellipse(AXOLOTL_MIDDLE - 33, 155, 5.6, 3.6) + ellipse(AXOLOTL_MIDDLE + 33, 155, 5.6, 3.6), tone: 0.27 },
+      { d: glassware.bubbles, tone: 0.06 },
     ],
   },
   art: {

@@ -431,14 +431,16 @@ fn local_paths_remain_distinct_even_when_content_matches() {
         .await
         .unwrap();
         assert_eq!(renamed_item_matches, 2);
-        let old_location: String = sqlx::query_scalar(
-            "SELECT availability FROM music_local_locations
-             WHERE root_id = 'root-1' AND relative_path = 'Theme.mp3'",
+        let renamed_items: Vec<(String, String)> = sqlx::query_as(
+            "SELECT relative_path, item_id FROM music_local_locations WHERE root_id = 'root-1'",
         )
-        .fetch_one(&pool)
+        .fetch_all(&pool)
         .await
         .unwrap();
-        assert_eq!(old_location, "missing");
+        assert_eq!(
+            renamed_items,
+            [("Renamed theme.mp3".to_string(), root_1_item)]
+        );
 
         fs::remove_dir_all(root_1).unwrap();
         fs::remove_dir_all(root_2).unwrap();
@@ -1061,6 +1063,40 @@ fn unchanged_rescan_follows_the_images_around_the_files() {
             ]
         );
         assert_eq!(capture_count(&pool).await, 0, "covers stay on this device");
+        fs::remove_dir_all(root).unwrap();
+    });
+}
+
+#[test]
+fn a_moved_or_renamed_file_stays_the_same_track() {
+    crate::test_support::block_on(async {
+        let pool = migrated_pool().await;
+        seed_root(&pool).await;
+        let root = temporary_root("moved");
+        fs::write(root.join("song.mp3"), b"song content").unwrap();
+        fs::write(root.join("other.mp3"), b"other content").unwrap();
+        let first = request("moved-1", &root, 1_700_000_000_000);
+        prepare(&pool, &first).await.unwrap();
+        run_prepared(&pool, first).await.unwrap();
+        let before = stored_scan_rows(&pool).await;
+
+        fs::create_dir_all(root.join("Album")).unwrap();
+        fs::rename(root.join("song.mp3"), root.join("Album/song.mp3")).unwrap();
+        fs::rename(root.join("other.mp3"), root.join("Album/renamed.mp3")).unwrap();
+        let second = request("moved-2", &root, 1_700_000_100_000);
+        prepare(&pool, &second).await.unwrap();
+        run_prepared(&pool, second).await.unwrap();
+
+        let after = stored_scan_rows(&pool).await;
+        let ids = |rows: &[StoredScanRow]| rows.iter().map(|row| row.0.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&after), ids(&before));
+        assert!(after.iter().all(|row| row.7 == "available"));
+        assert!(
+            crate::attention::tracks(&pool, 0, 20)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         fs::remove_dir_all(root).unwrap();
     });
 }

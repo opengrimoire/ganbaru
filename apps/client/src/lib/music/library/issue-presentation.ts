@@ -1,30 +1,6 @@
 import type { TranslationKey } from "$lib/i18n/translator.svelte";
 import type { MusicIssue } from "./contracts";
 
-export type MusicIssueGroup =
-  | "missing-local-file"
-  | "root-unavailable"
-  | "ambiguous-match"
-  | "online-unavailable"
-  | "refresh-incomplete";
-
-export const MUSIC_ISSUE_GROUPS: readonly MusicIssueGroup[] = [
-  "missing-local-file",
-  "root-unavailable",
-  "ambiguous-match",
-  "online-unavailable",
-  "refresh-incomplete",
-];
-
-export function musicIssueGroup(issue: MusicIssue): MusicIssueGroup {
-  const kind = issue.issueKind.toLocaleLowerCase();
-  if (kind.includes("root") && (kind.includes("missing") || kind.includes("unavailable"))) return "root-unavailable";
-  if (kind.includes("ambiguous")) return "ambiguous-match";
-  if (kind.includes("youtube") || kind.includes("video") || kind.includes("spotify")) return "online-unavailable";
-  if (kind.includes("refresh") || kind.includes("scan") || kind.includes("partial")) return "refresh-incomplete";
-  return "missing-local-file";
-}
-
 /** Catalog keys under `music.issueMessages`. */
 export type MusicIssueMessageKey = Extract<TranslationKey, `music.issueMessages.${string}`>;
 
@@ -62,14 +38,44 @@ function isKnownMusicIssueKind(issueKind: string): issueKind is KnownMusicIssueK
   return Object.hasOwn(MUSIC_ISSUE_MESSAGE_KEYS, issueKind);
 }
 
-export function groupMusicIssues(issues: readonly MusicIssue[]): Map<MusicIssueGroup, MusicIssue[]> {
-  const collected = new Map<MusicIssueGroup, MusicIssue[]>();
+/** Issues of the same kind in one source, shown as one notice. */
+export interface MusicSourceNotice {
+  id: string;
+  issueKind: string;
+  collectionId: string | null;
+  rootId: string | null;
+  /** Files that the notice covers, empty when it is about the whole source. */
+  paths: string[];
+}
+
+/** Whether an issue is about a track that cannot play here, which the attention dialog lists as a track. */
+export function isMusicTrackIssue(issue: MusicIssue): boolean {
+  return issue.id.startsWith("availability:");
+}
+
+/**
+ * Collects what needs attention in a source besides its unplayable tracks. Issues that ask for
+ * nothing are left out, and so are tracks that a relink did not find when they are listed as
+ * unplayable already.
+ */
+export function musicSourceNotices(issues: readonly MusicIssue[]): MusicSourceNotice[] {
+  const listedItemIds = new Set(issues.flatMap((issue) => isMusicTrackIssue(issue) && issue.itemId ? [issue.itemId] : []));
+  const notices = new Map<string, MusicSourceNotice>();
   for (const issue of issues) {
-    const group = musicIssueGroup(issue);
-    collected.set(group, [...(collected.get(group) ?? []), issue]);
+    if (isMusicTrackIssue(issue) || !issue.actionRequired) continue;
+    if (issue.issueKind === "relink-missing" && issue.itemId && listedItemIds.has(issue.itemId)) continue;
+    const id = JSON.stringify([issue.issueKind, issue.collectionId]);
+    let notice = notices.get(id);
+    if (!notice) {
+      notice = { id, issueKind: issue.issueKind, collectionId: issue.collectionId, rootId: issue.rootId, paths: [] };
+      notices.set(id, notice);
+    }
+    if (issue.relativePath) notice.paths.push(issue.relativePath);
   }
-  return new Map(MUSIC_ISSUE_GROUPS.flatMap((group) => {
-    const entries = collected.get(group);
-    return entries ? [[group, entries] as const] : [];
-  }));
+  return [...notices.values()];
+}
+
+/** How many entries the attention dialog shows for these issues. */
+export function musicAttentionCount(issues: readonly MusicIssue[]): number {
+  return issues.filter(isMusicTrackIssue).length + musicSourceNotices(issues).length;
 }

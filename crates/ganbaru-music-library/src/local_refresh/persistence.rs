@@ -2,7 +2,7 @@ use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 use std::path::Path;
 
 use super::super::*;
-use super::helpers::{map_conflict, new_item_id, now_ms, validate_request};
+use super::helpers::{map_conflict, now_ms, validate_request};
 use super::traversal::LocalMediaEvidence;
 use crate::identity::stable_id;
 use crate::local_scan::{self, LocalScanValues};
@@ -812,6 +812,7 @@ pub(super) async fn finalize_success(
     )
     .await?;
     local_scan::reconcile_item_availability(&mut transaction, &request.root_id).await?;
+    crate::attention::follow_moved_files(&mut transaction, finished_at_ms).await?;
     sqlx::query(
         "UPDATE music_source_collections
          SET refresh_state = 'idle', last_successful_refresh_at_ms = ?,
@@ -956,12 +957,9 @@ async fn resolve_item_identity(
             return Ok((item_id, None, false));
         }
     }
-    let item_id = crate::identity::creatable_key(
-        transaction,
-        crate::identity::RetirableTable::Items,
-        new_item_id(request, media),
-    )
-    .await?;
+    let item_id =
+        crate::identity::new_local_item_id(transaction, &request.root_id, &media.relative_path)
+            .await?;
     Ok((item_id, None, false))
 }
 

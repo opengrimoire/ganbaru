@@ -274,6 +274,45 @@ pub async fn music_library_remove_source(
 }
 
 #[tauri::command]
+pub async fn music_library_attention_tracks(
+    app: tauri::AppHandle,
+    db_url: String,
+    offset: i64,
+    limit: i64,
+) -> MusicLibraryResult<Vec<MusicAttentionTrack>> {
+    let pool = connect_sqlite(app, db_url)
+        .await
+        .map_err(connection_error)?;
+    ganbaru_music_library::attention::tracks(&pool, offset, limit).await
+}
+
+#[tauri::command]
+pub async fn music_library_remove_attention_tracks(
+    app: tauri::AppHandle,
+    db_url: String,
+    request: MusicAttentionRequest,
+) -> MusicLibraryResult<MusicAttentionResult> {
+    let pool = connect_sqlite(app.clone(), db_url)
+        .await
+        .map_err(connection_error)?;
+    let result = ganbaru_music_library::attention::remove_tracks(&pool, request).await;
+    after_library_change(&app, result)
+}
+
+#[tauri::command]
+pub async fn music_library_use_found_files(
+    app: tauri::AppHandle,
+    db_url: String,
+    request: MusicAttentionRequest,
+) -> MusicLibraryResult<MusicAttentionResult> {
+    let pool = connect_sqlite(app.clone(), db_url)
+        .await
+        .map_err(connection_error)?;
+    let result = ganbaru_music_library::attention::use_found_files(&pool, request).await;
+    after_library_change(&app, result)
+}
+
+#[tauri::command]
 pub async fn music_library_create_playlist(
     app: tauri::AppHandle,
     db_url: String,

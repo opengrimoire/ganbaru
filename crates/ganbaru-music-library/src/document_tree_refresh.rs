@@ -205,6 +205,9 @@ pub async fn record_scan(
         .await?;
     }
     local_scan::reconcile_item_availability(&mut transaction, &request.root_id).await?;
+    if !tree.truncated {
+        crate::attention::follow_moved_files(&mut transaction, request.requested_at_ms).await?;
+    }
 
     sqlx::query(
         "UPDATE music_source_collections

@@ -251,12 +251,12 @@ pub async fn persist_scanned_file(
         }
         return Ok(LocalScanOutcome::Unchanged);
     }
-    let item_id = creatable_key(
-        transaction,
-        RetirableTable::Items,
-        crate::identity::local_item_id(root_id, values.relative_path),
-    )
-    .await?;
+    let item_id = match item_at_path(transaction, root_id, values.relative_path).await? {
+        Some(item_id) => item_id,
+        None => {
+            crate::identity::new_local_item_id(transaction, root_id, values.relative_path).await?
+        }
+    };
     upsert_scanned_item(
         transaction,
         &item_id,
@@ -363,6 +363,28 @@ pub async fn upsert_scanned_item(
     .await
     .map_err(|error| MusicLibraryError::database("observe discovered music item", error))?;
     Ok(())
+}
+
+/// The item whose first place is the file at this path. An item that shares several files keeps
+/// only its first one, and the others become items of their own.
+async fn item_at_path(
+    transaction: &mut Transaction<'_, Sqlite>,
+    root_id: &str,
+    relative_path: &str,
+) -> MusicLibraryResult<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT location.item_id FROM music_local_locations AS location
+         WHERE location.root_id = ?1 AND location.relative_path = ?2
+           AND NOT EXISTS (
+               SELECT 1 FROM music_local_locations AS other
+               WHERE other.item_id = location.item_id
+                 AND (other.root_id, other.relative_path) < (?1, ?2))",
+    )
+    .bind(root_id)
+    .bind(relative_path)
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(|error| MusicLibraryError::database("match scanned music path", error))
 }
 
 /// Inserts a scanned location or updates only the values that differ.

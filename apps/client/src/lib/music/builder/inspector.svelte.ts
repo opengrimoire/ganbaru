@@ -96,6 +96,31 @@ export class MusicBuilderInspectorController {
     this.clear();
   }
 
+  /** Reads the selected track again, which stays on screen meanwhile, and forgets the cached ones. */
+  async refresh(): Promise<boolean> {
+    this.cacheEpoch += 1;
+    this.detailCache.clear();
+    this.pendingDetails.clear();
+    const itemId = this.itemId;
+    if (!itemId) return true;
+    const generation = ++this.generation;
+    this.error = null;
+    this.busy = this.detail === null;
+    try {
+      const detail = await this.load(itemId);
+      if (generation !== this.generation) return false;
+      this.detail = detail;
+      return true;
+    } catch (error) {
+      if (generation !== this.generation) return false;
+      this.detail = null;
+      this.error = error instanceof Error ? error : new Error(String(error));
+      return false;
+    } finally {
+      if (generation === this.generation) this.busy = false;
+    }
+  }
+
   invalidate(itemId: string): void {
     this.detailCache.delete(itemId);
   }

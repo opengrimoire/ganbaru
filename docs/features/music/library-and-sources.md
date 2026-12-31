@@ -20,6 +20,7 @@ The library stores a stable root plus a relative location and file metadata, to 
 - Refresh is incremental on desktop and Android. A file whose stored size and modification time both match is only marked as seen. Only new or changed files are inspected and rewritten.
 - On desktop, a refresh also reads the duration of an unchanged file that has none stored.
 - On desktop, a refresh looks again for a cover for unchanged files without an embedded one, because nearby images can change.
+- A file that moves or gets a new name inside its folder keeps its track, playlists, and history when a refresh recognizes it.
 - Missing files stay visible with a repair path. Relinking previews its effect, can be cancelled, and never silently binds ambiguous matches.
 
 The folder chosen for a root is device-local state, not vault data. A root without a folder on this device, or whose folder is gone, shows a choose-folder action instead of an empty list, and Refresh offers the same action. A root never linked here is bound directly and scanned. A moved folder goes through relink, which also binds the replacement folder. Folders, replacement files, and layer audio files come from the native picker on this device.
@@ -104,6 +105,12 @@ YouTube thumbnails and Spotify covers stay in a size-bounded, device-local cache
 ## Source health
 
 Sources report refresh state, availability, missing permission, missing files, ambiguous matches, unsupported media, and unavailable videos. Refresh and relink belong to source management and do not repeat on every playlist. Repair never removes playlist membership or authored metadata because a source is temporarily offline.
+
+Needs attention is one dialog that lists the tracks that cannot play on this device. The app cannot know if the user deleted a file, moved it, or disconnected its drive, so the user decides for one track, several tracks, or all of them:
+
+- Use the new location, when a refresh found the same file in another place.
+- Find the file, or relink the folder, when the app did not find it.
+- Remove the tracks from the library. The app asks for confirmation, names the playlists that lose the tracks, and applies the removal on every device.
 
 ## Search
 

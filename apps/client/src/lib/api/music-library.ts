@@ -7,6 +7,8 @@ import {
   type MusicContextAssignment,
 } from "$lib/music/context-assignment";
 import {
+  parseAttentionResult,
+  parseAttentionTracks,
   parseBindingResult,
   parseBindings,
   parseCollections,
@@ -34,6 +36,9 @@ import {
   parseMusicItemSkipRanges,
   type LocalRootBinding,
   type MusicLocalRootDevices,
+  type MusicAttentionRequest,
+  type MusicAttentionResult,
+  type MusicAttentionTrack,
   type MusicBulkMembershipWrite,
   type MusicBulkMembershipEdit,
   type MusicBulkMembershipResult,
@@ -300,6 +305,15 @@ export const getMusicSourceSummaries = (nowMs: number, offset: number, limit: nu
   call("music_library_source_summaries", databaseArgs({ nowMs, offset, limit }), parseSourceSummaries);
 export const getMusicIssues = (offset: number, limit: number): Promise<MusicIssue[]> =>
   call("music_library_issues", databaseArgs({ offset, limit }), parseIssues);
+/** Loads a window of the tracks that cannot play here, ordered by source and then path. */
+export const getMusicAttentionTracks = (offset: number, limit: number): Promise<MusicAttentionTrack[]> =>
+  call("music_library_attention_tracks", databaseArgs({ offset, limit }), parseAttentionTracks);
+/** Removes tracks that still cannot play here from the library and from every playlist. */
+export const removeMusicAttentionTracks = (request: MusicAttentionRequest): Promise<MusicAttentionResult> =>
+  call("music_library_remove_attention_tracks", databaseArgs({ request }), parseAttentionResult);
+/** Continues missing tracks with the files that were found for them. */
+export const useFoundMusicFiles = (request: MusicAttentionRequest): Promise<MusicAttentionResult> =>
+  call("music_library_use_found_files", databaseArgs({ request }), parseAttentionResult);
 export const getMusicInspectorDetail = (itemId: string): Promise<MusicInspectorDetail> =>
   call("music_library_inspector_detail", databaseArgs({ itemId }), parseInspectorDetail);
 export const getMusicLocalRoots = (offset: number, limit: number): Promise<MusicLocalRoot[]> =>

@@ -1,10 +1,8 @@
-use crate::identity::local_item_id;
 use std::collections::HashSet;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::super::{MusicLibraryError, MusicLibraryResult, MusicLocalRefreshRequest};
-use super::traversal::LocalMediaEvidence;
 
 pub(super) fn validate_request(request: &MusicLocalRefreshRequest) -> MusicLibraryResult<()> {
     for (field, value) in [
@@ -60,13 +58,6 @@ pub(super) fn validate_request(request: &MusicLocalRefreshRequest) -> MusicLibra
         ));
     }
     Ok(())
-}
-
-pub(super) fn new_item_id(
-    request: &MusicLocalRefreshRequest,
-    media: &LocalMediaEvidence,
-) -> String {
-    local_item_id(&request.root_id, &media.relative_path)
 }
 
 pub(super) fn now_ms() -> i64 {

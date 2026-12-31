@@ -323,12 +323,17 @@
   </MusicBuilderSearchField>
 
   {#if issueCount > 0}
-    <button type="button" onclick={onOpenIssues} class="mx-2 mb-1 flex h-7 shrink-0 items-center gap-2 rounded-lg px-2 text-left hover:bg-accent/55" aria-label={t("music.builder.reviewIssuesCount", issueCount)}>
-      <TriangleAlert size={12} class="shrink-0 text-muted-foreground" />
-      <span class="min-w-0 flex-1 truncate text-(length:--review-list-font-size) leading-normal font-medium">{t("music.builder.sourceIssues")}</span>
-      <span class="text-xs tabular-nums text-destructive">{issueCount}</span>
-      <ChevronRight size={11} class="shrink-0 text-muted-foreground" />
-    </button>
+    <!-- Laid out like the group headers below, so its icon, name, and count line up with theirs. -->
+    <div class="shrink-0 pr-[calc(0.375rem+var(--app-scrollbar-size))] pl-1.5">
+      <div class="relative flex h-8 min-w-0 items-center rounded-lg hover:bg-accent/60">
+        <button type="button" onclick={onOpenIssues} class="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" aria-label={t("music.builder.reviewIssuesCount", issueCount)} aria-haspopup="dialog"></button>
+        <span class="pointer-events-none grid h-8 w-7 shrink-0 place-items-center text-muted-foreground"><TriangleAlert size={13} /></span>
+        <span class="pointer-events-none flex min-w-0 flex-1 items-center pr-2 text-left">
+          <span class="min-w-0 flex-1 truncate text-(length:--review-list-font-size) leading-normal font-medium">{t("music.builder.sourceIssues")}</span>
+          <span class="shrink-0 text-panel-detail tabular-nums text-muted-foreground">{formatNumber(localization.locale, issueCount)}</span>
+        </span>
+      </div>
+    </div>
   {/if}
 
   <!-- The headers hold their place and the open list takes the room left, unless that is too little to read it. Padding lines the headers up with the list beside its scrollbar: the list always keeps its room, since WebKitGTK reserves no stable gutter before the rows overflow, and clipping the headers instead makes WebKitGTK leave a line of the hover color behind at fractional scales. -->

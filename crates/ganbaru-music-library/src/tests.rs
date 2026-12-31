@@ -1,6 +1,7 @@
 use super::*;
 use sqlx::SqlitePool;
 
+mod attention;
 mod collection_audit;
 mod interchange;
 mod playback;

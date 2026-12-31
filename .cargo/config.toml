@@ -6,3 +6,9 @@
 # are off because they serialize every SQLite allocation in the process on
 # one global mutex, which stalls concurrent connections; nothing reads them.
 LIBSQLITE3_FLAGS = "-DSQLITE_DEFAULT_DEFENSIVE -DSQLITE_TRUSTED_SCHEMA=0 -DSQLITE_DEFAULT_MEMSTATUS=0"
+
+# Rust leaves NEON off for 32-bit ARM Android, but the speech recognizer
+# (third-party/tinyasr) has NEON assembly for this target. Every ARM phone that
+# the app supports has NEON, and the Android NDK turns it on by default.
+[target.armv7-linux-androideabi]
+rustflags = ["-Ctarget-feature=+neon"]

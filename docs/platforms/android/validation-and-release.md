@@ -7,13 +7,13 @@ Android is release-ready only when a signed, minified release artifact passes th
 - Tauri `~2.12.5`.
 - Minimum API level 29 (Android 10), compile and target API level 36.
 - Gradle wrapper 8.14.3 and NDK 30.0.15729638.
-- ARM64, ARMv7, x86, and x86_64 release libraries.
+- ARM64, ARMv7, x86, and x86_64 release libraries. ARMv7 devices need NEON.
 
 Manifests and build files are authoritative. Update this summary when the baseline changes, and keep no version history.
 
 ## Artifacts and signing
 
-Pull request CI builds a bounded ARM64 debug APK for feedback. The release workflow builds the signed universal APK and AAB for all supported ABIs. [Release signing](../../operations/release/signing.md) documents signing credentials, keystore handling, and identity continuity. Debug keys never sign production artifacts, and debug builds use the separate `.dev` application identifier.
+Pull request CI builds a bounded ARM64 debug APK for feedback. It also compiles the speech recognizer for the other ABIs, because that code differs for each processor. The release workflow builds the signed universal APK and AAB for all supported ABIs. [Release signing](../../operations/release/signing.md) documents signing credentials, keystore handling, and identity continuity. Debug keys never sign production artifacts, and debug builds use the separate `.dev` application identifier.
 
 Generated Android project changes are reviewed as source. Regeneration is deliberate and followed by a diff, so permission, provider, service, signing, backup-rule, and manifest changes cannot disappear unnoticed.
 

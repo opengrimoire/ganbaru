@@ -65,7 +65,7 @@ describe("soundscape preset drafts", () => {
 
   it("gives a pause only to layers that rest between one sound and the next", () => {
     const resting = GENERATED_SOUND_KINDS.filter((generatedKind) => soundComesNowAndThen({ generatedKind }));
-    expect(resting).toEqual(["thunder", "owl"]);
+    expect(resting).toEqual(["thunder", "owl", "tableware", "footsteps", "page-turns"]);
     expect(soundComesNowAndThen({ generatedKind: null })).toBe(false);
   });
 

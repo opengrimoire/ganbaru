@@ -36,6 +36,7 @@ The app generates all of its layers while they play, so they need no audio files
 - Thunder, Wind, Running water, and Breaking waves are other weather and water.
 - Birdsong, Crickets, and Owl are animals.
 - Burning wood is a fire.
+- Distant conversation, Cups and plates, Footsteps, and Page turns are people in a quiet place.
 - Room ventilation is the air of a quiet room.
 - Train wheels is the ride as heard from a seat.
 - Noise (brown), Noise (pink), and Noise (white) are plain noise, named for what they are.
@@ -62,7 +63,9 @@ The other sounds also exist to help a person concentrate, so none of them asks f
 - Animals sing at different distances, and no phrase repeats exactly.
 - Snaps of a fire and rail joints stay close to the level of the sound around them.
 - Keyboard typing and clocks are not included, because many people find them irritating.
-- Places with people, such as a café, are not included. Generated voices, cups, and paper sound artificial, and recordings of real places are too busy to work next to.
+- People are few and quiet, because a busy place takes attention. Talk has the rhythm and melody of speech but no words, because words that a person understands break concentration.
+- Cups, steps, and pages are single, soft events with silence between them. A constant or regular version of them irritates.
+- Recordings of real places are not included, because they are too busy to work next to.
 
 Users can add their own local audio loops as layers, with a chosen name and icon from the playlist icon picker.
 
@@ -90,16 +93,18 @@ Variation makes a layer drift, swell, and calm down by itself at random moments 
 - A layer from a file changes only in volume, and never beyond full scale.
 - A layer that plays on its own from the builder has no variation, so the user hears the plain layer.
 
-Thunder and Owl come now and then, so they also have a usual pause, from 15 seconds to 30 minutes. The pause is an average, and each rest is random around it, so the next sound is never predictable. A layer that the user adds starts at 30 seconds.
+Thunder, Owl, Cups and plates, Footsteps, and Page turns come now and then, so they also have a usual pause, from 15 seconds to 30 minutes. The pause is an average, and each rest is random around it, so the next sound is never predictable. A layer that the user adds starts at 30 seconds.
 
-New vaults start with fourteen soundscapes with some variation. Library is only the ventilation of a quiet room, and each of the others is a mix of two to five layers:
+New vaults start with fifteen soundscapes with some variation, and each is a mix of two to five layers:
 
 - Rain: Rain (soft), Rain (moderate), Rain (heavy), Rain (window), Rain (forest), and Thunderstorm.
 - Water: Stream and Ocean waves.
 - Outdoors: Forest morning, Summer night, and Campfire.
-- Indoors: Fireplace, Library, and Night train.
+- Indoors: Fireplace, Café, Library, and Night train.
 
 Thunder in the forest is quiet and very rare, with a usual pause of ten minutes, and thunder in the thunderstorm rests about half a minute.
+
+Café is a small local café where a few tables talk at different distances. Library is the air of the room with a page now and then and rare steps.
 
 The builder creates and edits soundscapes in a modal editor, which asks before it discards unsaved changes.
 

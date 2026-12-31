@@ -169,6 +169,10 @@ string_enum!(MusicGeneratedNoiseKind {
     Crickets => "crickets",
     Birds => "birds",
     Owl => "owl",
+    Conversation => "conversation",
+    Tableware => "tableware",
+    Footsteps => "footsteps",
+    PageTurns => "page-turns",
     Ventilation => "ventilation",
     Train => "train",
 });

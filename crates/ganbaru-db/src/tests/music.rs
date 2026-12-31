@@ -221,6 +221,8 @@ const BEYOND_WATER_VERSION: i64 = 20_261_231_061_500;
 const RECORDED_PLACES_VERSION: i64 = 20_261_231_070_500;
 /// Version that removes those recordings.
 const NO_RECORDED_PLACES_VERSION: i64 = 20_261_231_181_500;
+/// Version that adds a café, and people to the library.
+const PEOPLE_VERSION: i64 = 20_261_231_203_500;
 
 /// The layers of a seeded soundscape as `(soundscape, level, variation)`, in order.
 async fn layers_of(pool: &sqlx::SqlitePool, preset: &str) -> Vec<(String, i64, i64)> {
@@ -250,10 +252,11 @@ fn fresh_vaults_seed_layered_soundscapes_over_every_built_in_layer() {
         assert_eq!(
             presets,
             [
+                ("Café", 1350, 3),
                 ("Campfire", 1000, 3),
                 ("Fireplace", 1000, 2),
                 ("Forest morning", 1000, 3),
-                ("Library", 800, 1),
+                ("Library", 1700, 3),
                 ("Night train", 1000, 2),
                 ("Ocean waves", 700, 2),
                 ("Rain (forest)", 1576, 5),
@@ -295,7 +298,7 @@ fn fresh_vaults_seed_layered_soundscapes_over_every_built_in_layer() {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(layers, 19);
+        assert_eq!(layers, 23);
         let shared_names: Vec<String> = sqlx::query_scalar(
             "SELECT s.name FROM music_soundscapes s JOIN music_soundscape_presets p ON p.name = s.name",
         )
@@ -1097,6 +1100,117 @@ fn the_recorded_places_go_away_and_the_library_keeps_its_air() {
             .await
             .unwrap();
             assert_eq!(deletions, 2, "other devices lose the recordings too");
+        }
+    });
+}
+
+#[test]
+fn people_join_an_empty_library_and_a_cafe_without_touching_changed_soundscapes() {
+    super::block_on(async {
+        let (cafe, library) = ("preset-generated-cafe", "preset-generated-library");
+        let (air, wind) = ("generated-ventilation-noise", "generated-wind-noise");
+        let layer = |id: &str, level: i64, variation: i64| (id.to_owned(), level, variation);
+        let readers = vec![
+            layer(air, 1000, 150),
+            layer("generated-page-turns-noise", 350, 250),
+            layer("generated-footsteps-noise", 700, 250),
+        ];
+        let own =
+            "INSERT INTO music_soundscapes
+                 (id, source_kind, name, icon, availability, created_at_ms, updated_at_ms, version)
+             VALUES ('rain', 'local-loop', 'Rain', 'lucide:coffee', 'missing', 3, 4, 5);
+             INSERT INTO music_soundscape_presets (id, name, icon, created_at_ms, updated_at_ms)
+             VALUES ('own', 'Desk', 'lucide:house', 1, 1);
+             INSERT INTO music_soundscape_preset_sounds
+                 (preset_id, soundscape_id, order_key, level_milli, variation_milli, pause_seconds, sync_key)
+             VALUES ('own', 'rain', 'a0', 400, 100, 900, 'own-rain');";
+        for (changes, preset, layers, level, published) in [
+            (
+                "",
+                cafe,
+                vec![
+                    layer("generated-conversation-noise", 1000, 250),
+                    layer("generated-tableware-noise", 500, 300),
+                    layer(air, 250, 100),
+                ],
+                Some(1350),
+                5,
+            ),
+            ("", library, readers.clone(), Some(1700), 5),
+            (
+                "UPDATE music_soundscape_presets SET name = 'Archive', level_milli = 1200;",
+                library,
+                readers,
+                Some(2000),
+                5,
+            ),
+            (
+                "UPDATE music_soundscape_preset_sounds SET level_milli = 400
+                 WHERE soundscape_id = 'generated-ventilation-noise';",
+                library,
+                vec![layer(air, 400, 150)],
+                Some(800),
+                3,
+            ),
+            (
+                "INSERT INTO music_soundscape_preset_sounds
+                     (preset_id, soundscape_id, order_key, level_milli, variation_milli, sync_key)
+                 VALUES ('preset-generated-library', 'generated-wind-noise', 'c010', 700, 100, 'k');",
+                library,
+                vec![layer(air, 1000, 150), layer(wind, 700, 100)],
+                Some(800),
+                3,
+            ),
+            (
+                "DELETE FROM music_soundscape_presets WHERE id = 'preset-generated-library';",
+                library,
+                vec![],
+                None,
+                3,
+            ),
+            (own, "own", vec![layer("rain", 400, 100)], Some(500), 5),
+        ] {
+            let pool = publishing_pool_before(PEOPLE_VERSION, changes).await;
+            up_to(PEOPLE_VERSION).run(&pool).await.unwrap();
+            assert_eq!(layers_of(&pool, preset).await, layers, "{changes}");
+            let stored: Option<i64> =
+                sqlx::query_scalar("SELECT level_milli FROM music_soundscape_presets WHERE id = ?")
+                    .bind(preset)
+                    .fetch_optional(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(stored, level, "{changes}");
+            let captured: Vec<(i64, i64, i64)> = sqlx::query_as(
+                "SELECT table_id, SUM(created), SUM(deleted) FROM sync_capture
+                 GROUP BY table_id ORDER BY table_id",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                captured,
+                [(59, 4, 0), (60, 1, 0), (61, published, 0)],
+                "other devices get only the new sounds: {changes}"
+            );
+
+            sqlx::raw_sql(
+                "DELETE FROM sync_capture;
+                 DELETE FROM music_soundscapes WHERE id = 'generated-tableware-noise';",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            let removed: Vec<i64> = sqlx::query_scalar(
+                "SELECT table_id FROM sync_capture WHERE deleted = 1 ORDER BY table_id",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                removed,
+                [59, 61],
+                "the new tables still cascade and capture"
+            );
         }
     });
 }

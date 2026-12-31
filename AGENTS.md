@@ -127,7 +127,7 @@ crates/
   ganbaru-music/: Tauri-free Music context assignments per Focus phase and the Music library error shape
   ganbaru-music-library/: Tauri-free Music library persistence, queries, playlists, review, transfer, soundscapes, local media refresh and artwork, and session policy
   ganbaru-music-player/: Tauri-free desktop local media inspection and decoding worker that executes committed Music session effects, and the app sounds
-  ganbaru-soundscape-synthesis/: Tauri-free procedural soundscape layers (rain, water, wind, thunder, waves, fire, animals, rooms, a train, and noise) rendered in stereo blocks, and the natural level variation of any layer
+  ganbaru-soundscape-synthesis/: Tauri-free procedural soundscape layers (rain, water, wind, thunder, waves, fire, animals, people, rooms, a train, and noise) rendered in stereo blocks, and the natural level variation of any layer
   ganbaru-youtube-tab/: Tauri-free protocol, private endpoint file, and player state machine of the browser tabs that play YouTube and Spotify for Music
   ganbaru-navigation/: Tauri-free place search for the search tab: Unicode folding, fuzzy matching, the place index with frecency ranking, and bounded search sessions
   ganbaru-projects/: Tauri-free Projects persistence, structure, tasks, history, custom fields, dependency cascades, reordering, Calendar scheduling rows, icon files and their download, the agent roster, authorized writes, and validation

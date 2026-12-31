@@ -547,7 +547,7 @@ mod tests {
         crate::test_support::block_on(async {
             let pool = pool().await;
             let seeded = presets(&pool).await.unwrap();
-            assert_eq!(seeded.len(), 14);
+            assert_eq!(seeded.len(), 15);
             for preset in &seeded {
                 assert!(preset.id.starts_with("preset-generated-"));
                 assert!(!preset.sounds.is_empty(), "{}", preset.name);

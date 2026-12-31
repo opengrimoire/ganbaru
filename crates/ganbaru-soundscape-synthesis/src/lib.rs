@@ -4,27 +4,31 @@
 //! a mix is made of parts the listener can tell apart. Rain itself is a field of drops, whose cost does
 //! not depend on how many fall, and each surface is only the drops that land on it, written ahead one
 //! at a time. A fire, animals, and machines are likewise only themselves, without the place around
-//! them, and some of them rest between one sound and the next. People and what they handle are missing
-//! on purpose, because they do not sound real when they are computed. [`Variation`] moves the level of
-//! any layer the way weather does.
+//! them, and some of them rest between one sound and the next. People talk without any words, because
+//! words take attention away from work. [`Variation`] moves the level of any layer the way weather does.
 
 mod birds;
+mod conversation;
 mod drops;
 mod dsp;
 mod field;
 mod fire;
+mod footsteps;
 mod insects;
 mod lanes;
 mod machines;
 mod nature;
 mod noise;
+mod page_turns;
 mod pane;
 mod rain;
 mod rests;
 mod room;
 mod shower;
 mod space;
+mod speech;
 mod surfaces;
+mod tableware;
 mod thunder;
 mod variation;
 
@@ -32,15 +36,19 @@ mod variation;
 mod tests;
 
 use birds::{Birds, Owl};
+use conversation::Conversation;
 use dsp::{Random, from_decibels, soften_peak};
 use fire::Fire;
+use footsteps::Footsteps;
 use insects::Crickets;
 use machines::{Train, Ventilation};
 use nature::{Stream, Waves, Wind};
 use noise::{Noise, NoiseColor};
+use page_turns::PageTurns;
 use rain::{DistantRain, OpenRain};
 use serde::{Deserialize, Serialize};
 use surfaces::{GlassDrops, LeafDrops, PavementDrips};
+use tableware::Tableware;
 use thunder::Thunder;
 
 pub use dsp::{BLOCK_FRAMES, Block, Frame, SAMPLE_RATE};
@@ -85,12 +93,16 @@ pub enum LayerKind {
     Crickets,
     Birds,
     Owl,
+    Conversation,
+    Tableware,
+    Footsteps,
+    PageTurns,
     Ventilation,
     Train,
 }
 
 impl LayerKind {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 23] = [
         Self::White,
         Self::Pink,
         Self::Brown,
@@ -108,6 +120,10 @@ impl LayerKind {
         Self::Crickets,
         Self::Birds,
         Self::Owl,
+        Self::Conversation,
+        Self::Tableware,
+        Self::Footsteps,
+        Self::PageTurns,
         Self::Ventilation,
         Self::Train,
     ];
@@ -132,6 +148,10 @@ impl LayerKind {
             Self::Crickets => "crickets",
             Self::Birds => "birds",
             Self::Owl => "owl",
+            Self::Conversation => "conversation",
+            Self::Tableware => "tableware",
+            Self::Footsteps => "footsteps",
+            Self::PageTurns => "page-turns",
             Self::Ventilation => "ventilation",
             Self::Train => "train",
         }
@@ -153,8 +173,9 @@ impl LayerKind {
             | Self::Wind
             | Self::Waves => 0.0,
             Self::Fire => 3.0,
-            Self::Train => 4.0,
-            Self::Ventilation | Self::Owl => 5.0,
+            Self::Train | Self::Conversation | Self::PageTurns => 4.0,
+            Self::Ventilation | Self::Owl | Self::Footsteps => 5.0,
+            Self::Tableware => -4.0,
             Self::Crickets => 8.0,
             Self::Birds => 9.0,
             Self::RainWindow => 5.0,
@@ -185,6 +206,10 @@ impl LayerKind {
             Self::Crickets => Box::new(Crickets::new(random)),
             Self::Birds => Box::new(Birds::new(random)),
             Self::Owl => Box::new(Owl::new(random)),
+            Self::Conversation => Box::new(Conversation::new(random)),
+            Self::Tableware => Box::new(Tableware::new(random)),
+            Self::Footsteps => Box::new(Footsteps::new(random)),
+            Self::PageTurns => Box::new(PageTurns::new(random)),
             Self::Ventilation => Box::new(Ventilation::new(random)),
             Self::Train => Box::new(Train::new(random)),
         }

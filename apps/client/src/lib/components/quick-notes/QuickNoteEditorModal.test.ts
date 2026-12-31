@@ -593,7 +593,13 @@ describe("QuickNoteEditorModal voice", () => {
 
   it("copies the words of a recording", async () => {
     const writeText = vi.fn(async () => undefined);
-    vi.spyOn(navigator, "clipboard", "get").mockReturnValue(Object.assign(new EventTarget(), { writeText }) as Clipboard);
+    const clipboard: Clipboard = Object.assign(new EventTarget(), {
+      writeText,
+      write: async () => undefined,
+      read: async () => [],
+      readText: async () => "",
+    });
+    vi.spyOn(navigator, "clipboard", "get").mockReturnValue(clipboard);
     vi.mocked(readRecordingTranscript).mockResolvedValue(words("Comprar", "pan."));
     mountEditor({ note: { ...note, recordings: [recording] } });
     await press("Show transcription");

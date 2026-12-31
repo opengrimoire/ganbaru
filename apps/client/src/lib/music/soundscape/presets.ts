@@ -24,8 +24,6 @@ type SeededPresetName =
   | "summerNight"
   | "fireplace"
   | "campfire"
-  | "cafe"
-  | "library"
   | "nightTrain";
 
 /** Seeded soundscapes keyed by id, with their localized name and the English name they are stored under. */
@@ -42,8 +40,6 @@ const SEEDED_PRESETS: Readonly<Record<string, { name: SeededPresetName; storedNa
   "preset-generated-summer-night": { name: "summerNight", storedName: "Summer night" },
   "preset-generated-fireplace": { name: "fireplace", storedName: "Fireplace" },
   "preset-generated-campfire": { name: "campfire", storedName: "Campfire" },
-  "preset-generated-cafe": { name: "cafe", storedName: "Café" },
-  "preset-generated-library": { name: "library", storedName: "Library" },
   "preset-generated-night-train": { name: "nightTrain", storedName: "Night train" },
 };
 
@@ -54,8 +50,8 @@ export const DEFAULT_PRESET_SOUND_VARIATION = 0;
 /** Average pause a sound that comes now and then joins a preset draft with, in seconds. */
 export const DEFAULT_PRESET_SOUND_PAUSE_SECONDS = 30;
 
-/** Average pauses the editor offers, in seconds: fine steps for a near storm or a busy place, wide ones for rare sounds. */
-export const PRESET_SOUND_PAUSE_STEPS = [15, 20, 30, 45, 60, 120, 180, 240, 300, 480, 600, 900, 1200, 1800] as const;
+/** Average pauses the editor offers, in seconds: fine steps for a near storm, wide ones for rare sounds. */
+export const PRESET_SOUND_PAUSE_STEPS = [15, 30, 45, 60, 120, 180, 240, 300, 480, 600, 900, 1200, 1800] as const;
 
 /** Ends of the preset level slider, in percent of the Music volume setting. */
 export const PRESET_LEVEL_ADJUSTMENT_RANGE = { min: -100, max: 100 } as const;
@@ -100,13 +96,7 @@ export function setPresetDraftSoundVariation(sounds: readonly MusicSoundscapePre
 }
 
 /** Generated sounds that rest between one time and the next. */
-const KINDS_WITH_PAUSES: ReadonlySet<MusicGeneratedNoiseKind | null> = new Set<MusicGeneratedNoiseKind>([
-  "thunder",
-  "owl",
-  "tableware",
-  "footsteps",
-  "page-turns",
-]);
+const KINDS_WITH_PAUSES: ReadonlySet<MusicGeneratedNoiseKind | null> = new Set<MusicGeneratedNoiseKind>(["thunder", "owl"]);
 
 /** Whether a layer sounds now and then, with a pause the listener can choose, instead of all the time. */
 export function soundComesNowAndThen(definition: Pick<MusicSoundscapeDefinition, "generatedKind">): boolean {

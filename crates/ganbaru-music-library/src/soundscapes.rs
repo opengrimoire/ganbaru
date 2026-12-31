@@ -61,11 +61,9 @@ pub async fn definitions(
                     WHEN 'thunder' THEN 6 WHEN 'wind' THEN 7
                     WHEN 'stream' THEN 8 WHEN 'waves' THEN 9
                     WHEN 'birds' THEN 10 WHEN 'crickets' THEN 11 WHEN 'owl' THEN 12
-                    WHEN 'fire' THEN 13 WHEN 'conversation' THEN 14
-                    WHEN 'tableware' THEN 15 WHEN 'footsteps' THEN 16
-                    WHEN 'page-turns' THEN 17 WHEN 'ventilation' THEN 18
-                    WHEN 'train' THEN 19 WHEN 'brown' THEN 20
-                    WHEN 'pink' THEN 21 WHEN 'white' THEN 22 ELSE 23 END,
+                    WHEN 'fire' THEN 13 WHEN 'ventilation' THEN 14
+                    WHEN 'train' THEN 15 WHEN 'brown' THEN 16
+                    WHEN 'pink' THEN 17 WHEN 'white' THEN 18 ELSE 19 END,
                   lower(name), id",
     )
     .fetch_all(pool)
@@ -551,10 +549,6 @@ mod tests {
                     "Crickets",
                     "Owl",
                     "Burning wood",
-                    "Distant conversation",
-                    "Cups and plates",
-                    "Footsteps",
-                    "Page turns",
                     "Room ventilation",
                     "Train wheels",
                     "Brown noise",

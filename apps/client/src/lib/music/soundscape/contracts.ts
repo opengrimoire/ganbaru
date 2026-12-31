@@ -2,7 +2,7 @@ import { fromThousandths, toThousandths } from "$lib/music/thousandths";
 import { parseProjectIcon, serializeProjectIcon } from "$lib/projects/icons/values";
 
 export type MusicSoundscapeSourceKind = "generated-noise" | "local-loop" | "bundled-loop";
-/** Sounds the app generates, in the order lists show them: rain from light to near, weather and water, animals, fire, people, a room, a train, then plain noise from low to high. */
+/** Sounds the app generates, in the order lists show them: rain from light to near, weather and water, animals, fire, a room, a train, then plain noise from low to high. */
 export const GENERATED_SOUND_KINDS = [
   "rain-distant",
   "rain-steady",
@@ -18,10 +18,6 @@ export const GENERATED_SOUND_KINDS = [
   "crickets",
   "owl",
   "fire",
-  "conversation",
-  "tableware",
-  "footsteps",
-  "page-turns",
   "ventilation",
   "train",
   "brown",

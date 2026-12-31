@@ -65,7 +65,7 @@ describe("soundscape preset drafts", () => {
 
   it("gives a pause only to layers that rest between one sound and the next", () => {
     const resting = GENERATED_SOUND_KINDS.filter((generatedKind) => soundComesNowAndThen({ generatedKind }));
-    expect(resting).toEqual(["thunder", "owl", "tableware", "footsteps", "page-turns"]);
+    expect(resting).toEqual(["thunder", "owl"]);
     expect(soundComesNowAndThen({ generatedKind: null })).toBe(false);
   });
 
@@ -112,7 +112,6 @@ describe("soundscape preset names", () => {
   it("localizes seeded presets until the listener renames them", () => {
     expect(presetDisplayName({ id: "preset-generated-pink-noise", name: "Rain (moderate)" }, t)).toBe("translated:music.soundscape.seededName.rainModerate");
     expect(presetDisplayName({ id: "preset-generated-rain-forest", name: "Rain (forest)" }, t)).toBe("translated:music.soundscape.seededName.rainForest");
-    expect(presetDisplayName({ id: "preset-generated-library", name: "Library" }, t)).toBe("translated:music.soundscape.seededName.library");
     expect(presetDisplayName({ id: "preset-generated-pink-noise", name: "Desk rain" }, t)).toBe("Desk rain");
     expect(presetDisplayName({ id: "evening", name: "Rain (moderate)" }, t)).toBe("Rain (moderate)");
   });

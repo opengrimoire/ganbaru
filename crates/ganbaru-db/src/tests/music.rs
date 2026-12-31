@@ -223,6 +223,8 @@ const RECORDED_PLACES_VERSION: i64 = 20_261_231_070_500;
 const NO_RECORDED_PLACES_VERSION: i64 = 20_261_231_181_500;
 /// Version that adds a café, and people to the library.
 const PEOPLE_VERSION: i64 = 20_261_231_203_500;
+/// Version that removes those people, the café, and the library.
+const NO_PEOPLE_VERSION: i64 = 20_261_231_211_500;
 
 /// The layers of a seeded soundscape as `(soundscape, level, variation)`, in order.
 async fn layers_of(pool: &sqlx::SqlitePool, preset: &str) -> Vec<(String, i64, i64)> {
@@ -252,11 +254,9 @@ fn fresh_vaults_seed_layered_soundscapes_over_every_built_in_layer() {
         assert_eq!(
             presets,
             [
-                ("Café", 1350, 3),
                 ("Campfire", 1000, 3),
                 ("Fireplace", 1000, 2),
                 ("Forest morning", 1000, 3),
-                ("Library", 1700, 3),
                 ("Night train", 1000, 2),
                 ("Ocean waves", 700, 2),
                 ("Rain (forest)", 1576, 5),
@@ -298,7 +298,7 @@ fn fresh_vaults_seed_layered_soundscapes_over_every_built_in_layer() {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(layers, 23);
+        assert_eq!(layers, 19);
         let shared_names: Vec<String> = sqlx::query_scalar(
             "SELECT s.name FROM music_soundscapes s JOIN music_soundscape_presets p ON p.name = s.name",
         )
@@ -1210,6 +1210,128 @@ fn people_join_an_empty_library_and_a_cafe_without_touching_changed_soundscapes(
                 removed,
                 [59, 61],
                 "the new tables still cascade and capture"
+            );
+        }
+    });
+}
+
+#[test]
+fn the_cafe_and_the_library_go_away_with_their_people_and_the_air_stays_a_layer() {
+    super::block_on(async {
+        let (cafe, library) = ("preset-generated-cafe", "preset-generated-library");
+        let (talk, air, wind) = (
+            "generated-conversation-noise",
+            "generated-ventilation-noise",
+            "generated-wind-noise",
+        );
+        let play = |preset: &str| {
+            format!(
+                "UPDATE music_soundscape_state SET active_preset_id = '{preset}', desired_playing = 1;"
+            )
+        };
+        let add = |preset: &str, sounds: &[&str]| {
+            let rows: String = sounds
+                .iter()
+                .enumerate()
+                .map(|(index, sound)| {
+                    format!(
+                        "INSERT INTO music_soundscape_preset_sounds
+                            (preset_id, soundscape_id, order_key, level_milli, variation_milli, sync_key)
+                         VALUES ('{preset}', '{sound}', 'c01{index}', 700, 100, 'own-{sound}');"
+                    )
+                })
+                .collect();
+            rows + &play(preset)
+        };
+        let desk =
+            "INSERT INTO music_soundscape_presets (id, name, icon, created_at_ms, updated_at_ms)
+                    VALUES ('own', 'Desk', 'lucide:house', 1, 1);";
+        let only_air = "DELETE FROM music_soundscape_preset_sounds
+                        WHERE preset_id = 'preset-generated-library'
+                          AND soundscape_id <> 'generated-ventilation-noise';";
+        let layer = |id: &str, level: i64, variation: i64| (id.to_owned(), level, variation);
+        let active = |preset: &str| Some(preset.to_owned());
+        // The changes, the soundscape to look at, its layers and version afterwards, what plays, and
+        // how many soundscapes go away.
+        for (changes, preset, layers, version, state, removed) in [
+            (play(cafe), cafe, vec![], None, (None, 0), 2),
+            (play(library), library, vec![], None, (None, 0), 2),
+            (
+                only_air.to_owned() + &play(library),
+                library,
+                vec![],
+                None,
+                (None, 0),
+                2,
+            ),
+            (
+                add(cafe, &[wind]),
+                cafe,
+                vec![layer(air, 250, 100), layer(wind, 700, 100)],
+                Some(2),
+                (active(cafe), 1),
+                1,
+            ),
+            (
+                desk.to_owned() + &add("own", &[talk, air]),
+                "own",
+                vec![layer(air, 700, 100)],
+                Some(2),
+                (active("own"), 1),
+                2,
+            ),
+            (
+                desk.to_owned() + &add("own", &[talk]),
+                "own",
+                vec![],
+                Some(2),
+                (active("own"), 0),
+                2,
+            ),
+            (
+                desk.to_owned() + &add("own", &[air, wind]),
+                "own",
+                vec![layer(air, 700, 100), layer(wind, 700, 100)],
+                Some(1),
+                (active("own"), 1),
+                2,
+            ),
+        ] {
+            let pool = publishing_pool_before(NO_PEOPLE_VERSION, &changes).await;
+            up_to(NO_PEOPLE_VERSION).run(&pool).await.unwrap();
+            assert_eq!(layers_of(&pool, preset).await, layers, "{changes}");
+            let stored: Option<i64> =
+                sqlx::query_scalar("SELECT version FROM music_soundscape_presets WHERE id = ?")
+                    .bind(preset)
+                    .fetch_optional(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(stored, version, "{changes}");
+            let playing: (Option<String>, i64) = sqlx::query_as(
+                "SELECT active_preset_id, desired_playing FROM music_soundscape_state",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(playing, state, "{changes}");
+            let air_layers: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM music_soundscapes WHERE id = 'generated-ventilation-noise'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(air_layers, 1);
+            let deletions: (i64, i64) = sqlx::query_as(
+                "SELECT COALESCE(SUM(table_id = 59), 0), COALESCE(SUM(table_id = 60), 0)
+                 FROM sync_capture WHERE deleted = 1",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                deletions,
+                (4, removed),
+                "other devices lose them too: {changes}"
             );
         }
     });

@@ -1737,3 +1737,113 @@ fn upcoming_reminders_skip_past_times_and_trashed_notes_but_keep_archived_ones()
         assert_eq!(restored[0].note_id, "trashed");
     });
 }
+
+fn transcript(words: &[(&str, f64)]) -> Vec<QuickNoteTranscriptWord> {
+    let words = words
+        .iter()
+        .map(|(text, start)| {
+            serde_json::json!({ "text": text, "join": false, "start": start, "end": start + 0.5 })
+        })
+        .collect::<Vec<_>>();
+    serde_json::from_value(serde_json::Value::Array(words)).unwrap()
+}
+
+async fn age_transcripts(pool: &SqlitePool) {
+    sqlx::query(
+        "UPDATE quick_note_recording_transcripts
+         SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 days')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[test]
+fn a_transcript_keeps_its_word_times_and_a_later_one_replaces_it() {
+    block_on(async {
+        let pool = pool().await;
+        let sha256 = "a".repeat(64);
+        assert_eq!(load_transcript_from_pool(&pool, &sha256).await, Ok(None));
+
+        let first = transcript(&[("Comprar", 0.25), ("pan.", 1.5)]);
+        save_transcript_from_pool(&pool, &sha256, &first)
+            .await
+            .unwrap();
+        assert_eq!(
+            load_transcript_from_pool(&pool, &sha256).await,
+            Ok(Some(first))
+        );
+
+        save_transcript_from_pool(&pool, &sha256, &[])
+            .await
+            .unwrap();
+        assert_eq!(
+            load_transcript_from_pool(&pool, &sha256).await,
+            Ok(Some(Vec::new()))
+        );
+    });
+}
+
+#[test]
+fn transcripts_reject_bad_digests_words_and_times() {
+    block_on(async {
+        let pool = pool().await;
+        let sha256 = "a".repeat(64);
+        let long = "a".repeat(201);
+        for (digest, words) in [
+            ("../a", transcript(&[])),
+            (sha256.as_str(), transcript(&[(long.as_str(), 0.0)])),
+            (sha256.as_str(), transcript(&[("early", -1.0)])),
+            (sha256.as_str(), transcript(&[("late", 1e9)])),
+        ] {
+            assert!(
+                save_transcript_from_pool(&pool, digest, &words)
+                    .await
+                    .is_err()
+            );
+        }
+        assert_eq!(load_transcript_from_pool(&pool, &sha256).await, Ok(None));
+    });
+}
+
+#[test]
+fn a_purge_deletes_old_transcripts_of_recordings_without_a_note() {
+    block_on(async {
+        let pool = pool().await;
+        let kept = recording(1, 1_000);
+        let digest = |seed| {
+            let file = recordings::describe_recording(&webm(seed)).unwrap();
+            serde_json::to_value(file).unwrap()["sha256"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let mut with_recording = note("spoken", "");
+        with_recording.recordings = vec![kept];
+        create_from_pool(&pool, with_recording).await.unwrap();
+        for seed in [1, 2] {
+            save_transcript_from_pool(&pool, &digest(seed), &transcript(&[("hi", 0.0)]))
+                .await
+                .unwrap();
+        }
+
+        purge_expired_trash(&pool).await.unwrap();
+        assert!(
+            load_transcript_from_pool(&pool, &digest(2))
+                .await
+                .unwrap()
+                .is_some()
+        );
+
+        age_transcripts(&pool).await;
+        let purge = purge_expired_trash(&pool).await.unwrap();
+        assert_eq!(purge.purged, 0);
+        assert!(
+            load_transcript_from_pool(&pool, &digest(1))
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(load_transcript_from_pool(&pool, &digest(2)).await, Ok(None));
+    });
+}

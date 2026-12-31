@@ -1,55 +1,37 @@
 import type { DictationWord } from "$lib/dictation/types";
-import { quickNotePlainText, pasteQuickNoteRuns } from "./rich-text";
-import {
-  EMPTY_QUICK_NOTE_FORMATTING,
-  QUICK_NOTE_CHECKLIST_ITEM_MAX_CHARS,
-  type QuickNoteChecklistItem,
-  type QuickNoteTextRun,
-} from "./types";
 
 /** A silence of this many seconds after a sentence starts a new paragraph. */
 const PARAGRAPH_GAP_SECONDS = 1.5;
 
+/** A word of a transcript with what separates it from the word before it. */
+export interface TranscriptPart {
+  before: "" | " " | "\n";
+  text: string;
+}
+
+/** The words of a recording as text parts, in order, with a line break before each paragraph. */
+export function transcriptParts(words: readonly DictationWord[]): TranscriptPart[] {
+  return words.map((word, index) => {
+    const previous = words[index - 1];
+    if (previous === undefined || word.join) return { before: "", text: word.text };
+    const paragraph = word.start - previous.end >= PARAGRAPH_GAP_SECONDS && /[.!?…]["'”’»)]*$/u.test(previous.text);
+    return { before: paragraph ? "\n" : " ", text: word.text };
+  });
+}
+
 /** Joins the words of a recording into text, with one line for each paragraph. */
 export function transcriptText(words: readonly DictationWord[]): string {
-  let text = "";
-  let previousEnd = 0;
-  for (const word of words) {
-    const paragraph = word.start - previousEnd >= PARAGRAPH_GAP_SECONDS && /[.!?…]["'”’»)]*$/u.test(text);
-    text += (text === "" || word.join ? "" : paragraph ? "\n" : " ") + word.text;
-    previousEnd = word.end;
+  return transcriptParts(words).map((part) => part.before + part.text).join("").trim();
+}
+
+/** The index of the word heard at `seconds`, which stays the last one through a silence, or -1 before the first word. */
+export function transcriptWordAt(words: readonly DictationWord[], seconds: number): number {
+  let low = 0;
+  let high = words.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if ((words[middle]?.start ?? Infinity) <= seconds) low = middle + 1;
+    else high = middle;
   }
-  return text.trim();
-}
-
-/** Adds a transcript as new lines after the text of a note. */
-export function appendTranscript(runs: readonly QuickNoteTextRun[], transcript: string): QuickNoteTextRun[] {
-  const text = quickNotePlainText(runs);
-  const content = text === "" || text.endsWith("\n") ? transcript : `\n${transcript}`;
-  return pasteQuickNoteRuns(runs, { start: text.length, end: text.length }, [{ content, ...EMPTY_QUICK_NOTE_FORMATTING }]);
-}
-
-/** Cuts `line` between words into parts an item can hold. */
-function itemTexts(line: string): string[] {
-  const parts: string[] = [];
-  let rest = line;
-  while (rest.length > QUICK_NOTE_CHECKLIST_ITEM_MAX_CHARS) {
-    const space = rest.lastIndexOf(" ", QUICK_NOTE_CHECKLIST_ITEM_MAX_CHARS);
-    const cut = space > 0 ? space : QUICK_NOTE_CHECKLIST_ITEM_MAX_CHARS;
-    parts.push(rest.slice(0, cut));
-    rest = rest.slice(cut).trimStart();
-  }
-  return rest === "" ? parts : [...parts, rest];
-}
-
-/** One unchecked item for each paragraph of a transcript, placed after the unchecked items of `items`. */
-export function withTranscriptItems(
-  items: readonly QuickNoteChecklistItem[],
-  transcript: string,
-  newId: () => string,
-): QuickNoteChecklistItem[] {
-  const added = transcript.split("\n").flatMap(itemTexts).map((text) => ({ id: newId(), text, checked: false }));
-  const kept = items.filter((item) => item.checked || item.text.trim() !== "");
-  const index = kept.findLastIndex((item) => !item.checked);
-  return [...kept.slice(0, index + 1), ...added, ...kept.slice(index + 1)];
+  return low - 1;
 }

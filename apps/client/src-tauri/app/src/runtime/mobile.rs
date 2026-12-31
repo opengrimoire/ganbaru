@@ -580,6 +580,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             quick_notes::quick_notes_read_image,
             quick_notes::quick_notes_import_recording,
             quick_notes::quick_notes_read_recording,
+            quick_notes::quick_notes_recording_transcript,
+            quick_notes::quick_notes_save_recording_transcript,
             quick_notes::quick_notes_download_image,
             crate::sync::commands::sync_status,
             crate::sync::commands::sync_subscribe,

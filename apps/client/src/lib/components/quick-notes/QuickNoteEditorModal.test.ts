@@ -2,8 +2,9 @@
 
 import { flushSync, mount, unmount, type ComponentProps } from "svelte";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createQuickNote, getQuickNote, QuickNoteWriteError, updateQuickNote } from "$lib/api/quick-notes";
+import { createQuickNote, getQuickNote, QuickNoteWriteError, readQuickNoteRecording, updateQuickNote } from "$lib/api/quick-notes";
 import { startDictation, transcribeRecording } from "$lib/api/dictation";
+import { readRecordingTranscript, saveRecordingTranscript } from "$lib/api/recording-transcripts";
 import { DictationError, type DictationMessage, type DictationWord } from "$lib/dictation/types";
 import type { Drawing } from "$lib/quick-notes/drawing";
 import { getDictation } from "$lib/stores/dictation.svelte";
@@ -15,11 +16,14 @@ vi.mock("$lib/api/quick-notes", async (importOriginal) => ({
   ...await importOriginal<typeof import("$lib/api/quick-notes")>(),
   createQuickNote: vi.fn(),
   getQuickNote: vi.fn(),
+  readQuickNoteRecording: vi.fn(),
   updateQuickNote: vi.fn(),
   saveQuickNoteChecklist: vi.fn(async (_noteId: string, _base: unknown, items: unknown) => items),
 }));
 
 vi.mock("$lib/api/dictation", () => ({ startDictation: vi.fn(), transcribeRecording: vi.fn() }));
+
+vi.mock("$lib/api/recording-transcripts", () => ({ readRecordingTranscript: vi.fn(), saveRecordingTranscript: vi.fn() }));
 
 const { readDrawing } = vi.hoisted(() => ({ readDrawing: vi.fn() }));
 
@@ -542,51 +546,98 @@ describe("QuickNoteEditorModal voice", () => {
     flushSync();
   }
 
-  async function transcribe(): Promise<void> {
-    buttonWithLabel("Transcribe recording").click();
+  async function press(label: string): Promise<void> {
+    buttonWithLabel(label).click();
     await settle();
   }
 
-  it("adds the text of a recording to the body and keeps the audio", async () => {
-    vi.mocked(updateQuickNote).mockResolvedValue({ ...note, revision: 2 });
+  function transcript(): HTMLElement | null {
+    return target.querySelector(".quick-note-transcript");
+  }
+
+  /** Plays audio the test moves by hand. */
+  function stubAudio(): EventTarget & { currentTime: number } {
+    const audio = Object.assign(new EventTarget(), {
+      currentTime: 0,
+      src: "",
+      preload: "",
+      play: async () => { audio.dispatchEvent(new Event("play")); },
+      pause: () => { audio.dispatchEvent(new Event("pause")); },
+      load: () => undefined,
+      removeAttribute: () => undefined,
+    });
+    vi.stubGlobal("Audio", function Audio() { return audio; });
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:recording");
+    vi.spyOn(URL, "revokeObjectURL").mockReturnValue(undefined);
+    return audio;
+  }
+
+  beforeEach(() => {
+    vi.mocked(readRecordingTranscript).mockResolvedValue(null);
+    vi.mocked(saveRecordingTranscript).mockResolvedValue(undefined);
+  });
+
+  it("shows and hides the words of a recording below it and leaves the text of the note alone", async () => {
     vi.mocked(transcribeRecording).mockResolvedValue(words("Comprar", "pan."));
     mountEditor({ note: { ...note, recordings: [recording], runs: [{ content: "Hoy", bold: false, italic: false, underline: false }] } });
-    await transcribe();
+    expect(transcribeRecording).not.toHaveBeenCalled();
+    await press("Show transcription");
     expect(vi.mocked(transcribeRecording).mock.calls[0]?.slice(0, 2)).toEqual([recording, ["en", "es", "it", "pt"]]);
-    expect(body().textContent?.replaceAll("\n", "|")).toContain("Comprar pan.");
-    expect(buttonWithLabel("Play recording")).toBeTruthy();
-    buttonWithLabel("Undo editing").click();
-    await settle();
+    expect(saveRecordingTranscript).toHaveBeenCalledWith(recording.sha256, words("Comprar", "pan."));
+    expect(transcript()?.textContent).toBe("Comprar pan.");
     expect(body().textContent).not.toContain("Comprar");
+
+    await press("Hide transcription");
+    expect(transcript()).toBeNull();
   });
 
-  it("adds the text of a recording to a checklist as an item", async () => {
-    vi.mocked(transcribeRecording).mockResolvedValue(words("Pan."));
-    mountEditor({ note: { ...note, recordings: [recording], checklist: [{ id: "a", text: "Leche", checked: false }] } });
-    await transcribe();
-    expect([...document.querySelectorAll<HTMLTextAreaElement>("[data-checklist-item] textarea")].map((item) => item.value)).toEqual(["Leche", "Pan."]);
-  });
-
-  it("stops a transcription, and offers another try after a failure", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    let signal: AbortSignal | undefined;
-    vi.mocked(transcribeRecording).mockImplementationOnce((_recording, _languages, _progress, control) => {
-      signal = control;
-      return new Promise(() => undefined);
-    });
+  it("copies the words of a recording", async () => {
+    const writeText = vi.fn(async () => undefined);
+    vi.spyOn(navigator, "clipboard", "get").mockReturnValue(Object.assign(new EventTarget(), { writeText }) as Clipboard);
+    vi.mocked(readRecordingTranscript).mockResolvedValue(words("Comprar", "pan."));
     mountEditor({ note: { ...note, recordings: [recording] } });
-    await transcribe();
-    buttonWithLabel("Stop transcribing").click();
-    flushSync();
-    expect(signal?.aborted).toBe(true);
+    await press("Show transcription");
+    expect(transcribeRecording).not.toHaveBeenCalled();
+    await press("Copy transcription");
+    expect(writeText).toHaveBeenCalledWith("Comprar pan.");
+  });
 
+  it("shows the words of a recording in a note in Trash", async () => {
+    vi.mocked(readRecordingTranscript).mockResolvedValue(words("Hola."));
+    mountEditor({ note: { ...note, trashedAt: "2026-11-21T10:00:00.000Z", recordings: [recording] } });
+    await press("Show transcription");
+    expect(transcript()?.textContent).toBe("Hola.");
+  });
+
+  it("says that a recording has no speech, and offers another try after a failure", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
     vi.mocked(transcribeRecording).mockRejectedValueOnce(new DictationError("failed", "broken"));
-    await transcribe();
+    mountEditor({ note: { ...note, recordings: [recording] } });
+    await press("Show transcription");
     expect(target.textContent).toContain("This recording could not be transcribed");
-    vi.mocked(transcribeRecording).mockResolvedValueOnce(words("Hola."));
-    buttonWithLabel("Retry").click();
+    vi.mocked(transcribeRecording).mockResolvedValueOnce([]);
+    await press("Retry");
+    expect(target.textContent).toContain("No speech was heard in this recording");
+  });
+
+  it("marks the word being said and plays from a pressed word", async () => {
+    const audio = stubAudio();
+    vi.mocked(readQuickNoteRecording).mockResolvedValue(new ArrayBuffer(4));
+    vi.mocked(readRecordingTranscript).mockResolvedValue(words("Uno", "dos", "tres."));
+    mountEditor({ note: { ...note, recordings: [recording] } });
+    await press("Show transcription");
+    const marked = (): (string | null)[] =>
+      [...target.querySelectorAll(".quick-note-transcript [data-current]")].map((word) => word.textContent);
+    expect(marked()).toEqual([]);
+
+    target.querySelector<HTMLElement>('[data-word="1"]')?.click();
     await settle();
-    expect(body().textContent).toContain("Hola.");
+    expect(audio.currentTime).toBe(0.4);
+    expect(marked()).toEqual(["dos"]);
+
+    audio.currentTime = 0.9;
+    await press("Pause recording");
+    expect(marked()).toEqual(["tres."]);
   });
 
   it("dictates into a new item of a checklist and stops on Escape before the note closes", async () => {

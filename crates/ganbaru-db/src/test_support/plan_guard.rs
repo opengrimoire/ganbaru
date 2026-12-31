@@ -287,6 +287,7 @@ pub const GROWING_TABLES: &[&str] = &[
     "projects",
     "quick_note_checklist_items",
     "quick_note_images",
+    "quick_note_recording_transcripts",
     "quick_note_recordings",
     "quick_note_reminders",
     "quick_note_tags",

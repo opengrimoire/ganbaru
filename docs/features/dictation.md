@@ -85,12 +85,14 @@ Ganbaru is the input method of the session during such a dictation, and gives th
 
 ## Transcribing a recording
 
-A recording in a Quick note has a transcribe action. It finds the spoken language from the start of the recording.
+Ganbaru transcribes a new recording of a Quick note as soon as it is saved. It finds the spoken language from the start of the recording.
 
-- The text goes to the end of the body, or to the end of the checklist as new items. One Undo removes it.
-- The recording always stays, because the recognizer can miss words.
-- The row shows the progress and a stop action. A failure shows its reason and a retry.
-- One transcription runs at a time in the app. A second one stops the first.
+- A button on the recording shows the transcription below it, with a copy action, and hides it again. The text of the note never changes.
+- During playback, the word being said is marked. A press on a word plays the recording from there.
+- An open transcription in progress shows how far it is. A failure shows its reason and a retry.
+- A recording without a transcription, such as one that arrived from another device, gets one when the user opens it.
+- One recording is transcribed at a time. A recording that the user waits for goes before the others.
+- The work goes on after the note closes. Deleting the recording stops it.
 
 ## Privacy
 

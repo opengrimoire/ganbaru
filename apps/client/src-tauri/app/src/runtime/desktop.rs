@@ -1107,6 +1107,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             quick_notes::quick_notes_read_image,
             quick_notes::quick_notes_import_recording,
             quick_notes::quick_notes_read_recording,
+            quick_notes::quick_notes_recording_transcript,
+            quick_notes::quick_notes_save_recording_transcript,
             #[cfg(target_os = "linux")]
             quick_notes::quick_notes_recording_cancel,
             #[cfg(target_os = "linux")]

@@ -12,9 +12,10 @@ use crate::domains::quick_notes::{
     MAX_RUNS, SHA256_HEX_CHARS,
 };
 use crate::manifest::{
-    Collation, ColumnSpec, ColumnType, Deletion, DomainManifest, DomainTrigger, GroupSpec,
-    GroupStorage, LocalColumn, MergeKind, OnDelete, OwnedBound, OwnedCodec, OwnedOrder, OwnedTable,
-    ReferenceColumn, Resolution, RowKeyRule, TableIdRange, TableSpec, TriggerPolicy, group_id,
+    Collation, ColumnSpec, ColumnType, Deletion, DeviceTable, DomainManifest, DomainTrigger,
+    GroupSpec, GroupStorage, LocalColumn, MergeKind, OnDelete, OwnedBound, OwnedCodec, OwnedOrder,
+    OwnedTable, ReferenceColumn, Resolution, RowKeyRule, TableIdRange, TableSpec, TriggerPolicy,
+    group_id,
 };
 
 /// Domain name for Quick notes.
@@ -605,7 +606,12 @@ pub const DOMAIN: DomainManifest = DomainManifest {
     table_ids: TableIdRange { first: 1, last: 15 },
     tables: &[TAGS, NOTES, ITEMS, REMINDERS],
     derived: &["quick_notes_search_fts", "quick_notes_search_rows"],
-    local: &[],
+    local: &[DeviceTable {
+        name: "quick_note_recording_transcripts",
+        seed: None,
+        triggers: &[],
+        assets: &[],
+    }],
     engine: &[],
     assets: &[IMAGES_CLASS, RECORDINGS_CLASS],
 };

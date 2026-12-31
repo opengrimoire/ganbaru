@@ -9,7 +9,7 @@
   import Heading1 from "@lucide/svelte/icons/heading-1";
   import Heading2 from "@lucide/svelte/icons/heading-2";
   import Brush from "@lucide/svelte/icons/brush";
-  import AudioLines from "@lucide/svelte/icons/audio-lines";
+  import FileVolume from "@lucide/svelte/icons/file-volume";
   import ImagePlus from "@lucide/svelte/icons/image-plus";
   import Italic from "@lucide/svelte/icons/italic";
   import ListChecks from "@lucide/svelte/icons/list-checks";
@@ -137,9 +137,9 @@
   import DictationControl from "$lib/components/dictation/DictationControl.svelte";
   import DictationPill from "$lib/components/dictation/DictationPill.svelte";
   import { dictationTargetOf } from "$lib/dictation/page";
-  import { appendTranscript, withTranscriptItems } from "$lib/quick-notes/transcript";
   import { getDictation } from "$lib/stores/dictation.svelte";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
+  import { getRecordingTranscripts } from "$lib/stores/recording-transcripts.svelte";
   import type { Theme } from "$lib/themes";
   import QuickNoteAddSheet from "./QuickNoteAddSheet.svelte";
   import QuickNoteBackgroundArt from "./QuickNoteBackgroundArt.svelte";
@@ -620,8 +620,6 @@
       before?: QuickNoteHistorySnapshot;
       historyKind?: QuickNoteHistoryKind;
       typingFormatting?: QuickNoteFormatting;
-      /** Leaves the caret where the person has it, also in another field. */
-      background?: boolean;
     } = {},
   ): Promise<void> {
     if (!quickNoteBodyWithinLimit(nextRuns)) {
@@ -652,7 +650,6 @@
     typingFormatting = nextFormatting;
     pendingHeading = null;
     markDirty();
-    if (options.background && document.activeElement !== editor) return;
     await restoreEditorSelection(nextSelection);
   }
 
@@ -1070,7 +1067,10 @@
     recorderOpen = true;
   }
 
-  /** Adds a saved recording at the end of the note; a recording the note already holds is not added twice. */
+  /**
+   * Adds a saved recording at the end of the note and recognizes its words; a recording the note already holds is not
+   * added twice.
+   */
   function finishRecording(recording: QuickNoteRecording | null): void {
     recorderOpen = false;
     if (!recording || readOnly) return;
@@ -1080,26 +1080,7 @@
       return;
     }
     updateRecordings([...recordings, recording]);
-  }
-
-  /**
-   * Adds the text of a recording at the end of the note: as items when the note shows only a checklist, unless they
-   * do not fit, and as text otherwise.
-   */
-  async function addTranscript(transcript: string): Promise<void> {
-    if (composing && editor) {
-      const composed = editor;
-      await new Promise<void>((resolve) => { composed.addEventListener("compositionend", () => resolve(), { once: true }); });
-    }
-    if (readOnly) return;
-    if (bodyHidden) {
-      const items = withTranscriptItems(checklist, transcript, () => crypto.randomUUID());
-      if (items.length <= QUICK_NOTE_CHECKLIST_LIMIT) {
-        updateChecklist(items);
-        return;
-      }
-    }
-    await applyRuns(appendTranscript(runs, transcript), selection, { before: snapshot(), historyKind: "paste", background: true });
+    getRecordingTranscripts().request(recording);
   }
 
   /** The text a dictation starts in: the one with the focus, or a new item in a checklist. */
@@ -1113,6 +1094,7 @@
     const recording = recordings[index];
     if (!recording) return;
     updateRecordings(recordings.filter((_, current) => current !== index));
+    getRecordingTranscripts().stop(recording.sha256);
     recordingNotice = { kind: "removed", recording, index };
   }
 
@@ -1124,6 +1106,7 @@
     const next = [...recordings];
     next.splice(Math.min(index, next.length), 0, recording);
     updateRecordings(next.slice(0, QUICK_NOTE_RECORDING_LIMIT));
+    getRecordingTranscripts().request(recording);
   }
 
   /** Opens an image tile: a drawing opens in the drawing editor unless the note is read-only, other images in the viewer. */
@@ -1728,7 +1711,6 @@
                     {recording}
                     {mobileLayout}
                     label={t("quickNotes.recordings.recording", index + 1, recordings.length)}
-                    onTranscript={readOnly ? undefined : (text) => void addTranscript(text)}
                     onRemove={readOnly ? undefined : () => removeRecording(index)}
                   />
                 {/each}
@@ -1876,7 +1858,7 @@
           <button class={toolbarButton} type="button" aria-label={t("quickNotes.images.add")} title={t("quickNotes.images.add")} onclick={addImages}><ImagePlus class="size-4" strokeWidth={1.5} /></button>
           <button class={toolbarButton} type="button" aria-label={t("quickNotes.drawing.addLabel")} title={t("quickNotes.drawing.addLabel")} onclick={addDrawing}><Brush class="size-4" strokeWidth={1.5} /></button>
           {@render dictationButton(`${toolbarButton} aria-pressed:bg-current/10`, true)}
-          <button class={toolbarButton} type="button" aria-label={t("quickNotes.recordings.addLabel")} title={t("quickNotes.recordings.addLabel")} onclick={addRecording}><AudioLines class="size-4" strokeWidth={1.5} /></button>
+          <button class={toolbarButton} type="button" aria-label={t("quickNotes.recordings.addLabel")} title={t("quickNotes.recordings.addLabel")} onclick={addRecording}><FileVolume class="size-4" strokeWidth={1.5} /></button>
           {@render checklistButton(toolbarButton)}
           {@render archiveButton(toolbarButton)}
           {@render moreActions(toolbarButton)}

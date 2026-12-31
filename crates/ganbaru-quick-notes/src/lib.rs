@@ -22,6 +22,7 @@ mod order;
 pub mod recordings;
 mod reminders;
 pub mod tags;
+mod transcripts;
 pub mod vault_files;
 
 use checklist::{Checklist, load_checklists};
@@ -43,6 +44,9 @@ pub use reminders::{
     list_upcoming_reminders_from_pool, remove_reminder_from_pool,
 };
 pub use tags::{QuickNoteTagError, QuickNoteTagRead, QuickNoteTagReorder, QuickNoteTagWrite};
+pub use transcripts::{
+    QuickNoteTranscriptWord, load_transcript_from_pool, save_transcript_from_pool,
+};
 
 const DEFAULT_PAGE_SIZE: i64 = 60;
 /// The largest page, which lets a view reload every note it has loaded in one request.
@@ -519,7 +523,8 @@ pub struct QuickNotesTrashPurge {
     pub next_purge_at: Option<String>,
 }
 
-/// Deletes trash past its retention and reports when the oldest remaining trash expires.
+/// Deletes trash past its retention, with transcripts that no recording needs any more, and reports
+/// when the oldest remaining trash expires.
 pub async fn purge_expired_trash(pool: &SqlitePool) -> Result<QuickNotesTrashPurge, String> {
     let purged = sqlx::query(
         "DELETE FROM quick_notes
@@ -539,6 +544,7 @@ pub async fn purge_expired_trash(pool: &SqlitePool) -> Result<QuickNotesTrashPur
     .fetch_one(pool)
     .await
     .map_err(|error| format!("load next quick notes trash expiry: {error}"))?;
+    transcripts::delete_unreferenced(pool).await?;
     Ok(QuickNotesTrashPurge {
         purged,
         next_purge_at,

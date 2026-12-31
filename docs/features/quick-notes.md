@@ -127,7 +127,7 @@ A note holds up to 10 voice recordings. Each lasts at most 30 minutes and holds 
 
 The microphone is used only while the recorder is open. Android asks for its permission at the first recording, and Windows shows its own prompt. Linux records natively through GStreamer, because WebKitGTK writes empty recordings on common distributions. Every platform removes low rumble and steady background noise.
 
-A recording can become text on the device, and the user can dictate into a note. See [Dictation](dictation.md).
+Each recording gets a transcription on the device, and the user can dictate into a note. See [Dictation](dictation.md).
 
 ## Reminders
 
@@ -167,7 +167,7 @@ Quick notes and their tags are editable on every device, online or offline. Chan
 
 ## Data ownership
 
-All Quick notes data is SQLite-canonical, apart from image and recording bytes. Those bytes are content-addressed files under the vault's `assets/quick-notes/images/` and `assets/quick-notes/recordings/`. Every read verifies a file against its name.
+All Quick notes data is SQLite-canonical, apart from image and recording bytes. Those bytes are content-addressed files under the vault's `assets/quick-notes/images/` and `assets/quick-notes/recordings/`. Every read verifies a file against its name. Transcriptions of recordings are derived from the audio, so each device keeps its own and they do not sync.
 
 Quick notes creates no Markdown files and does not take part in Notes search, history, backlinks, exports, or collaboration.
 

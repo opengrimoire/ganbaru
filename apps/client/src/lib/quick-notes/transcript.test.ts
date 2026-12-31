@@ -1,16 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { DictationWord } from "$lib/dictation/types";
-import { quickNotePlainText } from "./rich-text";
-import { appendTranscript, transcriptText, withTranscriptItems } from "./transcript";
-import { EMPTY_QUICK_NOTE_FORMATTING, QUICK_NOTE_CHECKLIST_ITEM_MAX_CHARS, type QuickNoteTextRun } from "./types";
+import { transcriptParts, transcriptText, transcriptWordAt } from "./transcript";
 
 function word(text: string, start: number, join = false): DictationWord {
   return { text, join, start, end: start + 0.3 };
-}
-
-function ids(): () => string {
-  let next = 0;
-  return () => `new-${++next}`;
 }
 
 describe("transcriptText", () => {
@@ -30,40 +23,25 @@ describe("transcriptText", () => {
   });
 });
 
-describe("appendTranscript", () => {
-  it("adds the text on its own line and keeps the formatting before it", () => {
-    const runs: QuickNoteTextRun[] = [{ content: "Plan", ...EMPTY_QUICK_NOTE_FORMATTING, heading: 1 }];
-    const next = appendTranscript(runs, "Call Ana.");
-    expect(quickNotePlainText(next)).toBe("Plan\nCall Ana.");
-    expect(next.find((run) => run.content.includes("Plan"))?.heading).toBe(1);
-    expect(next.find((run) => run.content.includes("Call"))?.heading ?? 0).toBe(0);
-  });
-
-  it("adds no empty line to an empty note or after a line break", () => {
-    expect(quickNotePlainText(appendTranscript([], "Hi."))).toBe("Hi.");
-    expect(quickNotePlainText(appendTranscript([{ content: "A\n", ...EMPTY_QUICK_NOTE_FORMATTING }], "Hi."))).toBe("A\nHi.");
+describe("transcriptParts", () => {
+  it("keeps one part for each word, so a part and its times share an index", () => {
+    expect(transcriptParts([word("你", 0), word("好。", 0.3, true), word("Hi", 4)])).toEqual([
+      { before: "", text: "你" },
+      { before: "", text: "好。" },
+      { before: " ", text: "Hi" },
+    ]);
   });
 });
 
-describe("withTranscriptItems", () => {
-  it("adds paragraphs after the unchecked items in place of empty ones", () => {
-    const items = [
-      { id: "a", text: "Milk", checked: false },
-      { id: "b", text: "", checked: false },
-      { id: "c", text: "Eggs", checked: true },
-    ];
-    expect(withTranscriptItems(items, "Bread.\nRice.", ids())).toEqual([
-      items[0],
-      { id: "new-1", text: "Bread.", checked: false },
-      { id: "new-2", text: "Rice.", checked: false },
-      items[2],
-    ]);
+describe("transcriptWordAt", () => {
+  const words = [word("One", 1), word("two", 2), word("three", 5)];
+
+  it("finds the word being said and keeps it through a silence", () => {
+    expect([1, 1.9, 2, 4.9, 5, 60].map((seconds) => transcriptWordAt(words, seconds))).toEqual([0, 0, 1, 1, 2, 2]);
   });
 
-  it("cuts a paragraph too long for one item between words", () => {
-    const texts = withTranscriptItems([], "word ".repeat(700).trim(), ids()).map((item) => item.text);
-    expect(texts).toHaveLength(2);
-    expect(texts.every((text) => text.length <= QUICK_NOTE_CHECKLIST_ITEM_MAX_CHARS)).toBe(true);
-    expect(texts.join(" ")).toBe("word ".repeat(700).trim());
+  it("finds no word before the first one", () => {
+    expect(transcriptWordAt(words, 0.9)).toBe(-1);
+    expect(transcriptWordAt([], 3)).toBe(-1);
   });
 });

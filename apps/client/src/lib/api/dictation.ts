@@ -25,7 +25,8 @@ function finiteNumber(value: unknown, label: string): number {
   return value;
 }
 
-function words(value: unknown, label: string): DictationWord[] {
+/** Validates recognized words with their times. */
+export function mapDictationWords(value: unknown, label: string): DictationWord[] {
   if (!Array.isArray(value)) throw new Error(`${label} must be an array`);
   return value.map((entry: unknown, index) => {
     const row = record(entry, `${label}[${index}]`);
@@ -52,8 +53,8 @@ export function mapDictationMessage(value: unknown): DictationMessage {
     case "text":
       return {
         kind: "text",
-        committed: words(row.committed, "dictation message.committed"),
-        pending: words(row.pending, "dictation message.pending"),
+        committed: mapDictationWords(row.committed, "dictation message.committed"),
+        pending: mapDictationWords(row.pending, "dictation message.pending"),
       };
     case "language":
       if (!isDictationLanguage(row.language)) throw new Error("dictation message.language is invalid");

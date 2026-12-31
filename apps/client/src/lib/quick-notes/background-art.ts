@@ -670,77 +670,165 @@ const stillLife = [
   { outlines: TULIPS.map((tulip) => placedOutline(tulip, TULIP_PETAL)), behind: 0.145, painted: 0.245 },
 ] as const;
 
-/** Half the width of the market bag in the groceries scene at its mouth and belly, and how far down its belly is. */
-const BAG_MOUTH_REACH = 68;
-const BAG_BELLY_REACH = 105;
-const BAG_BELLY = 88;
-
-/** The net bag of the groceries scene, which hangs from its mouth to a wide belly and settles on the table. */
-const BAG: RoundVessel = {
-  mouth: [260, 141],
-  height: 134,
-  tilt: 0.09,
-  reachAt: (down) => down < BAG_BELLY
-    ? eased(BAG_MOUTH_REACH, BAG_BELLY_REACH, down / BAG_BELLY)
-    : BAG_BELLY_REACH * (1 - ((down - BAG_BELLY) / 48) ** 2.6) ** (1 / 2.6),
+/**
+ * Cursive letters on a baseline at y = 0, as the width of the letter and the guide points of its line. A letter
+ * starts where the one before it ends, so a word is one line of the pen.
+ */
+const CURSIVE_LETTERS: Readonly<Record<string, readonly [width: number, line: string]>> = {
+  a: [14, "4,-9 10,-12 5,-13 1,-6 4,2 10,-6 11,-14 10,-2 13,1"],
+  b: [13, "4,-9 9,-24 5,-29 3,-8 4,2 10,0 9,-12 8,-10 13,-10"],
+  c: [11, "4,-8 10,-12 6,-14 1,-6 4,2 10,0"],
+  d: [14, "4,-9 10,-12 5,-13 1,-6 4,2 10,-6 12,-27 11,-27 10,-2 14,1"],
+  e: [10, "3,-3 9,-8 7,-14 2,-10 3,1 9,0"],
+  f: [11, "4,-9 9,-24 5,-29 4,-8 4,12 8,14 7,1 12,-1"],
+  g: [13, "4,-9 10,-12 5,-13 1,-6 4,2 10,-6 11,-14 10,2 8,14 3,14 6,4 13,-1"],
+  h: [14, "4,-9 9,-24 5,-29 3,-10 3,1 3,1 6,-12 11,-14 10,-1 14,1"],
+  i: [8, "4,-8 5,-13 4,-1 8,1"],
+  l: [9, "4,-8 10,-24 5,-29 3,-12 4,1 9,0"],
+  m: [19, "2,-11 4,-13 4,1 4,1 6,-12 10,-14 10,1 10,1 12,-12 16,-14 15,-1 19,1"],
+  n: [13, "2,-11 4,-13 4,1 4,1 6,-12 11,-14 10,-1 13,1"],
+  o: [13, "5,-9 9,-13 4,-14 1,-5 5,2 10,-4 8,-14 8,-11 13,-10"],
+  p: [14, "3,-9 5,-15 4,0 3,15 3,15 5,-8 10,-14 12,-5 7,2 6,0 13,1"],
+  r: [13, "3,-9 5,-15 7,-12 11,-13 9,-3 13,1"],
+  s: [11, "3,-6 6,-15 6,-15 10,-5 6,2 1,-1 6,1 11,-1"],
+  t: [9, "4,-10 6,-22 6,-22 4,-1 9,1"],
+  u: [15, "3,-10 5,-13 4,0 9,2 11,-13 11,-13 11,-1 15,1"],
+  v: [15, "3,-10 5,-13 6,0 8,1 12,-13 11,-12 15,-10"],
+  w: [20, "3,-10 5,-13 4,0 8,1 10,-12 10,-12 10,0 14,1 17,-13 16,-12 20,-10"],
+  y: [13, "3,-10 5,-13 4,0 9,1 11,-13 11,-13 10,0 8,14 3,14 6,4 13,-1"],
+  C: [16, "13,-20 11,-28 1,-20 0,-1 8,3 15,-1"],
+  I: [12, "-1,-17 4,-28 10,-26 7,-5 2,3 -3,-3"],
+  S: [15, "13,-21 9,-29 2,-24 5,-15 12,-8 8,2 -1,0"],
 };
+/** The marks that the pen adds to a letter, or writes in place of one, after lifting. */
+const CURSIVE_MARKS: Readonly<Record<string, readonly Point[]>> = {
+  i: [[6.5, -19], [7, -19.6]],
+  t: [[0.5, -15], [10, -16.5]],
+  ",": [[3, -1], [1.5, 4]],
+  ".": [[3, -0.5], [3.5, 0]],
+};
+const CURSIVE_MARK_WIDTH = 5;
+const CURSIVE_SPACE = 11;
+const CURSIVE_SLANT = 0.28;
 
-/** The tone of the bag where nothing in it shows, which also parts the groceries from each other. */
-const BAG_TONE = 0.1;
+/** The opening of Moby-Dick, whose narrator takes to the sea: the sea of the writing scene is made of it. */
+const SEA_TEXT = "Call me Ishmael. Some years ago, never mind how long precisely, having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world.";
 
-/** How many meshes the net has from its front to its side, how far its strings turn on their way down, and their points. */
-const NET_MESHES = 4;
-const NET_TWIST = 1.2;
-const NET_STRING_STEPS = 14;
-
-/** The strings of the net over the visible side of the bag, which wind down it both ways. */
-function netStrings(): string {
-  const side = Math.PI / 2;
-  const mesh = side / NET_MESHES;
-  let strings = "";
-  for (let start = -side - Math.floor(NET_TWIST / mesh) * mesh; start < side - mesh / 2; start += mesh) {
-    const from = Math.max(0, (-side - start) / NET_TWIST);
-    const to = Math.min(1, (side - start) / NET_TWIST);
-    for (const winding of [-1, 1]) {
-      strings += smoothLine(Array.from({ length: NET_STRING_STEPS + 1 }, (_, step) => {
-        const way = from + (to - from) * step / NET_STRING_STEPS;
-        return onVessel(BAG, winding * (start + NET_TWIST * way), BAG.height * way);
-      }));
+/** Lines of the pen for `text`, which starts at x = 0, and its width with the space after it. */
+function cursive(text: string): { width: number; strokes: ChalkStroke[] } {
+  const strokes: ChalkStroke[] = [];
+  let width = 0;
+  for (const word of text.split(" ")) {
+    let line: Point[] = [[width, 0]];
+    for (const sign of word) {
+      const mark = CURSIVE_MARKS[sign]?.map(([x, y]): Point => [width + x, y]);
+      if (mark) strokes.push({ points: mark, curved: false });
+      const letter = CURSIVE_LETTERS[sign];
+      if (!letter) {
+        width += CURSIVE_MARK_WIDTH;
+        continue;
+      }
+      const start = width;
+      const points = letter[1].split(" ").map((point): Point => {
+        const [x, y] = point.split(",").map(Number);
+        return [start + x, y];
+      });
+      const capital = sign !== sign.toLowerCase();
+      line = capital ? points : [...line, ...points];
+      width += letter[0];
+      // The last stroke of these capitals ends on the left, so the next letter starts a new line.
+      if (sign === "I" || sign === "S") {
+        strokes.push({ points: line, curved: true });
+        line = [[width - 1, 0]];
+      }
     }
+    if (line.length > 1) strokes.push({ points: line, curved: true });
+    width += CURSIVE_SPACE;
   }
-  return strings;
+  return { width, strokes };
 }
 
-const APPLE: readonly Point[] = [
-  [0, -20], [0, -20], [12, -27], [27, -20], [28, 2], [17, 24], [6, 26],
-  [0, 23], [-6, 26], [-17, 24], [-28, 2], [-27, -20], [-12, -27],
-];
-const PEAR: readonly Point[] = [
-  [0, -38], [10, -36], [13, -20], [17, -8], [28, 6], [27, 24], [12, 32],
-  [-12, 32], [-27, 24], [-28, 6], [-17, -8], [-13, -20], [-10, -36],
-];
-const LEMON: readonly Point[] = [
-  [-34, 0], [-28, -6], [-18, -20], [0, -25], [18, -20], [28, -6],
-  [34, 0], [28, 6], [18, 20], [0, 25], [-18, 20], [-28, 6],
-];
-const ORANGE: readonly Point[] = [[0, -31], [22, -22], [31, 0], [22, 22], [0, 31], [-22, 22], [-31, 0], [-22, -22]];
-const AUBERGINE: readonly Point[] = [
-  [-8, -46], [8, -46], [17, -26], [25, 2], [26, 30], [12, 46], [-12, 46], [-26, 30], [-25, 2], [-17, -26],
-];
+/** A line of waves in the writing scene: its middle height, how high it swells, and where its crests are. */
+interface Swell {
+  level: number;
+  height: number;
+  length: number;
+  shift: number;
+}
 
-/** The groceries inside the net bag from back to front. */
-const GROCERIES: readonly (Placement & { outline: readonly Point[]; tone: number })[] = [
-  { outline: LEMON, x: 209, y: 182, lean: -42, size: 0.92, tone: 0.15 },
-  { outline: ORANGE, x: 312, y: 181, lean: 0, size: 0.88, tone: 0.17 },
-  { outline: PEAR, x: 187, y: 226, lean: 10, size: 0.9, tone: 0.2 },
-  { outline: PEAR, x: 333, y: 226, lean: -10, size: 0.9, tone: 0.15 },
-  { outline: AUBERGINE, x: 260, y: 208, lean: 82, size: 0.98, tone: 0.23 },
-  { outline: ORANGE, x: 225, y: 247, lean: 0, size: 0.82, tone: 0.16 },
-  { outline: LEMON, x: 272, y: 252, lean: 10, size: 0.86, tone: 0.2 },
-  { outline: ORANGE, x: 314, y: 249, lean: 0, size: 0.72, tone: 0.17 },
-];
+const SEA_SWELLS = {
+  far: { level: 187, height: 5, length: 72, shift: -90 },
+  middle: { level: 215, height: 5.5, length: 78, shift: -112 },
+  near: { level: 247, height: 6, length: 86, shift: -152 },
+} as const satisfies Record<string, Swell>;
+const SEA_STEP = 20;
+/** How far left the sea carries words, which covers any note but a very wide single line. */
+const SEA_WORDS_LEFT = -3000;
 
-const bagRim = smoothLine(Array.from({ length: VESSEL_RING_STEPS + 1 }, (_, step) => onVessel(BAG, Math.PI * (step / VESSEL_RING_STEPS - 0.5), 1)));
+function swellAt({ level, height, length, shift }: Swell, x: number): number {
+  const way = (x + shift) / length;
+  return level - height * (Math.sin(way) + 0.35 * Math.sin(2.3 * way + 1));
+}
+
+/** The water under a line of waves, across the whole width. */
+function seaWater(swell: Swell): string {
+  const count = Math.ceil((RIGHT - FAR_LEFT) / SEA_STEP) + 2;
+  const crest = Array.from({ length: count }, (_, index): Point => {
+    const x = FAR_LEFT + index * SEA_STEP;
+    return [x, swellAt(swell, x)];
+  });
+  return `${smoothLine(crest)}V${BOTTOM + 4}H${FAR_LEFT}Z`;
+}
+
+/** The same line as `smoothLine` in steps from point to point, which keeps the path of a long text short. */
+function penLine(points: readonly Point[]): string {
+  let [atX, atY] = points[0].map((value) => Math.round(value * 10));
+  let path = `M${atX / 10} ${atY / 10}`;
+  for (let index = 1; index < points.length - 1; index++) {
+    const [x, y] = points[index];
+    const [nextX, nextY] = points[index + 1];
+    const last = index === points.length - 2;
+    const endX = Math.round((last ? nextX : (x + nextX) / 2) * 10);
+    const endY = Math.round((last ? nextY : (y + nextY) / 2) * 10);
+    path += `q${[Math.round(x * 10) - atX, Math.round(y * 10) - atY, endX - atX, endY - atY].map((step) => step / 10).join(" ").replaceAll(" -", "-")}`;
+    [atX, atY] = [endX, endY];
+  }
+  return path;
+}
+
+/** The text of the sea as it rides a line of waves `depth` under its crest, with the phrase `phrase` at `x`. */
+function seaWords(swell: Swell, phrase: string, x: number, size: number, depth: number): string {
+  const { width, strokes } = cursive(SEA_TEXT);
+  const lead = cursive(SEA_TEXT.slice(0, SEA_TEXT.indexOf(phrase))).width - CURSIVE_SPACE;
+  let path = "";
+  for (let left = x - lead * size + width * size; left > SEA_WORDS_LEFT - width * size; left -= width * size) {
+    for (const { points, curved } of strokes) {
+      const start = left + points[0][0] * size;
+      if (start > RIGHT + 10 || start < SEA_WORDS_LEFT) continue;
+      const placed = points.map(([along, up]): Point => {
+        const at = left + along * size;
+        const slope = (swellAt(swell, at + 1) - swellAt(swell, at - 1)) / 2;
+        const under = up * size + depth;
+        return [at - up * CURSIVE_SLANT * size - under * slope, swellAt(swell, at) + under];
+      });
+      path += curved ? penLine(placed) : polyline(placed);
+    }
+  }
+  return path;
+}
+
+/** The paper boat of the writing scene, folded from a written page, with its nose a little up. */
+const PAPER_BOAT: Placement = { x: 264, y: 238, lean: -5, size: 1.04 };
+
+function boatFold(...corners: Point[]): string {
+  return polygon(placedPoints(PAPER_BOAT, corners));
+}
+
+/** The lines of writing on the folded page, each from its left to its right end. */
+const boatWriting = ([
+  [[-13, -60], [-4, -60]], [[-18, -51], [-4, -51]], [[-23, -42], [-4, -42]],
+  [[-58, -27], [-9, -27]], [[-54, -18], [-9, -18]], [[-49, -9], [-20, -9]],
+] as const).map((line) => polyline(placedPoints(PAPER_BOAT, line))).join("");
 
 /** The cloth panels that hang under the roof of the food stall in the cooking scene. */
 const STALL_CURTAINS = [151, 191, 231, 271, 311] as const;
@@ -1387,26 +1475,21 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
       { d: "M208 237C223 239 226 250 221 260C217 268 221 275 228 272", tone: 0.31, stroke: 6 },
     ],
   },
-  groceries: {
-    focus: { x: 134, y: 24, size: 260 },
+  writing: {
+    focus: { x: 160, y: 96, size: 204 },
     shapes: [
-      { d: surface(248), tone: 0.065 },
-      { d: ellipse(260, 276, 88, 7), tone: 0.11 },
-      { d: "M196 143C196 66 228 34 260 34S324 66 324 143", tone: 0.12, stroke: 5 },
-      { d: polyline([[230, 190], [180, 70]]), tone: 0.13, stroke: 30 },
-      { d: "M178 87l13 -10M185.5 105l13 -10M193 123l13 -10", tone: 0.21, stroke: 3 },
-      { d: `${leaf(298, 196, -84, 158, 20)}${leaf(300, 200, -40, 108, 19)}`, tone: 0.12 },
-      { d: leaf(300, 198, -62, 148, 21), tone: 0.17 },
-      { d: polygon(vesselRing(BAG)), tone: BAG_TONE },
-      ...GROCERIES.map((item) => ({ d: polygon(placedOutline(item, item.outline)), tone: item.tone })).flatMap((item) => [
-        { d: item.d, tone: BAG_TONE, stroke: 5 },
-        item,
-      ]),
-      { d: polygon(placedOutline({ x: 256, y: 146, lean: 5, size: 1.12 }, APPLE)), tone: 0.21 },
-      { d: "M257 122q0 -9 6 -13", tone: 0.26, stroke: 3 },
-      { d: netStrings(), tone: 0.04, stroke: 2.4 },
-      { d: bagRim, tone: 0.23, stroke: 6.5 },
-      { d: "M192 143C192 84 224 58 260 58S328 84 328 143", tone: 0.23, stroke: 5 },
+      { d: seaWater(SEA_SWELLS.far), tone: 0.035 },
+      { d: seaWords(SEA_SWELLS.far, "nothing particular", 20, 0.58, 18), tone: 0.12, stroke: 1.2 },
+      { d: seaWater(SEA_SWELLS.middle), tone: 0.065 },
+      { d: seaWords(SEA_SWELLS.middle, "I thought I would", 0, 0.68, 20.5), tone: 0.16, stroke: 1.4 },
+      // The boat: its sail, then its hull, each with a side in the shade.
+      { d: boatFold([-34, -34], [0, -92], [34, -34]), tone: 0.13 },
+      { d: boatFold([0, -92], [34, -34], [0, -34]), tone: 0.19 },
+      { d: boatFold([-84, -46], [-34, -34], [0, -40], [34, -34], [84, -46], [54, 14], [-54, 14]), tone: 0.16 },
+      { d: boatFold([0, -40], [34, -34], [84, -46], [54, 14], [0, 14]), tone: 0.225 },
+      { d: boatWriting, tone: 0.27, stroke: 1.3 },
+      { d: seaWater(SEA_SWELLS.near), tone: 0.1 },
+      { d: seaWords(SEA_SWELLS.near, "Call me Ishmael", 14, 0.9, 27.5), tone: 0.23, stroke: 1.7 },
     ],
   },
   study: {

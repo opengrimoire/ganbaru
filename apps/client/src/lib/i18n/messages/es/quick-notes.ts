@@ -276,7 +276,7 @@ export const quickNotes = {
       beach: "Playa",
       city: "Ciudad",
       food: "Cocina",
-      groceries: "Compras",
+      writing: "Escritura",
       study: "Estudio",
       science: "Ciencia",
       mind: "Mente",

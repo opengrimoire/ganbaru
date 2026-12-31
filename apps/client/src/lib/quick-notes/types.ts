@@ -23,7 +23,7 @@ export const QUICK_NOTE_BACKGROUNDS = Object.freeze([
   "beach",
   "city",
   "food",
-  "groceries",
+  "writing",
   "study",
   "science",
   "mind",

@@ -80,7 +80,7 @@ Titles are limited to 200 characters and bodies to 65,536 characters. Empty new 
 
 The note color is a theme-aware event-palette slot, so theme changes recolor notes without rewriting them. Text uses black or white, whichever contrasts more.
 
-A note can also have a background design, chosen in the same picker as the color. The designs are patterns (clouds, leaves) and scenes (night sky, mountains, beach, city, cooking, groceries, study, science, mind, art, music, celebration). A design uses only tones of the note color and keeps text readable. An unknown design name shows no background.
+A note can also have a background design, chosen in the same picker as the color. The designs are patterns (clouds, leaves) and scenes (night sky, mountains, beach, city, cooking, writing, study, science, mind, art, music, celebration). A design uses only tones of the note color and keeps text readable. An unknown design name shows no background.
 
 ### Saving and conflicts
 

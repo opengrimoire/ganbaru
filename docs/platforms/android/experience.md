@@ -106,6 +106,8 @@ The app draws edge to edge. Only the surface that holds the focused field follow
 - A full-screen dialog, such as a sheet, ends above the keyboard while one of its fields has focus.
 - A centered dialog or popover moves up only as far as needed to stay above the keyboard.
 
+On Android 11 and later, that surface follows every frame of the keyboard. Android 10 reports only the final height, so the page takes its place in one step just before the keyboard appears. The Chat composer opens at the same moment, so it rises and grows in one movement. An empty composer rests as a single row again when the user hides the keyboard.
+
 Onboarding screens are the exception: the keyboard covers their lower part, and nothing moves. These screens have few fields, and Enter submits them.
 
 The focused field and its caret stay visible while the keyboard opens, resizes, or rotates. Dismissing the keyboard does not leave the current feature.

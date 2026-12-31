@@ -15,5 +15,5 @@
   {disabled}
   {disabledReason}
   iconSize={15}
-  buttonClass="grid size-(--composer-button-size,1.9rem) shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-45 pointer-coarse:size-11"
+  buttonClass="tool-button grid size-(--composer-button-size,1.9rem) shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-45 pointer-coarse:size-11"
 />

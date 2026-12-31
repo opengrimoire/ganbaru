@@ -45,7 +45,13 @@
     modelCommandEntries,
     namesModel,
   } from "$lib/chat/composer/command-model";
-  import { composerCollapsed } from "$lib/chat/composer/collapse";
+  import {
+    COMPOSER_KEYBOARD_WAIT_MS,
+    composerCollapsed,
+    composerFocusAfter,
+    type ComposerFocus,
+    type ComposerFocusEvent,
+  } from "$lib/chat/composer/collapse";
   import { composerMeterRead, type ComposerStatusRead } from "$lib/chat/composer/composer-meter";
   import { CHAT_IMAGE_CONTENT_TYPES, CHAT_IMAGE_LIMIT, composerTokenTrigger, validateImageFiles } from "$lib/chat/composer/model";
   import { pendingInputRows, pendingInputStartsWork, type PendingInputRow } from "$lib/chat/composer/pending-inputs";
@@ -116,7 +122,9 @@
   import { getProjectPeople } from "$lib/stores/project-people.svelte";
   import { channelPosting, type ChannelPosting } from "$lib/chat/channel-posting";
   import { requireActiveVaultIdentity } from "$lib/vault/active-vault";
+  import { isTextEntryElement, opensSoftKeyboard } from "$lib/mobile/keyboard";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
+  import { getViewport } from "$lib/stores/viewport.svelte";
   import ChatAssignmentReviewCard from "./ChatAssignmentReviewCard.svelte";
   import ChatComposerFrame from "./ChatComposerFrame.svelte";
   import ChatDictationTool from "./ChatDictationTool.svelte";
@@ -158,6 +166,7 @@
   const chat = useChat();
   const preferences = getPreferences();
   const dictation = getDictation();
+  const viewport = getViewport();
   const paneEvents = useChatPaneEvents();
   const projects = useProjects();
   const channelAccess = getChannelAccess();
@@ -206,7 +215,7 @@
   let pickerRequest = 0;
   let pickerRoot = $state<HTMLDivElement | null>(null);
   let composerRoot = $state<HTMLDivElement | null>(null);
-  let focusWithin = $state(false);
+  let focus = $state<ComposerFocus>("away");
   let emojiPickerOpen = $state(false);
   let scheduleMenuOpen = $state(false);
   let scheduledMessagesOpen = $state(false);
@@ -531,11 +540,34 @@
     return () => window.removeEventListener("pointerdown", closeMenusFromOutside, true);
   });
 
+  function moveFocus(event: ComposerFocusEvent): void {
+    focus = composerFocusAfter(focus, event);
+  }
+
+  function trackFocusEntering(event: FocusEvent): void {
+    const opensKeyboard = event.target instanceof Element && opensSoftKeyboard(event.target);
+    moveFocus({ kind: "entered", keyboardComing: collapsible && opensKeyboard && !viewport.keyboardOpen });
+  }
+
+  $effect(() => {
+    if (!collapsible) return;
+    const shown = viewport.keyboardOpen;
+    untrack(() => moveFocus(shown
+      ? { kind: "keyboard-shown" }
+      : { kind: "keyboard-hidden", typing: isTextEntryElement(document.activeElement) }));
+  });
+
+  $effect(() => {
+    if (focus !== "awaiting-keyboard") return;
+    const wait = setTimeout(() => moveFocus({ kind: "waited" }), COMPOSER_KEYBOARD_WAIT_MS);
+    return () => clearTimeout(wait);
+  });
+
   /** Ends focus within the composer only when focus moves outside it, so moving between its controls keeps it open. */
   function trackFocusLeaving(event: FocusEvent): void {
     const next = event.relatedTarget;
     if (next instanceof Node && composerRoot?.contains(next)) return;
-    focusWithin = false;
+    moveFocus({ kind: "left" });
   }
 
   function persist(): void {
@@ -2065,14 +2097,14 @@
     <ChatQueuedReplies rows={pendingRows} editingInputId={editingInput?.inputId ?? null} busyInputId={inputBusyId} canEdit={(row) => postingLockReason === null && canEditInput(row)} onEdit={startInputEdit} onCancel={(row) => { void cancelInput(row); }} onSave={() => { void saveInputEdit(); }} onDiscard={discardInputEdit} onSetHeld={(row, held) => { void setInputHeld(row, held); }} onSteer={(row) => { void steerInput(row); }} onReorder={reorderInputs} locked={postingLockReason !== null} />
   {/if}
 
-  <div bind:this={composerRoot} class="organizational-composer" data-organizational-composer onfocusin={() => { focusWithin = true; }} onfocusout={trackFocusLeaving}>
+  <div bind:this={composerRoot} class="organizational-composer" data-organizational-composer onfocusin={trackFocusEntering} onfocusout={trackFocusLeaving}>
     <ChatComposerFrame
       bind:editorRoot
       bind:textNotice
       {collapsible}
       collapsed={composerCollapsed({
         collapsible,
-        focusWithin,
+        focusWithin: focus === "within",
         hasContent: hasMessageContent,
         optionSet: Boolean(scheduledFor) || alsoSendToChannel,
         menuOpen: pickerOpen || promptMenuKind !== null || scheduleMenuOpen || statusPanelOpen || emojiPickerOpen || dictating,

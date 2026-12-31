@@ -6,7 +6,7 @@
   frame holds no draft or send logic.
 -->
 <script lang="ts">
-  import { onMount, tick, type Snippet } from "svelte";
+  import { onMount, tick, untrack, type Snippet } from "svelte";
   import type { ChatComposerEditor } from "$lib/chat/composer/editor";
   import { sanitizeComposerText } from "$lib/chat/composer/hidden-characters";
   import { clipboardImageFiles, type ContextMeterRead } from "$lib/chat/composer/model";
@@ -15,6 +15,7 @@
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import ChatFormattingToolbar from "./ChatFormattingToolbar.svelte";
+  import { ComposerMotion } from "./composer-motion";
 
   let {
     editorRoot = $bindable(),
@@ -117,8 +118,26 @@
   const { t } = localization;
   let meterOpen = $state(false);
   let meterElement: HTMLElement | undefined = $state();
+  let boxElement: HTMLElement | undefined = $state();
+  let textElement: HTMLElement | undefined = $state();
+  let motion: ComposerMotion | null = null;
   let composing = $state(false);
   let formattingToolbar: ChatFormattingToolbar | undefined = $state();
+
+  $effect(() => {
+    if (!collapsible || !boxElement || !textElement) return;
+    const current = new ComposerMotion(boxElement, textElement);
+    motion = current;
+    return () => {
+      motion = null;
+      current.destroy();
+    };
+  });
+
+  $effect(() => {
+    void collapsed;
+    untrack(() => motion?.play());
+  });
 
   function handleKeydown(event: KeyboardEvent): void {
     if (formattingToolbar?.handleEditorKeydown(event)) return;
@@ -217,12 +236,12 @@
   }
 </script>
 
-<section class:hero class:collapsible class:collapsed={collapsible && collapsed} class="chat-composer" data-chat-composer-container role="group" ondragover={(event) => event.preventDefault()} ondrop={handleDrop}>
+<section bind:this={boxElement} class:hero class:collapsible class:collapsed={collapsible && collapsed} class="chat-composer" data-chat-composer-container role="group" ondragover={(event) => event.preventDefault()} ondrop={handleDrop}>
   {@render above?.()}
   <div class="editor-shell">
     <!-- Taps on the padding around the editor, which is most of a collapsed row, still reach the editor. -->
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-    <div class="composer-editor-frame" onclick={(event) => { if (event.target === event.currentTarget && !disabled) editorRoot?.focus(); }}>
+    <div bind:this={textElement} class="composer-editor-frame" onclick={(event) => { if (event.target === event.currentTarget && !disabled) editorRoot?.focus(); }}>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div
         bind:this={editorRoot}
@@ -281,7 +300,7 @@
 </section>
 
 <style>
-  .chat-composer { container-type: inline-size; container-name: chat-composer; position: relative; display: grid; width:min(100%,var(--chat-conversation-max-width,60rem)); margin: 0 auto; overflow: visible; border: 1px solid color-mix(in srgb, var(--border) 88%, transparent); border-radius: 1.3rem; background: var(--card); box-shadow: 0 8px 22px -18px rgb(0 0 0 / 0.24), 0 1px 4px -3px rgb(0 0 0 / 0.16); }
+  .chat-composer { container-type: inline-size; container-name: chat-composer; position: relative; display: grid; width:min(100%,var(--chat-conversation-max-width,60rem)); margin: 0 auto; overflow: visible; --composer-background: var(--card); --composer-border: color-mix(in srgb, var(--border) 88%, transparent); --composer-shadow: 0 8px 22px -18px rgb(0 0 0 / 0.24), 0 1px 4px -3px rgb(0 0 0 / 0.16); border: 1px solid var(--composer-border); border-radius: 1.3rem; background: var(--composer-background); box-shadow: var(--composer-shadow); }
   .chat-composer.hero { width:min(100%,var(--chat-conversation-max-width,60rem)); text-align: left; }
   .chat-composer > :global(:not(.editor-shell)) { margin-inline: 0.75rem; }
   .editor-shell { position: relative; }
@@ -301,19 +320,28 @@
   .toolbar-right { flex: 0 1 auto; justify-content: flex-end; }
   /*
     A collapsed composer is one row as tall as a touch control plus its inset. The toolbar is pulled up over the
-    editor row, so the first leading control sits at one end and the actions at the other;
-    padding and margin carry the change, which every WebView can animate.
+    editor row, so the first leading control sits at one end and the actions at the other,
+    where they also are in the open composer. The layout changes at once, and `ComposerMotion` moves the text and
+    the surface, which the box paints behind itself so it can grow without a new layout of the page.
   */
-  .chat-composer.collapsible { --composer-row-inset: 0.25rem; --composer-row: calc(var(--composer-control-size, 2.75rem) + var(--composer-row-inset) * 2); --composer-line: var(--chat-conversation-line-height, calc(1.3125rem * var(--type-scale))); --composer-motion: 240ms cubic-bezier(0.2, 0.8, 0.2, 1); transition: border-radius var(--composer-motion); }
-  .chat-composer.collapsible .composer-editor-frame, .chat-composer.collapsible .composer-toolbar { transition: padding var(--composer-motion), margin var(--composer-motion), min-height var(--composer-motion); }
-  .chat-composer.collapsible .toolbar-left > :global(*), .chat-composer.collapsible .toolbar-right > :global(*) { transition: opacity 180ms ease 60ms, visibility 0s linear 0s; }
-  .chat-composer.collapsed { border-radius: calc(var(--composer-row) / 2 + 1px); }
+  .chat-composer.collapsible { --composer-row-inset: 0.25rem; --composer-row: calc(var(--composer-control-size, 2.75rem) + var(--composer-row-inset) * 2); --composer-line: var(--chat-conversation-line-height, calc(1.3125rem * var(--type-scale))); isolation: isolate; border-color: transparent; background: transparent; box-shadow: none; }
+  .chat-composer.collapsible::before { position: absolute; inset: auto -1px -1px; z-index: -1; height: calc(100% + 2px); border: 1px solid var(--composer-border); border-radius: inherit; background: var(--composer-background); box-shadow: var(--composer-shadow); content: ""; pointer-events: none; }
+  .chat-composer.collapsible .toolbar-left > :global(*), .chat-composer.collapsible .toolbar-right > :global(*) { transition: opacity 160ms ease 40ms, visibility 0s linear 0s; }
   .chat-composer.collapsed .composer-editor-frame { padding: calc((var(--composer-row) - var(--composer-line)) / 2) calc(var(--composer-row) + var(--composer-row-inset)); }
   .chat-composer.collapsed .composer-editor { max-height: var(--composer-line); }
   .chat-composer.collapsed .composer-editor:global([data-empty="true"])::before { inset-inline: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chat-composer.collapsed .composer-toolbar { min-height: var(--composer-row); margin-top: calc(var(--composer-row) * -1); padding: var(--composer-row-inset); pointer-events: none; }
   .chat-composer.collapsed .toolbar-left > :global(*), .chat-composer.collapsed .toolbar-right > :global(*) { pointer-events: auto; }
-  .chat-composer.collapsed .toolbar-left > :global(:not(:first-child)), .chat-composer.collapsed .toolbar-right > :global(:not(:last-child)) { visibility: hidden; opacity: 0; transition: opacity 120ms ease, visibility 0s linear 120ms; }
+  .chat-composer.collapsed .toolbar-left > :global(:not(:first-child)), .chat-composer.collapsed .toolbar-right > :global(:not(:last-child)) { visibility: hidden; opacity: 0; transition: opacity 100ms ease, visibility 0s linear 100ms; }
+  /*
+    On phones the composer has the color of the page, and round tools the size of the main button sit concentric with its
+    round corners. Each tool keeps its touch size, and only the circle inside it is painted.
+  */
+  :global(html[data-shell="mobile"]) .chat-composer { --composer-background: var(--cal-bg); --composer-shadow: 0 2px 14px -4px rgb(0 0 0 / 0.14); border-radius: calc(1.625rem + 1px); }
+  :global(html[data-shell="mobile"]) .chat-composer:not(.collapsed) .composer-toolbar { padding: 0.5rem 0.25rem 0.25rem; }
+  :global(html[data-shell="mobile"]) .chat-composer .toolbar-left :global(.tool-button) { width: 2.75rem; height: 2.75rem; border-radius: 999px; background: color-mix(in srgb, var(--foreground) 7%, transparent) content-box; padding: calc((2.75rem - var(--composer-send-visual-size, 2.35rem)) / 2); color: var(--foreground); }
+  :global(html[data-shell="mobile"]) .chat-composer .toolbar-left :global(.tool-button:active) { background-color: color-mix(in srgb, var(--foreground) 13%, transparent); }
+  :global(html[data-shell="mobile"]) .chat-composer .toolbar-left :global(.tool-button.active) { background-color: color-mix(in srgb, var(--primary) 16%, transparent); color: var(--primary); }
   .context-meter { position: relative; display: inline-flex; flex: 0 0 auto; }
   .context-ring { display: grid; width: 1.45rem; height: 1.45rem; place-items: center; border-radius: 999px; color: var(--muted-foreground); outline: none; }
   .context-ring.warning { color: var(--status-tentative); }
@@ -331,5 +359,5 @@
   /* The dictation pill is wider than its button, so on a narrow composer the tools between it and the first one give it their room. */
   @container chat-composer (max-width: 330px) { .toolbar-left:has(> :global([role="group"][data-dictation-control])) > :global(:not(:first-child, [data-dictation-control])) { display: none; } }
   @media (pointer: coarse) { @container chat-composer (max-width: 450px) { .toolbar-left:has(> :global([role="group"][data-dictation-control])) > :global(:not(:first-child, [data-dictation-control])) { display: none; } } }
-  @media (prefers-reduced-motion: reduce) { .chat-composer { scroll-behavior: auto; } .chat-composer.collapsible { --composer-motion: 0ms linear; } .chat-composer.collapsible .toolbar-left > :global(*), .chat-composer.collapsible .toolbar-right > :global(*), .chat-composer.collapsed .toolbar-left > :global(:not(:first-child)), .chat-composer.collapsed .toolbar-right > :global(:not(:last-child)) { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .chat-composer { scroll-behavior: auto; } .chat-composer.collapsible .toolbar-left > :global(*), .chat-composer.collapsible .toolbar-right > :global(*), .chat-composer.collapsed .toolbar-left > :global(:not(:first-child)), .chat-composer.collapsed .toolbar-right > :global(:not(:last-child)) { transition: none; } }
 </style>

@@ -836,42 +836,132 @@ const roofSlats = Array.from({ length: 9 }, (_, index) => {
   return polyline([[144 + 214 * way, 42], [114 + 274 * way, 80]]);
 }).join("");
 
-/** The upright line that the study scene is balanced around. */
-const TREE_MIDDLE = 256;
+/** The top of the shelf that the books of the study scene stand on. */
+const SHELF_TOP = 287;
+/** The tones that neighboring books take in turn. */
+const BOOK_TONES = [0.17, 0.23, 0.14, 0.2] as const;
 
-/** The right half of the trunk from its top to its roots, as distances from the middle. */
-const TREE_TRUNK: readonly Point[] = [
-  [0, 80], [40, 80], [70, 90], [76, 120], [84, 160], [87, 205], [95, 242],
-  [118, 266], [140, 279], [138, 285], [104, 283], [84, 279], [60, 283], [0, 283],
+/** What decorates the spine of a book: stripes at both ends, a title plate, or a small emblem. */
+type SpineMark = "plain" | "stripes" | "plate" | "emblem";
+
+/** One place on the shelf: a book, which may lean to the right, a pile of lying books from the bottom up, or a gap. */
+type ShelfItem =
+  | { kind: "book"; width: number; height: number; mark: SpineMark; lean?: number }
+  | { kind: "pile"; width: number; books: readonly { length: number; thickness: number; shift: number }[] }
+  | { kind: "gap"; width: number };
+
+/** The books in the box, from right to left. The owl sits on the pile. */
+const SHELF_NEAR: readonly ShelfItem[] = [
+  { kind: "book", width: 24, height: 118, mark: "stripes" },
+  { kind: "book", width: 17, height: 96, mark: "plate" },
+  { kind: "book", width: 28, height: 134, mark: "emblem" },
+  { kind: "gap", width: 6 },
+  {
+    kind: "pile",
+    width: 96,
+    books: [
+      { length: 92, thickness: 21, shift: 0 },
+      { length: 80, thickness: 17, shift: 5 },
+      { length: 86, thickness: 24, shift: -1 },
+      { length: 72, thickness: 18, shift: 2 },
+    ],
+  },
+  { kind: "gap", width: 6 },
+  { kind: "book", width: 22, height: 104, mark: "stripes" },
+  { kind: "book", width: 30, height: 122, mark: "plate" },
+  { kind: "book", width: 16, height: 90, mark: "plain" },
+  { kind: "book", width: 21, height: 108, mark: "stripes", lean: 13 },
+  { kind: "gap", width: 3 },
+  { kind: "book", width: 26, height: 84, mark: "emblem" },
+  { kind: "book", width: 18, height: 98, mark: "plate" },
+  { kind: "book", width: 24, height: 74, mark: "stripes" },
 ];
 
-/** The leaves of the crown, as distances from the middle. */
-const TREE_LEAVES: readonly Point[] = [
-  [0, 28], [-40, 44], [40, 44], [-19, 66], [19, 66], [-76, 74], [76, 74], [-58, 88], [58, 88], [-104, 98], [104, 98],
+/** The lower books that repeat to the far left, from right to left. */
+const SHELF_FAR: readonly ShelfItem[] = [
+  { kind: "book", width: 17, height: 88, mark: "plain", lean: 15 },
+  { kind: "gap", width: 2 },
+  { kind: "book", width: 27, height: 92, mark: "plate" },
+  { kind: "book", width: 19, height: 70, mark: "stripes" },
+  { kind: "book", width: 23, height: 102, mark: "emblem" },
+  { kind: "gap", width: 5 },
+  {
+    kind: "pile",
+    width: 74,
+    books: [
+      { length: 72, thickness: 18, shift: 0 },
+      { length: 60, thickness: 15, shift: 4 },
+      { length: 66, thickness: 17, shift: 0 },
+    ],
+  },
+  { kind: "gap", width: 5 },
+  { kind: "book", width: 20, height: 82, mark: "stripes" },
+  { kind: "book", width: 28, height: 98, mark: "plate" },
+  { kind: "book", width: 17, height: 76, mark: "plain" },
+  { kind: "book", width: 24, height: 90, mark: "stripes" },
 ];
 
-/** The left edge, top, width, and height of each book piled on the left and on the right of the owl. */
-const TREE_BOOKS = [
-  [190, 255, 34, 11], [193, 246, 30, 9], [191, 235, 32, 11], [194.5, 227, 27, 8], [195, 217, 28, 10],
-  [288, 256, 34, 10], [288.5, 245, 31, 11], [289, 237, 32, 8], [289.5, 226, 29, 11], [289.5, 217, 27, 9],
-] as const;
+/** Places a point of a spine, given by its distance across and up the spine, in the scene. */
+type SpinePlace = (across: number, up: number) => string;
 
-/** The trunk of the tree, the same on both sides. */
-const treeTrunk = polygon(roundedOutline([
-  ...TREE_TRUNK.map(([out, y]): Point => [TREE_MIDDLE + out, y]),
-  ...TREE_TRUNK.map(([out, y]): Point => [TREE_MIDDLE - out, y]).reverse(),
-]));
+/** The outline of a spine, rounded at its upper end. */
+function spineCover(at: SpinePlace, width: number, height: number): string {
+  const corner = 3;
+  return `M${at(0, 0)}L${at(0, height - corner)}Q${at(0, height)} ${at(corner, height)}L${at(width - corner, height)}Q${at(width, height)} ${at(width, height - corner)}L${at(width, 0)}Z`;
+}
 
-/** Two round tufts of the crown, one on each side of the middle. */
-const treeTufts = (out: number, y: number, radius: number) => circle(TREE_MIDDLE - out, y, radius) + circle(TREE_MIDDLE + out, y, radius);
+/** The decoration of a spine. */
+function spineMark(at: SpinePlace, width: number, height: number, mark: SpineMark): string {
+  const patch = (left: number, low: number, right: number, high: number): string =>
+    `M${at(left, low)}L${at(right, low)}L${at(right, high)}L${at(left, high)}Z`;
+  switch (mark) {
+    case "plain":
+      return "";
+    case "stripes":
+      return patch(0, height - 14, width, height - 11) + patch(0, height - 20, width, height - 17) + patch(0, 12, width, 15);
+    case "plate":
+      return patch(width * 0.24, height * 0.5, width * 0.76, height - 16);
+    case "emblem":
+      return patch(0, height - 13, width, height - 10) + patch(width * 0.32, 20, width * 0.68, 20 + width * 0.36) + patch(0, 9, width, 12);
+  }
+}
 
-/** The arched hollow of the tree, which reaches `half` to each side of the middle. */
-const treeHollow = (half: number, top: number) =>
-  `M${TREE_MIDDLE - half} 266V${top + half}A${half} ${half} 0 0 1 ${TREE_MIDDLE + half} ${top + half}V266Z`;
-
-/** Every second book of the piles, from the first or the second one. */
-const treeBooks = (first: 0 | 1) =>
-  TREE_BOOKS.filter((_, index) => index % 2 === first).map(([x, y, width, height]) => roundRect(x, y, width, height - 0.8, 2.5)).join("");
+/** A shelf of books across the whole width: one shape for each tone, then the decoration of all spines. */
+function bookShelf(): QuickNoteBackgroundShape[] {
+  const covers = BOOK_TONES.map(() => "");
+  let marks = "";
+  let count = 0;
+  let right = RIGHT + 8;
+  const add = (at: SpinePlace, width: number, height: number, mark: SpineMark): void => {
+    covers[count % covers.length] += spineCover(at, width, height);
+    marks += spineMark(at, width, height, mark);
+    count += 1;
+  };
+  const place = (item: ShelfItem): void => {
+    if (item.kind === "pile") {
+      let base = SHELF_TOP;
+      for (const { length, thickness, shift } of item.books) {
+        const left = right - (item.width + length) / 2 + shift;
+        const floor = base;
+        add((across, up) => `${fixed(left + up)} ${fixed(floor - across)}`, thickness - 1, length, "stripes");
+        base -= thickness;
+      }
+    } else if (item.kind === "book") {
+      const { width, height, mark, lean = 0 } = item;
+      const sin = Math.sin(radians(lean));
+      const cos = Math.cos(radians(lean));
+      // The upper right corner of a leaning book touches its neighbor, and its lower right corner stands on the shelf.
+      const left = right - height * sin - width * cos;
+      add((across, up) => `${fixed(left + across * cos + up * sin)} ${fixed(SHELF_TOP - up * cos - (width - across) * sin)}`, width - 1.2, height, mark);
+      right = left;
+      return;
+    }
+    right -= item.width;
+  };
+  SHELF_NEAR.forEach(place);
+  while (right > FAR_LEFT) SHELF_FAR.forEach(place);
+  return [...covers.map((d, index) => ({ d, tone: BOOK_TONES[index] })), { d: marks, tone: 0.09 }];
+}
 
 export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, QuickNoteBackgroundScene>> = Object.freeze({
   clouds: {
@@ -1010,37 +1100,22 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
     ],
   },
   study: {
-    focus: { x: 151, y: 84, size: 210 },
+    focus: { x: 176, y: 88, size: 212 },
     shapes: [
-      { d: surface(276), tone: 0.065 },
-      // The old tree, with a study in its hollow.
-      { d: treeTrunk, tone: 0.17 },
-      { d: treeHollow(73, 113), tone: 0.25 },
-      { d: treeHollow(67, 119), tone: 0.03 },
-      { d: circle(TREE_MIDDLE, 56, 46), tone: 0.105 },
-      { d: treeTufts(50, 64, 42), tone: 0.105 },
-      { d: treeTufts(94, 92, 38), tone: 0.105 },
-      { d: TREE_LEAVES.map(([out, y]) => `M${TREE_MIDDLE + out - 7} ${y}Q${TREE_MIDDLE + out} ${y + 7} ${TREE_MIDDLE + out + 7} ${y}`).join(""), tone: 0.17, stroke: 2.4 },
-      // The books, with a candle on one pile and a hot drink on the other.
-      { d: treeBooks(0), tone: 0.2 },
-      { d: treeBooks(1), tone: 0.13 },
-      { d: roundRect(202, 202, 9, 15, 2), tone: 0.12 },
-      { d: "M206.5 188C211 194 211 200 206.5 200S202 194 206.5 188Z", tone: 0.24 },
-      { d: "M299 203H313V212Q313 217 308 217H304Q299 217 299 212Z", tone: 0.26 },
-      { d: "M313 205.5H314.5A3 3 0 0 1 314.5 211.5H313", tone: 0.26, stroke: 2 },
-      // The owl, with its wings at rest.
-      { d: "M221 266C206.3 243 210 211.7 222.9 195.2C219.2 186.9 218.3 178.6 219.2 170.3C227.5 174.9 234.8 178.6 242.2 179.5Q256 175.8 269.8 179.5C277.2 178.6 284.5 174.9 292.8 170.3C293.7 178.6 292.8 186.9 289.1 195.2C302 211.7 305.7 243 291 266Z", tone: 0.2 },
-      { d: "M230.2 266C221 243 232.1 222.8 256 222.8S291 243 281.8 266Z", tone: 0.1 },
-      { d: [[245, 232], [256, 232], [267, 232], [239.5, 239.3], [250.5, 239.3], [261.5, 239.3], [272.5, 239.3]].map(([x, y]) => `M${x - 4.1} ${y}Q${x} ${y + 4.6} ${x + 4.1} ${y}`).join(""), tone: 0.18, stroke: 1.9 },
-      { d: "M221 211.7C208.2 224.6 206.3 248.5 218.3 265.1C230.2 257.7 233 232 221 211.7ZM291 211.7C303.8 224.6 305.7 248.5 293.7 265.1C281.8 257.7 279 232 291 211.7Z", tone: 0.26 },
-      { d: ellipse(240.4, 201.6, 16.6, 17.5) + ellipse(271.6, 201.6, 16.6, 17.5), tone: 0.09 },
-      { d: circle(240.4, 202.5, 12) + circle(271.6, 202.5, 12), tone: 0.33, stroke: 2.4 },
-      { d: "M252.3 199.8Q256 197 259.7 199.8M234.8 203.4Q240.4 209 246 203.4M266 203.4Q271.6 209 277.2 203.4", tone: 0.33, stroke: 2.4 },
-      { d: "M251.4 210.8H260.6L256 220Z", tone: 0.32 },
-      // The open book in front of it, on the doorstep.
-      { d: "M256 248.5C246.8 242.1 233.9 241.2 222.9 243.9V268.8C233.9 266 246.8 266.9 256 271.5C265.2 266.9 278.1 266 289.1 268.8V243.9C278.1 241.2 265.2 242.1 256 248.5Z", tone: 0.31 },
-      { d: "M256 249.4V265.1", tone: 0.18, stroke: 1.9 },
-      { d: roundRect(174, 264, 164, 7, 3.5), tone: 0.27 },
+      ...bookShelf(),
+      { d: surface(SHELF_TOP), tone: 0.2 },
+      // The owl on the pile, with its wings at rest.
+      { d: "M253.3 207C239.6 185.5 243 156.3 255 140.8C251.6 133 250.7 125.3 251.6 117.6C259.3 121.9 266.2 125.3 273.1 126.2Q286 122.7 298.9 126.2C305.8 125.3 312.7 121.9 320.4 117.6C321.3 125.3 320.4 133 317 140.8C329 156.3 332.4 185.5 318.7 207Z", tone: 0.2 },
+      { d: "M261.9 207C253.3 185.5 263.6 166.6 286 166.6S318.7 185.5 310.1 207Z", tone: 0.1 },
+      { d: [[275.7, 174], [286, 174], [296.3, 174], [270.5, 180.5], [280.8, 180.5], [291.2, 180.5], [301.5, 180.5]].map(([x, y]) => `M${fixed(x - 3.9)} ${y}Q${x} ${fixed(y + 4.3)} ${fixed(x + 3.9)} ${y}`).join(""), tone: 0.18, stroke: 1.9 },
+      { d: "M253.3 156.3C241.3 168.3 239.6 190.7 250.7 207C261.9 199.3 264.5 175.2 253.3 156.3ZM318.7 156.3C330.7 168.3 332.4 190.7 321.3 207C310.1 199.3 307.5 175.2 318.7 156.3Z", tone: 0.26 },
+      { d: ellipse(271.4, 146.8, 15.5, 16.3) + ellipse(300.6, 146.8, 15.5, 16.3), tone: 0.09 },
+      { d: circle(271.4, 147.7, 11.2) + circle(300.6, 147.7, 11.2), tone: 0.33, stroke: 2.4 },
+      { d: "M282.6 145.1Q286 142.5 289.4 145.1M266.2 148.5Q271.4 153.7 276.6 148.5M295.4 148.5Q300.6 153.7 305.8 148.5", tone: 0.33, stroke: 2.4 },
+      { d: "M281.7 155.4H290.3L286 164Z", tone: 0.32 },
+      // The open book in front of it.
+      { d: "M286 188.5C277.4 182.4 265.4 181.6 255 184.2V207H317V184.2C306.6 181.6 294.6 182.4 286 188.5Z", tone: 0.31 },
+      { d: "M286 189.5V205.5", tone: 0.18, stroke: 1.9 },
     ],
   },
   science: {

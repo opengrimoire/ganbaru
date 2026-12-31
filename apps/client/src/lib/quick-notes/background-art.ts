@@ -576,9 +576,9 @@ function thoughtTrail(pieces: number, from: number, to: number): QuickNoteBackgr
 const tubes = [testTube(160, 178, 242, 206), testTube(182, 178, 242, 218), testTube(204, 178, 242, 196)];
 
 /** The edges of the canvas in the art scene, whose painting continues what stands behind it. */
-const CANVAS: Box = { left: 136, top: 36, right: 276, bottom: 236 };
+const CANVAS = { left: 136, top: 36, right: 276, bottom: 236 } as const;
 
-/** How many points a curve takes when it becomes an outline that a box can crop. */
+/** How many points a curve takes when it becomes an outline that the canvas can crop. */
 const OUTLINE_CURVE_STEPS = 8;
 const OUTLINE_STALK_STEPS = 16;
 
@@ -612,17 +612,9 @@ function stalkOutline(from: Point, bend: Point, to: Point, widthAt: (way: number
   return [...left, ...right.reverse()];
 }
 
-/** The straight edges of an upright box. */
-interface Box {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
-
-/** The part of an outline that lies inside a box, cut along one edge of the box after another. */
-function insideBox(outline: readonly Point[], box: Box): Point[] {
-  const edges = [[0, box.left, 1], [0, box.right, -1], [1, box.top, 1], [1, box.bottom, -1]] as const;
+/** The part of an outline that lies on the canvas, cut along one edge of the canvas after another. */
+function onCanvas(outline: readonly Point[]): Point[] {
+  const edges = [[0, CANVAS.left, 1], [0, CANVAS.right, -1], [1, CANVAS.top, 1], [1, CANVAS.bottom, -1]] as const;
   return edges.reduce<Point[]>((kept, [axis, edge, inward]) => kept.flatMap((point, index) => {
     const next = kept[(index + 1) % kept.length];
     const depth = (point[axis] - edge) * inward;
@@ -846,53 +838,23 @@ const GROCERIES: readonly (Placement & { outline: readonly Point[]; tone: number
 
 const bagRim = smoothLine(Array.from({ length: VESSEL_RING_STEPS + 1 }, (_, step) => onVessel(BAG, Math.PI * (step / VESSEL_RING_STEPS - 0.5), 1)));
 
-/** The edges of the knife's blade in the cooking scene, which shows the onion behind it cut open. */
-const BLADE: Box = { left: 150, top: 128, right: 396, bottom: 216 };
-const bladeSide = `M${BLADE.left} ${BLADE.top}H342C370 ${BLADE.top} 389 162 ${BLADE.right} ${BLADE.bottom}H${BLADE.left + 6}`
-  + `Q${BLADE.left} ${BLADE.bottom} ${BLADE.left} ${BLADE.bottom - 6}Z`;
+/** The cloth panels that hang under the roof of the food stall in the cooking scene. */
+const STALL_CURTAINS = [151, 191, 231, 271, 311] as const;
+/** The middles of the paper lanterns at both ends of the stall's roof. */
+const STALL_LANTERNS = [125, 377] as const;
+/** The middles of the stools in front of the stall. The cat waits on the first one. */
+const STALL_STOOLS = [192, 298] as const;
 
-const ONION: Placement = { x: 262, y: 188, lean: 0, size: 1.5 };
-/** The upright side view of an onion, with its neck at the top. */
-const ONION_BULB: readonly Point[] = [
-  [-5, -72], [5, -72], [7, -58], [22, -47], [48, -26], [54, 4], [42, 32], [16, 45],
-  [0, 47], [-16, 45], [-42, 32], [-54, 4], [-48, -26], [-22, -47], [-7, -58],
-];
-/** Where the neck of the onion meets its bulb. */
-const ONION_SHOULDER = -47;
-
-/** The layers of the cut onion from its skin in, each `size` of the bulb, with pale flesh between thin darker walls. */
-const ONION_LAYERS = [
-  { size: 1, tone: 0.25 },
-  { size: 0.91, tone: 0.05 },
-  { size: 0.77, tone: 0.13 },
-  { size: 0.7, tone: 0.05 },
-  { size: 0.56, tone: 0.13 },
-  { size: 0.49, tone: 0.05 },
-  { size: 0.35, tone: 0.13 },
-  { size: 0.28, tone: 0.05 },
-  { size: 0.14, tone: 0.13 },
-] as const;
-
-/** One layer of the cut onion where the blade shows it. Inner layers have a shorter neck. */
-function onionLayer(size: number): string {
-  const neck = size === 1 ? 1 : 0.7;
-  const layer = ONION_BULB.map(([x, y]): Point => [
-    x * size,
-    (Math.max(y, ONION_SHOULDER) + Math.min(y - ONION_SHOULDER, 0) * neck) * size,
-  ]);
-  return polygon(insideBox(placedOutline(ONION, layer), BLADE));
+/** The legs of a stool, spread toward the ground. */
+function stoolLegs(x: number): string {
+  return [-1, 1].map((side) => polygon([[x + side * 13, 246], [x + side * 8, 246], [x + side * 13, 288], [x + side * 18, 288]])).join("");
 }
 
-/** The lines down the skin of the onion below the blade, which close in on its root. */
-const onionSkin = [-42, -28, -12, 12, 28, 42].map((reach) => smoothLine(placedPoints(
-  ONION,
-  [14, 20, 26, 32, 38].map((y): Point => [reach * Math.sqrt(1 - (y / -ONION_SHOULDER) ** 2), y]),
-))).join("");
-
-/** A shoot that grows out of the neck of the onion. */
-function onionShoot(bend: Point, tip: Point): string {
-  return polygon(stalkOutline([ONION.x, 92], bend, tip, (way) => 11 * (1 - way * 0.85)));
-}
+/** The slats of the stall's roof, which fan out toward its eaves. */
+const roofSlats = Array.from({ length: 9 }, (_, index) => {
+  const way = (index + 1) / 10;
+  return polyline([[144 + 214 * way, 42], [114 + 274 * way, 80]]);
+}).join("");
 
 export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, QuickNoteBackgroundScene>> = Object.freeze({
   clouds: {
@@ -952,19 +914,43 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
     ],
   },
   food: {
-    focus: { x: 118, y: 24, size: 268 },
+    focus: { x: 118, y: 32, size: 262 },
     shapes: [
-      { d: surface(272), tone: 0.065 },
-      { d: roundRect(130, 259, 262, 15, 6), tone: 0.16 },
-      { d: onionShoot([256, 52], [228, 30]) + onionShoot([268, 52], [300, 38]), tone: 0.15 },
-      { d: onionShoot([264, 52], [270, 20]), tone: 0.19 },
-      { d: polygon(placedOutline(ONION, ONION_BULB)), tone: 0.1 },
-      { d: onionSkin, tone: 0.145, stroke: 2.4 },
-      { d: bladeSide, tone: 0.18 },
-      ...ONION_LAYERS.map(({ size, tone }) => ({ d: onionLayer(size), tone })),
-      { d: `M${BLADE.left + 3} ${BLADE.bottom - 1.5}H${BLADE.right - 2}`, tone: 0.09, stroke: 3 },
-      { d: "M152 126V152C134 154 120 150 104 152S80 162 70 158S60 142 64 134S76 126 88 127S134 126 152 126Z", tone: 0.27 },
-      { d: circle(84, 142, 3) + circle(108, 140, 3) + circle(132, 140, 3), tone: 0.12 },
+      { d: surface(276), tone: 0.065 },
+      { d: rect(144, 84, 214, 122), tone: 0.05 },
+      { d: smoothLine([[300, 164], [294, 152], [302, 140], [295, 128], [300, 116]]) + smoothLine([[322, 164], [316, 152], [324, 140], [317, 128], [322, 116]]), tone: 0.015, stroke: 7 },
+      // The cook.
+      { d: "M214 206C214 181 226 172 242 169H258C274 172 284 180 288 188L298 176L304 182C298 196 292 201 286 201V206Z", tone: 0.13 },
+      { d: "M233 170L250 188L267 170L272 172L250 196L228 172Z", tone: 0.19 },
+      { d: roundRect(243, 154, 14, 20, 6), tone: 0.095 },
+      { d: ellipse(250, 143, 17.5, 20), tone: 0.095 },
+      { d: "M232 141C230 126 238 119 250 119S270 126 268 141C260 136 240 136 232 141Z", tone: 0.22 },
+      { d: "M232 142C240 136 260 136 268 142V136C260 130 240 130 232 136Z", tone: 0.03 },
+      // The pot, with a ladle in it.
+      { d: "M300 178L310 150", tone: 0.2, stroke: 3.4 },
+      { d: roundRect(284, 172, 54, 34, 6), tone: 0.19 },
+      { d: roundRect(279, 168, 64, 7, 3), tone: 0.24 },
+      // The stall.
+      { d: rect(144, 84, 7, 192) + rect(351, 84, 7, 192), tone: 0.2 },
+      { d: rect(144, 214, 214, 62), tone: 0.12 },
+      { d: [180, 216, 251, 286, 322].map((x) => `M${x} 215V276`).join(""), tone: 0.155, stroke: 2 },
+      { d: roundRect(132, 204, 238, 11, 4), tone: 0.21 },
+      { d: STALL_CURTAINS.map((x) => `M${x + 1} 86H${x + 39}V120Q${x + 20} 125 ${x + 1} 120Z`).join(""), tone: 0.15 },
+      { d: STALL_CURTAINS.map((x) => circle(x + 20, 104, 8)).join(""), tone: 0.06 },
+      { d: "M144 40H358C366 58 376 72 388 80V86H114V80C126 72 136 58 144 40Z", tone: 0.18 },
+      { d: roofSlats, tone: 0.14, stroke: 2 },
+      { d: roundRect(136, 35, 230, 8, 4) + roundRect(108, 80, 286, 8, 3), tone: 0.24 },
+      { d: STALL_LANTERNS.map((x) => `M${x} 88V104`).join(""), tone: 0.2, stroke: 2 },
+      { d: STALL_LANTERNS.map((x) => ellipse(x, 122, 14, 18)).join(""), tone: 0.1 },
+      { d: STALL_LANTERNS.flatMap((x) => [114, 122, 130].map((y) => `M${x - 12} ${y}Q${x} ${y + 3} ${x + 12} ${y}`)).join(""), tone: 0.16, stroke: 1.8 },
+      { d: STALL_LANTERNS.map((x) => roundRect(x - 7, 102, 14, 5, 2) + roundRect(x - 7, 137, 14, 5, 2)).join(""), tone: 0.24 },
+      // The stools and the cat.
+      { d: STALL_STOOLS.map((x) => `M${x - 15} 270H${x + 15}`).join(""), tone: 0.24, stroke: 4 },
+      { d: STALL_STOOLS.map(stoolLegs).join(""), tone: 0.24 },
+      { d: STALL_STOOLS.map((x) => roundRect(x - 24, 240, 48, 8, 4)).join(""), tone: 0.24 },
+      { d: "M192 184C208 186 217 210 215 241H169C167 210 176 186 192 184Z", tone: 0.31 },
+      { d: "M172 186C171 178 172 170 174 162Q175 160 177 162L185 170Q192 168 199 170L207 162Q209 160 210 162C212 170 213 178 212 186C209 200 175 200 172 186Z", tone: 0.31 },
+      { d: "M208 237C223 239 226 250 221 260C217 268 221 275 228 272", tone: 0.31, stroke: 6 },
     ],
   },
   groceries: {
@@ -1055,7 +1041,7 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
       { d: rect(CANVAS.left - 2.5, CANVAS.top - 2.5, CANVAS.right - CANVAS.left + 5, CANVAS.bottom - CANVAS.top + 5), tone: 0.01 },
       { d: rect(CANVAS.left, CANVAS.top, CANVAS.right - CANVAS.left, CANVAS.bottom - CANVAS.top), tone: 0.045 },
       ...stillLife.map(({ outlines, painted }) => ({
-        d: outlines.map((outline) => insideBox(outline, CANVAS)).filter((outline) => outline.length > 0).map(polygon).join(""),
+        d: outlines.map(onCanvas).filter((outline) => outline.length > 0).map(polygon).join(""),
         tone: painted,
       })),
       { d: roundRect(CANVAS.left + 4, CANVAS.bottom + 2.5, CANVAS.right - CANVAS.left - 8, 7.5, 2.5), tone: 0.23 },

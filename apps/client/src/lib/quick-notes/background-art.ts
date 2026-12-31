@@ -410,15 +410,6 @@ function nest(cx: number, cy: number, radius: number, turns: number): string {
   return smoothLine(points);
 }
 
-/** A zigzag edge from left to right, as on the mouth of a paper bag. */
-function zigzag(left: number, right: number, y: number, depth: number, teeth: number): Point[] {
-  const points: Point[] = [];
-  for (let index = 0; index <= teeth * 2; index++) {
-    points.push([left + (right - left) * index / (teeth * 2), y - (index % 2 === 1 ? depth : 0)]);
-  }
-  return points;
-}
-
 /** A lying book seen from its long side: cover, page block, and bands on the spine, which sits at the given end. */
 function book(left: number, top: number, width: number, height: number, spine: "left" | "right"): { cover: string; pages: string; bands: string } {
   const pagesLeft = spine === "left" ? left + 14 : left;
@@ -445,8 +436,6 @@ function testTube(x: number, top: number, bottom: number, level: number): { glas
   return { glass: `${tube(top)}${roundRect(x - 2.5, top - 3, 21, 5, 2.5)}`, liquid: tube(level) };
 }
 
-/** A banana lying on its curve, drawn from its stem at the left. */
-const BANANA = "M0 0Q8 32 50 18Q54 16 52 12Q22 20 6 -2Q2 -4 0 0Z";
 /** An apple of the given size standing on (x, y), without its stem. */
 function apple(x: number, y: number, size: number): string {
   return `${circle(x - size * 0.45, y - size, size)}${circle(x + size * 0.45, y - size, size)}`;
@@ -660,8 +649,43 @@ function onCanvas(outline: readonly Point[]): Point[] {
   }), [...outline]);
 }
 
-/** The middle of the vase's mouth in the art scene. The canvas ends at the middle of the vase, so half of the bunch is painted. */
-const VASE: Point = [CANVAS.right, 154];
+/** A hollow, round object standing upright, such as a vase, seen from slightly above. */
+interface RoundVessel {
+  /** The middle of its mouth. */
+  mouth: Point;
+  height: number;
+  /** How round its rings look, as a share of their width. */
+  tilt: number;
+  /** Half its width at a distance down from its mouth. */
+  reachAt: (down: number) => number;
+}
+
+/** How many points a line around a vessel takes. */
+const VESSEL_RING_STEPS = 48;
+
+/** The value on the way from one number to another that starts and ends level. */
+function eased(from: number, to: number, way: number): number {
+  return from + (to - from) * (1 - Math.cos(Math.PI * way)) / 2;
+}
+
+/** A point on a vessel, `turn` radians around from its front and `down` from its mouth. */
+function onVessel({ mouth: [x, y], tilt, reachAt }: RoundVessel, turn: number, down: number): Point {
+  const reach = reachAt(down);
+  return [x + reach * Math.sin(turn), y + down + reach * tilt * Math.cos(turn)];
+}
+
+/** A ring around the visible side of a vessel, or the whole vessel when it runs over its height. */
+function vesselRing(vessel: RoundVessel, top = 0, bottom = vessel.height): Point[] {
+  const steps = Array.from({ length: VESSEL_RING_STEPS + 1 }, (_, step) => step / VESSEL_RING_STEPS);
+  const turn = (way: number): number => Math.PI * (way - 0.5);
+  const down = (way: number): number => top + (bottom - top) * way;
+  return [
+    ...steps.map((way) => onVessel(vessel, turn(way), top)),
+    ...steps.map((way) => onVessel(vessel, turn(1), down(way))),
+    ...steps.map((way) => onVessel(vessel, turn(1 - way), bottom)),
+    ...steps.map((way) => onVessel(vessel, turn(0), down(1 - way))),
+  ];
+}
 
 /** Half the width of the vase at its lip, neck, belly, ankle, and foot, each at a distance down from its mouth. */
 const VASE_PROFILE = [
@@ -671,62 +695,55 @@ const VASE_PROFILE = [
   { down: 101, reach: 21 },
   { down: 111, reach: 28 },
 ] as const;
-const VASE_HEIGHT = 111;
 
-/** How round the vase's rings look from slightly above, as a share of their width. */
-const VASE_TILT = 0.17;
-const VASE_RING_STEPS = 48;
-
-/** A point on the vase, `turn` radians around from its front and `down` from its mouth. */
-function onVase(turn: number, down: number): Point {
-  const lower = Math.max(1, VASE_PROFILE.findIndex((ring) => ring.down >= down));
-  const from = VASE_PROFILE[lower - 1];
-  const to = VASE_PROFILE[lower];
-  const ease = (1 - Math.cos(Math.PI * (down - from.down) / (to.down - from.down))) / 2;
-  const reach = from.reach + (to.reach - from.reach) * ease;
-  return [VASE[0] + reach * Math.sin(turn), VASE[1] + down + reach * VASE_TILT * Math.cos(turn)];
-}
-
-/** A ring around the visible side of the vase, or the whole vase when it runs from mouth to foot. */
-function vaseRing(top: number, bottom: number): Point[] {
-  const steps = Array.from({ length: VASE_RING_STEPS + 1 }, (_, step) => step / VASE_RING_STEPS);
-  const turn = (way: number): number => Math.PI * (way - 0.5);
-  const down = (way: number): number => top + (bottom - top) * way;
-  return [
-    ...steps.map((way) => onVase(turn(way), top)),
-    ...steps.map((way) => onVase(turn(1), down(way))),
-    ...steps.map((way) => onVase(turn(1 - way), bottom)),
-    ...steps.map((way) => onVase(turn(0), down(1 - way))),
-  ];
-}
+/** The vase of the art scene. The canvas ends at the middle of the vase, so half of the bunch is painted. */
+const VASE: RoundVessel = {
+  mouth: [CANVAS.right, 154],
+  height: 111,
+  tilt: 0.17,
+  reachAt: (down) => {
+    const lower = Math.max(1, VASE_PROFILE.findIndex((ring) => ring.down >= down));
+    const from = VASE_PROFILE[lower - 1];
+    const to = VASE_PROFILE[lower];
+    return eased(from.reach, to.reach, (down - from.down) / (to.down - from.down));
+  },
+};
 
 /** A leaf painted on the belly of the vase, `turn` radians around from its front. */
 function vaseLeaf(turn: number): Point[] {
   const guide: readonly Point[] = [[0, 49], [0, 49], [0.13, 57], [0.13, 63], [0, 70], [0, 70], [-0.13, 63], [-0.13, 57]];
-  return roundedOutline(guide).map(([around, down]) => onVase(turn + around, down));
+  return roundedOutline(guide).map(([around, down]) => onVessel(VASE, turn + around, down));
 }
 
 /** A handle of the vase, from its neck to its shoulder, on the left (-1) or right (1). */
 function vaseHandle(side: -1 | 1): Point[] {
-  const [x, y] = VASE;
+  const [x, y] = VASE.mouth;
   return stalkOutline([x + side * 16, y + 17], [x + side * 62, y + 6], [x + side * 38, y + 54], () => 6);
 }
 
-/** The tulips in the vase: the middle of each flower, how far it leans in degrees, and its size. */
-const TULIPS = [
+/** Where an outline drawn upright around its own middle goes: that middle, how far it leans in degrees, and its size. */
+interface Placement {
+  x: number;
+  y: number;
+  lean: number;
+  size: number;
+}
+
+/** A smooth outline guided by points drawn upright around their own middle, placed in the scene. */
+function placedOutline({ x, y, lean, size }: Placement, upright: readonly Point[]): Point[] {
+  const across = Math.cos(radians(lean)) * size;
+  const down = Math.sin(radians(lean)) * size;
+  return roundedOutline(upright.map(([px, py]): Point => [x + px * across - py * down, y + px * down + py * across]));
+}
+
+/** The flowers of the tulips in the vase. */
+const TULIPS: readonly Placement[] = [
   { x: 176, y: 122, lean: -42, size: 1.3 },
   { x: 213, y: 77, lean: -21, size: 1.4 },
   { x: 268, y: 74, lean: -3, size: 1.44 },
   { x: 329, y: 77, lean: 20, size: 1.4 },
   { x: 368, y: 128, lean: 42, size: 1.28 },
-] as const;
-
-/** An outline drawn for an upright tulip, placed on one of the tulips in the vase. */
-function onTulip({ x, y, lean, size }: (typeof TULIPS)[number], upright: readonly Point[]): Point[] {
-  const across = Math.cos(radians(lean)) * size;
-  const down = Math.sin(radians(lean)) * size;
-  return roundedOutline(upright.map(([px, py]): Point => [x + px * across - py * down, y + px * down + py * across]));
-}
+];
 
 /** A tulip in side view, with three petal tips. */
 const TULIP_FLOWER: readonly Point[] = [
@@ -737,10 +754,10 @@ const TULIP_FLOWER: readonly Point[] = [
 const TULIP_PETAL: readonly Point[] = [[0, 14], [-8, 8], [-9, -4], [0, -20], [0, -20], [9, -4], [8, 8]];
 
 /** Where stems and leaves start, hidden behind the lip of the vase. */
-const STEM_ROOT: Point = [VASE[0], VASE[1] + 8];
+const STEM_ROOT: Point = [VASE.mouth[0], VASE.mouth[1] + 8];
 
 /** The stem that carries a tulip up from the vase. */
-function tulipStem({ x, y, lean, size }: (typeof TULIPS)[number]): Point[] {
+function tulipStem({ x, y, lean, size }: Placement): Point[] {
   const [rootX, rootY] = STEM_ROOT;
   const base: Point = [x - Math.sin(radians(lean)) * 12 * size, y + Math.cos(radians(lean)) * 12 * size];
   return stalkOutline([rootX + (x - rootX) * 0.16, rootY], [rootX + (x - rootX) * 0.42, y + (rootY - y) * 0.62], base, () => 3.4);
@@ -751,7 +768,7 @@ function tulipLeaf(bend: Point, tip: Point): Point[] {
   return stalkOutline(STEM_ROOT, bend, tip, (way) => 19 * Math.sin(Math.PI * way ** 0.8));
 }
 
-const vaseInside = Array.from({ length: VASE_RING_STEPS }, (_, step) => onVase(2 * Math.PI * step / VASE_RING_STEPS, 0));
+const vaseInside = Array.from({ length: VESSEL_RING_STEPS }, (_, step) => onVessel(VASE, 2 * Math.PI * step / VESSEL_RING_STEPS, 0));
 const vaseLeaves = Array.from({ length: 9 }, (_, index) => vaseLeaf((index - 4) * 0.36));
 
 /** The still life of the art scene from back to front, with its tones behind the canvas and painted on it. */
@@ -759,11 +776,83 @@ const stillLife = [
   { outlines: [vaseHandle(-1), vaseHandle(1)], behind: 0.13, painted: 0.2 },
   { outlines: [vaseInside], behind: 0.17, painted: 0.27 },
   { outlines: [...TULIPS.map(tulipStem), tulipLeaf([238, 136], [210, 130]), tulipLeaf([314, 138], [338, 130])], behind: 0.085, painted: 0.155 },
-  { outlines: [vaseRing(0, VASE_HEIGHT)], behind: 0.13, painted: 0.2 },
-  { outlines: [vaseRing(0, 5), vaseRing(42, 45), vaseRing(74, 77), vaseRing(102, VASE_HEIGHT), ...vaseLeaves], behind: 0.17, painted: 0.26 },
-  { outlines: TULIPS.map((tulip) => onTulip(tulip, TULIP_FLOWER)), behind: 0.12, painted: 0.21 },
-  { outlines: TULIPS.map((tulip) => onTulip(tulip, TULIP_PETAL)), behind: 0.145, painted: 0.245 },
+  { outlines: [vesselRing(VASE)], behind: 0.13, painted: 0.2 },
+  { outlines: [vesselRing(VASE, 0, 5), vesselRing(VASE, 42, 45), vesselRing(VASE, 74, 77), vesselRing(VASE, 102), ...vaseLeaves], behind: 0.17, painted: 0.26 },
+  { outlines: TULIPS.map((tulip) => placedOutline(tulip, TULIP_FLOWER)), behind: 0.12, painted: 0.21 },
+  { outlines: TULIPS.map((tulip) => placedOutline(tulip, TULIP_PETAL)), behind: 0.145, painted: 0.245 },
 ] as const;
+
+/** Half the width of the market bag in the groceries scene at its mouth and belly, and how far down its belly is. */
+const BAG_MOUTH_REACH = 68;
+const BAG_BELLY_REACH = 105;
+const BAG_BELLY = 88;
+
+/** The net bag of the groceries scene, which hangs from its mouth to a wide belly and settles on the table. */
+const BAG: RoundVessel = {
+  mouth: [260, 141],
+  height: 134,
+  tilt: 0.09,
+  reachAt: (down) => down < BAG_BELLY
+    ? eased(BAG_MOUTH_REACH, BAG_BELLY_REACH, down / BAG_BELLY)
+    : BAG_BELLY_REACH * (1 - ((down - BAG_BELLY) / 48) ** 2.6) ** (1 / 2.6),
+};
+
+/** The tone of the bag where nothing in it shows, which also parts the groceries from each other. */
+const BAG_TONE = 0.1;
+
+/** How many meshes the net has from its front to its side, how far its strings turn on their way down, and their points. */
+const NET_MESHES = 4;
+const NET_TWIST = 1.2;
+const NET_STRING_STEPS = 14;
+
+/** The strings of the net over the visible side of the bag, which wind down it both ways. */
+function netStrings(): string {
+  const side = Math.PI / 2;
+  const mesh = side / NET_MESHES;
+  let strings = "";
+  for (let start = -side - Math.floor(NET_TWIST / mesh) * mesh; start < side - mesh / 2; start += mesh) {
+    const from = Math.max(0, (-side - start) / NET_TWIST);
+    const to = Math.min(1, (side - start) / NET_TWIST);
+    for (const winding of [-1, 1]) {
+      strings += smoothLine(Array.from({ length: NET_STRING_STEPS + 1 }, (_, step) => {
+        const way = from + (to - from) * step / NET_STRING_STEPS;
+        return onVessel(BAG, winding * (start + NET_TWIST * way), BAG.height * way);
+      }));
+    }
+  }
+  return strings;
+}
+
+const APPLE: readonly Point[] = [
+  [0, -20], [0, -20], [12, -27], [27, -20], [28, 2], [17, 24], [6, 26],
+  [0, 23], [-6, 26], [-17, 24], [-28, 2], [-27, -20], [-12, -27],
+];
+const PEAR: readonly Point[] = [
+  [0, -38], [10, -36], [13, -20], [17, -8], [28, 6], [27, 24], [12, 32],
+  [-12, 32], [-27, 24], [-28, 6], [-17, -8], [-13, -20], [-10, -36],
+];
+const LEMON: readonly Point[] = [
+  [-34, 0], [-28, -6], [-18, -20], [0, -25], [18, -20], [28, -6],
+  [34, 0], [28, 6], [18, 20], [0, 25], [-18, 20], [-28, 6],
+];
+const ORANGE: readonly Point[] = [[0, -31], [22, -22], [31, 0], [22, 22], [0, 31], [-22, 22], [-31, 0], [-22, -22]];
+const AUBERGINE: readonly Point[] = [
+  [-8, -46], [8, -46], [17, -26], [25, 2], [26, 30], [12, 46], [-12, 46], [-26, 30], [-25, 2], [-17, -26],
+];
+
+/** The groceries inside the net bag from back to front. */
+const GROCERIES: readonly (Placement & { outline: readonly Point[]; tone: number })[] = [
+  { outline: LEMON, x: 209, y: 182, lean: -42, size: 0.92, tone: 0.15 },
+  { outline: ORANGE, x: 312, y: 181, lean: 0, size: 0.88, tone: 0.17 },
+  { outline: PEAR, x: 187, y: 226, lean: 10, size: 0.9, tone: 0.2 },
+  { outline: PEAR, x: 333, y: 226, lean: -10, size: 0.9, tone: 0.15 },
+  { outline: AUBERGINE, x: 260, y: 208, lean: 82, size: 0.98, tone: 0.23 },
+  { outline: ORANGE, x: 225, y: 247, lean: 0, size: 0.82, tone: 0.16 },
+  { outline: LEMON, x: 272, y: 252, lean: 10, size: 0.86, tone: 0.2 },
+  { outline: ORANGE, x: 314, y: 249, lean: 0, size: 0.72, tone: 0.17 },
+];
+
+const bagRim = smoothLine(Array.from({ length: VESSEL_RING_STEPS + 1 }, (_, step) => onVessel(BAG, Math.PI * (step / VESSEL_RING_STEPS - 0.5), 1)));
 
 export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, QuickNoteBackgroundScene>> = Object.freeze({
   clouds: {
@@ -850,38 +939,25 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
     ],
   },
   groceries: {
-    focus: { x: 188, y: 76, size: 204 },
+    focus: { x: 134, y: 24, size: 260 },
     shapes: [
-      { d: surface(256), tone: 0.07 },
-      { d: polygon([[238, 152], [268, 142], [384, 142], [354, 152]]), tone: 0.3 },
-      { d: polyline([[272, 172], [254, 88]]), tone: 0.11, stroke: 23 },
-      { d: "M247 100l12 -6M250 116l13 -6M253 132l14 -7M257 148l13 -6", tone: 0.21, stroke: 2.6 },
-      { d: `${leaf(300, 172, -122, 74, 15)}${leaf(306, 172, -64, 70, 15)}`, tone: 0.13 },
-      { d: `${leaf(302, 172, -94, 86, 16)}${leaf(298, 172, -146, 52, 12)}`, tone: 0.2 },
-      { d: "M334 164v-22q0 -12 8 -16v-26h13v26q8 4 8 16v22Z", tone: 0.22 },
-      { d: roundRect(340.5, 92, 16, 9, 2), tone: 0.31 },
-      { d: polygon([...zigzag(238, 354, 152, 5, 9), [360, 258], [232, 258]]), tone: 0.17 },
-      { d: polygon([[354, 152], [384, 142], [390, 250], [360, 258]]), tone: 0.24 },
-      { d: `${circle(296, 210, 17)}`, tone: 0.24 },
-      { d: `${leaf(296, 221, -62, 22, 8)}${leaf(296, 221, -118, 22, 8)}`, tone: 0.12 },
-      { d: `${rect(168, 204, 34, 54)}${polygon([[177, 184], [211, 184], [211, 175], [177, 175]])}`, tone: 0.13 },
-      { d: polygon([[168, 204], [177, 184], [211, 184], [202, 204]]), tone: 0.18 },
-      { d: polygon([[202, 204], [211, 184], [218, 198], [218, 252], [202, 258]]), tone: 0.24 },
-      { d: "M185 218q8 10 8 16a8 8 0 0 1 -16 0q0 -6 8 -16Z", tone: 0.26 },
-      { d: apple(137, 256, 15), tone: 0.2 },
-      { d: "M137 229q1 -9 7 -12", tone: 0.31, stroke: 2.6 },
-      { d: leaf(139, 222, -150, 15, 6), tone: 0.28 },
-      { d: place(BANANA, 66, 228, -16), tone: 0.13 },
-      { d: place(BANANA, 62, 236, 0), tone: 0.21 },
-      { d: rect(14, 222, 32, 36), tone: 0.17 },
-      { d: rect(14, 231, 32, 17), tone: 0.08 },
-      { d: `${roundRect(12, 217, 36, 6, 2)}${circle(30, 239.5, 5)}`, tone: 0.26 },
-      { d: `${leaf(-34, 212, -90, 36, 7)}${leaf(-34, 212, -122, 30, 6)}${leaf(-34, 212, -58, 30, 6)}${leaf(-34, 214, -152, 22, 5)}${leaf(-34, 214, -28, 22, 5)}`, tone: 0.28 },
-      { d: ellipse(-34, 234, 19, 24), tone: 0.19 },
-      { d: "M-46 224l22 22M-42 216l22 24M-48 236l12 12M-22 224l-22 22M-26 216l-22 24M-20 236l-12 12", tone: 0.1, stroke: 1.6 },
-      { d: "M-128 230a28 28 0 0 0 56 0Z", tone: 0.13 },
-      { d: "M-122 230a22 22 0 0 0 44 0Z", tone: 0.23 },
-      { d: `${circle(-108, 238, 1.8)}${circle(-98, 243, 1.8)}${circle(-90, 236, 1.8)}`, tone: 0.08 },
+      { d: surface(248), tone: 0.065 },
+      { d: ellipse(260, 276, 88, 7), tone: 0.11 },
+      { d: "M196 143C196 66 228 34 260 34S324 66 324 143", tone: 0.12, stroke: 5 },
+      { d: polyline([[230, 190], [180, 70]]), tone: 0.13, stroke: 30 },
+      { d: "M178 87l13 -10M185.5 105l13 -10M193 123l13 -10", tone: 0.21, stroke: 3 },
+      { d: `${leaf(298, 196, -84, 158, 20)}${leaf(300, 200, -40, 108, 19)}`, tone: 0.12 },
+      { d: leaf(300, 198, -62, 148, 21), tone: 0.17 },
+      { d: polygon(vesselRing(BAG)), tone: BAG_TONE },
+      ...GROCERIES.map((item) => ({ d: polygon(placedOutline(item, item.outline)), tone: item.tone })).flatMap((item) => [
+        { d: item.d, tone: BAG_TONE, stroke: 5 },
+        item,
+      ]),
+      { d: polygon(placedOutline({ x: 256, y: 146, lean: 5, size: 1.12 }, APPLE)), tone: 0.21 },
+      { d: "M257 122q0 -9 6 -13", tone: 0.26, stroke: 3 },
+      { d: netStrings(), tone: 0.04, stroke: 2.4 },
+      { d: bagRim, tone: 0.23, stroke: 6.5 },
+      { d: "M192 143C192 84 224 58 260 58S328 84 328 143", tone: 0.23, stroke: 5 },
     ],
   },
   study: {

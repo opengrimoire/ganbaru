@@ -926,7 +926,7 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
     shapes: [
       { d: surface(276), tone: 0.065 },
       { d: rect(144, 84, 214, 122), tone: 0.09 },
-      { d: smoothLine([[308, 168], [303, 154], [310, 140], [304, 126], [308, 112]]) + smoothLine([[334, 168], [329, 154], [336, 140], [330, 126], [334, 112]]), tone: 0.04, stroke: 7 },
+      { d: smoothLine([[322, 150], [317, 141], [324, 131], [318, 121], [322, 111]]) + smoothLine([[338, 150], [333, 141], [340, 131], [334, 121], [338, 111]]), tone: 0.04, stroke: 7 },
       // The cat chef, with a round belly under its scarf.
       { d: "M190 206C186 182 206 164 249 164S312 182 308 206Z", tone: 0.155 },
       { d: "M218 206C216 188 228 178 249 178S282 188 280 206Z", tone: 0.09 },
@@ -940,10 +940,22 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
       { d: ellipse(227, 161, 5, 3) + ellipse(271, 161, 5, 3), tone: 0.195 },
       { d: "M236 128C225 125 225 111 237 111C240 101 258 101 261 111C273 111 273 125 262 128Z", tone: 0.01 },
       { d: "M236 126Q249 122 262 126V133Q249 129 236 133Z", tone: 0.2 },
-      // The pot, with a ladle in it.
-      { d: "M314 178L320 146", tone: 0.21, stroke: 3.6 },
-      { d: roundRect(300, 178, 44, 28, 6), tone: 0.19 },
-      { d: roundRect(296, 173, 52, 7, 3), tone: 0.24 },
+      // The tall stock pot, with noodle baskets hanging in it by their handles.
+      { d: "M322 152L318 128M336 152L340 128", tone: 0.24, stroke: 3.4 },
+      { d: roundRect(311, 156, 37, 50, 4), tone: 0.19 },
+      { d: roundRect(308, 150, 43, 7, 3), tone: 0.25 },
+      { d: "M313 178H346", tone: 0.15, stroke: 2.4 },
+      // A bowl of ramen: seaweed, noodles, half an egg, and a slice of fish cake, with chopsticks over the rim.
+      { d: polygon([[297, 158], [309, 160], [307, 184], [295, 184]]) + polygon([[310, 162], [320, 166], [314, 186], [306, 184]]), tone: 0.32 },
+      { d: ellipse(294, 182, 29, 7), tone: 0.27 },
+      { d: ellipse(294, 182, 25.5, 5), tone: 0.13 },
+      { d: "M271 182Q276 175 281 181Q286 174 291 181Q295 176 299 182Q290 187 283 186.5Q274 186 271 182Z", tone: 0.04 },
+      { d: ellipse(286, 177, 8, 6), tone: 0.03 },
+      { d: ellipse(286, 177.5, 4.4, 3.4), tone: 0.2 },
+      { d: circle(302, 178, 6.5), tone: 0.03 },
+      { d: "M302 178C303 176 305 177.5 304.5 179.5C303.5 182 299 181.5 298.5 178C298.5 174.5 302 173 304.5 174", tone: 0.24, stroke: 1.5 },
+      { d: "M265 183C272 191 316 191 323 183C322 194 315 201 306 203V206H282V203C273 201 266 194 265 183Z", tone: 0.27 },
+      { d: "M270 194C281 199 307 199 318 194", tone: 0.12, stroke: 2.4 },
       // The stall.
       { d: rect(144, 84, 7, 192) + rect(351, 84, 7, 192), tone: 0.2 },
       { d: rect(144, 214, 214, 62), tone: 0.12 },

@@ -307,6 +307,18 @@
           "markdownDescription": "Denies the artworkDataUrl command without any pre-configured scope."
         },
         {
+          "description": "Enables the assetLocation command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-assetLocation",
+          "markdownDescription": "Enables the assetLocation command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the assetLocation command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-assetLocation",
+          "markdownDescription": "Denies the assetLocation command without any pre-configured scope."
+        },
+        {
           "description": "Enables the attachSession command without any pre-configured scope.",
           "type": "string",
           "const": "allow-attachSession",

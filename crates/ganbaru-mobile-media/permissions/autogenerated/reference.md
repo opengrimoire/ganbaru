@@ -36,6 +36,32 @@ Denies the artworkDataUrl command without any pre-configured scope.
 <tr>
 <td>
 
+`ganbaru-mobile-media:allow-assetLocation`
+
+</td>
+<td>
+
+Enables the assetLocation command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`ganbaru-mobile-media:deny-assetLocation`
+
+</td>
+<td>
+
+Denies the assetLocation command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `ganbaru-mobile-media:allow-attachSession`
 
 </td>

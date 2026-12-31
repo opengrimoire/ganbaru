@@ -1,0 +1,465 @@
+//! Dictation command adapters. Speech recognition lives in `ganbaru-dictation`; these commands
+//! connect it to a microphone or a recording and to the webview that shows the words.
+//!
+//! On Linux the app reads the microphone and decodes recordings itself, because WebKitGTK does
+//! neither reliably. Elsewhere the webview does both and pushes the samples. They travel as base64
+//! text on every platform, because Android IPC cannot carry raw request bodies.
+
+use base64::{Engine as _, engine::general_purpose};
+use ganbaru_dictation::{
+    BYTES_PER_SECOND, Dictation, DictationError, DictationEvent, Dictations, Language, Listener,
+    Settings,
+};
+use ganbaru_quick_notes::{QuickNoteRecordingError, QuickNoteRecordingFile};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use tauri::ipc::Channel;
+use tauri::plugin::TauriPlugin;
+use tauri::webview::PageLoadEvent;
+use tauri::{AppHandle, Manager, Runtime, State, Webview};
+
+#[cfg(desktop)]
+pub mod anywhere;
+mod source;
+
+use source::Source;
+
+/// Most audio one push carries, ten seconds.
+const MAX_PUSH_BYTES: usize = BYTES_PER_SECOND * 10;
+
+/// The running dictations, and the webview each one belongs to. A dictation into other apps belongs
+/// to none.
+#[derive(Clone, Default)]
+pub struct DictationSessions {
+    running: Dictations<Source>,
+    owners: Arc<Mutex<HashMap<u64, String>>>,
+}
+
+impl DictationSessions {
+    fn own(&self, session: u64, webview: String) {
+        self.owners
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(session, webview);
+    }
+
+    fn disown(&self, session: u64) {
+        self.owners
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&session);
+    }
+
+    /// Stops the dictations of a webview whose page is gone, so no microphone stays open for it.
+    fn release_webview(&self, label: &str) {
+        let released: Vec<u64> = self
+            .owners
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extract_if(|_, owner| owner == label)
+            .map(|(session, _)| session)
+            .collect();
+        for session in released {
+            self.running.cancel(session);
+        }
+    }
+}
+
+/// Keeps the sessions, and ends the ones of a webview that loads another page or closes.
+pub fn init<R: Runtime>() -> TauriPlugin<R> {
+    tauri::plugin::Builder::new("app-dictation")
+        .setup(|app, _api| {
+            app.manage(DictationSessions::default());
+            #[cfg(target_os = "linux")]
+            app.manage(anywhere::AnywhereDictation::default());
+            Ok(())
+        })
+        .on_page_load(|webview, payload| {
+            if payload.event() == PageLoadEvent::Started {
+                release(webview.app_handle(), webview.label());
+            }
+        })
+        .on_event(|app, event| match event {
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::Destroyed,
+                ..
+            } => release(app, label),
+            #[cfg(target_os = "linux")]
+            tauri::RunEvent::Exit => {
+                if let Some(dictation) = app.try_state::<anywhere::AnywhereDictation>() {
+                    dictation.abort();
+                }
+            }
+            _ => {}
+        })
+        .build()
+}
+
+fn release<R: Runtime>(app: &AppHandle<R>, label: &str) {
+    if let Some(sessions) = app.try_state::<DictationSessions>() {
+        let (sessions, label) = (sessions.inner().clone(), label.to_owned());
+        // Stopping a microphone can wait for its audio thread.
+        tauri::async_runtime::spawn_blocking(move || sessions.release_webview(&label));
+    }
+}
+
+/// Dictation outcomes the webview tells apart.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "code", content = "message", rename_all = "snake_case")]
+pub enum DictationCommandError {
+    /// This build has no recognizer, or the system lacks an audio component.
+    Unavailable(String),
+    NoMicrophone,
+    /// The recording is not on this device.
+    RecordingUnavailable,
+    /// The session already ended.
+    Ended,
+    Failed(String),
+}
+
+impl From<DictationError> for DictationCommandError {
+    fn from(error: DictationError) -> Self {
+        match error {
+            DictationError::Unavailable(detail) => Self::Unavailable(detail),
+            DictationError::Ended => Self::Ended,
+            DictationError::Failed(detail) => Self::Failed(detail),
+        }
+    }
+}
+
+impl From<QuickNoteRecordingError> for DictationCommandError {
+    fn from(error: QuickNoteRecordingError) -> Self {
+        match error {
+            QuickNoteRecordingError::Unavailable => Self::RecordingUnavailable,
+            QuickNoteRecordingError::Failed(detail) => Self::Failed(detail),
+            other => Self::Failed(format!("{other:?}")),
+        }
+    }
+}
+
+/// What a session reports beside the recognized words.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub enum SessionEvent {
+    /// Loudness of the microphone, between 0 and 1.
+    Level { level: f32 },
+    /// The microphone stopped delivering audio.
+    MicrophoneLost,
+    /// Another dictation took the place of this one. Nothing follows.
+    Replaced,
+}
+
+/// Everything a session reports to whoever shows its words.
+#[derive(Debug, Clone, Serialize)]
+#[serde(untagged)]
+pub enum SessionMessage {
+    Recognition(DictationEvent),
+    Session(SessionEvent),
+}
+
+/// Receives the messages of a session.
+type Report = Arc<dyn Fn(SessionMessage) + Send + Sync>;
+
+/// Reports to a page. A page that went away releases its sessions when it unloads.
+fn report_to(page: Channel<SessionMessage>) -> Report {
+    Arc::new(move |message| {
+        let _ = page.send(message);
+    })
+}
+
+/// A live session that started.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DictationStarted {
+    session: u64,
+    /// The name of the microphone the app reads, `null` when the webview pushes the audio.
+    input: Option<String>,
+    /// Whether the webview has to push the audio.
+    needs_audio: bool,
+}
+
+/// Starts to hear a person in `language` and streams the words to `on_event`. Another live session
+/// stops.
+#[tauri::command]
+pub async fn dictation_start<R: Runtime>(
+    app: AppHandle<R>,
+    webview: Webview<R>,
+    state: State<'_, DictationSessions>,
+    language: Language,
+    input_id: Option<String>,
+    on_event: Channel<SessionMessage>,
+) -> Result<DictationStarted, DictationCommandError> {
+    let recognizer = source::recognizer(&app).await?;
+    let sessions = state.inner().clone();
+    let label = webview.label().to_owned();
+    let report = report_to(on_event);
+    blocking(move || {
+        let (session, dictation) = begin(
+            &sessions,
+            recognizer,
+            Settings::live(language),
+            Some(label),
+            &report,
+        )?;
+        match source::microphone(input_id.as_deref(), dictation, report) {
+            Ok(Some((microphone, input))) => {
+                sessions.running.attach(session, microphone);
+                Ok(DictationStarted {
+                    session,
+                    input,
+                    needs_audio: false,
+                })
+            }
+            Ok(None) => Ok(DictationStarted {
+                session,
+                input: None,
+                needs_audio: true,
+            }),
+            Err(error) => {
+                sessions.disown(session);
+                sessions.running.cancel(session);
+                Err(error)
+            }
+        }
+    })
+    .await
+}
+
+/// A recording that is being recognized.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptionStarted {
+    session: u64,
+    /// Whether the webview has to push the audio of the recording and finish the session.
+    needs_audio: bool,
+}
+
+/// Starts to recognize a Quick note recording in `language` and streams the words to `on_event`.
+/// Another transcription stops.
+#[tauri::command]
+pub async fn dictation_transcribe<R: Runtime>(
+    app: AppHandle<R>,
+    webview: Webview<R>,
+    state: State<'_, DictationSessions>,
+    language: Language,
+    file: QuickNoteRecordingFile,
+    on_event: Channel<SessionMessage>,
+) -> Result<TranscriptionStarted, DictationCommandError> {
+    let recognizer = source::recognizer(&app).await?;
+    let vault = crate::vault::active_vault_path(&app).map_err(DictationCommandError::Failed)?;
+    let sessions = state.inner().clone();
+    let label = webview.label().to_owned();
+    let report = report_to(on_event);
+    blocking(move || {
+        let recording = source::Recording::open(&vault, &file)?;
+        let (session, dictation) = begin(
+            &sessions,
+            recognizer,
+            Settings::recording(language),
+            Some(label),
+            &report,
+        )?;
+        let running = sessions.running.clone();
+        let needs_audio = !recording.read(dictation, move |result| {
+            let result = result.and_then(|()| Ok(running.finish(session)?));
+            if let Err(DictationCommandError::Failed(message)) = result {
+                sessions.disown(session);
+                // A session that ended meanwhile already reported why.
+                if sessions.running.cancel(session) {
+                    report(SessionMessage::Recognition(DictationEvent::Failed {
+                        message,
+                    }));
+                }
+            }
+        })?;
+        Ok(TranscriptionStarted {
+            session,
+            needs_audio,
+        })
+    })
+    .await
+}
+
+/// Sends 16 kHz mono signed 16-bit little-endian audio, as base64 text, to a session. Resolves when
+/// the recognizer has room for more, so a caller that waits never queues without bound.
+#[tauri::command]
+pub async fn dictation_push(
+    state: State<'_, DictationSessions>,
+    session: u64,
+    audio: String,
+) -> Result<(), DictationCommandError> {
+    let audio = decode_audio(&audio)?;
+    let running = state.running.clone();
+    blocking(move || Ok(running.push(session, &audio)?)).await
+}
+
+/// Hears the audio after this call in `language`.
+#[tauri::command]
+pub async fn dictation_set_language(
+    state: State<'_, DictationSessions>,
+    session: u64,
+    language: Language,
+) -> Result<(), DictationCommandError> {
+    let running = state.running.clone();
+    blocking(move || Ok(running.set_language(session, language)?)).await
+}
+
+/// Stops the microphone of a session. The last words and a `finished` event follow.
+#[tauri::command]
+pub async fn dictation_finish(
+    state: State<'_, DictationSessions>,
+    session: u64,
+) -> Result<(), DictationCommandError> {
+    let running = state.running.clone();
+    blocking(move || Ok(running.finish(session)?)).await
+}
+
+/// Stops a session at once. A session that already ended is not an error.
+#[tauri::command]
+pub async fn dictation_cancel(
+    state: State<'_, DictationSessions>,
+    session: u64,
+) -> Result<(), DictationCommandError> {
+    let sessions = state.inner().clone();
+    blocking(move || {
+        sessions.disown(session);
+        sessions.running.cancel(session);
+        Ok(())
+    })
+    .await
+}
+
+/// Starts a session that reports to `report` and ends with the webview `owner`, when it has one.
+fn begin(
+    sessions: &DictationSessions,
+    recognizer: ganbaru_dictation::Recognizer,
+    settings: Settings,
+    owner: Option<String>,
+    report: &Report,
+) -> Result<(u64, Arc<Dictation>), DictationCommandError> {
+    let mut owned = None;
+    let started = sessions.running.begin(recognizer, settings, |session| {
+        if let Some(owner) = owner {
+            sessions.own(session, owner);
+        }
+        owned = Some(session);
+        let (events, replaced) = (Arc::clone(report), Arc::clone(report));
+        let (ended, stopped) = (sessions.clone(), sessions.clone());
+        Listener {
+            events: Box::new(move |event| {
+                match event {
+                    DictationEvent::Ready { confined: false } if cfg!(target_os = "linux") => {
+                        eprintln!("[dictation] the kernel does not confine the speech recognizer");
+                    }
+                    DictationEvent::Finished | DictationEvent::Failed { .. } => {
+                        ended.disown(session);
+                    }
+                    _ => {}
+                }
+                events(SessionMessage::Recognition(event));
+            }),
+            replaced: Box::new(move || {
+                stopped.disown(session);
+                replaced(SessionMessage::Session(SessionEvent::Replaced));
+            }),
+        }
+    });
+    if let (Err(_), Some(session)) = (&started, owned) {
+        sessions.disown(session);
+    }
+    Ok(started?)
+}
+
+fn decode_audio(audio: &str) -> Result<Vec<u8>, DictationCommandError> {
+    let invalid = |reason: &str| DictationCommandError::Failed(format!("dictation audio {reason}"));
+    if audio.len() > MAX_PUSH_BYTES.div_ceil(3) * 4 {
+        return Err(invalid("is too long for one message"));
+    }
+    let bytes = general_purpose::STANDARD
+        .decode(audio)
+        .map_err(|_| invalid("is not base64 text"))?;
+    if !bytes.len().is_multiple_of(2) {
+        return Err(invalid("ends inside a sample"));
+    }
+    Ok(bytes)
+}
+
+/// Runs audio state changes and waits off the async executor.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, DictationCommandError> + Send + 'static,
+) -> Result<T, DictationCommandError> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|error| DictationCommandError::Failed(format!("dictation task: {error}")))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_keep_their_wire_shape() {
+        let cases = [
+            (
+                SessionMessage::Recognition(DictationEvent::Finished),
+                serde_json::json!({ "kind": "finished" }),
+            ),
+            (
+                SessionMessage::Session(SessionEvent::Level { level: 0.5 }),
+                serde_json::json!({ "kind": "level", "level": 0.5 }),
+            ),
+            (
+                SessionMessage::Session(SessionEvent::MicrophoneLost),
+                serde_json::json!({ "kind": "microphoneLost" }),
+            ),
+            (
+                SessionMessage::Session(SessionEvent::Replaced),
+                serde_json::json!({ "kind": "replaced" }),
+            ),
+        ];
+        for (message, expected) in cases {
+            assert_eq!(
+                serde_json::to_value(&message).expect("serializes"),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn errors_keep_their_codes() {
+        let cases = [
+            (
+                DictationCommandError::NoMicrophone,
+                serde_json::json!({ "code": "no_microphone" }),
+            ),
+            (
+                DictationCommandError::from(DictationError::Ended),
+                serde_json::json!({ "code": "ended" }),
+            ),
+            (
+                DictationCommandError::from(QuickNoteRecordingError::Unavailable),
+                serde_json::json!({ "code": "recording_unavailable" }),
+            ),
+            (
+                DictationCommandError::Unavailable("no models".into()),
+                serde_json::json!({ "code": "unavailable", "message": "no models" }),
+            ),
+        ];
+        for (error, expected) in cases {
+            assert_eq!(serde_json::to_value(&error).expect("serializes"), expected);
+        }
+    }
+
+    #[test]
+    fn pushed_audio_is_whole_samples_of_a_bounded_length() {
+        assert_eq!(decode_audio("AAEC/w=="), Ok(vec![0, 1, 2, 255]));
+        for refused in ["AAEC", "%%%%"] {
+            assert!(decode_audio(refused).is_err(), "{refused}");
+        }
+        let long = general_purpose::STANDARD.encode(vec![0_u8; MAX_PUSH_BYTES + 4]);
+        assert!(decode_audio(&long).is_err());
+    }
+}

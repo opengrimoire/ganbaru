@@ -1,15 +1,17 @@
 //! Mobile Tauri composition with app-private persistence and portable commands.
 
 use crate::{
-    calendar, chat, contacts, music, navigation, notes, notifications, pomodoro, profile_images,
-    projects, quick_notes, themes, vault,
+    calendar, chat, contacts, dictation, music, navigation, notes, notifications, pomodoro,
+    profile_images, projects, quick_notes, themes, vault,
 };
 
 /// Run the mobile application without desktop-only processes or lifecycle hooks.
 pub fn run(context: tauri::Context<tauri::Wry>) {
     crate::install_default_tls_crypto_provider();
 
-    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(dictation::init());
     #[cfg(target_os = "android")]
     let builder = builder
         .plugin(tauri_plugin_notification::init())
@@ -559,6 +561,12 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             quick_notes::quick_notes_restore,
             quick_notes::quick_notes_delete_permanently,
             quick_notes::quick_notes_empty_trash,
+            dictation::dictation_cancel,
+            dictation::dictation_finish,
+            dictation::dictation_push,
+            dictation::dictation_set_language,
+            dictation::dictation_start,
+            dictation::dictation_transcribe,
             quick_notes::quick_notes_list_tags,
             quick_notes::quick_notes_create_tag,
             quick_notes::quick_notes_update_tag,

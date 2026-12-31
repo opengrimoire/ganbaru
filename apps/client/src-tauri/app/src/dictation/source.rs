@@ -1,0 +1,152 @@
+//! Where the audio of a dictation comes from, and where its recognizer runs, on each platform.
+
+use super::{DictationCommandError, Report};
+use ganbaru_dictation::{Dictation, Recognizer};
+use ganbaru_quick_notes::QuickNoteRecordingFile;
+use ganbaru_quick_notes::recordings;
+use std::path::Path;
+use std::sync::Arc;
+use tauri::{AppHandle, Runtime};
+
+#[cfg(target_os = "linux")]
+pub use ganbaru_voice_capture::SpeechCapture as Source;
+
+/// The webview reads the microphone, so the app holds none.
+#[cfg(not(target_os = "linux"))]
+pub enum Source {}
+
+/// The recognizer of this installation: a helper process on desktop.
+#[cfg(not(target_os = "android"))]
+#[allow(clippy::unused_async)]
+pub async fn recognizer<R: Runtime>(
+    _app: &AppHandle<R>,
+) -> Result<Recognizer, DictationCommandError> {
+    Ok(Recognizer::installed()?)
+}
+
+/// The recognizer of this app: a thread that reads the models out of the installed package.
+#[cfg(target_os = "android")]
+pub async fn recognizer<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<Recognizer, DictationCommandError> {
+    use ganbaru_dictation::{ModelBytes, RECOGNITION_MODEL_FILE, VOICE_MODEL_FILE};
+    use ganbaru_mobile_media::MobileMediaExt;
+
+    let media = app.mobile_media();
+    let recognition = media
+        .asset_location(RECOGNITION_MODEL_FILE)
+        .await
+        .map_err(DictationCommandError::Unavailable)?;
+    let voice = media
+        .asset_location(VOICE_MODEL_FILE)
+        .await
+        .map_err(DictationCommandError::Unavailable)?;
+    Ok(Recognizer::InProcess(Arc::new(move || {
+        Ok(ModelBytes {
+            recognition: recognition.read()?,
+            voice: voice.read()?,
+        })
+    })))
+}
+
+/// Opens the microphone and feeds it to `dictation`, and returns it with its name.
+#[cfg(target_os = "linux")]
+pub fn microphone(
+    requested: Option<&str>,
+    dictation: Arc<Dictation>,
+    report: Report,
+) -> Result<Option<(Source, Option<String>)>, DictationCommandError> {
+    use super::{SessionEvent, SessionMessage};
+    use ganbaru_voice_capture::CaptureEvent;
+
+    let capture = Source::start(
+        requested,
+        Box::new(move |audio| dictation.push(audio).is_ok()),
+        Arc::new(move |event| {
+            let event = match event {
+                CaptureEvent::Level { level, .. } => SessionEvent::Level { level },
+                CaptureEvent::Failed => SessionEvent::MicrophoneLost,
+            };
+            report(SessionMessage::Session(event));
+        }),
+    )?;
+    let input = capture.input().map(|input| input.label.clone());
+    Ok(Some((capture, input)))
+}
+
+/// The webview reads the microphone on this platform.
+#[cfg(not(target_os = "linux"))]
+#[allow(clippy::unnecessary_wraps, clippy::needless_pass_by_value)]
+pub fn microphone(
+    _requested: Option<&str>,
+    _dictation: Arc<Dictation>,
+    _report: Report,
+) -> Result<Option<(Source, Option<String>)>, DictationCommandError> {
+    Ok(None)
+}
+
+/// A stored recording that is on this device and unchanged.
+pub struct Recording {
+    #[cfg(target_os = "linux")]
+    path: std::path::PathBuf,
+}
+
+impl Recording {
+    /// Checks the recording before a session starts for it.
+    pub fn open(
+        vault: &Path,
+        file: &QuickNoteRecordingFile,
+    ) -> Result<Self, DictationCommandError> {
+        recordings::read_recording(vault, file)?;
+        Ok(Self {
+            #[cfg(target_os = "linux")]
+            path: recordings::recording_path(vault, file)?,
+        })
+    }
+
+    /// Feeds the recording to `dictation` on a thread, and calls `done` at its end. Returns `false`
+    /// where the webview decodes the recording and pushes its audio.
+    #[cfg(target_os = "linux")]
+    pub fn read(
+        self,
+        dictation: Arc<Dictation>,
+        done: impl FnOnce(Result<(), DictationCommandError>) + Send + 'static,
+    ) -> Result<bool, DictationCommandError> {
+        std::thread::Builder::new()
+            .name("dictation-recording".into())
+            .spawn(move || {
+                let result = ganbaru_voice_capture::decode_speech(
+                    &self.path,
+                    Box::new(move |audio| dictation.push(audio).is_ok()),
+                );
+                done(result.map_err(DictationCommandError::from));
+            })
+            .map_err(|error| {
+                DictationCommandError::Failed(format!("start reading the recording: {error}"))
+            })?;
+        Ok(true)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[allow(clippy::unnecessary_wraps, clippy::unused_self)]
+    pub fn read(
+        self,
+        _dictation: Arc<Dictation>,
+        _done: impl FnOnce(Result<(), DictationCommandError>) + Send + 'static,
+    ) -> Result<bool, DictationCommandError> {
+        Ok(false)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl From<ganbaru_voice_capture::CaptureError> for DictationCommandError {
+    fn from(error: ganbaru_voice_capture::CaptureError) -> Self {
+        use ganbaru_voice_capture::CaptureError;
+        match error {
+            CaptureError::Unavailable(detail) => Self::Unavailable(detail),
+            CaptureError::NoMicrophone => Self::NoMicrophone,
+            CaptureError::TooLarge => Self::Failed("the audio is too long".into()),
+            CaptureError::Failed(detail) => Self::Failed(detail),
+        }
+    }
+}

@@ -12,6 +12,7 @@ mod close_requests;
 mod collaboration;
 mod contacts;
 mod db;
+mod dictation;
 mod distractions;
 #[cfg(desktop)]
 mod file_drops;

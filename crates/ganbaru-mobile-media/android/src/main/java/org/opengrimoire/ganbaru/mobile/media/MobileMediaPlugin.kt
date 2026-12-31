@@ -94,6 +94,11 @@ internal class AudioDocumentArgs {
 }
 
 @InvokeArg
+internal class AssetArgs {
+  lateinit var name: String
+}
+
+@InvokeArg
 internal class SoundscapeStatusArgs {
   lateinit var status: String
 }
@@ -454,6 +459,20 @@ class MobileMediaPlugin(private val activity: Activity) : Plugin(activity) {
       // The access was already gone, which is the outcome the caller asked for.
     }
     invoke.resolve()
+  }
+
+  /** Tells where the installed package holds an asset, which only works for an uncompressed one. */
+  @Command
+  fun assetLocation(invoke: Invoke) {
+    try {
+      activity.assets.openFd(invoke.parseArgs(AssetArgs::class.java).name).use { asset ->
+        invoke.resolve(JSObject().apply {
+          put("path", activity.packageCodePath)
+          put("offset", asset.startOffset)
+          put("length", asset.length)
+        })
+      }
+    } catch (error: Exception) { invoke.reject("Find an app file: ${error.message}") }
   }
 
   @Command

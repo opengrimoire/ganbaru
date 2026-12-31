@@ -284,16 +284,29 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
     if ganbaru_music_player::video_still::run_if_requested() {
         return;
     }
+    #[cfg(target_os = "linux")]
+    if dictation::anywhere::is_shortcut_launch(&std::env::args().collect::<Vec<_>>())
+        && dictation::anywhere::tell_running_app(&context.config().identifier)
+    {
+        return;
+    }
     PROCESS_START.set(std::time::Instant::now()).ok();
 
     let app = benchmark::app_run::with_request_marker(tauri::Builder::default())
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            #[cfg(target_os = "linux")]
+            if dictation::anywhere::is_shortcut_launch(&args) {
+                dictation::anywhere::press(app);
+                return;
+            }
+            let _ = args;
             raise_window_for_second_launch(app);
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(navigation_guard::init())
         .plugin(web_process_recovery::init())
+        .plugin(dictation::init())
         .manage(updates::PendingUpdate::default())
         .manage(super::peers_host::events::SyncSubscribers::default())
         .manage(
@@ -1069,6 +1082,15 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             quick_notes::quick_notes_restore,
             quick_notes::quick_notes_delete_permanently,
             quick_notes::quick_notes_empty_trash,
+            dictation::anywhere::dictation_anywhere,
+            dictation::anywhere::dictation_set_shortcut,
+            dictation::anywhere::dictation_shortcut,
+            dictation::dictation_cancel,
+            dictation::dictation_finish,
+            dictation::dictation_push,
+            dictation::dictation_set_language,
+            dictation::dictation_start,
+            dictation::dictation_transcribe,
             quick_notes::quick_notes_list_tags,
             quick_notes::quick_notes_create_tag,
             quick_notes::quick_notes_update_tag,

@@ -887,126 +887,136 @@ function bookShelf(): QuickNoteBackgroundShape[] {
   return [...covers.map((d, index) => ({ d, tone: BOOK_TONES[index] })), { d: marks, tone: 0.09 }];
 }
 
-/** The level of the straight helix in the science scene, the length of half a turn, and the reach of its strands. */
-const HELIX = { level: 262, halfTurn: 38, reach: 15, strand: 2.1, rungs: 5 } as const;
-/** The spiral that the helix winds into: how far from its middle it starts and ends, and how steeply it closes. */
-const GALAXY = { x: 262, start: 104, end: 7, pitch: radians(12), bend: 130, step: 3 } as const;
-/** The turn between one star and the next, which spreads them like the seeds of a sunflower. */
-const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
-const STARS = 560;
-const STAR_SPACING = 5.4;
-const STARS_REACH = 135;
+/** The side of a tile in the science scene, and how much of it is left once the gap around the tile is cut. */
+const TILE_SIDE = 19;
+const TILE_FILL = 0.93;
+/** Where the middle of the tiling is, and the highest level that a loose tile can come from. */
+const TILING_MIDDLE: Point = [330, 262];
+const TILING_TOP = 60;
+/** The five directions that the sides of the tiles follow. */
+const TILE_DIRECTIONS = Array.from({ length: 5 }, (_, index): Point => [Math.cos(radians(90 + 72 * index)), Math.sin(radians(90 + 72 * index))]);
+/** How far each family of grid lines is from the middle. The tiling is a Penrose tiling because they add up to zero. */
+const GRID_SHIFTS = [0.21, 0.37, -0.13, 0.08, -0.53] as const;
+/** How far above the laid tiles the loose ones reach, and the share of tiles that are loose just above the edge. */
+const LOOSE_REACH = 85;
+const LOOSE_SHARE = 0.17;
+const LOOSE_SEED = 11;
 
-/** A place on the axis of the helix, its size against the straight part, and the half turns made before it. */
-interface HelixPlace {
-  at: Point;
-  across: Point;
-  size: number;
-  twist: number;
+/** A rhombus of the tiling. `star` is the middle of the five-pointed star that it is part of. */
+interface Tile {
+  middle: Point;
+  sides: readonly [Point, Point];
+  thin: boolean;
+  star: Point | null;
 }
 
-/** The axis of the helix from where it leaves the straight part to the middle of the galaxy. */
-function galaxyAxis(): HelixPlace[] {
-  const places: HelixPlace[] = [{ at: [0, 0], across: [0, 1], size: 1, twist: 0 }];
-  let [x, y, heading, twist] = [0, 0, 0, 0];
-  for (let way = 0; ; way += GALAXY.step) {
-    const radius = GALAXY.start - Math.sin(GALAXY.pitch) * Math.max(0, way - GALAXY.bend / 2);
-    if (radius < GALAXY.end) break;
-    const bent = Math.min(1, way / GALAXY.bend);
-    heading -= bent * bent * (3 - 2 * bent) * Math.cos(GALAXY.pitch) * GALAXY.step / radius;
-    x += Math.cos(heading) * GALAXY.step;
-    y += Math.sin(heading) * GALAXY.step;
-    const size = radius / GALAXY.start;
-    // Each half turn ends exactly on a place, where the strands cross.
-    twist = Math.min(twist + GALAXY.step / (HELIX.halfTurn * size ** 0.75), Math.floor(twist) + 1);
-    places.push({ at: [x, y], across: [-Math.sin(heading), Math.cos(heading)], size, twist });
-  }
-  return places.map((place) => ({ ...place, at: [place.at[0] + GALAXY.x - x, place.at[1] + HELIX.level] }));
+/** The corners of a rhombus where its sides meet at the smaller angle. */
+function sharpCorners(middle: Point, [first, second]: Tile["sides"]): Point[] {
+  const way = first[0] * second[0] + first[1] * second[1] > 0 ? 1 : -1;
+  const x = (first[0] + way * second[0]) * TILE_SIDE / 2;
+  const y = (first[1] + way * second[1]) * TILE_SIDE / 2;
+  return [[middle[0] - x, middle[1] - y], [middle[0] + x, middle[1] + y]];
 }
 
-/** The point beside a place of the axis, `off` away from it. */
-function besideAxis({ at, across }: HelixPlace, off: number): Point {
-  return [at[0] + across[0] * off, at[1] + across[1] * off];
-}
-
-/** How far from the axis the strands are at a place. */
-function strandReach({ size, twist }: HelixPlace): number {
-  return HELIX.reach * size * Math.sin(Math.PI * twist);
-}
-
-/** One strand over half a turn, on one side of the axis. */
-function strandArc(places: readonly HelixPlace[], side: 1 | -1): string {
-  const edge = (way: 1 | -1): Point[] => places.map((place) => besideAxis(place, side * strandReach(place) + way * HELIX.strand * (0.4 + 0.6 * place.size)));
-  return `${smoothLine(edge(-1))}L${smoothLine(edge(1).reverse()).slice(1)}Z`;
-}
-
-/** One strand over half a turn of the straight helix, which starts at `x` and swings by `reach`. */
-function straightArc(x: number, reach: number): string {
-  const { level, halfTurn, strand } = HELIX;
-  // The control points that bring a cubic curve closest to half a sine wave.
-  const near = halfTurn * 0.3642;
-  const far = halfTurn - near;
-  const swing = fixed(reach * 4 / 3);
-  return `M${fixed(x)} ${fixed(level - strand)}c${fixed(near)} ${swing} ${fixed(far)} ${swing} ${halfTurn} 0v${2 * strand}c${fixed(-near)} ${swing} ${fixed(-far)} ${swing} ${-halfTurn} 0Z`;
-}
-
-/** The stars around the middle of the galaxy: large along the arm opposite the helix, and faint dust between. */
-function galaxyStars(axis: readonly HelixPlace[]): { stars: string; dust: string } {
-  const [x, y] = axis[axis.length - 1].at;
-  const guide = axis[Math.floor(axis.length * 0.6)].at;
-  const guideRadius = Math.hypot(guide[0] - x, guide[1] - y);
-  const guideAngle = Math.atan2(guide[1] - y, guide[0] - x);
-  let stars = "";
-  let dust = "";
-  for (let index = 4; index < STARS; index++) {
-    const radius = STAR_SPACING * Math.sqrt(index);
-    const angle = index * GOLDEN_ANGLE;
-    const star: Point = [x + radius * Math.cos(angle), y + radius * Math.sin(angle)];
-    const light = 1 - radius / STARS_REACH;
-    if (light <= 0 || star[1] > HELIX.level - 22) continue;
-    const inArm = -Math.cos(angle - guideAngle + Math.log(guideRadius / radius) / Math.tan(GALAXY.pitch));
-    if (inArm > 0.45) stars += circle(star[0], star[1], 0.6 + 2.1 * (inArm - 0.45) / 0.55 * (0.35 + 0.65 * light));
-    else if (inArm > -0.55) dust += circle(star[0], star[1], 0.55 + 0.3 * light);
-  }
-  return { stars, dust };
-}
-
-/** A helix that runs across the whole width and winds into the arm of a spiral galaxy. */
-function helixGalaxy(): QuickNoteBackgroundShape[] {
-  const axis = galaxyAxis();
-  const middle = axis[axis.length - 1];
-  const strands = ["", ""];
-  let rungs = "";
-  for (let turn = 0; turn < middle.twist; turn++) {
-    const places = axis.filter(({ twist }) => twist >= turn && twist <= turn + 1);
-    if (places.length < 3) continue;
-    strands[0] += strandArc(places, 1);
-    strands[1] += strandArc(places, -1);
-  }
-  let rung = 1;
-  for (const place of axis) {
-    for (; place.twist >= rung / HELIX.rungs; rung++) {
-      if (rung % HELIX.rungs === 0 || place.size < 0.2) continue;
-      rungs += polyline([besideAxis(place, strandReach(place)), besideAxis(place, -strandReach(place))]);
+/**
+ * The tiles of a Penrose tiling, which covers the plane without ever repeating, from the bottom of the
+ * view up to `TILING_TOP` and across the whole width. It is built with the method of de Bruijn: each
+ * crossing of two lines in a grid of five line families gives one tile.
+ */
+function penroseTiles(): Tile[] {
+  // A step in the grid moves a tile by two and a half sides. The margin covers what the rounding adds to it.
+  const scale = 2.5 * TILE_SIDE;
+  const margin = 2;
+  const left = (FAR_LEFT - TILING_MIDDLE[0]) / scale - margin;
+  const right = (RIGHT + TILE_SIDE - TILING_MIDDLE[0]) / scale + margin;
+  const top = (TILING_TOP - TILING_MIDDLE[1]) / scale - margin;
+  const bottom = (BOTTOM + TILE_SIDE - TILING_MIDDLE[1]) / scale + margin;
+  const tiles: Omit<Tile, "star">[] = [];
+  for (let first = 0; first < 5; first++) {
+    for (let second = first + 1; second < 5; second++) {
+      const [ax, ay] = TILE_DIRECTIONS[first];
+      const [bx, by] = TILE_DIRECTIONS[second];
+      const turn = ax * by - ay * bx;
+      const dot = ax * bx + ay * by;
+      const levels = [ax * left + ay * top, ax * left + ay * bottom, ax * right + ay * top, ax * right + ay * bottom];
+      for (let line = Math.ceil(Math.min(...levels) + GRID_SHIFTS[first]); line <= Math.max(...levels) + GRID_SHIFTS[first]; line++) {
+        const off = line - GRID_SHIFTS[first];
+        // The part of the line inside the view, as distances along it, and the lines of the other family that cross it there.
+        const sides = [(off * ax - left) / ay, (off * ax - right) / ay].sort((a, b) => a - b);
+        const ends = [(top - off * ay) / ax, (bottom - off * ay) / ax].sort((a, b) => a - b);
+        const crossed = [Math.max(sides[0], ends[0]), Math.min(sides[1], ends[1])];
+        if (crossed[0] > crossed[1]) continue;
+        const others = crossed.map((way) => off * dot + way * turn + GRID_SHIFTS[second]).sort((a, b) => a - b);
+        for (let other = Math.ceil(others[0]); other <= others[1]; other++) {
+          const way = (other - GRID_SHIFTS[second] - off * dot) / turn;
+          const x = off * ax - way * ay;
+          const y = off * ay + way * ax;
+          let across = (ax + bx) / 2;
+          let down = (ay + by) / 2;
+          TILE_DIRECTIONS.forEach(([dx, dy], index) => {
+            const steps = index === first ? line : index === second ? other : Math.ceil(x * dx + y * dy + GRID_SHIFTS[index]);
+            across += steps * dx;
+            down += steps * dy;
+          });
+          const middle: Point = [TILING_MIDDLE[0] + across * TILE_SIDE, TILING_MIDDLE[1] + down * TILE_SIDE];
+          if (middle[0] < FAR_LEFT || middle[0] > RIGHT + TILE_SIDE || middle[1] < TILING_TOP || middle[1] > BOTTOM + TILE_SIDE) continue;
+          tiles.push({ middle, sides: [TILE_DIRECTIONS[first], TILE_DIRECTIONS[second]], thin: Math.abs(turn) < 0.7 });
+        }
+      }
     }
   }
-  let side = -1;
-  for (let x = axis[0].at[0] - HELIX.halfTurn; x > FAR_LEFT; x -= HELIX.halfTurn, side = -side) {
-    strands[0] += straightArc(x, side * HELIX.reach);
-    strands[1] += straightArc(x, -side * HELIX.reach);
-    for (let index = 1; index < HELIX.rungs; index++) {
-      const reach = HELIX.reach * Math.sin(Math.PI * index / HELIX.rungs);
-      rungs += `M${fixed(x + HELIX.halfTurn * index / HELIX.rungs)} ${fixed(HELIX.level - reach)}v${fixed(2 * reach)}`;
+  const key = ([x, y]: Point): string => `${Math.round(x)} ${Math.round(y)}`;
+  const meeting = new Map<string, number>();
+  for (const { middle, sides, thin } of tiles) {
+    if (!thin) for (const corner of sharpCorners(middle, sides)) meeting.set(key(corner), (meeting.get(key(corner)) ?? 0) + 1);
+  }
+  return tiles.map((tile) => ({
+    ...tile,
+    star: tile.thin ? null : sharpCorners(tile.middle, tile.sides).find((corner) => meeting.get(key(corner)) === 5) ?? null,
+  }));
+}
+
+/** A tile as a path, resized and turned around its middle. */
+function tilePath({ middle: [x, y], sides: [first, second] }: Tile, size: number, turn: number): string {
+  const turned = ([across, down]: Point): Point => [
+    fixed((across * Math.cos(turn) - down * Math.sin(turn)) * size),
+    fixed((across * Math.sin(turn) + down * Math.cos(turn)) * size),
+  ];
+  const [ax, ay] = turned(first);
+  const [bx, by] = turned(second);
+  return `M${fixed(x - (ax + bx) / 2)} ${fixed(y - (ay + by) / 2)}l${ax} ${ay} ${bx} ${by} ${-ax} ${-ay}Z`;
+}
+
+/** How high the laid tiles reach over the bottom of the view. */
+function laidHeight(x: number): number {
+  return 104 + 20 * Math.sin(x / 83 + 3.6) + 11 * Math.sin(x / 37 + 1) + 12 * Math.sin(x / 191);
+}
+
+/** A Penrose tiling that is still being laid: whole stars at its edge, and loose tiles on their way to it. */
+function growingTiling(): QuickNoteBackgroundShape[] {
+  const random = seededRandom(LOOSE_SEED);
+  const paths = { thick: "", thin: "", star: "", loose: "" };
+  const loose: Point[] = [];
+  for (const tile of penroseTiles()) {
+    const [x, y] = tile.middle;
+    const chance = random();
+    const lean = random() - 0.5;
+    const starLaid = tile.star !== null && BOTTOM - tile.star[1] <= laidHeight(tile.star[0]);
+    const over = BOTTOM - y - laidHeight(x);
+    if (starLaid || over <= 0) {
+      paths[starLaid ? "star" : tile.thin ? "thin" : "thick"] += tilePath(tile, TILE_SIDE * TILE_FILL, 0);
+    } else if (over > 12 && chance < LOOSE_SHARE * (1 - over / LOOSE_REACH)) {
+      const drifted: Tile = { ...tile, middle: [x, y - over * 0.35] };
+      if (loose.some(([otherX, otherY]) => Math.hypot(otherX - x, otherY - drifted.middle[1]) < TILE_SIDE * 1.6)) continue;
+      loose.push(drifted.middle);
+      paths.loose += tilePath(drifted, TILE_SIDE * (0.86 - over / 300), lean * (0.5 + over / 60));
     }
   }
-  const { stars, dust } = galaxyStars(axis);
   return [
-    { d: dust, tone: 0.1 },
-    { d: stars, tone: 0.16 },
-    { d: rungs, tone: 0.1, stroke: 1.5 },
-    { d: strands[1], tone: 0.14 },
-    { d: strands[0], tone: 0.21 },
-    { d: circle(middle.at[0], middle.at[1], 5.5), tone: 0.22 },
+    { d: paths.thick, tone: 0.1 },
+    { d: paths.thin, tone: 0.14 },
+    { d: paths.star, tone: 0.185 },
+    { d: paths.loose, tone: 0.13 },
   ];
 }
 
@@ -1166,8 +1176,8 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
     ],
   },
   science: {
-    focus: { x: 152, y: 56, size: 224 },
-    shapes: helixGalaxy(),
+    focus: { x: 170, y: 128, size: 172 },
+    shapes: growingTiling(),
   },
   art: {
     focus: { x: 122, y: 14, size: 272 },

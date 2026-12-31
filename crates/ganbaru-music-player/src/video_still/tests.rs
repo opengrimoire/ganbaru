@@ -79,18 +79,25 @@ fn a_still_is_small_and_keeps_the_shape_of_its_video() {
     if !can_decode() {
         return;
     }
-    for (name, size, expected) in [
-        ("wide", "width=1280,height=720", (640, 360)),
-        ("tall", "width=360,height=720", (320, 640)),
-        ("small", "width=320,height=240", (320, 240)),
+    for (name, size, large, small) in [
+        ("wide", "width=1280,height=720", (640, 360), (192, 108)),
+        ("tall", "width=360,height=720", (320, 640), (96, 192)),
+        ("small", "width=320,height=240", (320, 240), (192, 144)),
     ] {
         let video = TestVideo::encode(
             name,
             &format!("videotestsrc num-buffers=30 ! video/x-raw,framerate=10/1,{size}"),
         );
-        let still = decode_still(&video.0).unwrap().unwrap();
-        assert_eq!(jpeg_size(&still.jpeg), expected, "{name}");
-        assert!(still.bits_per_pixel >= MIN_BITS_PER_PIXEL);
+        for (size, expected) in [
+            (VideoStillSize::Large, large),
+            (VideoStillSize::Small, small),
+        ] {
+            let still = decode_still(&video.0, size).unwrap().unwrap();
+            assert_eq!(jpeg_size(&still.jpeg), expected, "{name}");
+            assert!(still.bits_per_pixel >= MIN_BITS_PER_PIXEL);
+            // The picture cache takes only complete files.
+            assert!(still.jpeg.ends_with(&[0xff, 0xd9]));
+        }
     }
 }
 
@@ -107,15 +114,19 @@ fn a_still_avoids_a_flat_frame_when_another_position_shows_more() {
          videotestsrc num-buffers=30 ! video/x-raw,framerate=10/1,width=640,height=360 ! joined. \
          joined.",
     );
-    let still = decode_still(&video.0).unwrap().unwrap();
-    assert!(still.bits_per_pixel >= MIN_BITS_PER_PIXEL);
+    for size in [VideoStillSize::Large, VideoStillSize::Small] {
+        let still = decode_still(&video.0, size).unwrap().unwrap();
+        assert!(still.bits_per_pixel >= MIN_BITS_PER_PIXEL);
+    }
 
     let black = TestVideo::encode(
         "black",
         "videotestsrc num-buffers=30 pattern=black ! video/x-raw,framerate=10/1,width=640,height=360",
     );
-    let still = decode_still(&black.0).unwrap().unwrap();
-    assert!(still.bits_per_pixel < MIN_BITS_PER_PIXEL);
+    for size in [VideoStillSize::Large, VideoStillSize::Small] {
+        let still = decode_still(&black.0, size).unwrap().unwrap();
+        assert!(still.bits_per_pixel < MIN_BITS_PER_PIXEL);
+    }
 }
 
 #[test]
@@ -125,7 +136,7 @@ fn a_file_without_a_picture_has_no_still() {
     }
     let path = std::env::temp_dir().join(format!("ganbaru-no-video-{}.webm", std::process::id()));
     std::fs::write(&path, b"this is not a video").unwrap();
-    let still = decode_still(&path);
+    let still = decode_still(&path, VideoStillSize::Large);
     std::fs::remove_file(&path).unwrap();
     assert!(!matches!(still, Ok(Some(_))));
 }

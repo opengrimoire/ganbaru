@@ -1,7 +1,7 @@
 <script lang="ts">
   import { isOnlineMusicSourceKind, musicItemPlaysHere } from "$lib/music/online-eligibility";
   import { overflowTooltip } from "$lib/utils/overflow-tooltip";
-  import { onDestroy, tick, untrack, type Snippet } from "svelte";
+  import { onDestroy, tick, type Snippet } from "svelte";
   import Check from "@lucide/svelte/icons/check";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import ChevronUp from "@lucide/svelte/icons/chevron-up";
@@ -23,7 +23,6 @@
   import { musicIssueMessageKey } from "$lib/music/library/issue-presentation";
   import { formatList } from "$lib/i18n/formatters";
   import type { MusicBuilderInspectorController } from "$lib/music/builder/inspector.svelte";
-  import { editMusicSkipParts, type MusicSkipPartsEditor as SkipPartsEditor } from "$lib/music/builder/skip-parts-editor.svelte";
   import type { MusicBulkEditController } from "$lib/music/builder/bulk-edit-controller.svelte";
   import type { MusicLibraryController } from "$lib/music/library/controller.svelte";
   import type { MusicReviewAuditionController } from "$lib/music/review/audition.svelte";
@@ -53,7 +52,6 @@
   import MusicPlaylistPicker from "./MusicPlaylistPicker.svelte";
   import MusicReviewArtwork from "./MusicReviewArtwork.svelte";
   import MusicSkipMarks from "./MusicSkipMarks.svelte";
-  import MusicSkipPartsEditor from "./MusicSkipPartsEditor.svelte";
 
   let {
     items,
@@ -74,6 +72,8 @@
     onEditPlaylist,
     onDeletePlaylist,
     onReorderPlaylists,
+    onSkipParts,
+    skipPartsOpen = false,
     issue = null,
     repairAvailable = true,
     onRepairIssue = () => undefined,
@@ -101,6 +101,10 @@
     onEditPlaylist: (playlistId: string) => void;
     onDeletePlaylist: (playlistId: string) => void;
     onReorderPlaylists: (playlistIds: string[]) => Promise<boolean>;
+    /** Opens the dialog that chooses which parts of a track play. */
+    onSkipParts: (item: MusicItemListEntry) => void;
+    /** Whether that dialog is open. It plays the track whole and takes the keyboard. */
+    skipPartsOpen?: boolean;
     issue?: MusicIssue | null;
     repairAvailable?: boolean;
     onRepairIssue?: (issue: MusicIssue) => void;
@@ -124,7 +128,6 @@
   let ignoreConfirmOpen = $state(false);
   let selectionPlaybackHandled = $state(false);
   let reviewStartItemId = $state<string | null>(null);
-  let openedSkipEditor = $state.raw<SkipPartsEditor | null>(null);
   interface PlaylistManagerHandle {
     cancelManaging: () => Promise<void>;
     finishManaging: () => Promise<void>;
@@ -213,18 +216,12 @@
   const seekSliderProgress = $derived(reviewPlayerReady && player.progressMax > 0
     ? `${Math.min(100, Math.max(0, (player.progressValue / player.progressMax) * 100))}%`
     : "0%");
-  /** The skip editor of the current track, which closes when another track or a selection takes its place. */
-  const skipPartsEditor = $derived(!selectionMode && openedSkipEditor?.itemId === item?.id ? openedSkipEditor : null);
-  const skipParts = $derived(skipPartsEditor?.parts ?? detail?.skipRanges ?? []);
+  const skipParts = $derived(detail?.skipRanges ?? []);
 
   followMusicSkipParts(() => player, () => ({
-    active: active && reviewPlayerReady && skipPartsEditor === null,
+    active: active && reviewPlayerReady && !skipPartsOpen,
     parts: skipParts,
   }));
-
-  $effect(() => {
-    if (openedSkipEditor && !skipPartsEditor) untrack(leaveSkipParts);
-  });
 
   $effect(() => {
     const validItemIds = new Set(items.map((item) => item.id));
@@ -309,11 +306,7 @@
     viewState.membershipBaselines = { ...viewState.membershipBaselines, [detail.item.id]: membershipSignature };
   });
 
-  onDestroy(() => {
-    untrack(leaveSkipParts);
-    inspector.clear();
-  });
-
+  onDestroy(() => inspector.clear());
 
   /** Closes the compact playlist sheet; managing ends with it, keeping the order saved so far, so the builder never stays locked behind a closed sheet. */
   function closePlaylistSheet(): void {
@@ -527,31 +520,8 @@
     }
   }
 
-  function openSkipParts(): void {
-    if (!detail) return;
-    openedSkipEditor = editMusicSkipParts(detail, inspector);
-    if (!reviewPlayerReady && reviewStartItemId === null) void startReviewPreview();
-  }
-
-  /** Closes the skip editor once its changes are saved. */
-  async function finishSkipParts(): Promise<void> {
-    const editor = openedSkipEditor;
-    if (!editor || !await editor.finish() || openedSkipEditor !== editor) return;
-    openedSkipEditor = null;
-    if (editor.changed) void library.refreshSummariesAfterMutation();
-  }
-
-  /** Saves the changes of the skip editor after its track is gone from Review. */
-  function leaveSkipParts(): void {
-    const editor = openedSkipEditor;
-    openedSkipEditor = null;
-    if (!editor?.changed) return;
-    void editor.saveDetached((message) => { player.playerError = message; })
-      .then(() => library.refreshSummariesAfterMutation());
-  }
-
   function handleKeydown(event: KeyboardEvent): void {
-    if (!active || viewState.managingPlaylists) return;
+    if (!active || viewState.managingPlaylists || skipPartsOpen) return;
     if (event.isComposing || event.altKey || isMusicReviewEditableTarget(event.target)) return;
     const modified = event.ctrlKey || event.metaKey;
     if (selectionMode) {
@@ -679,7 +649,7 @@
             {autoplay ? t("music.builder.reviewAutoplayOn") : t("music.builder.reviewAutoplayOff")}
           </button>
           {#if item && musicItemPlaysHere(item)}
-            <button type="button" onclick={() => { if (skipPartsEditor) void finishSkipParts(); else openSkipParts(); }} aria-expanded={skipPartsEditor !== null} disabled={!detail} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-foreground transition-colors hover:bg-secondary">{#if skipPartsEditor}<Check size={13} />{t("common.done")}{:else}<Scissors size={13} />{t("music.skipParts.title")}{/if}</button>
+            <button type="button" onclick={() => onSkipParts(item)} aria-haspopup="dialog" disabled={!detail} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-foreground transition-colors hover:bg-secondary"><Scissors size={13} />{t("music.skipParts.title")}</button>
           {/if}
           <button type="button" onclick={toggleIgnore} aria-pressed={ignoreActive} disabled={!detail|| review.actionBusy || preparingNext} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-foreground hover:bg-secondary">{#if ignoreActive}<EyeOff size={13} />{:else}<Eye size={13} />{/if}{ignoreActionLabel}</button>
         {/if}
@@ -722,30 +692,23 @@
             {/if}
           </div>
 
-          {#if !skipPartsEditor}
-            <div class="mt-4 flex items-center gap-3">
-              <div class="min-w-0 flex-1 text-xs tabular-nums text-muted-foreground">
-                <div class="relative">
-                  <input type="range" min="0" max={reviewPlayerReady ? player.progressMax : previewDurationMs} value={reviewPlayerReady ? player.progressValue : 0} disabled={!reviewPlayerReady} oninput={(event) => { void player.seekToMs(Number(event.currentTarget.value)); }} class="sound-slider block w-full" style={`--sound-slider-end: ${seekSliderProgress}; --sound-slider-hit-height: 1rem; --sound-slider-track-height: 0.3rem;`} aria-label={t("music.seek")} />
-                  <MusicSkipMarks parts={skipParts} durationMs={previewDurationMs} height="0.5rem" />
-                </div>
-                <div class="mt-1 flex justify-between">
-                  <span>{formatPlaybackTime(reviewPlayerReady ? player.snapshot.positionMs : 0)}</span>
-                  <span>{formatPlaybackTime(previewDurationMs)}</span>
-                </div>
+          <div class="mt-4 flex items-center gap-3">
+            <div class="min-w-0 flex-1 text-xs tabular-nums text-muted-foreground">
+              <div class="relative">
+                <input type="range" min="0" max={reviewPlayerReady ? player.progressMax : previewDurationMs} value={reviewPlayerReady ? player.progressValue : 0} disabled={!reviewPlayerReady} oninput={(event) => { void player.seekToMs(Number(event.currentTarget.value)); }} class="sound-slider block w-full" style={`--sound-slider-end: ${seekSliderProgress}; --sound-slider-hit-height: 1rem; --sound-slider-track-height: 0.3rem;`} aria-label={t("music.seek")} />
+                <MusicSkipMarks parts={skipParts} durationMs={previewDurationMs} height="0.5rem" />
               </div>
-              <button type="button" onclick={() => { void toggleReviewPlayback(); }} disabled={!detail || item.availability !== "available" || reviewPlaybackStarting} class="review-play shrink-0" aria-label={reviewPlaybackStarting ? t("music.builder.loading") : reviewPlayerReady && player.isPlaying ? t("music.pause") : t("music.play")} title={t("music.builder.reviewPlayTitle", formatShortcut("Space"))}>
-                {#if reviewPlaybackStarting}<LoaderCircle size={20} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />{:else if reviewPlayerReady && player.isPlaying}<Pause size={18} fill="currentColor" />{:else}<Play size={18} fill="currentColor" />{/if}
-              </button>
+              <div class="mt-1 flex justify-between">
+                <span>{formatPlaybackTime(reviewPlayerReady ? player.snapshot.positionMs : 0)}</span>
+                <span>{formatPlaybackTime(previewDurationMs)}</span>
+              </div>
             </div>
-          {/if}
+            <button type="button" onclick={() => { void toggleReviewPlayback(); }} disabled={!detail || item.availability !== "available" || reviewPlaybackStarting} class="review-play shrink-0" aria-label={reviewPlaybackStarting ? t("music.builder.loading") : reviewPlayerReady && player.isPlaying ? t("music.pause") : t("music.play")} title={t("music.builder.reviewPlayTitle", formatShortcut("Space"))}>
+              {#if reviewPlaybackStarting}<LoaderCircle size={20} strokeWidth={3} class="animate-spin motion-reduce:animate-none" />{:else if reviewPlayerReady && player.isPlaying}<Pause size={18} fill="currentColor" />{:else}<Play size={18} fill="currentColor" />{/if}
+            </button>
+          </div>
         </div>
       </div>
-      {#if skipPartsEditor}
-        <div class="mt-3">
-          <MusicSkipPartsEditor editor={skipPartsEditor} {player} ready={reviewPlayerReady} starting={reviewPlaybackStarting} durationMs={previewDurationMs} onTogglePlay={() => { void toggleReviewPlayback(); }} />
-        </div>
-      {/if}
       {#if previewError}<Notice class="mt-2 text-xs" message={previewError} copy={false} onRetry={startReviewPreview} onDismiss={() => audition.dismissError()} />{/if}
     {/if}
   </section>

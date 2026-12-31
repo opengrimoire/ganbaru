@@ -43,6 +43,8 @@ pub mod sync;
 pub mod test_support;
 #[cfg(not(target_os = "ios"))]
 pub mod track_files;
+#[cfg(target_os = "linux")]
+pub mod video_stills;
 #[cfg(not(target_os = "ios"))]
 pub mod youtube;
 #[cfg(desktop)]

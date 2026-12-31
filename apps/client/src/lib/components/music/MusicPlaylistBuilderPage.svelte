@@ -154,7 +154,7 @@
   let playlistCreate = $state({ open: false, name: "", icon: DEFAULT_NEW_PLAYLIST_ICON });
   let playlistSurfaceReturnsToCurrentView = $state(false);
   let playlistSurfaceTargetId = $state<string | null>(null);
-  let skipPartsTarget = $state.raw<{ item: MusicItemListEntry; startMs: number } | null>(null);
+  let skipPartsTarget = $state.raw<{ item: MusicItemListEntry; startMs: number; inReview: boolean } | null>(null);
   let reviewAutoplay = $state(parseMusicReviewAutoplay(getConfigKey<unknown>("music.review.autoplay", undefined)));
   let choosingFirstUseFolder = $state(false);
   let firstUseFolderError = $state<string | null>(null);
@@ -716,7 +716,19 @@
   /** Opens the skip editor of a track, at the moment it plays when it is the current one. */
   function openSkipParts(item: MusicItemListEntry): void {
     const playsNow = playingItemId === item.id && audition.musicPlayer.currentSource !== null;
-    skipPartsTarget = { item, startMs: playsNow ? audition.musicPlayer.snapshot.positionMs : 0 };
+    skipPartsTarget = {
+      item,
+      startMs: playsNow ? audition.musicPlayer.snapshot.positionMs : 0,
+      inReview: destination.kind === "review",
+    };
+  }
+
+  function closeSkipParts(changed: boolean): void {
+    const inReview = skipPartsTarget?.inReview ?? false;
+    skipPartsTarget = null;
+    if (!changed) return;
+    if (inReview) void library.refreshSummariesAfterMutation();
+    else void library.refreshAfterMutation();
   }
 
   function takePlaybackOwnership(): void {
@@ -1179,7 +1191,7 @@
             {/if}
           </div>
         {:else}
-          <MusicReviewWorkspace items={reviewItems} tree={reviewTree} totalCount={reviewItems.length} {library} {inspector} {sources} {audition} {review} {bulk} {active} selectedItemIds={reviewTreeViewState.selectedItemIds} selectedFolderIds={reviewTreeViewState.selectedFolderIds} onClearSelection={clearReviewSelection} autoplay={reviewAutoplay} onAutoplayChange={setReviewAutoplay} compact={layout.mode === "narrow"} browser={reviewBrowser} onEditPlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "edit"); }} onDeletePlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "delete"); }} onReorderPlaylists={reorderPlaylistSummaries} issue={activeReviewIssue} repairAvailable={activeReviewIssue ? canRepairIssue(activeReviewIssue) : false} onRepairIssue={repairIssue} onChooseFolder={chooseRootFolder} bind:viewState={reviewWorkspaceViewState} />
+          <MusicReviewWorkspace items={reviewItems} tree={reviewTree} totalCount={reviewItems.length} {library} {inspector} {sources} {audition} {review} {bulk} {active} selectedItemIds={reviewTreeViewState.selectedItemIds} selectedFolderIds={reviewTreeViewState.selectedFolderIds} onClearSelection={clearReviewSelection} autoplay={reviewAutoplay} onAutoplayChange={setReviewAutoplay} compact={layout.mode === "narrow"} browser={reviewBrowser} onEditPlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "edit"); }} onDeletePlaylist={(playlistId) => { void openPlaylistManagementSurface(playlistId, "delete"); }} onReorderPlaylists={reorderPlaylistSummaries} onSkipParts={openSkipParts} skipPartsOpen={skipPartsTarget !== null} issue={activeReviewIssue} repairAvailable={activeReviewIssue ? canRepairIssue(activeReviewIssue) : false} onRepairIssue={repairIssue} onChooseFolder={chooseRootFolder} bind:viewState={reviewWorkspaceViewState} />
         {/if}
       {:else if destination.kind === "playlists"}
         <div class="min-h-0 flex-1 overflow-y-auto p-3" data-music-scrollable="true">
@@ -1354,7 +1366,8 @@
         bindings={sources.bindings}
         {inspector}
         {audition}
-        onClose={(changed) => { skipPartsTarget = null; if (changed) void library.refreshAfterMutation(); }}
+        inReview={skipPartsTarget.inReview}
+        onClose={closeSkipParts}
       />
     {/if}
     {#if interchange.open}<MusicInterchangeDialog controller={interchange} playlists={library.playlistSummaries} onClose={() => interchange.close()} onImported={() => { void library.refreshAfterMutation(); void sources.load(); }} />{/if}

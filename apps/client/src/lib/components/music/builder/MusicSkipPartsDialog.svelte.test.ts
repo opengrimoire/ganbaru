@@ -75,12 +75,11 @@ describe("MusicSkipPartsDialog", () => {
     return { item, skipRanges, memberships: [] } as unknown as MusicInspectorDetail;
   }
 
-  async function open(startMs = 0) {
-    const setup = createAudition();
+  async function open(startMs = 0, { inReview = false, setup = createAudition() } = {}) {
     const { default: MusicSkipPartsDialog } = await import("./MusicSkipPartsDialog.svelte");
     component = mount(MusicSkipPartsDialog, {
       target: document.body,
-      props: { item, startMs, bindings: [], inspector: new MusicBuilderInspectorController({ detail: loadDetail }), audition: setup.audition, onClose },
+      props: { item, startMs, bindings: [], inspector: new MusicBuilderInspectorController({ detail: loadDetail }), audition: setup.audition, inReview, onClose },
     });
     await tick();
     return setup;
@@ -111,6 +110,23 @@ describe("MusicSkipPartsDialog", () => {
     await unmount(component!);
     component = null;
     expect(setup.controller.restore).toHaveBeenCalled();
+  });
+
+  it("takes the track over from Review where it plays and gives it back playing", async () => {
+    loadDetail.mockResolvedValue(detailWith([]));
+    const setup = createAudition();
+    await setup.controller.preview(detailWith([]));
+    setup.player.snapshot = { ...setup.player.snapshot, positionMs: 42_000 };
+    await open(40_000, { inReview: true, setup });
+    await vi.waitFor(() => expect(button("Start the part to keep here").disabled).toBe(false));
+    button("Close").click();
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledWith(false));
+    await unmount(component!);
+    component = null;
+
+    expect(setup.actions.seekToMs).not.toHaveBeenCalled();
+    expect(setup.controller.restore).not.toHaveBeenCalled();
+    expect(setup.player.isPlaying).toBe(true);
   });
 
   it("skips the beginning and the ending around one kept part", async () => {

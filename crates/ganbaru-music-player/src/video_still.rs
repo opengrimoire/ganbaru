@@ -18,13 +18,14 @@ use tokio::sync::Semaphore;
 
 /// Selects the helper mode and carries the path of the video.
 const VIDEO_ENV: &str = "GANBARU_VIDEO_STILL";
+/// Asks the helper for a small picture when it is set.
+const SMALL_ENV: &str = "GANBARU_VIDEO_STILL_SMALL";
 /// The running executable, which stays usable after an update or a rebuild replaces its file.
 const RUNNING_EXECUTABLE: &str = "/proc/self/exe";
 
 const HELPER_TIME_LIMIT: Duration = Duration::from_secs(10);
 const MAX_PICTURE_BYTES: u64 = 2 * 1024 * 1024;
 
-const MAX_SIDE_PX: i32 = 640;
 const STATE_CHANGE_LIMIT: gst::ClockTime = gst::ClockTime::from_seconds(8);
 /// Where the frame may come from, as thirtieths of the video, in order of preference. File
 /// managers also prefer a third, because videos often open and end on a black screen.
@@ -33,13 +34,35 @@ const POSITION_PARTS: u64 = 30;
 /// Compressed bits per pixel below which a picture is almost one flat color.
 const MIN_BITS_PER_PIXEL: f64 = 0.3;
 
+/// How large a picture a view needs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VideoStillSize {
+    /// For the rows of a list.
+    Small,
+    /// For the area where the video plays.
+    Large,
+}
+
+impl VideoStillSize {
+    const fn max_side_px(self) -> i32 {
+        match self {
+            Self::Small => 192,
+            Self::Large => 640,
+        }
+    }
+}
+
 /// Reads a JPEG picture of the video at `path` in a process of its own, one video at a time.
 /// Returns `None` when the video shows no picture that this system can decode.
 ///
 /// # Errors
 ///
 /// Fails when the helper process cannot run or does not end in time.
-pub async fn read_video_still(path: &Path) -> Result<Option<Vec<u8>>, String> {
+pub async fn read_video_still(
+    path: &Path,
+    size: VideoStillSize,
+) -> Result<Option<Vec<u8>>, String> {
     static ONE_AT_A_TIME: Semaphore = Semaphore::const_new(1);
     let _turn = ONE_AT_A_TIME
         .acquire()
@@ -47,6 +70,9 @@ pub async fn read_video_still(path: &Path) -> Result<Option<Vec<u8>>, String> {
         .map_err(|error| format!("wait for the video still helper: {error}"))?;
     let mut helper = Command::new(RUNNING_EXECUTABLE);
     helper.env(VIDEO_ENV, path);
+    if size == VideoStillSize::Small {
+        helper.env(SMALL_ENV, "1");
+    }
     read_picture(helper, HELPER_TIME_LIMIT).await
 }
 
@@ -85,8 +111,13 @@ pub fn run_if_requested() -> bool {
     let Some(path) = std::env::var_os(VIDEO_ENV) else {
         return false;
     };
+    let size = if std::env::var_os(SMALL_ENV).is_some() {
+        VideoStillSize::Small
+    } else {
+        VideoStillSize::Large
+    };
     // No picture on standard output tells the app that there is none.
-    if let Ok(Some(still)) = decode_still(Path::new(&path)) {
+    if let Ok(Some(still)) = decode_still(Path::new(&path), size) {
         let _ = std::io::stdout().lock().write_all(&still.jpeg);
     }
     true
@@ -107,14 +138,15 @@ impl Drop for StillPipeline {
 }
 
 /// Decodes the most telling frame among a few fixed positions of the video.
-fn decode_still(path: &Path) -> Result<Option<Still>, String> {
+fn decode_still(path: &Path, size: VideoStillSize) -> Result<Option<Still>, String> {
     let failed = |error: gst::glib::Error| format!("read a video frame: {error}");
     gst::init().map_err(failed)?;
+    let max_side = size.max_side_px();
     // The caps leave the sound undecoded. `expose-all-streams=false` would refuse H.264 files.
     let pipeline = gst::parse::launch(&format!(
         "uridecodebin name=source force-sw-decoders=true caps=video/x-raw \
          ! videoconvert ! videoflip video-direction=auto ! videoscale \
-         ! video/x-raw,width=[1,{MAX_SIDE_PX}],height=[1,{MAX_SIDE_PX}],pixel-aspect-ratio=1/1 \
+         ! video/x-raw,width=[1,{max_side}],height=[1,{max_side}],pixel-aspect-ratio=1/1 \
          ! jpegenc ! fakesink name=sink"
     ))
     .map_err(failed)?
@@ -182,9 +214,23 @@ fn shown_still(sink: &gst::Element) -> Option<Still> {
     let pixels = f64::from(side("width")?) * f64::from(side("height")?);
     let jpeg = sample.buffer()?.map_readable().ok()?.as_slice().to_vec();
     Some(Still {
-        bits_per_pixel: jpeg.len() as f64 * 8.0 / pixels,
+        bits_per_pixel: picture_data_length(&jpeg)? as f64 * 8.0 / pixels,
         jpeg,
     })
+}
+
+/// Counts the bytes of a JPEG after its headers, which would dominate a small picture.
+fn picture_data_length(jpeg: &[u8]) -> Option<usize> {
+    const START_OF_SCAN: u8 = 0xDA;
+    // Every header is a marker of two bytes and a length that counts itself.
+    let mut at = 2;
+    loop {
+        let header = jpeg.get(at..at + 4)?;
+        at += 2 + usize::from(u16::from_be_bytes([header[2], header[3]]));
+        if header[1] == START_OF_SCAN {
+            return jpeg.len().checked_sub(at);
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! The rain itself, near and far. What it hits close to the listener is in `surfaces`.
 
 use crate::Voice;
-use crate::drops::{Impact, Place, Tone};
+use crate::drops::{Burst, Place};
 use crate::dsp::{Block, Random};
 use crate::field::{DropField, FieldBand, FieldDrops};
 use crate::shower::Shower;
@@ -90,17 +90,12 @@ impl Voice for OpenRain {
                 drops.impact(
                     offset,
                     place,
-                    Impact {
-                        level: near * heard * loudness,
-                        attack: 0.000_4,
-                        decay: 0.002 + 0.002_5 * size,
+                    0.000_4,
+                    [Burst {
                         body: 900.0 - 450.0 * size,
                         top: 5_000.0 - 2_400.0 * size,
-                    },
-                    &[Tone {
-                        frequency: random.between_ratio(260.0, 700.0),
-                        decay: 0.004 + 0.006 * size,
-                        level: 0.05 * size,
+                        level: near * heard * loudness,
+                        decay: 0.002 + 0.002_5 * size,
                     }],
                 );
             });

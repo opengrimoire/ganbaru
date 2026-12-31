@@ -32,7 +32,7 @@ One volume control and soundscape-only playback are deliberate. Listeners never 
 The app generates its own layers while they play, so they need no audio files and never repeat like a recorded loop:
 
 - Distant rain, Nearby rain, and Downpour are the rain itself. Distant rain is a dark hush, Nearby rain has clear drops, and Downpour is full and heavy.
-- Drops on leaves, Drops on glass, Drops on a tin roof, Drops in puddles, and Drips on pavement are only the drops that hit that surface.
+- Drops on leaves, Drops on glass, Drops on roof tiles, Drops in puddles, and Drips on pavement are only the drops that hit that surface.
 - Thunder, Wind, Running water, and Breaking waves are other weather and water.
 - Noise (brown), Noise (pink), and Noise (white) are plain noise, named for what they are.
 
@@ -40,9 +40,17 @@ A layer is one thing that the listener can point at, and a soundscape is a scene
 
 - A layer never has the name of a soundscape, because the same name for both is confusing.
 - No two layers sound alike. A surface layer never contains the rain around it, because the mix adds that rain.
-- The surface is in the foreground of its soundscape, and the rain behind it is quieter.
+- In the window and roof soundscapes, the surface is in the foreground and the rain behind it is quieter. In the forest, the rain leads and the leaves are a quiet detail, as in real life.
 
-Rain is never only noise. Plain noise sounds like frying, because real rain is thousands of separate impacts over a low, steady body. Each rain layer therefore combines a rolled-off body with random drops of different size, pitch, distance, and direction. Drips land on wet pavement with a dull pat. They do not ring like water that falls into water, except in Drops in puddles.
+Rain is never only noise. Plain noise sounds like frying, because real rain is thousands of separate impacts over a low, steady body. Each rain layer therefore combines a rolled-off body with random drops of different size, pitch, distance, and direction.
+
+A drop must sound like the material that it hits. Only a drop that falls into water has a note, because a drop with a note on any other surface sounds like plastic or metal.
+
+- Pavement gives a flat, bright smack with fine spatter.
+- Roof tiles are fired clay, so they give a dull, dry knock.
+- Glass moves as a whole pane, with hundreds of small resonances and no single note.
+- Leaves give a soft tick that stays under the rain.
+- Many small drops always fall between the clear ones, because drops out of silence sound artificial.
 
 Thunder is built from the shape of a lightning channel, because that shape makes the claps and the rolls. Every strike is different, gets duller as it rolls away, and rests in silence before the next one. Strikes stay kilometers away and swell from a murmur, so that thunder never startles a person who works or sleeps.
 
@@ -72,7 +80,7 @@ Variation makes a layer drift, swell, and calm down by itself at random moments 
 - A layer from a file changes only in volume, and never beyond full scale.
 - A layer that plays on its own from the builder has no variation, so the user hears the plain layer.
 
-New vaults start with nine soundscapes, each a mix of two or three layers with some variation: Rain (soft), Rain (moderate), Rain (heavy), Rain (window), Rain (roof), Rain (forest), Thunderstorm, Stream, and Ocean waves.
+New vaults start with nine soundscapes, each a mix of two to four layers with some variation: Rain (soft), Rain (moderate), Rain (heavy), Rain (window), Rain (roof), Rain (forest), Thunderstorm, Stream, and Ocean waves.
 
 The builder creates and edits soundscapes in a modal editor, which asks before it discards unsaved changes.
 

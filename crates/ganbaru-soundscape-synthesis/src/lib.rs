@@ -11,6 +11,7 @@ mod field;
 mod lanes;
 mod nature;
 mod noise;
+mod pane;
 mod rain;
 mod room;
 mod shower;
@@ -112,15 +113,15 @@ impl LayerKind {
             | Self::Pink
             | Self::Brown
             | Self::RainSteady
-            | Self::RainRoof
             | Self::Thunder
             | Self::Wind
             | Self::Waves => 0.0,
             Self::RainPuddles => 2.0,
-            Self::RainWindow => 4.5,
-            Self::RainDripping => 5.0,
+            Self::RainWindow => 5.0,
+            Self::RainDripping => 6.0,
+            Self::RainRoof => 4.5,
             Self::Stream => 4.0,
-            Self::RainLeaves => 3.0,
+            Self::RainLeaves => 8.0,
             Self::RainDistant => -2.5,
             Self::RainHeavy => -4.5,
         }

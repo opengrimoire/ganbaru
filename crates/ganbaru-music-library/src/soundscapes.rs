@@ -517,7 +517,7 @@ mod tests {
                     "Downpour",
                     "Drops on leaves",
                     "Drops on glass",
-                    "Drops on a tin roof",
+                    "Drops on roof tiles",
                     "Drops in puddles",
                     "Drips on pavement",
                     "Thunder",

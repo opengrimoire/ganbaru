@@ -9,8 +9,8 @@ const RING_FRAMES: usize = 16_384;
 const RING_MASK: usize = RING_FRAMES - 1;
 /// Widest delay between the ears, about the width of a head at the speed of sound.
 const EAR_DELAY_FRAMES: f32 = 30.0;
-/// Decay times after which a sound is inaudible (-60 dB).
-const TAIL_DECAYS: f32 = 6.9;
+/// Decay times after which a sound is inaudible (-52 dB).
+const TAIL_DECAYS: f32 = 6.0;
 /// Too small to hear, but enough to keep a fading value out of the slow denormal range.
 const DENORMAL_GUARD: f32 = 1e-18;
 
@@ -43,26 +43,15 @@ impl Place {
     }
 }
 
-/// A damped resonance of the surface a drop hits.
+/// One band of the noise of a drop that breaks on a surface.
 #[derive(Clone, Copy)]
-pub(crate) struct Tone {
-    pub(crate) frequency: f32,
-    /// Seconds until it falls by `1/e`.
-    pub(crate) decay: f32,
-    pub(crate) level: f32,
-}
-
-/// The burst of a drop that breaks on a surface.
-#[derive(Clone, Copy)]
-pub(crate) struct Impact {
-    pub(crate) level: f32,
-    /// Seconds the burst takes to rise; soft surfaces rise slowly.
-    pub(crate) attack: f32,
-    /// Seconds until the noisy part falls by `1/e`.
-    pub(crate) decay: f32,
-    /// Lower and upper edge of the noisy part.
+pub(crate) struct Burst {
+    /// Lower and upper edge of its sound.
     pub(crate) body: f32,
     pub(crate) top: f32,
+    pub(crate) level: f32,
+    /// Seconds until it falls by `1/e`.
+    pub(crate) decay: f32,
 }
 
 /// An air bubble that a drop traps under water.
@@ -109,39 +98,55 @@ impl Drops {
         (frames as usize).min(room.saturating_sub(offset))
     }
 
-    /// Adds an impact that starts `offset` frames into the block rendered next.
-    pub(crate) fn impact(&mut self, offset: usize, place: Place, impact: Impact, tones: &[Tone]) {
-        let audible =
-            |decay: f32| Self::limit(offset, (decay * TAIL_DECAYS + impact.attack) * RATE);
-        let burst = audible(impact.decay);
-        let frames = tones
-            .iter()
-            .map(|tone| audible(tone.decay))
-            .fold(burst, usize::max);
-        let rise = decay_per_frame(impact.attack);
-        let fall = decay_per_frame(impact.decay);
-        let mut body = OnePole::low_pass(impact.body);
-        let mut top = [OnePole::low_pass(impact.top), OnePole::low_pass(impact.top)];
+    /// Adds an impact that starts `offset` frames into the block rendered next. It takes `attack`
+    /// seconds to rise, longer on soft surfaces, and sounds as all of `bursts` together.
+    pub(crate) fn impact<const BURSTS: usize>(
+        &mut self,
+        offset: usize,
+        place: Place,
+        attack: f32,
+        bursts: [Burst; BURSTS],
+    ) {
+        let mut sounding = bursts.map(|burst| Sounding {
+            frames: Self::limit(offset, (burst.decay * TAIL_DECAYS + attack) * RATE),
+            body: OnePole::low_pass(burst.body),
+            top: [OnePole::low_pass(burst.top), OnePole::low_pass(burst.top)],
+            envelope: burst.level,
+            fall: decay_per_frame(burst.decay),
+        });
+        let frames = sounding.iter().map(|burst| burst.frames).max().unwrap_or(0);
+        let rise = decay_per_frame(attack);
         let mut far = OnePole::low_pass(place.brightness);
         let mut closed = 1.0;
-        let mut envelope = impact.level;
-        let mut voices = [Resonance::default(); 4];
-        for (voice, tone) in voices.iter_mut().zip(tones) {
-            *voice = Resonance::new(*tone, impact.level, self.random.unit());
-        }
-        let voices = &mut voices[..tones.len().min(4)];
         for index in 0..frames {
-            let mut sample = 0.0;
-            if index < burst {
-                let [first, second] = &mut top;
-                sample = second.low(first.low(body.high(self.random.noise()))) * envelope;
-                envelope *= fall;
-            }
-            for voice in &mut *voices {
-                sample += voice.next();
-            }
+            let noise = self.random.noise();
+            let sample: f32 = sounding
+                .iter_mut()
+                .filter(|burst| index < burst.frames)
+                .map(|burst| burst.next(noise))
+                .sum();
             closed = closed * rise + DENORMAL_GUARD;
             self.add(offset + index, place, far.low(sample * (1.0 - closed)));
+        }
+    }
+
+    /// Adds a strike on a solid body that answers with `sound`, `offset` frames into the block
+    /// rendered next. `contact` is the highest frequency the blow holds: a big, soft drop pushes
+    /// for longer than a small one, so it excites less of what the body can sound.
+    pub(crate) fn strike(
+        &mut self,
+        offset: usize,
+        place: Place,
+        contact: f32,
+        sound: impl ExactSizeIterator<Item = f32>,
+    ) {
+        let frames = Self::limit(offset, sound.len() as f32);
+        let mut push = [OnePole::low_pass(contact), OnePole::low_pass(contact)];
+        let mut far = OnePole::low_pass(place.brightness);
+        for (index, sample) in sound.take(frames).enumerate() {
+            let [first, second] = &mut push;
+            let sample = second.low(first.low(sample)) + DENORMAL_GUARD;
+            self.add(offset + index, place, far.low(sample));
         }
     }
 
@@ -186,34 +191,21 @@ impl Drops {
     }
 }
 
-/// A decaying sine computed from its two previous values.
-#[derive(Clone, Copy, Default)]
-struct Resonance {
-    first: f32,
-    second: f32,
-    turn: f32,
-    damp: f32,
+/// A burst while it is written ahead.
+struct Sounding {
+    frames: usize,
+    body: OnePole,
+    top: [OnePole; 2],
+    envelope: f32,
+    fall: f32,
 }
 
-impl Resonance {
-    fn new(tone: Tone, level: f32, phase: f32) -> Self {
-        let radius = decay_per_frame(tone.decay);
-        let step = TAU * tone.frequency / RATE;
-        let phase = phase * TAU;
-        let level = level * tone.level;
-        Self {
-            first: level * phase.sin(),
-            second: level * (phase - step).sin() / radius,
-            turn: 2.0 * radius * step.cos(),
-            damp: radius * radius,
-        }
-    }
-
+impl Sounding {
     #[inline]
-    fn next(&mut self) -> f32 {
-        let value = self.first;
-        self.first = self.turn * value - self.damp * self.second;
-        self.second = value;
-        value
+    fn next(&mut self, noise: f32) -> f32 {
+        let [first, second] = &mut self.top;
+        let sample = second.low(first.low(self.body.high(noise))) * self.envelope;
+        self.envelope *= self.fall;
+        sample
     }
 }

@@ -132,23 +132,114 @@ fn a_surface_is_only_the_drops_on_it_and_not_the_rain_around_it() {
     }
 }
 
+/// Frames in a step of 1 ms.
+const STEP: usize = SAMPLE_RATE as usize / 1_000;
+/// Drops that a typical one is taken from.
+const DROPS: usize = 30;
+
+/// The steps in which the drops that stand out most begin.
+fn clearest_drops(sound: &[f64]) -> Vec<usize> {
+    let steps: Vec<f64> = sound.chunks_exact(STEP).map(power).collect();
+    let mut drops: Vec<(f64, usize)> = (45..steps.len() - 25)
+        .filter(|&at| steps[at - 25..at + 25].iter().all(|it| *it <= steps[at]))
+        .map(|at| (steps[at] / mean(&steps[at - 45..at - 4]), at))
+        .collect();
+    drops.sort_by(|first, second| second.0.total_cmp(&first.0));
+    drops[..DROPS].iter().map(|&(_, at)| at).collect()
+}
+
+fn median(mut values: Vec<f64>) -> f64 {
+    values.sort_by(f64::total_cmp);
+    values[values.len() / 2]
+}
+
+/// Share of the energy of a clear drop that sits in one narrow band. A note puts most of it there,
+/// and a splash spreads it.
+fn tone_share(frames: &[Frame]) -> f64 {
+    const LENGTH: usize = 1_024;
+    let sound: Vec<f64> = frames.iter().map(|frame| f64::from(frame[0])).collect();
+    let share = |step: usize| {
+        let drop = &sound[step * STEP..step * STEP + LENGTH];
+        let spectrum: Vec<f64> = (5..170)
+            .map(|bin| {
+                let turn = TAU * f64::from(bin) / LENGTH as f64;
+                let (mut sines, mut cosines) = (0.0, 0.0);
+                for (index, sample) in drop.iter().enumerate() {
+                    let (sine, cosine) = (turn * index as f64).sin_cos();
+                    let faded = sample * (1.0 - index as f64 / LENGTH as f64);
+                    sines += sine * faded;
+                    cosines += cosine * faded;
+                }
+                sines * sines + cosines * cosines
+            })
+            .collect();
+        let narrow = spectrum.windows(3).map(|bins| bins.iter().sum::<f64>());
+        narrow.fold(0.0, f64::max) / spectrum.iter().sum::<f64>()
+    };
+    median(clearest_drops(&sound).into_iter().map(share).collect())
+}
+
 #[test]
-fn drips_on_pavement_are_dull_pats() {
-    let frames = listen(LayerKind::RainDripping, SEED, 60, 1.0);
-    let level = |frequency| decibels(power(&band(&frames, 0, frequency)));
-    // Sharp highs, or a note above the pat, make a drip sound like water that falls into water.
-    assert!(
-        level(500.0) > level(2_000.0) + 1.0,
-        "{} {}",
-        level(500.0),
-        level(2_000.0)
-    );
-    assert!(
-        level(500.0) > level(5_000.0) + 6.0,
-        "{} {}",
-        level(500.0),
-        level(5_000.0)
-    );
+fn drops_have_a_note_only_when_they_fall_into_water() {
+    // A note makes a drop sound like plastic.
+    for (kind, most) in [
+        (LayerKind::RainDripping, 0.17),
+        (LayerKind::RainLeaves, 0.17),
+        (LayerKind::RainWindow, 0.27),
+    ] {
+        let share = tone_share(&listen(kind, SEED, 30, 1.0));
+        assert!(share < most, "{}: {share}", kind.as_str());
+    }
+    let puddles = tone_share(&listen(LayerKind::RainPuddles, SEED, 30, 1.0));
+    assert!(puddles > 0.6, "{puddles}");
+}
+
+#[test]
+fn drops_on_a_surface_are_over_at_once() {
+    // A blow that rings on sounds like metal.
+    for kind in SURFACES {
+        if kind == LayerKind::RainPuddles {
+            continue;
+        }
+        let sound = band(&listen(kind, SEED, 30, 1.0), 0, 1_000.0);
+        let level = |from: usize, to: usize| decibels(power(&sound[from * STEP..to * STEP]));
+        let fall = median(
+            clearest_drops(&sound)
+                .into_iter()
+                .map(|step| level(step, step + 3) - level(step + 8, step + 14))
+                .collect(),
+        );
+        assert!(fall > 8.0, "{}: {fall} dB", kind.as_str());
+    }
+}
+
+#[test]
+fn heavy_materials_sound_duller_than_pavement_and_leaves() {
+    let dullness = |kind| {
+        let frames = listen(kind, SEED, 20, 1.0);
+        decibels(power(&band(&frames, 0, 500.0))) - decibels(power(&band(&frames, 0, 5_000.0)))
+    };
+    for heavy in [LayerKind::RainRoof, LayerKind::RainWindow] {
+        for light in [LayerKind::RainDripping, LayerKind::RainLeaves] {
+            let (heavy, light) = (dullness(heavy), dullness(light));
+            assert!(heavy > light + 6.0, "{heavy} {light}");
+        }
+    }
+}
+
+#[test]
+fn leaves_stay_far_under_the_rain_that_falls_on_them() {
+    let level = |kind| {
+        let frames = listen(kind, SEED, 20, 1.0);
+        decibels(power(
+            &frames
+                .iter()
+                .map(|frame| f64::from(frame[0]))
+                .collect::<Vec<_>>(),
+        ))
+    };
+    let (rain, leaves) = (level(LayerKind::RainSteady), level(LayerKind::RainLeaves));
+    assert!(leaves < rain - 10.0, "{leaves} {rain}");
 }
 
 #[test]

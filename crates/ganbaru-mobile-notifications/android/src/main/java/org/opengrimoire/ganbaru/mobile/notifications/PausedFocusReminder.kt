@@ -18,8 +18,8 @@ private const val REMINDER_RUN_ID = "runId"
 private const val REMINDER_NEXT_AT = "nextAtEpochMs"
 private const val REMINDER_DISMISSED = "dismissed"
 private const val EXTRA_REMINDER_RUN_ID = "ganbaruPausedFocusRunId"
-private const val ACTION_REMIND = "app.ganbaru.mobile_notifications.action.REMIND_PAUSED_FOCUS"
-private const val ACTION_DISMISS = "app.ganbaru.mobile_notifications.action.DISMISS_PAUSED_FOCUS"
+private const val ACTION_REMIND = "org.opengrimoire.ganbaru.mobile.notifications.action.REMIND_PAUSED_FOCUS"
+private const val ACTION_DISMISS = "org.opengrimoire.ganbaru.mobile.notifications.action.DISMISS_PAUSED_FOCUS"
 
 /** The time between two reminders, equal to the interval of the desktop reminder. */
 internal const val PAUSED_REMINDER_INTERVAL_MS = 60_000L

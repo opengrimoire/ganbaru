@@ -30,9 +30,9 @@ private const val EXTRA_PHASE_ID = "ganbaruPomodoroPhaseId"
 private const val EXTRA_BOUNDARY_EPOCH_MS = "ganbaruPomodoroBoundaryEpochMs"
 private const val MAX_PHASES = 2
 private const val ACTION_SYNCHRONIZE =
-  "app.ganbaru.mobile_notifications.action.SYNCHRONIZE_POMODORO"
+  "org.opengrimoire.ganbaru.mobile.notifications.action.SYNCHRONIZE_POMODORO"
 private const val ACTION_DELIVER_BOUNDARY =
-  "app.ganbaru.mobile_notifications.action.DELIVER_POMODORO_BOUNDARY"
+  "org.opengrimoire.ganbaru.mobile.notifications.action.DELIVER_POMODORO_BOUNDARY"
 
 internal data class PomodoroNotificationPhase(
   val id: String,

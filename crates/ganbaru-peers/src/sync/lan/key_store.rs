@@ -4,7 +4,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ganbaru_sync_network::pairing::IdentityKeyStore;
 
-const KEYRING_SERVICE: &str = "com.ganbaru.sync-network";
+const KEYRING_SERVICE: &str = "org.opengrimoire.ganbaru.sync-network";
 const KEY_REFERENCE_PREFIX: &str = "device-key:";
 
 /// Keeps each device's PKCS#8 sync network key under its device ID in the system keyring.

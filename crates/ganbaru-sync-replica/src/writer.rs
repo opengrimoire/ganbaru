@@ -333,7 +333,7 @@ pub struct KeyringStore {
 
 #[cfg(desktop)]
 impl KeyringStore {
-    const SERVICE: &'static str = "com.ganbaru.sync";
+    const SERVICE: &'static str = "org.opengrimoire.ganbaru.sync";
 
     /// The keys of the device `device_id`.
     pub fn new(device_id: String) -> Self {

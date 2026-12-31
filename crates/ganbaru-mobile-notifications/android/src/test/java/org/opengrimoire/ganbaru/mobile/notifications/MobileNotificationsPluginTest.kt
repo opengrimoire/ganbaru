@@ -90,7 +90,7 @@ class MobileNotificationsPluginTest {
     assertTrue(isNotificationRestoreAction(Intent.ACTION_TIME_CHANGED))
     assertTrue(isNotificationRestoreAction(Intent.ACTION_TIMEZONE_CHANGED))
     assertFalse(isNotificationRestoreAction(null))
-    assertFalse(isNotificationRestoreAction("app.ganbaru.UNTRUSTED_RESTORE"))
+    assertFalse(isNotificationRestoreAction("org.opengrimoire.ganbaru.UNTRUSTED_RESTORE"))
   }
 
   @Test

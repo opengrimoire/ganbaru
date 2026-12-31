@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[cfg(desktop)]
-const KEYRING_SERVICE: &str = "com.ganbaru.contacts";
+const KEYRING_SERVICE: &str = "org.opengrimoire.ganbaru.contacts";
 const KEY_REFERENCE_PREFIX: &str = "person-key:";
 
 /// The device-local store of person keys, one copy for each vault. Its calls block.

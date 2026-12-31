@@ -5,9 +5,9 @@ use ganbaru_chat_contracts::models::CredentialReferenceId;
 pub use ganbaru_chat::credentials::*;
 
 /// Keyring service for provider secrets, addressed by instance-derived references.
-const CHAT_CREDENTIAL_SERVICE: &str = "com.ganbaru.chat";
+const CHAT_CREDENTIAL_SERVICE: &str = "org.opengrimoire.ganbaru.chat";
 /// Separate keyring service for source-control credentials, so provider references cannot name them.
-const SOURCE_CONTROL_CREDENTIAL_SERVICE: &str = "com.ganbaru.source-control";
+const SOURCE_CONTROL_CREDENTIAL_SERVICE: &str = "org.opengrimoire.ganbaru.source-control";
 const AVAILABILITY_PROBE_REFERENCE: &str = "credential-store-availability-probe";
 
 fn native_availability(service: &str) -> CredentialStoreAvailability {

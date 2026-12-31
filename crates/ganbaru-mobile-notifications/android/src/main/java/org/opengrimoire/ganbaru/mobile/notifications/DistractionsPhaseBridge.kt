@@ -3,9 +3,9 @@ package org.opengrimoire.ganbaru.mobile.notifications
 import android.content.Context
 import android.content.Intent
 
-private const val ACTION_DISTRACTIONS_PHASE = "app.ganbaru.intent.action.DISTRACTIONS_PHASE"
+private const val ACTION_DISTRACTIONS_PHASE = "org.opengrimoire.ganbaru.intent.action.DISTRACTIONS_PHASE"
 private const val ACTION_DISTRACTIONS_PHASE_CLEAR =
-  "app.ganbaru.intent.action.DISTRACTIONS_PHASE_CLEAR"
+  "org.opengrimoire.ganbaru.intent.action.DISTRACTIONS_PHASE_CLEAR"
 private const val INTERNAL_GUARDIAN_PERMISSION_SUFFIX = ".permission.INTERNAL_GUARDIAN"
 
 internal object DistractionsPhaseBridge {

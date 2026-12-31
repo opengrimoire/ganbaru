@@ -22,11 +22,11 @@ import java.time.ZoneId
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal const val ACTION_DISTRACTIONS_PHASE = "app.ganbaru.intent.action.DISTRACTIONS_PHASE"
+internal const val ACTION_DISTRACTIONS_PHASE = "org.opengrimoire.ganbaru.intent.action.DISTRACTIONS_PHASE"
 internal const val ACTION_DISTRACTIONS_PHASE_CLEAR =
-  "app.ganbaru.intent.action.DISTRACTIONS_PHASE_CLEAR"
+  "org.opengrimoire.ganbaru.intent.action.DISTRACTIONS_PHASE_CLEAR"
 internal const val ACTION_DISTRACTIONS_RULES_CHANGED =
-  "app.ganbaru.intent.action.DISTRACTIONS_RULES_CHANGED"
+  "org.opengrimoire.ganbaru.intent.action.DISTRACTIONS_RULES_CHANGED"
 private const val RUNTIME_STORE = "GANBARU_DISTRACTIONS_RUNTIME"
 private const val RULES_KEY = "rules"
 private const val RULES_VAULT_ID_KEY = "rulesVaultId"

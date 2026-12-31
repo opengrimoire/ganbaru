@@ -266,7 +266,7 @@ fn select_credential_store() {
 }
 
 /// Service and user of the entry that selects the credential store; it is never read or written.
-const CREDENTIAL_STORE_SERVICE: &str = "com.ganbaru";
+const CREDENTIAL_STORE_SERVICE: &str = "org.opengrimoire.ganbaru";
 const CREDENTIAL_STORE_PROBE: &str = "store-selection";
 
 pub fn run(context: tauri::Context<tauri::Wry>) {

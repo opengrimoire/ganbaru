@@ -11,7 +11,10 @@ export const QUICK_NOTE_CHECKLIST_LIMIT = 500;
 /** Characters in one checklist item, matching the native limit. */
 export const QUICK_NOTE_CHECKLIST_ITEM_MAX_CHARS = 2_000;
 export const QUICK_NOTE_IMAGE_MAX_BYTES = 25 * 1024 * 1024;
-/** Designs a note may draw behind its content, in the order the picker offers them. */
+/**
+ * Designs a note may draw behind its content, in the order the picker offers them. These are the names that notes
+ * store and sync, so they stay the same when a design gets another label: `food` is shown as Cooking.
+ */
 export const QUICK_NOTE_BACKGROUNDS = Object.freeze([
   "clouds",
   "leaves",

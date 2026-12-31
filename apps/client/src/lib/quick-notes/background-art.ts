@@ -61,12 +61,6 @@ function circle(cx: number, cy: number, radius: number): string {
   return ellipse(cx, cy, radius, radius);
 }
 
-/** A circle outline drawn counter-clockwise, which cuts a hole in a clockwise outline of the same shape. */
-function circleHole(cx: number, cy: number, radius: number): string {
-  const r = fixed(radius);
-  return `M${fixed(cx - radius)} ${fixed(cy)}A${r} ${r} 0 1 0 ${fixed(cx + radius)} ${fixed(cy)}A${r} ${r} 0 1 0 ${fixed(cx - radius)} ${fixed(cy)}Z`;
-}
-
 /** A rectangle outline, drawn clockwise. */
 function rect(x: number, y: number, width: number, height: number): string {
   return `M${fixed(x)} ${fixed(y)}h${fixed(width)}v${fixed(height)}h${fixed(-width)}Z`;
@@ -395,21 +389,6 @@ const cityBack = street([
   { left: 150, width: 34, height: 128, roof: "step", glazing: "grid" },
 ], [52, 38, 46, 34], [112, 146, 96, 130, 164, 104], 14);
 
-/** A fork drawn tines down around the tips of its tines. */
-const FORK = "M-10.8 0V-30Q-10.8 -44 -3.2 -48V-112Q0 -117 3.2 -112V-48Q10.8 -44 10.8 -30V0H7.2V-22H4.8V0H1.2V-22H-1.2V0H-4.8V-22H-7.2V0Z";
-
-/** A flattened spiral of pasta, wound outward from its middle. */
-function nest(cx: number, cy: number, radius: number, turns: number): string {
-  const points: Point[] = [];
-  const steps = Math.round(turns * 8);
-  for (let index = 0; index <= steps + 1; index++) {
-    const t = Math.min(index, steps) / steps;
-    const angle = t * turns * 2 * Math.PI;
-    points.push([cx + radius * (0.15 + 0.85 * t) * Math.cos(angle), cy + radius * 0.52 * (0.15 + 0.85 * t) * Math.sin(angle)]);
-  }
-  return smoothLine(points);
-}
-
 /** A lying book seen from its long side: cover, page block, and bands on the spine, which sits at the given end. */
 function book(left: number, top: number, width: number, height: number, spine: "left" | "right"): { cover: string; pages: string; bands: string } {
   const pagesLeft = spine === "left" ? left + 14 : left;
@@ -729,11 +708,16 @@ interface Placement {
   size: number;
 }
 
-/** A smooth outline guided by points drawn upright around their own middle, placed in the scene. */
-function placedOutline({ x, y, lean, size }: Placement, upright: readonly Point[]): Point[] {
+/** Points drawn upright around their own middle, placed in the scene. */
+function placedPoints({ x, y, lean, size }: Placement, upright: readonly Point[]): Point[] {
   const across = Math.cos(radians(lean)) * size;
   const down = Math.sin(radians(lean)) * size;
-  return roundedOutline(upright.map(([px, py]): Point => [x + px * across - py * down, y + px * down + py * across]));
+  return upright.map(([px, py]) => [x + px * across - py * down, y + px * down + py * across]);
+}
+
+/** A smooth outline guided by points drawn upright around their own middle, placed in the scene. */
+function placedOutline(placement: Placement, upright: readonly Point[]): Point[] {
+  return roundedOutline(placedPoints(placement, upright));
 }
 
 /** The flowers of the tulips in the vase. */
@@ -854,6 +838,86 @@ const GROCERIES: readonly (Placement & { outline: readonly Point[]; tone: number
 
 const bagRim = smoothLine(Array.from({ length: VESSEL_RING_STEPS + 1 }, (_, step) => onVessel(BAG, Math.PI * (step / VESSEL_RING_STEPS - 0.5), 1)));
 
+/**
+ * The see-through pot of the cooking scene. Its soup is a small sea: mushrooms drift in it like jellyfish on noodle
+ * tentacles, carrots swim, herbs grow like seaweed, and pasta shells and peas lie on the bottom.
+ */
+const POT = { left: 142, right: 362, rim: 96, soup: 116, bottom: 250, corner: 34 } as const;
+
+/** The inside of the pot from a height down to its bottom. */
+function potBelow(top: number): string {
+  const { left, right, bottom, corner } = POT;
+  return `M${left} ${top}V${bottom - corner}Q${left} ${bottom} ${left + corner} ${bottom}H${right - corner}Q${right} ${bottom} ${right} ${bottom - corner}V${top}Z`;
+}
+
+/** A part of the pot's lid, drawn flat around the middle of its edge and placed resting on the left of the rim. */
+function onLid(d: string): string {
+  return place(d, 248, 73, -10);
+}
+
+const MUSHROOM_CAP: readonly Point[] = [[-34, 4], [-32, -12], [-18, -28], [0, -33], [18, -28], [32, -12], [34, 4], [22, 9], [0, 11], [-22, 9]];
+const MUSHROOM_GILLS: readonly Point[] = [[-28, 5], [-14, 1], [0, 0], [14, 1], [28, 5], [14, 10], [0, 11], [-14, 10]];
+const MUSHROOM_STEM: readonly Point[] = [[-9, 6], [9, 6], [8, 18], [11, 28], [0, 32], [-11, 28], [-8, 18]];
+
+/** The noodles under a mushroom: where each hangs from, its length, and where in its wave it starts. */
+const NOODLES = [
+  { x: -23, length: 46, phase: 0 },
+  { x: -13, length: 60, phase: 1 },
+  { x: 13, length: 58, phase: 0.4 },
+  { x: 23, length: 44, phase: 1.4 },
+] as const;
+const NOODLE_STEPS = 8;
+
+/** A mushroom that drifts like a jellyfish, with its cap in the given tone. */
+function jellyMushroom(placement: Placement, tone: number): QuickNoteBackgroundShape[] {
+  const noodles = NOODLES.map(({ x, length, phase }) => smoothLine(placedPoints(
+    placement,
+    Array.from({ length: NOODLE_STEPS + 1 }, (_, step) => [x + 4.5 * Math.sin(step * 1.05 + phase), 8 + length * step / NOODLE_STEPS]),
+  )));
+  return [
+    { d: noodles.join(""), tone: tone - 0.06, stroke: fixed(3 * Math.sqrt(placement.size)) },
+    { d: polygon(placedOutline(placement, MUSHROOM_STEM)), tone: tone - 0.07 },
+    { d: polygon(placedOutline(placement, MUSHROOM_CAP)), tone },
+    { d: polygon(placedOutline(placement, MUSHROOM_GILLS)), tone: tone - 0.1 },
+  ];
+}
+
+/** A carrot lying with its tip to the left, and the creases across it. */
+const CARROT: readonly Point[] = [[-46, 1], [-30, -7], [-8, -12], [14, -14], [24, -9], [26, 0], [24, 9], [14, 14], [-8, 12], [-30, 8]];
+const CARROT_CREASES: readonly (readonly Point[])[] = [[[-4, -11], [-2, -4]], [[9, 13], [7, 5]], [[14, -13], [12, -6]]];
+
+/** A carrot that swims to the left like a fish, with its greens as the tail. */
+function carrotFish(placement: Placement, tone: number): QuickNoteBackgroundShape[] {
+  const { lean, size } = placement;
+  const [[tailX, tailY], [eyeX, eyeY]] = placedPoints(placement, [[22, 0], [-24, -2]]);
+  const green = (angle: number, length: number, width: number): string => leaf(tailX, tailY, angle + lean, length * size, width * size);
+  return [
+    { d: `${green(-38, 32, 11)}${green(38, 32, 11)}`, tone: tone - 0.045 },
+    { d: green(0, 26, 10), tone: tone - 0.015 },
+    { d: polygon(placedOutline(placement, CARROT)), tone },
+    { d: CARROT_CREASES.map((crease) => polyline(placedPoints(placement, crease))).join(""), tone: tone + 0.08, stroke: fixed(2 * size) },
+    { d: circle(eyeX, eyeY, 2 * size), tone: 0.04 },
+  ];
+}
+
+const PASTA_SHELL: readonly Point[] = [[0, 9], [-6, 8], [-17, 2], [-18, -8], [-9, -15], [0, -17], [9, -15], [18, -8], [17, 2], [6, 8]];
+
+/** A pasta shell lying on the bottom of the pot, with its ridges fanning out. */
+function pastaShell(placement: Placement, tone: number): QuickNoteBackgroundShape[] {
+  const ridges = [-11, -5.5, 0, 5.5, 11].map((x) => polyline(placedPoints(placement, [[x * 0.25, 5], [x, Math.abs(x) * 0.25 - 11]])));
+  return [
+    { d: polygon(placedOutline(placement, PASTA_SHELL)), tone },
+    { d: ridges.join(""), tone: tone - 0.08, stroke: fixed(1.7 * placement.size) },
+  ];
+}
+
+const potHerbs = [sprig([176, 249], [158, 200], [178, 138], 8, 19), sprig([334, 249], [354, 206], [336, 158], 7, 18)];
+
+/** The flames under the pot, tall and short by turns. */
+const flames = Array.from({ length: 8 }, (_, index) => (
+  place("M0 0C-9 -3 -8 -10 0 -19C8 -10 9 -3 0 0Z", 189 + index * 18, 271, 0, index % 2 === 0 ? 1 : 0.8)
+));
+
 export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, QuickNoteBackgroundScene>> = Object.freeze({
   clouds: {
     focus: { x: 196, y: 104, size: 196 },
@@ -912,30 +976,30 @@ export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, Qui
     ],
   },
   food: {
-    focus: { x: 196, y: 92, size: 196 },
+    focus: { x: 112, y: 6, size: 280 },
     shapes: [
-      { d: surface(256), tone: 0.07 },
-      { d: "M-132 256v-44q0 -12 8 -16v-24h8v24q8 4 8 16v44ZM70 256l2 -30h14l2 30Z", tone: 0.15 },
-      { d: `${rect(-132, 222, 24, 18)}`, tone: 0.07 },
-      { d: `${roundRect(-125.5, 164, 11, 8, 2)}${roundRect(71, 219, 16, 8, 3)}${roundRect(99, 209, 18, 8, 3)}`, tone: 0.27 },
-      { d: `${polygon([[-62, 248], [-22, 224], [-22, 248]])}${circleHole(-30, 240, 3.2)}${circleHole(-42, 243, 2.2)}`, tone: 0.13 },
-      { d: `${circle(2, 238, 10)}${circle(-8, 242, 7)}`, tone: 0.22 },
-      { d: `${sparkle(2, 229, 4.5)}${sparkle(-8, 235.5, 3.5)}`, tone: 0.32 },
-      { d: roundRect(-74, 248, 100, 8, 3), tone: 0.2 },
-      { d: "M98 256l2 -40h16l2 40Z", tone: 0.2 },
-      { d: "M146 182h46l-6 74h-34Z", tone: 0.11 },
-      { d: "M150 208h38l-3.6 46h-30.8Z", tone: 0.18 },
-      { d: polyline([[178, 250], [198, 148]]), tone: 0.26, stroke: 3.4 },
-      { d: circle(146, 184, 14), tone: 0.22 },
-      { d: circle(146, 184, 10.4), tone: 0.1 },
-      { d: "M146 174v20M136 184h20M139 177l14 14M153 177l-14 14", tone: 0.22, stroke: 1.5 },
-      { d: "M220 186C224 152 258 138 290 138S356 152 360 186Z", tone: 0.11 },
-      { d: `${nest(256, 170, 22, 2.6)}${nest(302, 160, 26, 3)}${nest(338, 174, 17, 2.2)}`, tone: 0.2, stroke: 2.6 },
-      { d: `${leaf(280, 150, -160, 24, 9)}${leaf(282, 150, -36, 26, 9)}${leaf(281, 150, -98, 15, 6)}`, tone: 0.3 },
-      { d: place(FORK, 326, 170, 32, 0.9), tone: 0.3 },
-      { d: "M210 190C212 236 250 252 290 252S368 236 370 190ZM262 249h56l-4 9h-48Z", tone: 0.19 },
-      { d: "M224 198C227 222 240 236 258 243C242 232 234 216 233 198Z", tone: 0.13 },
-      { d: roundRect(204, 182, 172, 10, 5), tone: 0.27 },
+      { d: surface(268), tone: 0.065 },
+      { d: flames.join(""), tone: 0.16 },
+      { d: roundRect(176, 267, 152, 7, 3), tone: 0.24 },
+      { d: "M144 124H128Q118 124 118 134.5T128 145H144M360 124H376Q386 124 386 134.5T376 145H360", tone: 0.21, stroke: 7 },
+      { d: potBelow(POT.rim), tone: 0.045 },
+      { d: potBelow(POT.soup), tone: 0.105 },
+      { d: ellipse(252, POT.soup, 110, 6), tone: 0.07 },
+      { d: potHerbs.map((herb) => herb.stem).join(""), tone: 0.165, stroke: 2.4 },
+      { d: potHerbs.map((herb) => herb.leaves).join(""), tone: 0.165 },
+      ...jellyMushroom({ x: 221, y: 163, lean: -9, size: 1.08 }, 0.22),
+      ...jellyMushroom({ x: 319, y: 145, lean: 12, size: 0.6 }, 0.205),
+      ...carrotFish({ x: 297, y: 204, lean: 5, size: 0.88 }, 0.2),
+      ...carrotFish({ x: 274, y: 169, lean: 3, size: 0.46 }, 0.17),
+      ...pastaShell({ x: 250, y: 238, lean: -10, size: 1 }, 0.19),
+      ...pastaShell({ x: 306, y: 241, lean: 14, size: 0.7 }, 0.165),
+      { d: `${circle(216, 243, 4.5)}${circle(225, 244, 3.6)}${circle(281, 243, 4.6)}${circle(289, 244.5, 3.2)}`, tone: 0.17 },
+      { d: `${circle(270, 146, 4.5)}${circle(277, 134, 3)}${circle(267, 130, 2.4)}${circle(194, 134, 3.4)}${circle(200, 125, 2.2)}${circle(348, 136, 3)}`, tone: 0.045 },
+      { d: potBelow(POT.rim), tone: 0.19, stroke: 5 },
+      { d: `M${POT.left - 4} ${POT.rim}H${POT.right + 4}`, tone: 0.24, stroke: 8 },
+      { d: onLid("M-104 0C-96 -26 -52 -33 0 -33S96 -24 104 0Z"), tone: 0.12 },
+      { d: onLid("M-108 0H108"), tone: 0.24, stroke: 7 },
+      { d: onLid(`${ellipse(0, -43, 12, 8)}${rect(-6, -38, 12, 6)}`), tone: 0.24 },
     ],
   },
   groceries: {

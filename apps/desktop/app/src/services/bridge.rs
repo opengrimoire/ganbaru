@@ -3,7 +3,7 @@
 use gpui_kit::{App, AppContext, Task};
 use std::fmt::{Display, Formatter};
 use std::pin::Pin;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 use tokio::runtime::Handle;
@@ -86,8 +86,10 @@ impl Bridge {
             return Task::ready(Err(WorkError::Closing));
         };
         let write = self.runtime.spawn(async move {
-            let _running = running;
-            work.await
+            let mut running = running;
+            let result = work.await;
+            running.saved = result.is_ok();
+            result
         });
         cx.background_spawn(async move {
             match write.await {
@@ -99,17 +101,25 @@ impl Bridge {
     }
 
     /// Refuses every new write and waits for the running ones, at most [`WRITE_LIMIT`] after the
-    /// first call. Returns whether all of them ended.
-    pub fn finish_writes(&self) -> impl Future<Output = bool> + Send + use<> {
+    /// first call.
+    pub fn finish_writes(&self) -> impl Future<Output = LastWrites> + Send + use<> {
         let deadline = self.writes.close();
         let writes = Arc::clone(&self.writes);
         // The timer of the service runtime also runs while no window draws.
         let finished = self.runtime.spawn(async move {
             tokio::time::timeout_at(deadline, writes.finished())
                 .await
-                .is_ok()
+                .unwrap_or(LastWrites::StillRunning)
         });
-        async move { finished.await.unwrap_or(false) }
+        async move { finished.await.unwrap_or(LastWrites::StillRunning) }
+    }
+
+    /// Accepts writes again, because the app continues after all.
+    pub fn accept_writes(&self) {
+        self.writes.count.send_modify(|count| {
+            count.deadline = None;
+            count.failed = false;
+        });
     }
 }
 
@@ -130,53 +140,77 @@ impl<T> Drop for AbortOnDrop<T> {
     }
 }
 
+/// How the writes ended that ran when the exit began.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LastWrites {
+    Saved,
+    /// All of them ended, and at least one failed.
+    Failed,
+    /// At least one still runs after [`WRITE_LIMIT`].
+    StillRunning,
+}
+
 #[derive(Clone, Copy, Default)]
 struct WriteCount {
     running: usize,
-    closed: bool,
+    /// When the exit stops waiting. No write starts while it is set.
+    deadline: Option<Instant>,
+    /// Whether a write failed while the exit waited for it.
+    failed: bool,
 }
 
 /// How many writes of the interface run, and whether another one may start.
 #[derive(Default)]
 struct RunningWrites {
     count: watch::Sender<WriteCount>,
-    /// When the exit stops waiting, from the moment it starts to wait.
-    deadline: OnceLock<Instant>,
 }
 
 impl RunningWrites {
     fn begin(self: &Arc<Self>) -> Option<RunningWrite> {
         self.count
             .send_if_modified(|count| {
-                if !count.closed {
+                let open = count.deadline.is_none();
+                if open {
                     count.running += 1;
                 }
-                !count.closed
+                open
             })
-            .then(|| RunningWrite(Arc::clone(self)))
+            .then(|| RunningWrite {
+                writes: Arc::clone(self),
+                saved: false,
+            })
     }
 
     /// Refuses every write from now on, and returns when the exit stops waiting for the others.
     fn close(&self) -> Instant {
-        self.count.send_modify(|count| count.closed = true);
-        *self.deadline.get_or_init(|| Instant::now() + WRITE_LIMIT)
+        let mut deadline = Instant::now() + WRITE_LIMIT;
+        self.count
+            .send_modify(|count| deadline = *count.deadline.get_or_insert(deadline));
+        deadline
     }
 
     /// Waits until no write runs.
-    async fn finished(&self) {
+    async fn finished(&self) -> LastWrites {
+        let mut count = self.count.subscribe();
         // The sender lives in `self`, so the channel stays open while this waits.
-        let _ = self
-            .count
-            .subscribe()
-            .wait_for(|count| count.running == 0)
-            .await;
+        match count.wait_for(|count| count.running == 0).await {
+            Ok(count) if !count.failed => LastWrites::Saved,
+            _ => LastWrites::Failed,
+        }
     }
 }
 
-struct RunningWrite(Arc<RunningWrites>);
+struct RunningWrite {
+    writes: Arc<RunningWrites>,
+    /// Stays false when the write fails or panics.
+    saved: bool,
+}
 
 impl Drop for RunningWrite {
     fn drop(&mut self) {
-        self.0.count.send_modify(|count| count.running -= 1);
+        self.writes.count.send_modify(|count| {
+            count.running -= 1;
+            count.failed |= !self.saved && count.deadline.is_some();
+        });
     }
 }

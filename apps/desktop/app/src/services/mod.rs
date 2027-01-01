@@ -10,9 +10,9 @@ mod signals;
 #[cfg(test)]
 mod tests;
 
-pub use bridge::{Bridge, WorkError};
+pub use bridge::{Bridge, LastWrites, WorkError};
 pub use changes::{ChangeFeed, ChangeSink};
-pub use exit::{ExitCause, ExitOwner};
+pub use exit::{ExitCause, ExitOwner, Held};
 pub use prompts::{PromptDesk, PromptReceiver, prompt_channel};
 
 use crate::platform::{QuietShell, Receivers};

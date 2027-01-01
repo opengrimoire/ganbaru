@@ -30,7 +30,9 @@ use main_window::MainWindow;
 use platform::{AppFolders, KeyStores};
 use refusal_window::RefusalWindow;
 use services::{Connections, ExitCause, Services};
+use std::cell::Cell;
 use std::process::ExitCode;
+use std::rc::Rc;
 
 fn main() -> ExitCode {
     ganbaru_chat_services::terminal::capture_launch_environment();
@@ -41,17 +43,34 @@ fn main() -> ExitCode {
     match launch.map_err(Refusal::Failed).and_then(start) {
         Ok((backend, connections)) => {
             let (bridge, host) = (backend.bridge().clone(), backend.host().clone());
-            run(chosen, move |window, cx| {
+            let backend = Rc::new(Cell::new(Some(backend)));
+            let ending = backend.clone();
+            let shown = run(chosen, move |window, cx| {
                 #[cfg(feature = "driver")]
                 let asker = connections.asker.clone();
                 Services::install(bridge, host, connections, cx);
+                cx.on_app_quit(move |cx| {
+                    // The end of the session closes the event loop without a request. Every
+                    // surface still starts its last write here.
+                    Services::request_exit(ExitCause::System, cx);
+                    // At the end of a Windows session the process ends right after this handler.
+                    if cfg!(windows) {
+                        finish(&ending);
+                    }
+                    std::future::ready(())
+                })
+                .detach();
                 main_window::bind_keys(cx);
                 #[cfg(feature = "driver")]
                 exit_probe::start(asker, cx);
                 cx.new(|cx| MainWindow::new(window, cx))
             });
-            backend.finish();
-            ExitCode::SUCCESS
+            finish(&backend);
+            if shown {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
         }
         Err(refusal) => {
             eprintln!("{refusal}");
@@ -71,11 +90,21 @@ fn start(launch: Launch) -> Result<(Backend, Connections), Refusal> {
     Ok((backend, connections))
 }
 
-/// Shows one window in the chosen theme and returns when the app ended.
+/// Ends the services once.
+fn finish(backend: &Cell<Option<Backend>>) {
+    if let Some(backend) = backend.take() {
+        backend.finish();
+    }
+}
+
+/// Shows one window in the chosen theme and returns when the app ended. Returns whether the window
+/// could open.
 fn run<V: Render>(
     chosen: Option<&'static Theme>,
     build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
-) {
+) -> bool {
+    let failed = Rc::new(Cell::new(false));
+    let open_failed = failed.clone();
     let application = gpui_kit::application().with_assets(appearance::Assets);
     application.run(move |cx| {
         gpui_kit::init(cx);
@@ -86,7 +115,15 @@ fn run<V: Render>(
             window.set_rem_size(px(metrics::REM));
             build(window, cx)
         };
-        gpui_kit::open_window(WindowOptions::default(), cx, build).detach_and_log_err(cx);
+        let opened = gpui_kit::open_window(WindowOptions::default(), cx, build);
+        cx.spawn(async move |cx| {
+            if let Err(error) = opened.await {
+                eprintln!("the window did not open: {error:#}");
+                open_failed.set(true);
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
         cx.on_window_closed(|cx, _| {
             if !cx.windows().is_empty() {
                 return;
@@ -100,4 +137,5 @@ fn run<V: Render>(
         })
         .detach();
     });
+    !failed.get()
 }

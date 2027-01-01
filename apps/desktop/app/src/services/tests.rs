@@ -2,14 +2,14 @@
 
 use super::bridge::Bridge;
 use super::changes::{ChangeSink, Changes, ThreadChange};
-use super::exit::{ExitCause, ExitOwner, PendingSave};
+use super::exit::{ExitCause, ExitOwner, Held, PendingSave};
 use super::load::Load;
 use super::prompts::{PromptDesk, PromptSender, Question, QuestionId, prompt_channel};
 use crate::test_support::{let_services_run, service_runtime, wait_until};
 use ganbaru_chat_contracts::models::ChatChangeNotification;
 use ganbaru_chat_contracts::models::ChatThreadId;
 use ganbaru_chat_services::context::{
-    ChatEvent, ChatEvents, Choice, ChoicePrompt, ConfirmPrompt, NativePrompts,
+    ChatEvent, ChatEvents, Choice, ChoicePrompt, ConfirmPrompt, NativePrompts, PickKind, Picked,
 };
 use ganbaru_peers::host::{PeersEvent, PeersEvents};
 use gpui_kit::{AppContext, Context, Entity, TestAppContext};
@@ -147,6 +147,47 @@ fn a_reload_keeps_the_old_value_visible(cx: &mut TestAppContext) {
     drop(open);
     wait_until(&runtime, cx, "the error", |cx| {
         page.read_with(cx, |page, _| matches!(page.content, Load::Failed { .. }))
+    });
+}
+
+#[gpui_kit::test]
+fn a_value_that_changes_all_the_time_still_arrives(cx: &mut TestAppContext) {
+    struct Counter {
+        count: Load<(), usize>,
+    }
+
+    let runtime = service_runtime().expect("start a runtime");
+    let bridge = Bridge::new(runtime.handle().clone());
+    let counter = cx.update(|cx| cx.new(|_| Counter { count: Load::Idle }));
+    let mut gates = Vec::new();
+    // Every change of the value asks again while the first read runs.
+    for number in 1..=3 {
+        let (open, gate) = oneshot::channel::<()>();
+        gates.push(open);
+        counter.update(cx, |counter, cx| {
+            let work = async move {
+                gate.await.map_err(|error| error.to_string())?;
+                Ok::<_, String>(number)
+            };
+            Load::start(counter, |counter| &mut counter.count, (), &bridge, work, cx);
+        });
+    }
+    let last = gates.pop().expect("the last read");
+    gates
+        .remove(0)
+        .send(())
+        .expect("the first read still waits");
+    wait_until(&runtime, cx, "the first value", |cx| {
+        counter.read_with(cx, |counter, _| counter.count.value() == Some(&1))
+    });
+    counter.read_with(cx, |counter, _| {
+        assert!(matches!(counter.count, Load::Loading { .. }));
+    });
+    last.send(()).expect("the last read waits");
+    wait_until(&runtime, cx, "the last value", |cx| {
+        counter.read_with(cx, |counter, _| {
+            matches!(counter.count, Load::Ready { value: 3, .. })
+        })
     });
 }
 
@@ -315,6 +356,31 @@ fn a_closed_dialog_and_a_closed_desk_refuse(cx: &mut TestAppContext) {
     assert!(runtime.block_on(asked.choose).expect("an answer").is_none());
 }
 
+#[gpui_kit::test]
+fn a_closed_desk_ends_an_open_picker_and_an_opened_one_asks_again(cx: &mut TestAppContext) {
+    let runtime = service_runtime().expect("start a runtime");
+    let (sender, receiver) = prompt_channel();
+    let sender = Arc::new(sender);
+    let desk = cx.update(|cx| PromptDesk::new(receiver, cx));
+    let pick = |sender: Arc<PromptSender>| {
+        runtime.spawn(async move { sender.pick("Open".to_owned(), PickKind::File).await })
+    };
+    let first = pick(sender.clone());
+    wait_until(&runtime, cx, "the picker", |cx| cx.did_prompt_for_paths());
+    desk.update(cx, |desk, cx| desk.close(cx));
+    cx.run_until_parked();
+    assert!(matches!(
+        runtime.block_on(first).expect("an answer"),
+        Picked::Unanswered
+    ));
+    desk.update(cx, |desk, cx| desk.open(cx));
+    let asker = sender.clone();
+    let _asked = runtime.spawn(async move { asker.confirm(confirm_prompt()).await });
+    wait_until(&runtime, cx, "a question", |cx| {
+        desk.read_with(cx, |desk, _| desk.current().is_some())
+    });
+}
+
 struct ExitTest {
     runtime: Runtime,
     bridge: Bridge,
@@ -399,14 +465,50 @@ fn a_held_edit_stops_the_person_and_not_the_system(cx: &mut TestAppContext) {
     assert_eq!(QUITS.get(), 0);
     test.exit.update(cx, |exit, cx| {
         assert_eq!(
-            exit.held().map(AsRef::as_ref),
-            Some("This link has no address.")
+            exit.held(),
+            Some(&Held::Edit("This link has no address.".into()))
         );
         exit.dismiss_held(cx);
         exit.request(ExitCause::System, cx);
     });
     wait_until(&test.runtime, cx, "the exit", |_| QUITS.get() == 1);
     drop(surface);
+}
+
+#[gpui_kit::test]
+fn a_failed_last_save_keeps_the_app_open_for_the_person(cx: &mut TestAppContext) {
+    let test = exit_test(cx);
+    let _surface = test.exit.read_with(cx, |exit, _| {
+        let bridge = test.bridge.clone();
+        exit.save_before(move |cx| {
+            bridge
+                .write(cx, async { Err::<(), _>("the disk is full".to_owned()) })
+                .detach();
+            PendingSave::Started
+        })
+    });
+    test.exit
+        .update(cx, |exit, cx| exit.request(ExitCause::Person, cx));
+    wait_until(&test.runtime, cx, "the message", |cx| {
+        test.exit
+            .read_with(cx, |exit, _| exit.held() == Some(&Held::SaveFailed))
+    });
+    assert_eq!(QUITS.get(), 0);
+    assert!(!test.exit.read_with(cx, |exit, _| exit.is_ending()));
+    let retried = Rc::new(Cell::new(false));
+    cx.update(|cx| {
+        let write = test.bridge.write(cx, async { Ok::<_, String>(()) });
+        let retried = retried.clone();
+        cx.spawn(async move |_| retried.set(write.await.is_ok()))
+            .detach();
+    });
+    wait_until(&test.runtime, cx, "a new write", |_| retried.get());
+    // The system replaces the person while the app waits, and it does not stay for the failure.
+    test.exit.update(cx, |exit, cx| {
+        exit.request(ExitCause::Person, cx);
+        exit.request(ExitCause::System, cx);
+    });
+    wait_until(&test.runtime, cx, "the exit", |_| QUITS.get() == 1);
 }
 
 #[gpui_kit::test]

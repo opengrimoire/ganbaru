@@ -2,7 +2,7 @@
 
 use crate::admission::{AdmittedVault, Refusal, admit};
 use crate::platform::{AppFolders, KeyStores, Receivers, host_platform};
-use crate::services::Bridge;
+use crate::services::{Bridge, LastWrites};
 use ganbaru_host::Host;
 use std::path::Path;
 use std::sync::Arc;
@@ -86,8 +86,9 @@ impl Backend {
             vault,
         } = self;
         runtime.block_on(async {
-            if !bridge.finish_writes().await {
-                eprintln!("a write did not end before the services stopped");
+            match bridge.finish_writes().await {
+                LastWrites::Saved => {}
+                writes => eprintln!("the last writes before the services stopped: {writes:?}"),
             }
             host.finish_before_exit(|| {}).await;
             match tokio::time::timeout(CLOSE_POOLS_LIMIT, host.vault().close_pools()).await {

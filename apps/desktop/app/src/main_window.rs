@@ -1,7 +1,7 @@
 //! The main window.
 
 use crate::appearance::{Icon, ToHsla, icon, theme, window_surface};
-use crate::services::{ExitCause, Services};
+use crate::services::{ExitCause, ExitOwner, Held, Services};
 use crate::shortcuts::main_key;
 use gpui_kit::*;
 
@@ -16,7 +16,17 @@ pub fn bind_keys(cx: &mut App) {
 
 /// The root view of the main window.
 pub struct MainWindow {
+    input: Input,
     _observers: [Subscription; 2],
+}
+
+/// Whether the window takes input.
+enum Input {
+    Open,
+    /// The app waits for the last writes, and a new edit would be lost.
+    Blocked {
+        focused: Option<FocusHandle>,
+    },
 }
 
 impl MainWindow {
@@ -32,8 +42,9 @@ impl MainWindow {
         window.on_next_frame(move |_, _| host.start_timers());
         let exit = Services::of(cx).exit().clone();
         Self {
+            input: Input::Open,
             _observers: [
-                cx.observe(&exit, |_, _, cx| cx.notify()),
+                cx.observe_in(&exit, window, Self::follow_exit),
                 cx.observe_window_activation(window, |_, window, cx| {
                     if window.is_window_active() {
                         Services::of(cx).host().wake_timers();
@@ -42,11 +53,44 @@ impl MainWindow {
             ],
         }
     }
+
+    /// Takes the keyboard away while the app ends, and gives it back when the app continues.
+    fn follow_exit(
+        &mut self,
+        exit: Entity<ExitOwner>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match (&self.input, exit.read(cx).is_ending()) {
+            (Input::Open, true) => {
+                self.input = Input::Blocked {
+                    focused: window.focused(cx),
+                };
+                window.blur(cx);
+            }
+            (Input::Blocked { focused }, false) => {
+                if let Some(focused) = focused {
+                    window.focus(focused, cx);
+                }
+                self.input = Input::Open;
+            }
+            (Input::Open, false) | (Input::Blocked { .. }, true) => {}
+        }
+        cx.notify();
+    }
 }
 
 impl Render for MainWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let held = Services::of(cx).exit().read(cx).held().cloned();
+        let held = Services::of(cx)
+            .exit()
+            .read(cx)
+            .held()
+            .map(|held| match held {
+                Held::Edit(reason) => reason.clone(),
+                Held::SaveFailed => "The last change could not be saved.".into(),
+            });
+        let blocked = matches!(self.input, Input::Blocked { .. });
         let icons = [Icon::CalendarDays, Icon::Search, Icon::Settings];
         window_surface(cx)
             .flex()
@@ -67,6 +111,7 @@ impl Render for MainWindow {
                 ),
             )
             .children(held.map(|reason| div().id("exit-held").child(reason)))
+            .children(blocked.then(|| div().absolute().inset_0().occlude()))
     }
 }
 

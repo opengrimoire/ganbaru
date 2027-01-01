@@ -4,7 +4,7 @@ use ganbaru_chat_services::context::{
     Choice, ChoicePrompt, ConfirmPrompt, NativePrompts, PickKind, Picked, PromptAnswer,
 };
 use gpui_kit::{App, AppContext, Context, Entity, PathPromptOptions, Task};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use tokio::sync::{mpsc, oneshot};
 
@@ -79,9 +79,12 @@ impl NativePrompts for PromptSender {
 /// The open questions, oldest first. The main window shows the first one.
 pub struct PromptDesk {
     questions: VecDeque<(QuestionId, Question)>,
+    /// The open pickers of the system. Dropping one leaves its caller without an answer.
+    picks: BTreeMap<u64, Task<()>>,
     next_id: u64,
-    /// Takes requests until the exit closes the desk.
-    intake: Option<Task<()>>,
+    /// Whether the exit refuses every request.
+    closed: bool,
+    _intake: Task<()>,
 }
 
 impl PromptDesk {
@@ -97,25 +100,37 @@ impl PromptDesk {
             });
             Self {
                 questions: VecDeque::new(),
+                picks: BTreeMap::new(),
                 next_id: 0,
-                intake: Some(intake),
+                closed: false,
+                _intake: intake,
             }
         })
     }
 
     fn take(&mut self, request: Request, cx: &mut Context<Self>) {
+        if self.closed {
+            return;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
         match request {
             Request::Question(question) => {
-                self.questions
-                    .push_back((QuestionId(self.next_id), question));
-                self.next_id += 1;
+                self.questions.push_back((QuestionId(id), question));
                 cx.notify();
             }
             Request::Pick {
                 title,
                 kind,
                 answer,
-            } => pick(title, kind, answer, cx),
+            } => {
+                let picked = pick(title, kind, cx);
+                let pick = cx.spawn(async move |desk, cx| {
+                    let _ = answer.send(picked.await);
+                    let _ = desk.update(cx, |desk, _| desk.picks.remove(&id));
+                });
+                self.picks.insert(id, pick);
+            }
         }
     }
 
@@ -146,10 +161,17 @@ impl PromptDesk {
         drop(self.remove(id, cx));
     }
 
-    /// Refuses every open question and every later one.
+    /// Refuses every open question and picker and every later one.
     pub fn close(&mut self, cx: &mut Context<Self>) {
-        self.intake = None;
+        self.closed = true;
         self.questions.clear();
+        self.picks.clear();
+        cx.notify();
+    }
+
+    /// Takes requests again after [`Self::close`].
+    pub fn open(&mut self, cx: &mut Context<Self>) {
+        self.closed = false;
         cx.notify();
     }
 
@@ -171,8 +193,8 @@ impl Question {
     }
 }
 
-/// Opens the picker of the system and sends its answer when it closes.
-fn pick(title: String, kind: PickKind, answer: oneshot::Sender<Picked>, cx: &mut App) {
+/// Opens the picker of the system and returns its answer when it closes.
+fn pick(title: String, kind: PickKind, cx: &mut App) -> Task<Picked> {
     let paths = |files, multiple| PathPromptOptions {
         files,
         directories: !files,
@@ -184,12 +206,11 @@ fn pick(title: String, kind: PickKind, answer: oneshot::Sender<Picked>, cx: &mut
             let folder = std::env::home_dir().unwrap_or_else(|| PathBuf::from("/"));
             let picked = cx.prompt_for_new_path(&folder, Some(file_name));
             cx.background_spawn(async move {
-                let _ = answer.send(match picked.await {
+                match picked.await {
                     Ok(Ok(path)) => path.map_or(Picked::Canceled, |path| Picked::Paths(vec![path])),
                     Ok(Err(_)) | Err(_) => Picked::Unanswered,
-                });
+                }
             })
-            .detach();
         }
         PickKind::File | PickKind::Files { .. } | PickKind::Folder { .. } => {
             let picked = cx.prompt_for_paths(match kind {
@@ -198,13 +219,12 @@ fn pick(title: String, kind: PickKind, answer: oneshot::Sender<Picked>, cx: &mut
                 _ => paths(true, false),
             });
             cx.background_spawn(async move {
-                let _ = answer.send(match picked.await {
+                match picked.await {
                     Ok(Ok(Some(paths))) if !paths.is_empty() => Picked::Paths(paths),
                     Ok(Ok(_)) => Picked::Canceled,
                     Ok(Err(_)) | Err(_) => Picked::Unanswered,
-                });
+                }
             })
-            .detach();
         }
     }
 }

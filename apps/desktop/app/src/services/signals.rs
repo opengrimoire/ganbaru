@@ -28,7 +28,7 @@ pub fn follow(bridge: &Bridge, exit: Entity<ExitOwner>, cx: &App) -> Task<()> {
     })
 }
 
-/// Windows closes the window at the end of the session, which the close button already covers.
+/// Windows sends no signals. The end of its session reaches the quit handler in `main`.
 #[cfg(not(unix))]
 pub fn follow(_bridge: &Bridge, _exit: Entity<ExitOwner>, _cx: &App) -> Task<()> {
     Task::ready(())

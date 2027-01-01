@@ -1,7 +1,8 @@
 //! Measures the input latency of any X11 window from outside its process.
 //!
 //! It sends input with XTEST and waits for the damage that the window reports when it draws. The
-//! same tool therefore measures two apps with the same signal. It prints one JSON object.
+//! same tool therefore measures two apps with the same signal. It prints one JSON object. The modes
+//! `press` and `close` only send input, for scripts that test an app from outside.
 
 mod input;
 mod stats;
@@ -17,7 +18,9 @@ use watcher::Watcher;
 const USAGE: &str = "usage:
   latency-probe typing [--window ID] [--at X,Y] [--count 200] [--gap-ms 150]
   latency-probe scrolling [--window ID] [--at X,Y] [--up] [--rate 120] [--seconds 5]
-  latency-probe tab-switch [--window ID] [--count 40] [--quiet-ms 100] --shortcut ctrl+1 --shortcut ctrl+2 ...";
+  latency-probe tab-switch [--window ID] [--count 40] [--quiet-ms 100] --shortcut ctrl+1 --shortcut ctrl+2 ...
+  latency-probe press [--window ID] [--at X,Y] --shortcut ctrl+shift+q ...
+  latency-probe close [--window ID]";
 
 /// How long a window may take to answer before the sample counts as lost.
 const ANSWER_LIMIT: Duration = Duration::from_secs(5);
@@ -217,9 +220,25 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     if let Some((x, y)) = options.at {
         seat.point_at(window, x, y)?;
-        if mode == "typing" {
+        if mode == "typing" || mode == "press" {
             seat.click()?;
+            seat.focus_if_nobody_has(window)?;
         }
+        if mode == "press" {
+            // The window uses the keyboard only after it has handled the click and the focus.
+            std::thread::sleep(SETTLE);
+        }
+    }
+    match mode.as_str() {
+        "close" => return seat.ask_to_close(window),
+        "press" => {
+            options
+                .shortcuts
+                .iter()
+                .try_for_each(|key| seat.press(key))?;
+            return seat.settle();
+        }
+        _ => {}
     }
     let watcher = Watcher::start(window)?;
     std::thread::sleep(SETTLE);

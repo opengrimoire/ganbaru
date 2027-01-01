@@ -2,12 +2,11 @@
 
 use crate::admission::{AdmittedVault, Refusal, admit};
 use crate::platform::{AppFolders, KeyStores, Receivers, host_platform};
+use crate::services::Bridge;
 use ganbaru_host::Host;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-#[cfg(test)]
-use tokio::runtime::Handle;
 use tokio::runtime::Runtime;
 
 /// How long the exit waits for the database pools to close.
@@ -19,6 +18,7 @@ const SHUTDOWN_LIMIT: Duration = Duration::from_secs(2);
 /// The running services. A process has one at a time.
 pub struct Backend {
     runtime: Runtime,
+    bridge: Bridge,
     host: Arc<Host>,
     vault: AdmittedVault,
 }
@@ -36,10 +36,7 @@ impl Backend {
         keys: KeyStores,
         receivers: Receivers,
     ) -> Result<Self, Refusal> {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .thread_name("ganbaru-services")
-            .build()
+        let runtime = service_runtime()
             .map_err(|error| Refusal::Failed(format!("start the service runtime: {error}")))?;
         let vault = runtime.block_on(admit(&folders.config, vault))?;
         let host = {
@@ -62,6 +59,7 @@ impl Backend {
         #[cfg(target_os = "linux")]
         runtime.spawn(ganbaru_chat_providers::process::probe_resource_scope());
         Ok(Self {
+            bridge: Bridge::new(runtime.handle().clone()),
             runtime,
             host: Arc::new(host),
             vault,
@@ -73,21 +71,24 @@ impl Backend {
         &self.host
     }
 
-    /// Runs work of the interface beside the services.
-    #[cfg(test)]
-    pub fn handle(&self) -> &Handle {
-        self.runtime.handle()
+    /// The way from the interface to the services.
+    pub fn bridge(&self) -> &Bridge {
+        &self.bridge
     }
 
-    /// Saves what is due, ends every task, and frees the vault. The interface has sent its last
-    /// write before this.
+    /// Waits for the writes of the interface, saves what is due, ends every task, and frees the
+    /// vault.
     pub fn finish(self) {
         let Self {
             runtime,
+            bridge,
             host,
             vault,
         } = self;
         runtime.block_on(async {
+            if !bridge.finish_writes().await {
+                eprintln!("a write did not end before the services stopped");
+            }
             host.finish_before_exit(|| {}).await;
             match tokio::time::timeout(CLOSE_POOLS_LIMIT, host.vault().close_pools()).await {
                 Ok(Ok(())) => {}
@@ -100,6 +101,17 @@ impl Backend {
         drop(vault);
     }
 }
+
+#[cfg(not(test))]
+fn service_runtime() -> std::io::Result<Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_name("ganbaru-services")
+        .build()
+}
+
+#[cfg(test)]
+use crate::test_support::service_runtime;
 
 fn release_after(vault: AdmittedVault, host: &Host, error: String) -> Refusal {
     host.release();
@@ -136,7 +148,7 @@ mod tests {
         assert!(first.host().focus().is_some());
         assert!(first.host().music().is_none());
         first.host().start_timers();
-        first.handle().block_on(async {
+        first.runtime.block_on(async {
             let pool = first
                 .host()
                 .vault()
@@ -147,14 +159,14 @@ mod tests {
                 .await
                 .expect("create a page");
         });
-        let tasks = first.handle().clone();
+        let tasks = first.runtime.handle().clone();
         assert!(tasks.metrics().num_alive_tasks() > 0);
         first.finish();
         assert_eq!(tasks.metrics().num_alive_tasks(), 0);
         assert_eq!(process_vault_lock().status(), VaultLockStatus::NotHeld);
 
         let second = device.start().expect("the second start");
-        second.handle().block_on(async {
+        second.runtime.block_on(async {
             let pool = second
                 .host()
                 .vault()

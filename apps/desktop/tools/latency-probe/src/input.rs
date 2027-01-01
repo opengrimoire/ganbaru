@@ -4,8 +4,8 @@ use std::error::Error;
 use std::str::FromStr;
 use x11rb::connection::Connection as _;
 use x11rb::protocol::xproto::{
-    BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ConnectionExt as _, KEY_PRESS_EVENT,
-    KEY_RELEASE_EVENT, MOTION_NOTIFY_EVENT, MapState,
+    BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ClientMessageEvent, ConnectionExt as _, EventMask,
+    InputFocus, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, MOTION_NOTIFY_EVENT, MapState,
 };
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
@@ -122,6 +122,38 @@ impl Seat {
     /// Clicks with the left button.
     pub fn click(&self) -> Result<(), Box<dyn Error>> {
         self.press_button(BUTTON_LEFT)
+    }
+
+    /// Gives the keyboard to a window when no other window has it, like a window manager does.
+    pub fn focus_if_nobody_has(&self, window: u32) -> Result<(), Box<dyn Error>> {
+        let focus = self.connection.get_input_focus()?.reply()?.focus;
+        if focus == x11rb::NONE || focus == u32::from(InputFocus::POINTER_ROOT) {
+            self.connection
+                .set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME)?
+                .check()?;
+        }
+        Ok(())
+    }
+
+    /// Waits until the display has taken every event that was sent.
+    ///
+    /// The display drops events that it has not read when the tool ends.
+    pub fn settle(&self) -> Result<(), Box<dyn Error>> {
+        self.connection.get_input_focus()?.reply()?;
+        Ok(())
+    }
+
+    /// Asks a window to close, like the close button of a window manager does.
+    pub fn ask_to_close(&self, window: u32) -> Result<(), Box<dyn Error>> {
+        let atom = |name: &[u8]| -> Result<u32, Box<dyn Error>> {
+            Ok(self.connection.intern_atom(false, name)?.reply()?.atom)
+        };
+        let request = [atom(b"WM_DELETE_WINDOW")?, x11rb::CURRENT_TIME, 0, 0, 0];
+        let message = ClientMessageEvent::new(32, window, atom(b"WM_PROTOCOLS")?, request);
+        self.connection
+            .send_event(false, window, EventMask::NO_EVENT, message)?
+            .check()?;
+        Ok(())
     }
 
     /// Turns the wheel by one step.

@@ -9,12 +9,51 @@ use ganbaru_people::keys::PersonKeyStore;
 use ganbaru_sync_network::pairing::IdentityKeyStore;
 use ganbaru_sync_replica::writer::MemoryKeyStore;
 use ganbaru_vault::test_support::{activate_test_vault, unique_path};
+use gpui_kit::TestAppContext;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+use tokio::runtime::Runtime;
+
+/// Longer than any step of a test on a busy machine.
+const PATIENCE: Duration = Duration::from_secs(10);
 
 /// A process has one vault lock and one host, so tests that use them run one after another.
 static ONE_HOST: Mutex<()> = Mutex::new(());
+
+/// A service runtime without threads of its own.
+///
+/// The test scheduler of GPUI refuses a wake-up from another thread, so the services run on the
+/// thread of the test, while [`wait_until`] waits for them.
+pub fn service_runtime() -> std::io::Result<Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+}
+
+/// Gives the services a short turn.
+pub fn let_services_run(runtime: &Runtime) {
+    runtime.block_on(async { tokio::time::sleep(Duration::from_millis(1)).await });
+}
+
+/// Gives the services and the interface turns until `reached`.
+pub fn wait_until(
+    runtime: &Runtime,
+    cx: &mut TestAppContext,
+    what: &str,
+    mut reached: impl FnMut(&mut TestAppContext) -> bool,
+) {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        cx.run_until_parked();
+        if reached(cx) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{what} did not happen");
+        let_services_run(runtime);
+    }
+}
 
 /// Keys in memory, so that a test never reaches the credential store of the system.
 #[derive(Default)]
@@ -105,7 +144,12 @@ impl TestDevice {
 
     /// The services of one run of the app on this device.
     pub fn start(&self) -> Result<Backend, Refusal> {
-        Backend::start(&self.folders, &self.vault, self.keys(), quiet_receivers())
+        self.start_with(quiet_receivers())
+    }
+
+    /// Like [`Self::start`], with an interface that listens.
+    pub fn start_with(&self, receivers: Receivers) -> Result<Backend, Refusal> {
+        Backend::start(&self.folders, &self.vault, self.keys(), receivers)
     }
 }
 

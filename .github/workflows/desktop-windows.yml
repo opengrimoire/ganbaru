@@ -101,14 +101,17 @@ jobs:
         shell: pwsh
         run: ./apps/desktop/scripts/windows-start.ps1 -Target D:\target -Vault "$env:RUNNER_TEMP\tiny" -Results "$env:RUNNER_TEMP\results"
 
+      - name: collect the binaries
+        if: always()
+        # The upload takes files of one drive only.
+        run: cp /d/target/release/ganbaru-gpui.exe /d/target/debug/preview-windows-test.exe "$RUNNER_TEMP/results/"
+
       - name: upload the results
         if: always()
         # actions/upload-artifact v7.0.1
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: desktop-windows
-          path: |
-            D:\target\release\ganbaru-gpui.exe
-            D:\target\debug\preview-windows-test.exe
-            ${{ runner.temp }}\results
+          path: ${{ runner.temp }}\results
+          if-no-files-found: error
           retention-days: 7

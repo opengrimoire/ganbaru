@@ -54,6 +54,7 @@ apps/
         chat/: Chat contracts, runtime validation of untrusted responses, and interaction models and controllers
         color/: color math and display helpers
         contacts/: contact trust mapping and presentation helpers
+        desktop-fixtures/: tests that write and compare the fixtures, theme tables, and icons of apps/desktop
         diagnostics/: memory sampling and report helpers for the performance popover
         dictation/: live dictation controller, the writer that puts words at the caret, web microphone capture, and audio conversion
         distractions/: shared browser and desktop blocking rules
@@ -109,8 +110,11 @@ apps/
       icons/, build.rs, tauri.conf.json, tauri.dev.conf.json, tauri.android.conf.json, Cargo.toml
   desktop/: prototype of the desktop app drawn with GPUI, a separate Cargo workspace with its own lock and toolchain (docs/gpui/)
     app/: package ganbaru-desktop with the binary ganbaru-gpui: drawing and wiring
-    scripts/: private X11 and Wayland displays, screenshots, and accessibility trees for machines without a screen
-    tools/latency-probe/: input latency of any X11 window, measured from outside its process
+    crates/: rules of the interface that do not depend on GPUI
+      ganbaru-theme-tokens/: colors of the built-in themes as typed tables, generated from the themes of the client
+    fixtures/: expected results that the client tests write and the Rust tests read
+    scripts/: private X11 and Wayland displays, screenshots, accessibility trees, and the exit test for machines without a screen
+    tools/latency-probe/: input latency, key presses, and close requests for any X11 window, from outside its process
 crates/
   ganbaru-db/: Tauri-free SQLite pool registry, connection configuration, migrations, command receipt retention, schema tests, and the query plan guard
     migrations/: embedded SQLx SQLite migrations

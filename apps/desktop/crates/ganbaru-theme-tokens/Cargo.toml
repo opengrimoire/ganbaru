@@ -1,0 +1,15 @@
+[package]
+name = "ganbaru-theme-tokens"
+version = "0.1.0"
+description = "Colors of the built-in Ganbaru themes, without a toolkit"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }

@@ -1,0 +1,1368 @@
+[
+ {
+  "id": "light",
+  "tokens": {
+   "accent": "#E8E8EDFF",
+   "accent-foreground": "#17171FFF",
+   "action-confirm": "#059669FF",
+   "action-confirm-foreground": "#FFFFFFFF",
+   "action-confirm-signal": "#007E52FF",
+   "action-danger-armed": "#B91C1CFF",
+   "action-danger-armed-foreground": "#FFFFFFFF",
+   "app-scrollbar-thumb": "#E2E2E7FF",
+   "app-scrollbar-thumb-hover": "#6F6F7AFF",
+   "backdrop": "#00000073",
+   "background": "#F4F4F7FF",
+   "border": "#0000141A",
+   "cal-bg": "#FFFFFFFF",
+   "cal-current-time": "#B83A3AFF",
+   "cal-gridline": "#ECECF0FF",
+   "cal-hover": "#0000140A",
+   "cal-scrollbar-thumb": "#E2E2E7FF",
+   "cal-scrollbar-thumb-hover": "#6F6F7AFF",
+   "cal-time-label": "#6F6F7AFF",
+   "cal-timeline-break": "#000000FF",
+   "cal-timeline-focus": "#39965CFF",
+   "cal-timeline-rail": "#E5E7EBFF",
+   "card": "#FFFFFFFF",
+   "card-foreground": "#17171FFF",
+   "content-edge": "#DDDDE2FF",
+   "destructive": "#D93B3BFF",
+   "destructive-foreground": "#FFFFFFFF",
+   "editor-chrome-checker-a": "#CCCCCCFF",
+   "editor-chrome-checker-b": "#FFFFFFFF",
+   "event-panel-bg": "#F0F4F9FF",
+   "event-panel-contrast": "#E8EDF5FF",
+   "event-panel-divider": "#C4C7C5FF",
+   "event-panel-edge": "#0000004D",
+   "event-panel-input-text": "#1F1F1FFF",
+   "event-panel-muted-text": "#646470FF",
+   "event-panel-placeholder": "#444746FF",
+   "event-panel-shadow": "#0000001F",
+   "event-panel-text": "#141420FF",
+   "foreground": "#17171FFF",
+   "form-indicator": "#6B6F6EFF",
+   "input": "#00001414",
+   "muted": "#E2E2E7FF",
+   "muted-foreground": "#6F6F7AFF",
+   "popover": "#FFFFFFFF",
+   "popover-foreground": "#17171FFF",
+   "primary": "#404048FF",
+   "primary-foreground": "#F4F4F7FF",
+   "ring": "#8C8C98FF",
+   "secondary": "#E2E2E7FF",
+   "secondary-foreground": "#17171FFF",
+   "selection-background": "#2563EB47",
+   "selection-handle": "#3B82F6FF",
+   "sheet-backdrop": "#00000040",
+   "sidebar": "#EEEEF1FF",
+   "sidebar-accent": "#E0E0E5FF",
+   "sidebar-accent-foreground": "#17171FFF",
+   "sidebar-border": "#00001414",
+   "sidebar-foreground": "#17171FFF",
+   "status-accepted": "#10B981FF",
+   "status-accepted-foreground": "#FFFFFFFF",
+   "status-declined": "#EF4444FF",
+   "status-declined-foreground": "#FFFFFFFF",
+   "status-tentative": "#F59E0BFF",
+   "status-tentative-foreground": "#FFFFFFFF"
+  },
+  "events": [
+   {
+    "slot": 0,
+    "full": {
+     "bg": "#AD1457",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#e6b9cd",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#ebc4d5",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#e7ccda",
+     "foreground": "#41162f"
+    }
+   },
+   {
+    "slot": 1,
+    "full": {
+     "bg": "#D81B60",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#f3bbcf",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#f5c6d7",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#efcddc",
+     "foreground": "#4d1831"
+    }
+   },
+   {
+    "slot": 2,
+    "full": {
+     "bg": "#C62828",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#eebfbf",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#f1c9c9",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#eccfd2",
+     "foreground": "#481c22"
+    }
+   },
+   {
+    "slot": 3,
+    "full": {
+     "bg": "#D50000",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#f2b3b3",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#f5bfbf",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#eec8cb",
+     "foreground": "#4c1116"
+    }
+   },
+   {
+    "slot": 4,
+    "full": {
+     "bg": "#E67C73",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#f8d8d5",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#f9dedc",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#f1dedf",
+     "foreground": "#513337"
+    }
+   },
+   {
+    "slot": 5,
+    "full": {
+     "bg": "#D06A45",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#f1d2c7",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#f3dad1",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#eedbd7",
+     "foreground": "#4b2e2a"
+    }
+   },
+   {
+    "slot": 6,
+    "full": {
+     "bg": "#F4511E",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#fccbbc",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#fcd4c7",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#f4d7d0",
+     "foreground": "#55271f"
+    }
+   },
+   {
+    "slot": 7,
+    "full": {
+     "bg": "#F09300",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#fbdfb3",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#fbe4bf",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#f3e3cb",
+     "foreground": "#543a16"
+    }
+   },
+   {
+    "slot": 8,
+    "full": {
+     "bg": "#F6BF26",
+     "text": "#1f1f1f"
+    },
+    "past": {
+     "bg": "#fcecbe",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#fdefc9",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#f4ead1",
+     "foreground": "#554621"
+    }
+   },
+   {
+    "slot": 9,
+    "full": {
+     "bg": "#E4C441",
+     "text": "#1f1f1f"
+    },
+    "past": {
+     "bg": "#f7edc6",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#f8f0d0",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#f1ebd6",
+     "foreground": "#504729"
+    }
+   },
+   {
+    "slot": 10,
+    "full": {
+     "bg": "#C0CA33",
+     "text": "#1f1f1f"
+    },
+    "past": {
+     "bg": "#ecefc2",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#eff2cc",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#ebecd4",
+     "foreground": "#464925"
+    }
+   },
+   {
+    "slot": 11,
+    "full": {
+     "bg": "#7CB342",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#d8e8c6",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#deecd0",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#dee8d6",
+     "foreground": "#334329"
+    }
+   },
+   {
+    "slot": 12,
+    "full": {
+     "bg": "#33B679",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#c2e9d7",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#ccedde",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#d1e9e0",
+     "foreground": "#1f4438"
+    }
+   },
+   {
+    "slot": 13,
+    "full": {
+     "bg": "#0B8043",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#b6d9c7",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#c2dfd0",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#cadfd7",
+     "foreground": "#143429"
+    }
+   },
+   {
+    "slot": 14,
+    "full": {
+     "bg": "#009688",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#b3e0db",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#bfe5e1",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#c8e3e3",
+     "foreground": "#113b3c"
+    }
+   },
+   {
+    "slot": 15,
+    "full": {
+     "bg": "#4DB6AC",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#cae9e6",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#d3edea",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#d6e9ea",
+     "foreground": "#264446"
+    }
+   },
+   {
+    "slot": 16,
+    "full": {
+     "bg": "#00ACC1",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#b3e6ec",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#bfeaf0",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#c8e7ed",
+     "foreground": "#11414c"
+    }
+   },
+   {
+    "slot": 17,
+    "full": {
+     "bg": "#1E88E5",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#bcdbf7",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#c7e1f9",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#cde1f4",
+     "foreground": "#193756"
+    }
+   },
+   {
+    "slot": 18,
+    "full": {
+     "bg": "#4285F4",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#c6dafc",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#d0e1fc",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#d4e0f6",
+     "foreground": "#23365b"
+    }
+   },
+   {
+    "slot": 19,
+    "full": {
+     "bg": "#3F51B5",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#c5cbe9",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#cfd4ed",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#d3d7eb",
+     "foreground": "#222749"
+    }
+   },
+   {
+    "slot": 20,
+    "full": {
+     "bg": "#7986CB",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#d7dbef",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#dee1f2",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#dee0ef",
+     "foreground": "#32364f"
+    }
+   },
+   {
+    "slot": 21,
+    "full": {
+     "bg": "#B39DDB",
+     "text": "#1f1f1f"
+    },
+    "past": {
+     "bg": "#e8e2f4",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#ece7f6",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#e8e4f2",
+     "foreground": "#433d54"
+    }
+   },
+   {
+    "slot": 22,
+    "full": {
+     "bg": "#7E57C2",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#d8cded",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#dfd5f0",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#dfd8ed",
+     "foreground": "#34294d"
+    }
+   },
+   {
+    "slot": 23,
+    "full": {
+     "bg": "#8E24AA",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#ddbde6",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#e3c8ea",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#e2cfe9",
+     "foreground": "#381b46"
+    }
+   },
+   {
+    "slot": 24,
+    "full": {
+     "bg": "#9E69AF",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#e2d2e7",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#e7daeb",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#e5dbea",
+     "foreground": "#3d2e47"
+    }
+   },
+   {
+    "slot": 25,
+    "full": {
+     "bg": "#A65A4A",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#e4cec9",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#e9d6d2",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#e6d8d8",
+     "foreground": "#3f2a2b"
+    }
+   },
+   {
+    "slot": 26,
+    "full": {
+     "bg": "#795548",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#d7ccc8",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#ded5d1",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#ded7d8",
+     "foreground": "#32282a"
+    }
+   },
+   {
+    "slot": 27,
+    "full": {
+     "bg": "#5D4037",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#cec6c3",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#d7cfcd",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#d9d4d4",
+     "foreground": "#2b2226"
+    }
+   },
+   {
+    "slot": 28,
+    "full": {
+     "bg": "#8D7B73",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#ddd7d5",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#e3dedc",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#e1dedf",
+     "foreground": "#383337"
+    }
+   },
+   {
+    "slot": 29,
+    "full": {
+     "bg": "#A79B8E",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#e5e1dd",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#e9e6e3",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#e6e4e4",
+     "foreground": "#3f3c3e"
+    }
+   },
+   {
+    "slot": 30,
+    "full": {
+     "bg": "#616161",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#d0d0d0",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#d8d8d8",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#dadadc",
+     "foreground": "#2c2c31"
+    }
+   },
+   {
+    "slot": 31,
+    "full": {
+     "bg": "#546E7A",
+     "text": "#ffffff"
+    },
+    "past": {
+     "bg": "#ccd4d7",
+     "text": "#1f1f1f"
+    },
+    "outsideMonth": {
+     "bg": "#d4dbde",
+     "text": "#1f1f1f"
+    },
+    "statusBadge": {
+     "background": "#d7dce1",
+     "foreground": "#282f38"
+    }
+   }
+  ],
+  "withoutColor": {
+   "bg": "#616161",
+   "text": "#ffffff"
+  }
+ },
+ {
+  "id": "dark",
+  "tokens": {
+   "accent": "#3B3B3FFF",
+   "accent-foreground": "#ECECF2FF",
+   "action-confirm": "#065F46FF",
+   "action-confirm-foreground": "#D1FAE5FF",
+   "action-confirm-signal": "#12A57CFF",
+   "action-danger-armed": "#991B1BFF",
+   "action-danger-armed-foreground": "#FFFFFFFF",
+   "app-scrollbar-thumb": "#333436FF",
+   "app-scrollbar-thumb-hover": "#9C9CA8FF",
+   "backdrop": "#00000073",
+   "background": "#27282AFF",
+   "border": "#FFFFFF1A",
+   "cal-bg": "#1F2023FF",
+   "cal-current-time": "#B83A3AFF",
+   "cal-gridline": "#2A2B2FFF",
+   "cal-hover": "#FFFFFF0A",
+   "cal-scrollbar-thumb": "#333436FF",
+   "cal-scrollbar-thumb-hover": "#9C9CA8FF",
+   "cal-time-label": "#9C9CA8FF",
+   "cal-timeline-break": "#000000FF",
+   "cal-timeline-focus": "#2A8049FF",
+   "cal-timeline-rail": "#3F3F46FF",
+   "card": "#2E2F31FF",
+   "card-foreground": "#ECECF2FF",
+   "content-edge": "#232326FF",
+   "destructive": "#E54545FF",
+   "destructive-foreground": "#FFFFFFFF",
+   "editor-chrome-checker-a": "#3A3A3FFF",
+   "editor-chrome-checker-b": "#5A5A60FF",
+   "event-panel-bg": "#2A2B2EFF",
+   "event-panel-contrast": "#222325FF",
+   "event-panel-divider": "#444746FF",
+   "event-panel-edge": "#0000008C",
+   "event-panel-input-text": "#E3E3E3FF",
+   "event-panel-muted-text": "#9EA1A0FF",
+   "event-panel-placeholder": "#C4C7C5FF",
+   "event-panel-shadow": "#00000066",
+   "event-panel-text": "#C4C7C5FF",
+   "foreground": "#ECECF2FF",
+   "form-indicator": "#ECECF2FF",
+   "input": "#FFFFFF14",
+   "muted": "#333436FF",
+   "muted-foreground": "#9C9CA8FF",
+   "popover": "#353638FF",
+   "popover-foreground": "#ECECF2FF",
+   "primary": "#ECECF2FF",
+   "primary-foreground": "#27282AFF",
+   "ring": "#606070FF",
+   "secondary": "#333436FF",
+   "secondary-foreground": "#ECECF2FF",
+   "selection-background": "#60A5FA61",
+   "selection-handle": "#3B82F6FF",
+   "sheet-backdrop": "#00000040",
+   "sidebar": "#151518FF",
+   "sidebar-accent": "#2A2B2FFF",
+   "sidebar-accent-foreground": "#FFFFFFFF",
+   "sidebar-border": "#FFFFFF14",
+   "sidebar-foreground": "#FFFFFFFF",
+   "status-accepted": "#10B981FF",
+   "status-accepted-foreground": "#FFFFFFFF",
+   "status-declined": "#EF4444FF",
+   "status-declined-foreground": "#FFFFFFFF",
+   "status-tentative": "#F59E0BFF",
+   "status-tentative-foreground": "#FFFFFFFF"
+  },
+  "events": [
+   {
+    "slot": 0,
+    "full": {
+     "bg": "#C05476",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#703a4d",
+     "text": "#e3e3e3"
+    },
+    "outsideMonth": {
+     "bg": "#472d38",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#703d4e",
+     "foreground": "#e2cbd7"
+    }
+   },
+   {
+    "slot": 1,
+    "full": {
+     "bg": "#D85675",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#7c3b4c",
+     "text": "#e3e3e3"
+    },
+    "outsideMonth": {
+     "bg": "#4d2e38",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#7c3e4e",
+     "foreground": "#e8cbd7"
+    }
+   },
+   {
+    "slot": 2,
+    "full": {
+     "bg": "#CF4F58",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#77383e",
+     "text": "#e3e3e3"
+    },
+    "outsideMonth": {
+     "bg": "#4b2c30",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#783b40",
+     "foreground": "#e6c9d0"
+    }
+   },
+   {
+    "slot": 3,
+    "full": {
+     "bg": "#E5484D",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#823438",
+     "text": "#e3e3e3"
+    },
+    "outsideMonth": {
+     "bg": "#512a2e",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#82373b",
+     "foreground": "#eac8ce"
+    }
+   },
+   {
+    "slot": 4,
+    "full": {
+     "bg": "#D6837A",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#7b524f",
+     "text": "#131314"
+    },
+    "outsideMonth": {
+     "bg": "#4d3939",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#7b5450",
+     "foreground": "#e7d5d8"
+    }
+   },
+   {
+    "slot": 5,
+    "full": {
+     "bg": "#C97959",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#744d3e",
+     "text": "#e3e3e3"
+    },
+    "outsideMonth": {
+     "bg": "#4a3631",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#754f41",
+     "foreground": "#e4d3d0"
+    }
+   },
+   {
+    "slot": 6,
+    "full": {
+     "bg": "#E3683E",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#814431",
+     "text": "#e3e3e3"
+    },
+    "outsideMonth": {
+     "bg": "#50322a",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#814734",
+     "foreground": "#eacfca"
+    }
+   },
+   {
+    "slot": 7,
+    "full": {
+     "bg": "#E0963C",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#805b30",
+     "text": "#131314"
+    },
+    "outsideMonth": {
+     "bg": "#4f3e29",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#805d33",
+     "foreground": "#ECECF2"
+    }
+   },
+   {
+    "slot": 8,
+    "full": {
+     "bg": "#E6B951",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#836d3a",
+     "text": "#131314"
+    },
+    "outsideMonth": {
+     "bg": "#51462f",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#836e3d",
+     "foreground": "#ffffff"
+    }
+   },
+   {
+    "slot": 9,
+    "full": {
+     "bg": "#D8BE5E",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#7c6f41",
+     "text": "#131314"
+    },
+    "outsideMonth": {
+     "bg": "#4d4832",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#7c7043",
+     "foreground": "#ffffff"
+    }
+   },
+   {
+    "slot": 10,
+    "full": {
+     "bg": "#BCC256",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#6e713d",
+     "text": "#131314"
+    },
+    "outsideMonth": {
+     "bg": "#464930",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#6f723f",
+     "foreground": "#ffffff"
+    }
+   },
+   {
+    "slot": 11,
+    "full": {
+     "bg": "#85AD59",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#52673e",
+     "text": "#131314"
+    },
+    "outsideMonth": {
+     "bg": "#394331",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#546841",
+     "foreground": "#ECECF2"
+    }
+   },
+   {
+    "slot": 12,
+    "full": {
+     "bg": "#55B080",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#3a6852",
+     "text": "#131314"
+    },
+    "outsideMonth": {
+     "bg": "#2d443a",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#3d6953",
+     "foreground": "#cbdfd9"
+    }
+   },
+   {
+    "slot": 13,
+    "full": {
+     "bg": "#489160",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#345942",
+     "text": "#e3e3e3"
+    },
+    "outsideMonth": {
+     "bg": "#293c32",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#375a44",
+     "foreground": "#c8d8d2"
+    }
+   },
+   {
+    "slot": 14,
+    "full": {
+     "bg": "#429A8E",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#315d59",
+     "text": "#e3e3e3"
+    },
+    "outsideMonth": {
+     "bg": "#283f3e",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#345f5a",
+     "foreground": "#c7dadc"
+    }
+   },
+   {
+    "slot": 15,
+    "full": {
+     "bg": "#64B7AB",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#426c67",
+     "text": "#131314"
+    },
+    "outsideMonth": {
+     "bg": "#304645",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#446d68",
+     "foreground": "#ECECF2"
+    }
+   },
+   {
+    "slot": 16,
+    "full": {
+     "bg": "#4FB3C2",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#376a73",
+     "text": "#131314"
+    },
+    "outsideMonth": {
+     "bg": "#2b454b",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#3a6b73",
+     "foreground": "#ECECF2"
+    }
+   },
+   {
+    "slot": 17,
+    "full": {
+     "bg": "#55A2DF",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#3a6181",
+     "text": "#131314"
+    },
+    "outsideMonth": {
+     "bg": "#2d4152",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#3d6381",
+     "foreground": "#cbdcee"
+    }
+   },
+   {
+    "slot": 18,
+    "full": {
+     "bg": "#668BE1",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#435682",
+     "text": "#e3e3e3"
+    },
+    "outsideMonth": {
+     "bg": "#313b53",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#455882",
+     "foreground": "#cfd7ee"
+    }
+   },
+   {
+    "slot": 19,
+    "full": {
+     "bg": "#6E72C3",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#474973",
+     "text": "#e3e3e3"
+    },
+    "outsideMonth": {
+     "bg": "#33354b",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#494c73",
+     "foreground": "#d0d1e8"
+    }
+   },
+   {
+    "slot": 20,
+    "full": {
+     "bg": "#828BC2",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#515673",
+     "text": "#e3e3e3"
+    },
+    "outsideMonth": {
+     "bg": "#383b4b",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#535873",
+     "foreground": "#d5d7e7"
+    }
+   },
+   {
+    "slot": 21,
+    "full": {
+     "bg": "#AE9CCE",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#675e79",
+     "text": "#131314"
+    },
+    "outsideMonth": {
+     "bg": "#433f4e",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#686079",
+     "foreground": "#ECECF2"
+    }
+   },
+   {
+    "slot": 22,
+    "full": {
+     "bg": "#9271C8",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#594976",
+     "text": "#e3e3e3"
+    },
+    "outsideMonth": {
+     "bg": "#3c344c",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#5a4b76",
+     "foreground": "#d8d1e9"
+    }
+   },
+   {
+    "slot": 23,
+    "full": {
+     "bg": "#A75ABA",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#633d6f",
+     "text": "#e3e3e3"
+    },
+    "outsideMonth": {
+     "bg": "#412f49",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#64406f",
+     "foreground": "#ddcce6"
+    }
+   },
+   {
+    "slot": 24,
+    "full": {
+     "bg": "#A479B1",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#624d6a",
+     "text": "#e3e3e3"
+    },
+    "outsideMonth": {
+     "bg": "#403647",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#634f6b",
+     "foreground": "#dcd3e4"
+    }
+   },
+   {
+    "slot": 25,
+    "full": {
+     "bg": "#B06B5E",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#684641",
+     "text": "#e3e3e3"
+    },
+    "outsideMonth": {
+     "bg": "#433332",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#694843",
+     "foreground": "#dfd0d1"
+    }
+   },
+   {
+    "slot": 26,
+    "full": {
+     "bg": "#957367",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#5a4a45",
+     "text": "#e3e3e3"
+    },
+    "outsideMonth": {
+     "bg": "#3d3534",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#5c4c47",
+     "foreground": "#d9d1d3"
+    }
+   },
+   {
+    "slot": 27,
+    "full": {
+     "bg": "#80665A",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#50433f",
+     "text": "#e3e3e3"
+    },
+    "outsideMonth": {
+     "bg": "#373231",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#524641",
+     "foreground": "#d4cfd1"
+    }
+   },
+   {
+    "slot": 28,
+    "full": {
+     "bg": "#93847D",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#595250",
+     "text": "#e3e3e3"
+    },
+    "outsideMonth": {
+     "bg": "#3c393a",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#5b5452",
+     "foreground": "#d8d5d8"
+    }
+   },
+   {
+    "slot": 29,
+    "full": {
+     "bg": "#A5998C",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#625d58",
+     "text": "#131314"
+    },
+    "outsideMonth": {
+     "bg": "#413e3d",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#635e59",
+     "foreground": "#dcdadc"
+    }
+   },
+   {
+    "slot": 30,
+    "full": {
+     "bg": "#7C7C7C",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#4e4e50",
+     "text": "#e3e3e3"
+    },
+    "outsideMonth": {
+     "bg": "#363739",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#505051",
+     "foreground": "#d3d3d8"
+    }
+   },
+   {
+    "slot": 31,
+    "full": {
+     "bg": "#7B8FA0",
+     "text": "#131314"
+    },
+    "past": {
+     "bg": "#4d5862",
+     "text": "#e3e3e3"
+    },
+    "outsideMonth": {
+     "bg": "#363c42",
+     "text": "#e3e3e3"
+    },
+    "statusBadge": {
+     "background": "#4f5963",
+     "foreground": "#d3d8e0"
+    }
+   }
+  ],
+  "withoutColor": {
+   "bg": "#7C7C7C",
+   "text": "#131314"
+  }
+ }
+]

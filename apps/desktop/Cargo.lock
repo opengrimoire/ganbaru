@@ -2895,6 +2895,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "ganbaru-calendar",
+ "ganbaru-chat-contracts",
  "ganbaru-chat-providers",
  "ganbaru-chat-services",
  "ganbaru-focus-services",
@@ -2905,6 +2906,7 @@ dependencies = [
  "ganbaru-pomodoro",
  "ganbaru-sync-network",
  "ganbaru-sync-replica",
+ "ganbaru-theme-tokens",
  "ganbaru-vault",
  "ganbaru-vault-backup",
  "gpui-kit",
@@ -3332,6 +3334,14 @@ dependencies = [
  "tokio-rustls",
  "zeroize",
  "zip",
+]
+
+[[package]]
+name = "ganbaru-theme-tokens"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

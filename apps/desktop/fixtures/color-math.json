@@ -1,0 +1,226 @@
+[
+ {
+  "background": "#FFFFFF",
+  "ink": "#17171F",
+  "blend": "#aeaeb1",
+  "contrast": 17.815090353191827,
+  "foreground": "#17171F"
+ },
+ {
+  "background": "#FFFFFF",
+  "ink": "#ECECF2",
+  "blend": "#f8f8fa",
+  "contrast": 1.1766739224935756,
+  "foreground": "#000000"
+ },
+ {
+  "background": "#FFFFFF",
+  "ink": "#D93B3B",
+  "blend": "#f2baba",
+  "contrast": 4.526757694070452,
+  "foreground": "#D93B3B"
+ },
+ {
+  "background": "#FFFFFF",
+  "ink": "#777777",
+  "blend": "#cfcfcf",
+  "contrast": 4.478089453577214,
+  "foreground": "#000000"
+ },
+ {
+  "background": "#F4F4F7",
+  "ink": "#17171F",
+  "blend": "#a7a7ab",
+  "contrast": 16.228675926057676,
+  "foreground": "#17171F"
+ },
+ {
+  "background": "#F4F4F7",
+  "ink": "#ECECF2",
+  "blend": "#f1f1f5",
+  "contrast": 1.0718923889920127,
+  "foreground": "#000000"
+ },
+ {
+  "background": "#F4F4F7",
+  "ink": "#D93B3B",
+  "blend": "#ebb3b5",
+  "contrast": 4.1236548429683095,
+  "foreground": "#000000"
+ },
+ {
+  "background": "#F4F4F7",
+  "ink": "#777777",
+  "blend": "#c8c8ca",
+  "contrast": 4.079320456378197,
+  "foreground": "#000000"
+ },
+ {
+  "background": "#27282A",
+  "ink": "#17171F",
+  "blend": "#212226",
+  "contrast": 1.2073686768485041,
+  "foreground": "#ffffff"
+ },
+ {
+  "background": "#27282A",
+  "ink": "#ECECF2",
+  "blend": "#6c6d70",
+  "contrast": 12.539840022069939,
+  "foreground": "#ECECF2"
+ },
+ {
+  "background": "#27282A",
+  "ink": "#D93B3B",
+  "blend": "#652f30",
+  "contrast": 3.2595742346754646,
+  "foreground": "#ffffff"
+ },
+ {
+  "background": "#27282A",
+  "ink": "#777777",
+  "blend": "#434445",
+  "contrast": 3.294999552638245,
+  "foreground": "#ffffff"
+ },
+ {
+  "background": "#808080",
+  "ink": "#17171F",
+  "blend": "#5b5b5e",
+  "contrast": 4.51078936273703,
+  "foreground": "#17171F"
+ },
+ {
+  "background": "#808080",
+  "ink": "#ECECF2",
+  "blend": "#a6a6a8",
+  "contrast": 3.3564435928685916,
+  "foreground": "#000000"
+ },
+ {
+  "background": "#808080",
+  "ink": "#D93B3B",
+  "blend": "#9f6868",
+  "contrast": 1.1461772042285823,
+  "foreground": "#000000"
+ },
+ {
+  "background": "#808080",
+  "ink": "#777777",
+  "blend": "#7d7d7d",
+  "contrast": 1.1338543825550624,
+  "foreground": "#000000"
+ },
+ {
+  "background": "#7A7A00",
+  "ink": "#17171F",
+  "blend": "#57570b",
+  "contrast": 3.911963485379298,
+  "foreground": "#000000"
+ },
+ {
+  "background": "#7A7A00",
+  "ink": "#ECECF2",
+  "blend": "#a2a255",
+  "contrast": 3.8702329691787827,
+  "foreground": "#000000"
+ },
+ {
+  "background": "#7A7A00",
+  "ink": "#D93B3B",
+  "blend": "#9b6415",
+  "contrast": 1.0060185493853122,
+  "foreground": "#000000"
+ },
+ {
+  "background": "#7A7A00",
+  "ink": "#777777",
+  "blend": "#79792a",
+  "contrast": 1.0169520408239503,
+  "foreground": "#000000"
+ },
+ {
+  "background": "#1E88E5",
+  "ink": "#17171F",
+  "blend": "#1c60a0",
+  "contrast": 4.842562504584489,
+  "foreground": "#17171F"
+ },
+ {
+  "background": "#1E88E5",
+  "ink": "#ECECF2",
+  "blend": "#66abea",
+  "contrast": 3.126487276313967,
+  "foreground": "#000000"
+ },
+ {
+  "background": "#1E88E5",
+  "ink": "#D93B3B",
+  "blend": "#5f6daa",
+  "contrast": 1.2304797024348197,
+  "foreground": "#000000"
+ },
+ {
+  "background": "#1E88E5",
+  "ink": "#777777",
+  "blend": "#3d82bf",
+  "contrast": 1.2172505247037941,
+  "foreground": "#000000"
+ },
+ {
+  "background": "#F6BF26",
+  "ink": "#17171F",
+  "blend": "#a88424",
+  "contrast": 10.518432187175943,
+  "foreground": "#17171F"
+ },
+ {
+  "background": "#F6BF26",
+  "ink": "#ECECF2",
+  "blend": "#f3cf6d",
+  "contrast": 1.4393979811741735,
+  "foreground": "#000000"
+ },
+ {
+  "background": "#F6BF26",
+  "ink": "#D93B3B",
+  "blend": "#ec912d",
+  "contrast": 2.6727001036133498,
+  "foreground": "#000000"
+ },
+ {
+  "background": "#F6BF26",
+  "ink": "#777777",
+  "blend": "#caa642",
+  "contrast": 2.643965273918502,
+  "foreground": "#000000"
+ },
+ {
+  "background": "#000000",
+  "ink": "#17171F",
+  "blend": "#08080b",
+  "contrast": 1.1787759468891803,
+  "foreground": "#888888"
+ },
+ {
+  "background": "#000000",
+  "ink": "#ECECF2",
+  "blend": "#535355",
+  "contrast": 17.84691544408273,
+  "foreground": "#ECECF2"
+ },
+ {
+  "background": "#000000",
+  "ink": "#D93B3B",
+  "blend": "#4c1515",
+  "contrast": 4.639081969752359,
+  "foreground": "#D93B3B"
+ },
+ {
+  "background": "#000000",
+  "ink": "#777777",
+  "blend": "#2a2a2a",
+  "contrast": 4.68949989000882,
+  "foreground": "#777777"
+ }
+]

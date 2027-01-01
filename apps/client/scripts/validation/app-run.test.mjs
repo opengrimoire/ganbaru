@@ -4,6 +4,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  APPS,
+  GPUI_IDENTIFIER,
+  clockTicksPerSecond,
+  excludedViews,
+  parseDrmClient,
+  processStartEpochMs,
+  sumGraphicsMemory,
   ALLOWED_SYSTEM_SOCKETS,
   APP_RUN_ENV,
   APP_RUN_HARNESS_VERSION,
@@ -39,9 +46,7 @@ import {
   renderMemory,
   renderTable,
   runFolders,
-  screenSizeFrame,
   sessionBusConfig,
-  viewportProblem,
   slope,
   spread,
   storedBuildProblem,
@@ -54,6 +59,7 @@ import {
   walBytesWritten,
   walFrameMatches,
 } from "./app-run.mjs";
+import { broadwayEnv, parseDisplayNumber, screenSizeFrame, sessionDisplay, viewportProblem, xvfbEnv } from "./app-run-display.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 const syncProtocol = readFileSync(path.join(repoRoot, "crates/ganbaru-sync-network/src/protocol.rs"), "utf8");
@@ -240,6 +246,14 @@ describe("summarizeNetworkCalls", () => {
     expect(summary.outside.join("\n")).toContain("-other/run/bus");
     expect(summary.outside.join("\n")).toContain("@\"/tmp/.X11-unix/X0\"");
     expect(summary.outside.join("\n")).toContain("140.82.112.3");
+  });
+
+  it("allows the socket of the display only to a run that draws on it", () => {
+    const log = "10 connect(3, {sa_family=AF_UNIX, sun_path=@\"/tmp/.X11-unix/X7\"}, 110) = 0\n10 connect(3, {sa_family=AF_UNIX, sun_path=\"/tmp/.X11-unix/X0\"}, 110) = 0";
+    expect(summarizeNetworkCalls(log, "/r", heldPort).outside).toHaveLength(2);
+    const { outside } = summarizeNetworkCalls(log, "/r", heldPort, ["/tmp/.X11-unix/X7"]);
+    expect(outside).toHaveLength(1);
+    expect(outside[0]).toContain("X0");
   });
 
   it("allows exactly the two local name services by path, in traces with timestamps too", () => {
@@ -475,7 +489,7 @@ describe("KEYRING_LAUNCHER", () => {
 });
 
 describe("openingProblem", () => {
-  const limits = { launchTimeoutSeconds: 10, tourTimeoutMinutes: 1, allowFailedViews: ["chat"] };
+  const limits = { launchTimeoutSeconds: 10, tourTimeoutMinutes: 1, allowFailedViews: ["chat"], display: "broadway" };
   const launched = { phases: [{ phase: "launched", detail: { viewport: { width: 1920, height: 1080, devicePixelRatio: 1 } } }] };
 
   it("refuses a page in any other window", () => {
@@ -544,6 +558,8 @@ function run(kb, overrides = {}) {
   const sample = memorySample(kb);
   return {
     launchMs: 900,
+    weekDrawnMs: 700,
+    excludedViews: [],
     memory: { launched: sample, "calendar-before": sample, "calendar-after": memorySample(kb, 2048), projects: sample, toured: sample, idle: memorySample(kb, 1024) },
     visited: { projects: 15 },
     cpuSeconds: 0.5,
@@ -573,6 +589,12 @@ describe("viewportProblem", () => {
   it("refuses a page that reports no window", () => {
     expect(viewportProblem(undefined)).toContain("undefined");
   });
+
+  it("accepts any real window of a session, and no broken one", () => {
+    expect(viewportProblem({ width: 1440, height: 870, devicePixelRatio: 1.25 }, null)).toBeNull();
+    expect(viewportProblem({ width: 0, height: 870, devicePixelRatio: 1 }, null)).toContain("no window");
+    expect(viewportProblem(undefined, null)).toContain("no window");
+  });
 });
 
 describe("screenSizeFrame", () => {
@@ -580,6 +602,77 @@ describe("screenSizeFrame", () => {
     const frame = screenSizeFrame({ width: 1920, height: 1080 });
     expect([...frame.subarray(0, 6)]).toEqual([0x82, 0x80 | 20, 0, 0, 0, 0]);
     expect([6, 10, 14, 18, 22].map((offset) => frame.readInt32BE(offset))).toEqual([100, 0, 0, 1920, 1080]);
+  });
+});
+
+describe("displays", () => {
+  it("leads the app to exactly one display", () => {
+    expect(xvfbEnv(7, "/w/m.so")).toEqual({ GDK_BACKEND: "x11", DISPLAY: ":7", GTK_MODULES: "/w/m.so" });
+    expect(broadwayEnv(41, "/w/m.so")).toEqual({ GDK_BACKEND: "broadway", BROADWAY_DISPLAY: ":41", GTK_MODULES: "/w/m.so" });
+  });
+
+  it("waits for the whole line with the number of an X11 display", () => {
+    expect(parseDisplayNumber("")).toBeNull();
+    expect(parseDisplayNumber("1")).toBeNull();
+    expect(parseDisplayNumber("12\n")).toBe(12);
+  });
+
+  it("names the session display by an absolute path, without a module", () => {
+    const expected = { kind: "session", env: { GDK_BACKEND: "wayland", WAYLAND_DISPLAY: "/run/u/wayland-1" }, server: null, sockets: ["/run/u/wayland-1"] };
+    expect(sessionDisplay({ WAYLAND_DISPLAY: "wayland-1", XDG_RUNTIME_DIR: "/run/u" })).toEqual(expected);
+    expect(sessionDisplay({ WAYLAND_DISPLAY: "/run/u/wayland-1" })).toEqual(expected);
+    expect(() => sessionDisplay({ XDG_RUNTIME_DIR: "/run/u" })).toThrow("WAYLAND_DISPLAY");
+    expect(() => sessionDisplay({ WAYLAND_DISPLAY: "wayland-1" })).toThrow("XDG_RUNTIME_DIR");
+  });
+});
+
+describe("apps", () => {
+  it("runs the GPUI app only as an existing binary on a display it can draw on", () => {
+    const gpui = ["--work", "/w", "--profile", "y4", "--app", "gpui", "--binary", "/b"];
+    expect(parseArgs([...gpui, "--display", "xvfb"], "/", "/h")).toMatchObject({ app: "gpui", display: "xvfb" });
+    expect(() => parseArgs(gpui, "/", "/h")).toThrow("Broadway");
+    expect(() => parseArgs(["--work", "/w", "--app", "gpui", "--commit", "HEAD", "--display", "xvfb"], "/", "/h")).toThrow("--binary");
+    expect(() => parseArgs([...required, "--app", "other"], "/", "/h")).toThrow("unknown app other");
+    expect(() => parseArgs([...required, "--display", "other"], "/", "/h")).toThrow("unknown display other");
+    expect(parseArgs(required, "/", "/h")).toMatchObject({ app: "tauri", display: "broadway" });
+  });
+
+  it("gives the GPUI app its vault by argument and names its config folder", () => {
+    const folders = runFolders("/w/runs/current-1");
+    expect(APPS.gpui.args(folders)).toEqual(["--vault", folders.vault]);
+    expect(APPS.tauri.args(folders)).toEqual([]);
+    const platform = readFileSync(path.join(repoRoot, "apps/desktop/app/src/platform/mod.rs"), "utf8");
+    expect(platform).toContain(`APP_IDENTIFIER: &str = "${GPUI_IDENTIFIER}"`);
+  });
+
+  it("reads the main views an app leaves out from its exclusions", () => {
+    expect(excludedViews([{ surface: "view notes", reason: "a" }, { surface: "title bar panels", reason: "b" }])).toEqual(["notes"]);
+    expect(excludedViews(undefined)).toEqual([]);
+  });
+});
+
+describe("graphics memory", () => {
+  const client = (id, device = "0000:04:00.0") =>
+    `pos:\t0\ndrm-driver:\tamdgpu\ndrm-client-id:\t${id}\ndrm-pdev:\t${device}\ndrm-memory-vram:\t2048 KiB\ndrm-memory-gtt: \t1 MiB\ndrm-memory-cpu: \t9 KiB\n`;
+
+  it("adds the memory of a client and skips other descriptors", () => {
+    expect(parseDrmClient(client(3))).toEqual({ client: "0000:04:00.0 3", kb: 3072 });
+    expect(parseDrmClient("drm-client-id:\t4\ndrm-memory-gtt:\t4096\n")).toEqual({ client: " 4", kb: 4 });
+    expect(parseDrmClient("pos:\t0\nflags:\t02\n")).toBeNull();
+  });
+
+  it("counts a client once for all its descriptors, and one id on two devices twice", () => {
+    const clients = [client(3), client(3), client(3, "0000:05:00.0")].map(parseDrmClient);
+    expect(sumGraphicsMemory(clients)).toBe(6144);
+    expect(sumGraphicsMemory([])).toBe(0);
+  });
+});
+
+describe("processStartEpochMs", () => {
+  it("places the start of this process before now", () => {
+    const age = Date.now() - processStartEpochMs(process.pid, clockTicksPerSecond());
+    expect(Math.abs(age - process.uptime() * 1000)).toBeLessThan(2000);
+    expect(() => processStartEpochMs(0, 100)).toThrow("process 0");
   });
 });
 
@@ -598,6 +691,7 @@ describe("partialReason", () => {
     const views = run(1, { viewErrors: [{ view: "chat", error: "a" }, { view: "chat", error: "b" }, { view: "calendar", error: "c" }] });
     expect(partialReason([run(1), views])).toBe("PARTIAL: chat, calendar failed");
     expect(partialReason([run(1, { failure: "the app exited" }), views])).toBe("PARTIAL: chat, calendar failed; 1 of 2 runs stopped early");
+    expect(partialReason([run(1, { excludedViews: ["notes"] })])).toBe("PARTIAL: no notes");
   });
 });
 
@@ -738,7 +832,8 @@ describe("isolation", () => {
   });
 
   it("inherits nothing and points every location into the run root", () => {
-    const env = isolatedEnv(folders, 42, "token");
+    const display = { env: broadwayEnv(42, "/w/runs/current-1/desktop-module.so") };
+    const env = isolatedEnv(folders, display, "token");
     expect(env.PATH).toBe("/usr/bin:/bin");
     expect(env.BROADWAY_DISPLAY).toBe(":42");
     expect(env[APP_RUN_ENV]).toBe("token");
@@ -748,9 +843,9 @@ describe("isolation", () => {
     for (const key of ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"]) {
       expect(env[key].startsWith("/w/runs/current-1/")).toBe(true);
     }
-    expect(isolatedEnv(folders, 42, null)[APP_RUN_ENV]).toBeUndefined();
+    expect(isolatedEnv(folders, display, null)[APP_RUN_ENV]).toBeUndefined();
     expect(env.JSC_logGC).toBeUndefined();
-    expect(isolatedEnv(folders, 42, "token", true).JSC_logGC).toBe("1");
+    expect(isolatedEnv(folders, display, "token", true).JSC_logGC).toBe("1");
   });
 
   it("listens only inside the runtime folder and activates no services", () => {

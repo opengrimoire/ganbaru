@@ -11,7 +11,6 @@ import {
   DEFAULTS as APP_RUN_DEFAULTS,
   PROFILES,
   REPORT_FILE,
-  SCREEN,
   UsageError,
   VAULT_DATABASE,
   checkSocketPaths,
@@ -26,10 +25,10 @@ import {
   runRoot,
   sleep,
   startAppRun,
-  stopGroup,
+  stopRun,
   tauriIdentity,
-  viewportProblem,
 } from "./app-run.mjs";
+import { SCREEN, viewportProblem } from "./app-run-display.mjs";
 
 /**
  * The stability probe: what stands in for a person watching for content that pops in.
@@ -575,7 +574,7 @@ async function probe(options) {
   prepareVault(options.profile, vault);
 
   const appRunOptions = {
-    ...APP_RUN_DEFAULTS, allowFailedViews: [], tourTimeoutMinutes: RUN_TIMEOUT_MINUTES, binary, commit: null, baseline: null, profiles: [options.profile],
+    ...APP_RUN_DEFAULTS, app: /** @type {const} */ ("tauri"), allowFailedViews: [], tourTimeoutMinutes: RUN_TIMEOUT_MINUTES, binary, commit: null, baseline: null, profiles: [options.profile],
     work: options.work, buildTarget: "", binaries: "", strace: options.strace, keep: options.keep,
   };
   const shape = vaultShape(join(vault, VAULT_DATABASE));
@@ -600,14 +599,15 @@ async function probe(options) {
     const build = { key: "probe", label: "stability probe", binary, identifier: tauriIdentity(repoRoot).identifier };
     const primed = {
       ...build,
-      appState: await primeAppState(options.work, build, APP_RUN_DEFAULTS.launchTimeoutSeconds * 1000, options.strace),
+      appState: await primeAppState(options.work, build, APP_RUN_DEFAULTS.launchTimeoutSeconds * 1000, options.strace, appRunOptions.display),
     };
     const opened = await openVaultOnce(appRunOptions, primed, options.profile, "probed");
 
     const launchShell = async (/** @type {string} */ run) => {
       const runName = `${run}${shell.name[0]}`;
       const root = runRoot(options.work, options.profile, build.key, runName);
-      const { folders, configDir, token, broadway, app } = await startAppRun(appRunOptions, primed, root, opened, options.strace);
+      const { folders, configDir, token, started: launched } = await startAppRun(appRunOptions, primed, root, opened, options.strace);
+      const { app } = launched;
       /** @type {Record<string, unknown> | null} */
       let report = null;
       try {
@@ -633,10 +633,9 @@ async function probe(options) {
           await sleep(POLL_MS);
         }
       } finally {
-        await stopGroup(app);
-        await stopGroup(broadway);
+        await stopRun(launched);
       }
-      if (options.strace) await checkTrace(folders, `stability probe run ${runName}`, [], true);
+      if (options.strace) await checkTrace(folders, `stability probe run ${runName}`, [], true, launched.display.sockets);
       if (!options.keep) rmSync(folders.root, { recursive: true, force: true });
       const { environment } = /** @type {{ environment: Environment }} */ (report);
       const problem = viewportProblem(environment, shell.frame ?? SCREEN);

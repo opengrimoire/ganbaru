@@ -18,22 +18,23 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { connect, createServer } from "node:net";
+import { createServer } from "node:net";
 import { homedir, loadavg } from "node:os";
 import { basename, dirname, join, normalize, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { DISPLAYS, displayTools, expectedScreen, openDisplay, viewportProblem } from "./app-run-display.mjs";
 
 /**
- * Measured app runs of a built release binary on a headless machine.
+ * Measured app runs of a built release binary, of the Tauri app or the GPUI app.
  *
  * Each repeat gets a throwaway home under the working folder: home, configuration, data, cache,
  * state, runtime, and documents folders all inside it, a private D-Bus session bus whose socket
- * lives there too, a throwaway keyring served only on that bus, no system bus, no X11 or Wayland
- * display, and a PATH without user-installed provider CLIs. The script listens on the LAN sync port
- * on 127.0.0.1 for its whole life, so the app cannot open its own listener there and never
- * announces itself. The app draws on a `broadwayd` display bound to 127.0.0.1 and opens a copy of a
- * measurement vault (`empty`, or `tiny`, `y1`, or `y4` from `pnpm -w run seed:vault`) that the same
+ * lives there too, a throwaway keyring served only on that bus, no system bus, and a PATH
+ * without user-installed provider CLIs. The script listens on the LAN sync port on 127.0.0.1 for its
+ * whole life, so the app cannot open its own listener there and never announces itself. The app
+ * draws on the display `--display` names, by default a `broadwayd` bound to 127.0.0.1, and opens a
+ * copy of a measurement vault (`empty`, or `tiny`, `y1`, or `y4` from `pnpm -w run seed:vault`) that the same
  * build already opened once, so no launch counts creating the database or migrating it. A one-shot
  * request and the launch token let the app's no-click driver tour every main view, title bar
  * panel, and Settings section and hold Calendar's next-week key; the script samples process memory
@@ -60,6 +61,35 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..")
 
 export const PROFILES = ["empty", "tiny", "y1", "y4"];
 
+/** The app drawn with GPUI, in `apps/desktop`. */
+const GPUI = "gpui";
+
+/** Identifier of the GPUI app, which names its config folder; a test keeps it equal to the Rust one. */
+export const GPUI_IDENTIFIER = "org.opengrimoire.ganbaru.gpui";
+
+/**
+ * How each app starts on a vault.
+ *
+ * - `identifier`: names its config folder.
+ * - `remembersVault`: whether it opens the vault its app state names. The other app gets the vault
+ *   as an argument, and needs no launch that writes an app state first.
+ * - `args`: arguments of a launch on the vault in `folders`.
+ */
+export const APPS = Object.freeze({
+  tauri: {
+    identifier: () => tauriIdentity(repoRoot).identifier,
+    remembersVault: true,
+    args: () => /** @type {string[]} */ ([]),
+  },
+  [GPUI]: {
+    identifier: () => GPUI_IDENTIFIER,
+    remembersVault: false,
+    args: (/** @type {RunFolders} */ folders) => ["--vault", folders.vault],
+  },
+});
+
+/** @typedef {"tauri" | "gpui"} AppName */
+
 /**
  * What each round visits: every surface, or the four main views with one opened row each, which
  * every app of a comparison has.
@@ -69,6 +99,7 @@ export const TOURS = /** @type {const} */ (["full", "reduced"]);
 /** Defaults of every tunable option; the idle windows match the scoreboard rows. */
 export const DEFAULTS = Object.freeze({
   tour: /** @type {(typeof TOURS)[number]} */ ("full"),
+  display: /** @type {import("./app-run-display.mjs").DisplayKind} */ ("broadway"),
   repeats: 3,
   idleMinutes: 30,
   cpuMinutes: 10,
@@ -171,9 +202,6 @@ export const FIRST_STEADY_ROUND = 3;
 const POLL_MS = 250;
 const WAL_SAMPLE_MS = 1000;
 const STOP_GRACE_MS = 5000;
-const FIRST_BROADWAY_DISPLAY = 40;
-const LAST_BROADWAY_DISPLAY = 99;
-const BROADWAY_BASE_PORT = 8080;
 const FAILURE_LOG_LINES = 20;
 const BUILD_WORKTREE = "worktree";
 const BUILD_MANIFEST = "build.json";
@@ -184,7 +212,6 @@ const LAUNCH_ATTEMPTS = 3;
 
 /** Bytes a Unix socket path may hold on Linux, without its terminating zero. */
 const MAX_SOCKET_PATH_BYTES = 107;
-const SCREEN_SIZE_SETTLE_MS = 250;
 
 /** Room for `/` and the longest socket name a run creates, Broadway's `broadway100.socket`. */
 const SOCKET_NAME_BYTES = 20;
@@ -199,6 +226,8 @@ const USAGE = `Usage: node apps/client/scripts/validation/app-run.mjs (--commit 
 Options:
   --profile <name>[,<name>]   Vaults to open, one table each: ${PROFILES.join(", ")}
   --tour <name>               What each round visits: ${TOURS.join(", ")} (default ${DEFAULTS.tour})
+  --app <name>                App of every column: ${Object.keys(APPS).join(", ")} (default tauri); ${GPUI} needs --binary and another display than broadway
+  --display <name>            Where the app draws: ${DISPLAYS.join(", ")} (default ${DEFAULTS.display}); session opens a visible window
   --repeats <n>               Repeats per build (default ${DEFAULTS.repeats})
   --idle-minutes <n>          Idle time after the tour before the last memory sample (default ${DEFAULTS.idleMinutes})
   --cpu-minutes <n>           Final part of the idle time that CPU, switches, and WAL bytes cover (default ${DEFAULTS.cpuMinutes})
@@ -229,6 +258,8 @@ Options:
  * @property {string[]} profiles
  * @property {string} work
  * @property {(typeof TOURS)[number]} tour What each round visits.
+ * @property {AppName} app App of every column.
+ * @property {import("./app-run-display.mjs").DisplayKind} display What the app draws on.
  * @property {number} repeats
  * @property {number} idleMinutes
  * @property {number} cpuMinutes
@@ -266,7 +297,7 @@ const NUMBER_OPTIONS = /** @type {const} */ ({
 });
 
 /** Options that take a value other than a number. */
-const VALUE_OPTIONS = ["--binary", "--commit", "--profile", "--work", "--tour", "--allow-failed-views", "--baseline", "--build-target", "--binaries"];
+const VALUE_OPTIONS = ["--binary", "--commit", "--profile", "--work", "--tour", "--app", "--display", "--allow-failed-views", "--baseline", "--build-target", "--binaries"];
 
 /**
  * Parse command line arguments, resolving paths against `cwd`.
@@ -278,7 +309,7 @@ const VALUE_OPTIONS = ["--binary", "--commit", "--profile", "--work", "--tour", 
  */
 export function parseArgs(argv, cwd, home) {
   /** @type {Record<string, unknown>} */
-  const parsed = { ...DEFAULTS, allowFailedViews: [], binary: null, commit: null, baseline: null, buildTarget: null, binaries: null, strace: false, keep: false, logGc: false };
+  const parsed = { ...DEFAULTS, app: "tauri", allowFailedViews: [], binary: null, commit: null, baseline: null, buildTarget: null, binaries: null, strace: false, keep: false, logGc: false };
   const args = argv.filter((arg) => arg !== "--");
   for (let index = 0; index < args.length; index++) {
     const flag = args[index];
@@ -315,6 +346,13 @@ export function parseArgs(argv, cwd, home) {
       const tour = TOURS.find((name) => name === value);
       if (tour === undefined) throw new UsageError(`unknown tour ${value}`);
       parsed.tour = tour;
+    } else if (flag === "--app") {
+      if (!(value in APPS)) throw new UsageError(`unknown app ${value}`);
+      parsed.app = value;
+    } else if (flag === "--display") {
+      const display = DISPLAYS.find((name) => name === value);
+      if (display === undefined) throw new UsageError(`unknown display ${value}`);
+      parsed.display = display;
     } else if (flag === "--allow-failed-views") {
       const views = [...new Set(value.split(","))];
       const unknown = views.find((view) => !VIEWS_WITH_ERRORS.includes(view));
@@ -328,6 +366,10 @@ export function parseArgs(argv, cwd, home) {
     }
   }
   if ((parsed.binary === null) === (parsed.commit === null)) throw new UsageError("give either --commit or --binary");
+  if (parsed.app === GPUI) {
+    if (parsed.binary === null || parsed.baseline !== null) throw new UsageError(`--app ${GPUI} runs only an existing --binary`);
+    if (parsed.display === "broadway") throw new UsageError(`--app ${GPUI} cannot draw on Broadway; give --display`);
+  }
   if (parsed.profiles === undefined) throw new UsageError("--profile is required");
   if (parsed.work === undefined) throw new UsageError("--work is required");
   if (/** @type {number} */ (parsed.cpuMinutes) > /** @type {number} */ (parsed.idleMinutes)) {
@@ -366,6 +408,37 @@ export function parseSmapsRollup(text) {
     swapped: kb(ROLLUP_PARTS.swapped),
   };
   return Object.values(split).some(Number.isNaN) ? null : split;
+}
+
+/** Factors to kB of the units in DRM `fdinfo` files; a number without a unit counts bytes. */
+const DRM_UNITS = /** @type {Readonly<Record<string, number>>} */ ({ "": 1 / 1024, KiB: 1, MiB: 1024, GiB: 1024 * 1024 });
+
+/**
+ * Graphics memory of one DRM client.
+ * @typedef {{ client: string, kb: number }} DrmClient `client` names the device and the client on it.
+ */
+
+/**
+ * The DRM client of one descriptor from its `/proc/<pid>/fdinfo/<fd>` text.
+ * @param {string} text
+ * @returns {DrmClient | null} Null for a descriptor that is no DRM client.
+ */
+export function parseDrmClient(text) {
+  const id = /^drm-client-id:\s*(\d+)$/m.exec(text)?.[1];
+  if (id === undefined) return null;
+  const device = /^drm-pdev:\s*(\S+)$/m.exec(text)?.[1] ?? "";
+  let kb = 0;
+  for (const [, amount, unit] of text.matchAll(/^drm-memory-(?:gtt|vram):\s*(\d+) ?(KiB|MiB|GiB|)$/gm)) kb += Number(amount) * DRM_UNITS[unit];
+  return { client: `${device} ${id}`, kb };
+}
+
+/**
+ * Graphics memory of every client, counted once although several descriptors can name one client.
+ * @param {readonly DrmClient[]} clients
+ * @returns {number} In kB.
+ */
+export function sumGraphicsMemory(clients) {
+  return [...new Map(clients.map(({ client, kb }) => [client, kb])).values()].reduce((sum, kb) => sum + kb, 0);
 }
 
 /**
@@ -537,9 +610,10 @@ export function coordinatorPort(source) {
  * @param {number} heldPort Port this script holds on 127.0.0.1. An attempt to bind it on every
  *   IPv4 address is counted as refused when the kernel answered that it is in use, and reported
  *   with any other answer or none.
+ * @param {readonly string[]} [displaySockets] Unix sockets the app reaches its display through.
  * @returns {{ checked: number, outside: string[], refused: number }}
  */
-export function summarizeNetworkCalls(text, allowedRoot, heldPort) {
+export function summarizeNetworkCalls(text, allowedRoot, heldPort, displaySockets = []) {
   let checked = 0;
   let refused = 0;
   /** @type {string[]} */
@@ -591,6 +665,7 @@ export function summarizeNetworkCalls(text, allowedRoot, heldPort) {
       // abstract name spelled as a path inside the run root.
       if (syscall === "bind" && path[1] === "@") continue;
       if (normalize(path[2]).startsWith(`${allowedRoot}/`)) continue;
+      if (displaySockets.includes(path[2])) continue;
       if (path[1] === "" && ALLOWED_SYSTEM_SOCKETS.includes(path[2])) continue;
     } else if (family === "AF_INET") {
       const address = /inet_addr\("([^"]+)"\)/.exec(rest);
@@ -679,6 +754,8 @@ export function formatSpread(values, digits) {
 /**
  * @typedef {object} RunResult
  * @property {number | null} launchMs
+ * @property {number | null} weekDrawnMs Process start to the first frame after the events of the current week were drawn.
+ * @property {string[]} excludedViews Main views the app does not have.
  * @property {Partial<Record<string, MemoryByKind>>} memory Memory per sampled phase and `idle`, in the order sampled.
  * @property {Partial<Record<string, number>>} visited How many rows a visiting phase opened.
  * @property {number | null} cpuSeconds
@@ -729,6 +806,17 @@ export function identityViewProblem(steps, profile, allowed) {
   return null;
 }
 
+/** @typedef {{ surface: string, reason: string }} Exclusion A surface that the tour left out. */
+
+/**
+ * Main views that an app reports as left out, because it does not have them.
+ * @param {readonly Exclusion[] | undefined} exclusions
+ * @returns {string[]}
+ */
+export function excludedViews(exclusions) {
+  return (exclusions ?? []).flatMap(({ surface }) => /^view (\w+)$/.exec(surface)?.[1] ?? []);
+}
+
 /**
  * Tour steps that left the element count unchanged while open, which usually means the step
  * did nothing (a shortcut that was swallowed, a view that did not mount).
@@ -746,7 +834,10 @@ export function unchangedTourSteps(steps) {
  */
 export function metricRows(options) {
   /** @type {{ label: string, digits: number, value: (run: RunResult) => number | null }[]} */
-  const rows = [{ label: "Launch to usable paint (ms)", digits: 0, value: (run) => run.launchMs }];
+  const rows = [
+    { label: "Launch to usable paint (ms)", digits: 0, value: (run) => run.launchMs },
+    { label: "Process start to the drawn week (ms)", digits: 0, value: (run) => run.weekDrawnMs },
+  ];
   const phases = [["launched", "after launch"], ["toured", "after tour"], ["idle", `after ${options.idleMinutes} idle min`]];
   for (const [phase, phaseLabel] of phases) {
     for (const kind of /** @type {const} */ (["main", "web", "network", "total"])) {
@@ -799,9 +890,11 @@ export function metricRows(options) {
  */
 export function partialReason(runs) {
   const views = [...new Set(runs.flatMap((run) => run.viewErrors.map(({ view }) => view)))];
+  const missing = [...new Set(runs.flatMap((run) => run.excludedViews))];
   const stopped = runs.filter((run) => run.failure !== null).length;
   const reasons = [
     ...(views.length > 0 ? [`${views.join(", ")} failed`] : []),
+    ...(missing.length > 0 ? [`no ${missing.join(", ")}`] : []),
     ...(stopped > 0 ? [`${stopped} of ${runs.length} runs stopped early`] : []),
   ];
   return reasons.length === 0 ? null : `PARTIAL: ${reasons.join("; ")}`;
@@ -1002,10 +1095,11 @@ export function runFolders(root) {
 }
 
 /**
- * The whole environment of an app run: nothing is inherited, so no display, session bus,
- * keyring, agent socket, or provider CLI of the person running the script reaches the app.
+ * The whole environment of an app run: nothing is inherited, so no session bus, keyring, agent
+ * socket, or provider CLI of the person running the script reaches the app. Only a run that draws in
+ * their session gets their display.
  * @param {RunFolders} folders
- * @param {number} display Broadway display number.
+ * @param {{ env: Readonly<Record<string, string>> } | null} display Display to draw on, or null for a display server itself.
  * @param {string | null} token App run token, or null for the priming launch.
  * @param {boolean} [logGc] Ask JavaScriptCore to log every collection with the heap size it left.
  * @returns {Record<string, string>}
@@ -1026,133 +1120,12 @@ export function isolatedEnv(folders, display, token, logGc = false) {
     XDG_DATA_DIRS: "/usr/local/share:/usr/share",
     XDG_CONFIG_DIRS: "/etc/xdg",
     DBUS_SYSTEM_BUS_ADDRESS: `unix:path=${join(folders.runtime, "no-system-bus")}`,
-    GDK_BACKEND: "broadway",
-    BROADWAY_DISPLAY: `:${display}`,
-    GTK_MODULES: desktopModulePath(folders),
     GSETTINGS_BACKEND: "memory",
+    ...display?.env,
   };
   if (token !== null) env[APP_RUN_ENV] = token;
   if (logGc) env.JSC_logGC = "1";
   return env;
-}
-
-/** The screen of an app run, a common desktop, which the maximized main window fills. */
-export const SCREEN = Object.freeze({ width: 1920, height: 1080, scale: 1 });
-
-/**
- * Why the window a page reports is not the one an app run draws, so a run in a broken window is
- * never reported.
- * @param {unknown} viewport `width`, `height`, and `devicePixelRatio` as the page reads them.
- * @param {{ width: number, height: number }} [expected]
- * @returns {string | null}
- */
-export function viewportProblem(viewport, expected = SCREEN) {
-  const { width, height, devicePixelRatio } = /** @type {Record<string, unknown>} */ (viewport ?? {});
-  if (width === expected.width && height === expected.height && devicePixelRatio === SCREEN.scale) return null;
-  return `the page drew in ${width} by ${height} at scale ${devicePixelRatio}, not ${expected.width} by ${expected.height} at scale ${SCREEN.scale}`;
-}
-
-/**
- * The masked WebSocket frame with which a Broadway client reports its screen size.
- * @param {{ width: number, height: number }} screen
- */
-export function screenSizeFrame({ width, height }) {
-  // Event code, serial, timestamp, width, and height, as Broadway's own page sends them.
-  const fields = ["d".charCodeAt(0), 0, 0, width, height];
-  const header = 6;
-  const frame = Buffer.alloc(header + fields.length * 4);
-  frame[0] = 0x82;
-  frame[1] = 0x80 | (fields.length * 4);
-  fields.forEach((field, index) => frame.writeInt32BE(field, header + index * 4));
-  return frame;
-}
-
-/**
- * Gives a Broadway display the size of `SCREEN`; without a client it stays at 1024 by 768. The
- * client leaves again, so no frame is sent anywhere during a run.
- * @param {number} port
- * @returns {Promise<void>}
- */
-function sizeScreen(port) {
-  return new Promise((resolveSized, reject) => {
-    const socket = connect(port, "127.0.0.1");
-    socket.once("error", reject);
-    socket.once("connect", () => {
-      socket.write([
-        "GET /socket HTTP/1.1", `Host: 127.0.0.1:${port}`, "Upgrade: websocket", "Connection: Upgrade",
-        `Sec-WebSocket-Key: ${randomBytes(16).toString("base64")}`, "Sec-WebSocket-Version: 13",
-        "Sec-WebSocket-Protocol: broadway", "", "",
-      ].join("\r\n"));
-    });
-    socket.once("data", () => {
-      socket.write(screenSizeFrame(SCREEN));
-      // Broadway answers nothing, and reads the event on its next main loop turn.
-      setTimeout(() => {
-        socket.off("error", reject);
-        socket.on("error", () => undefined);
-        socket.destroy();
-        resolveSized();
-      }, SCREEN_SIZE_SETTLE_MS);
-    });
-  });
-}
-
-/**
- * A GTK module that stands in for what a desktop does for the app. It maximizes the main window
- * when it appears, as a window manager does: Tauri asks for that from the window's first configure
- * event, which Broadway never sends. It also gives the display the resolution of `SCREEN`: Broadway
- * reports none, and WebKit then scales the page by -1/96, which lays the app out in a negative
- * viewport. A settings file does not help, because GTK 3 passes `gtk-xft-dpi` on to the screen only
- * when the process itself sets it. The property takes dots per inch in 1,024ths.
- */
-const DESKTOP_MODULE = `
-typedef struct GdkDisplay GdkDisplay;
-typedef struct GdkScreen GdkScreen;
-typedef struct GtkSettings GtkSettings;
-extern GdkScreen *gdk_display_get_default_screen(GdkDisplay *);
-extern GtkSettings *gtk_settings_get_for_screen(GdkScreen *);
-extern void g_object_set(void *, const char *, ...);
-extern unsigned long gtk_application_window_get_type(void);
-extern int g_type_check_instance_is_a(void *, unsigned long);
-extern void *g_value_get_object(const void *);
-extern unsigned int g_signal_lookup(const char *, unsigned long);
-extern unsigned long g_signal_add_emission_hook(unsigned int, unsigned int, int (*)(void *, unsigned int, const void *, void *), void *, void (*)(void *));
-extern void gtk_window_maximize(void *);
-
-static int maximize_main_window(void *hint, unsigned int count, const void *values, void *data) {
-  void *widget = g_value_get_object(values);
-  if (!g_type_check_instance_is_a(widget, gtk_application_window_get_type())) return 1;
-  gtk_window_maximize(widget);
-  return 0;
-}
-
-void gtk_module_init(int *argc, char ***argv) {}
-
-void gtk_module_display_init(GdkDisplay *display) {
-  GtkSettings *settings = gtk_settings_get_for_screen(gdk_display_get_default_screen(display));
-  g_object_set(settings, "gtk-xft-dpi", ${96 * SCREEN.scale} * 1024, (char *)0);
-  g_signal_add_emission_hook(g_signal_lookup("map", gtk_application_window_get_type()), 0, maximize_main_window, 0, 0);
-}
-`;
-
-/**
- * The compiled `DESKTOP_MODULE` of a run.
- * @param {RunFolders} folders
- */
-function desktopModulePath(folders) {
-  return join(folders.root, "desktop-module.so");
-}
-
-/**
- * Compiles `DESKTOP_MODULE` into the run folder with the C compiler that building the app needs too.
- * @param {RunFolders} folders
- */
-function buildDesktopModule(folders) {
-  const built = spawnSync("cc", ["-shared", "-fPIC", "-x", "c", "-o", desktopModulePath(folders), "-"], {
-    input: DESKTOP_MODULE, encoding: "utf8",
-  });
-  if (built.error) throw new Error("the desktop module needs a C compiler", { cause: built.error });
-  if (built.status !== 0) throw new Error(`the desktop module did not compile: ${built.stderr}`);
 }
 
 /**
@@ -1375,7 +1348,7 @@ function parentMap() {
  * @param {number} root
  * @returns {number[]}
  */
-function processTree(root) {
+export function processTree(root) {
   const parents = parentMap();
   /** @type {Map<number, number[]>} */
   const children = new Map();
@@ -1409,7 +1382,7 @@ function processExe(pid) {
  * @param {number} launcher
  * @param {string} binary Resolved binary path.
  */
-function findMainProcess(launcher, binary) {
+export function findMainProcess(launcher, binary) {
   return processTree(launcher).find((pid) => processExe(pid) === binary) ?? null;
 }
 
@@ -1419,7 +1392,7 @@ function findMainProcess(launcher, binary) {
  * @param {string} binary
  * @returns {MemoryByKind}
  */
-function sampleMemory(main, binary) {
+export function sampleMemory(main, binary) {
   const processes = [];
   for (const pid of processTree(main)) {
     const stat = readText(`/proc/${pid}/stat`);
@@ -1434,16 +1407,16 @@ function sampleMemory(main, binary) {
 
 /**
  * Reads what the rest of the machine does beside a run, so a disturbed run can be told from its
- * table. The run's own share is the app's and Broadway's process trees.
- * @param {number | undefined} broadway
+ * table. The run's own share is the process trees of the app and its display server.
+ * @param {number | undefined} displayServer
  * @param {number} clockTicks
  * @returns {(main: number | null) => number} CPU cores kept busy by everything else since this call, on average.
  */
-function watchOtherCpu(broadway, clockTicks) {
+function watchOtherCpu(displayServer, clockTicks) {
   const startedAt = Date.now();
   const busyAtStart = parseBusyTicks(readText("/proc/stat") ?? "");
   return (main) => {
-    const own = [main, broadway].filter((pid) => typeof pid === "number")
+    const own = [main, displayServer].filter((pid) => typeof pid === "number")
       .flatMap((pid) => [...sampleCpu(pid).ticks.values()])
       .reduce((sum, ticks) => sum + ticks, 0);
     const other = (parseBusyTicks(readText("/proc/stat") ?? "") - busyAtStart - own) / clockTicks;
@@ -1455,7 +1428,7 @@ function watchOtherCpu(broadway, clockTicks) {
  * CPU ticks per process start identity and voluntary switches per thread over the app's tree.
  * @param {number} main
  */
-function sampleCpu(main) {
+export function sampleCpu(main) {
   /** @type {Map<string, number>} */
   const ticks = new Map();
   /** @type {Map<string, number>} */
@@ -1479,12 +1452,57 @@ function sampleCpu(main) {
   return { ticks, switches };
 }
 
+/** Clock ticks per second, the unit of the times in `/proc/<pid>/stat`. */
+export function clockTicksPerSecond() {
+  return Number(spawnSync("getconf", ["CLK_TCK"], { encoding: "utf8" }).stdout.trim()) || 100;
+}
+
+/**
+ * Wall clock time at which a process started. The boot time comes from the uptime, because the
+ * `btime` of `/proc/stat` has only whole seconds.
+ * @param {number} pid
+ * @param {number} clockTicks
+ * @returns {number} Milliseconds since the epoch.
+ * @throws {Error} When the process is gone.
+ */
+export function processStartEpochMs(pid, clockTicks) {
+  const stat = parseProcStat(readText(`/proc/${pid}/stat`) ?? "");
+  const uptime = Number.parseFloat(readText("/proc/uptime") ?? "");
+  if (stat === null || Number.isNaN(uptime)) throw new Error(`the start time of process ${pid} cannot be read`);
+  return Date.now() - uptime * 1000 + (stat.startTicks / clockTicks) * 1000;
+}
+
+/**
+ * Graphics memory that the process tree of an app holds, from the DRM clients in `/proc`. It is 0
+ * when the app draws in software.
+ * @param {number} main
+ * @returns {number} In kB.
+ */
+export function sampleGraphicsMemory(main) {
+  const clients = [];
+  for (const pid of processTree(main)) {
+    const folder = `/proc/${pid}/fdinfo`;
+    /** @type {string[]} */
+    let descriptors = [];
+    try {
+      descriptors = readdirSync(folder);
+    } catch {
+      continue;
+    }
+    for (const descriptor of descriptors) {
+      const client = parseDrmClient(readText(join(folder, descriptor)) ?? "");
+      if (client !== null) clients.push(client);
+    }
+  }
+  return sumGraphicsMemory(clients);
+}
+
 /**
  * Growth of every counter from `before` to `after`; counters that appeared count in full.
  * @param {Map<string, number>} before
  * @param {Map<string, number>} after
  */
-function counterGrowth(before, after) {
+export function counterGrowth(before, after) {
   let total = 0;
   for (const [key, value] of after) total += Math.max(0, value - (before.get(key) ?? 0));
   return total;
@@ -1575,19 +1593,6 @@ async function measureWalBytes(folders, durationMs) {
   return written;
 }
 
-/** A free Broadway display number whose HTTP port is free on 127.0.0.1. */
-async function freeBroadwayDisplay() {
-  for (let display = FIRST_BROADWAY_DISPLAY; display <= LAST_BROADWAY_DISPLAY; display++) {
-    const free = await new Promise((resolveFree) => {
-      const server = createServer();
-      server.once("error", () => resolveFree(false));
-      server.listen(BROADWAY_BASE_PORT + display, "127.0.0.1", () => server.close(() => resolveFree(true)));
-    });
-    if (free) return display;
-  }
-  throw new Error("no free Broadway display");
-}
-
 /**
  * Sends `signal` to a process group.
  * @param {number} group
@@ -1646,11 +1651,14 @@ const liveGroups = new Set();
  * @param {readonly string[]} args
  * @param {Record<string, string>} env
  * @param {string} log
+ * @param {string} [out] Another file for the standard output.
  */
-function startGroup(command, args, env, log) {
-  const output = openSync(log, "a");
-  const child = spawn(command, args, { env, detached: true, stdio: ["ignore", output, output] });
+function startGroup(command, args, env, log, out = log) {
+  const errors = openSync(log, "a");
+  const output = openSync(out, "a");
+  const child = spawn(command, args, { env, detached: true, stdio: ["ignore", output, errors] });
   closeSync(output);
+  closeSync(errors);
   liveGroups.add(child);
   child.once("exit", () => liveGroups.delete(child));
   return child;
@@ -1669,35 +1677,34 @@ function createFolders(folders) {
     join(folders.config, "user-dirs.dirs"),
     `XDG_DOCUMENTS_DIR="${folders.documents}"\n`,
   );
-  buildDesktopModule(folders);
   writeFileSync(join(folders.root, "session-bus.conf"), sessionBusConfig(folders.runtime));
 }
 
 /**
- * Starts Broadway and the app with `folders` as its whole world.
- * @param {RunFolders} folders
- * @param {string} binary
- * @param {string | null} token
- * @param {boolean} trace Record network syscalls to `strace.log`.
- * @param {boolean} [logGc] Log JavaScriptCore collections to `app.log`.
+ * A started app with the display that it draws on.
+ * @typedef {{ app: import("node:child_process").ChildProcess, display: import("./app-run-display.mjs").RunDisplay }} StartedApp
  */
-async function launch(folders, binary, token, trace, logGc = false) {
+
+/**
+ * Starts a display and an app with `folders` as its whole world. The launched process is the
+ * session bus runner; {@link findMainProcess} finds the app below it.
+ * @param {object} request
+ * @param {RunFolders} request.folders Folders that exist already.
+ * @param {readonly string[]} request.command The app's binary and its arguments.
+ * @param {import("./app-run-display.mjs").DisplayKind} request.display
+ * @param {string | null} request.token App run token, or null for a launch without a tour.
+ * @param {boolean} [request.trace] Record network syscalls to `strace.log`.
+ * @param {boolean} [request.logGc] Log JavaScriptCore collections to `app.log`.
+ * @returns {Promise<StartedApp>} Stop it with {@link stopRun}.
+ */
+export async function launch({ folders, command: appCommand, display: kind, token, trace = false, logGc = false }) {
   await holdCoordinatorPort();
-  const display = await freeBroadwayDisplay();
+  const display = await openDisplay(kind, folders, (command, args, name, out = name) =>
+    startGroup(command, args, isolatedEnv(folders, null, null), join(folders.root, name), join(folders.root, out)));
   const env = isolatedEnv(folders, display, token, logGc);
-  const broadway = startGroup(
-    "broadwayd",
-    ["--address", "127.0.0.1", "--port", String(BROADWAY_BASE_PORT + display), `:${display}`],
-    env,
-    join(folders.root, "broadwayd.log"),
-  );
-  const socket = join(folders.runtime, `broadway${display + 1}.socket`);
-  const deadline = Date.now() + 10_000;
-  while (!existsSync(socket) && Date.now() < deadline) await sleep(50);
-  await sizeScreen(BROADWAY_BASE_PORT + display);
   const command = [
     "dbus-run-session", "--config-file", join(folders.root, "session-bus.conf"), "--",
-    "/bin/sh", "-c", KEYRING_LAUNCHER, "keyring-launcher", join(folders.runtime, "keyring"), binary,
+    "/bin/sh", "-c", KEYRING_LAUNCHER, "keyring-launcher", join(folders.runtime, "keyring"), ...appCommand,
   ];
   const traced = trace
     // Without the kernel filter strace stops on every syscall, and a launch that reads a large
@@ -1705,7 +1712,16 @@ async function launch(folders, binary, token, trace, logGc = false) {
     ? ["strace", "-f", "--seccomp-bpf", "-qq", "-ttt", "-e", `trace=${TRACED_NETWORK_CALLS.join(",")}`, "-o", join(folders.root, "strace.log"), ...command]
     : command;
   const app = startGroup(traced[0], traced.slice(1), env, join(folders.root, "app.log"));
-  return { broadway, app, display };
+  return { app, display };
+}
+
+/**
+ * Stops an app and then the display that was started for it.
+ * @param {StartedApp} started
+ */
+export async function stopRun({ app, display }) {
+  await stopGroup(app);
+  if (display.server !== null) await stopGroup(display.server);
 }
 
 /**
@@ -1714,11 +1730,13 @@ async function launch(folders, binary, token, trace, logGc = false) {
  * @param {{ key: string, label: string, binary: string, identifier: string }} build
  * @param {number} timeoutMs Longest wait for the app state.
  * @param {boolean} trace Record and print network syscalls of this launch too.
+ * @param {import("./app-run-display.mjs").DisplayKind} display
  */
-export async function primeAppState(work, build, timeoutMs, trace) {
+export async function primeAppState(work, build, timeoutMs, trace, display) {
   const folders = runFolders(primeRoot(work, build.key));
   createFolders(folders);
-  const { broadway, app } = await launch(folders, build.binary, null, trace);
+  const started = await launch({ folders, command: [build.binary], display, token: null, trace });
+  const { app } = started;
   const statePath = join(folders.config, build.identifier, APP_STATE_FILE);
   /** @type {Record<string, unknown> | null} */
   let appState = null;
@@ -1741,10 +1759,9 @@ export async function primeAppState(work, build, timeoutMs, trace) {
       await sleep(POLL_MS);
     }
   } finally {
-    await stopGroup(app);
-    await stopGroup(broadway);
+    await stopRun(started);
   }
-  if (trace) await checkTrace(folders, `${build.label} priming launch`, [], false);
+  if (trace) await checkTrace(folders, `${build.label} priming launch`, [], false, started.display.sockets);
   rmSync(folders.root, { recursive: true, force: true });
   return /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (appState));
 }
@@ -1756,10 +1773,11 @@ export async function primeAppState(work, build, timeoutMs, trace) {
  * @param {readonly TourStepEvidence[]} steps Tour steps of the launch, to place a violation.
  * @param {boolean} wantsListener Whether the vault had a person identity at launch, so the app
  *   must have tried its LAN sync listener.
+ * @param {readonly string[]} [displaySockets] Unix sockets the app reaches its display through.
  * @throws {Error} When a socket reached anything else, or when the trace lacks the calls it must have.
  */
-export async function checkTrace(folders, label, steps, wantsListener) {
-  const summary = summarizeNetworkCalls(readText(join(folders.root, "strace.log")) ?? "", folders.root, await holdCoordinatorPort());
+export async function checkTrace(folders, label, steps, wantsListener, displaySockets = []) {
+  const summary = summarizeNetworkCalls(readText(join(folders.root, "strace.log")) ?? "", folders.root, await holdCoordinatorPort(), displaySockets);
   if (summary.checked === 0) throw new Error(`strace, ${label}: recorded no network call, so it proves nothing`);
   console.error(`strace, ${label}: ${summary.checked} network calls, ${summary.outside.length} outside loopback and ${folders.root}, ${summary.refused} refused LAN sync listeners`);
   if (summary.outside.length === 0) {
@@ -1821,7 +1839,7 @@ export function prepareVault(profile, folder) {
  * Reads the app run report, or null while there is none.
  * @param {string} path
  * @param {string} token
- * @returns {{ phases: { phase: string, atMs: number, detail?: Record<string, unknown> }[], tourSteps: number, steps?: TourStepEvidence[], viewErrors?: ViewError[] } | null}
+ * @returns {{ phases: { phase: string, atMs: number, detail?: Record<string, unknown> }[], tourSteps: number, steps?: TourStepEvidence[], viewErrors?: ViewError[], exclusions?: Exclusion[] } | null}
  */
 export function readReport(path, token) {
   const text = readText(path);
@@ -1834,7 +1852,7 @@ export function readReport(path, token) {
 }
 
 /**
- * @typedef {{ key: string, label: string, binary: string, identifier: string, appState: Record<string, unknown> }} PrimedBuild
+ * @typedef {{ key: string, label: string, binary: string, identifier: string, app?: AppName, appState: Record<string, unknown> | null }} PrimedBuild `app` is `tauri` when absent, and `appState` is null for an app that gets its vault by argument.
  */
 
 /**
@@ -1851,7 +1869,9 @@ export async function startAppRun(options, build, root, vault, trace) {
   cpSync(vault, folders.vault, { recursive: true });
   const configDir = join(folders.config, build.identifier);
   mkdirSync(configDir, { recursive: true, mode: 0o700 });
-  writeFileSync(join(configDir, APP_STATE_FILE), JSON.stringify(appStateForVault(build.appState, folders.vault)));
+  if (build.appState !== null) {
+    writeFileSync(join(configDir, APP_STATE_FILE), JSON.stringify(appStateForVault(build.appState, folders.vault)));
+  }
   mkdirSync(join(configDir, DEVICE_PREFERENCES_FOLDER), { mode: 0o700 });
   writeFileSync(
     join(configDir, DEVICE_PREFERENCES_FOLDER, `${MEASUREMENT_VAULT_ID}.json`),
@@ -1860,8 +1880,15 @@ export async function startAppRun(options, build, root, vault, trace) {
   );
   const token = randomBytes(16).toString("hex");
   writeFileSync(join(configDir, REQUEST_FILE), JSON.stringify(appRunRequest(token, Date.now(), options)));
-  const { broadway, app } = await launch(folders, build.binary, token, trace, options.logGc === true);
-  return { folders, configDir, token, broadway, app };
+  const started = await launch({
+    folders,
+    command: [build.binary, ...APPS[build.app ?? "tauri"].args(folders)],
+    display: options.display,
+    token,
+    trace,
+    logGc: options.logGc === true,
+  });
+  return { folders, configDir, token, started };
 }
 
 /**
@@ -1869,15 +1896,15 @@ export async function startAppRun(options, build, root, vault, trace) {
  * @param {{ phases: readonly { phase: string, detail?: Record<string, unknown> }[], viewErrors?: readonly ViewError[] } | null} report
  * @param {boolean} exited
  * @param {number} elapsedMs
- * @param {{ launchTimeoutSeconds: number, tourTimeoutMinutes: number, allowFailedViews: readonly string[] }} limits
+ * @param {{ launchTimeoutSeconds: number, tourTimeoutMinutes: number, allowFailedViews: readonly string[], display: import("./app-run-display.mjs").DisplayKind }} limits
  * @returns {string | null}
  */
-export function openingProblem(report, exited, elapsedMs, { launchTimeoutSeconds, tourTimeoutMinutes, allowFailedViews }) {
+export function openingProblem(report, exited, elapsedMs, { launchTimeoutSeconds, tourTimeoutMinutes, allowFailedViews, display }) {
   const phases = report?.phases ?? [];
   const failed = phases.find(({ phase }) => phase === "failed");
   if (failed) return String(failed.detail?.message);
   const launched = phases.find(({ phase }) => phase === "launched");
-  const windowProblem = launched ? viewportProblem(launched.detail?.viewport) : null;
+  const windowProblem = launched ? viewportProblem(launched.detail?.viewport, expectedScreen(display)) : null;
   if (windowProblem !== null) return windowProblem;
   const viewProblem = viewErrorProblem(report?.viewErrors ?? [], allowFailedViews);
   if (viewProblem !== null) return viewProblem;
@@ -1923,14 +1950,17 @@ export async function retryLaunch(launches, name, open) {
  * @throws {LaunchFailure} When the app never reached usable paint.
  */
 export async function openVaultOnce(options, build, profile, lastPhase) {
-  const { folders, configDir, token, broadway, app } = await startAppRun(
+  const { folders, configDir, token, started } = await startAppRun(
     { ...options, rounds: 1 }, build, primeRoot(options.work, build.key), join(options.work, "vaults", profile), false,
   );
+  const { app } = started;
+  /** @type {string[]} */
+  let excluded = [];
   try {
-    const started = Date.now();
+    const startedAt = Date.now();
     for (;;) {
       const report = readReport(join(configDir, REPORT_FILE), token);
-      const reason = openingProblem(report, app.exitCode !== null || app.signalCode !== null, Date.now() - started, options);
+      const reason = openingProblem(report, app.exitCode !== null || app.signalCode !== null, Date.now() - startedAt, options);
       if (reason !== null) {
         const tail = logTail(join(folders.root, "app.log"), FAILURE_LOG_LINES);
         if (!report?.phases.length) {
@@ -1939,15 +1969,18 @@ export async function openVaultOnce(options, build, profile, lastPhase) {
         }
         throw new Error(`${build.label} did not open the ${profile} vault: ${reason}; app log tail:\n${tail}`);
       }
-      if (report?.phases.some(({ phase }) => phase === lastPhase)) break;
+      if (report?.phases.some(({ phase }) => phase === lastPhase)) {
+        excluded = excludedViews(report.exclusions);
+        break;
+      }
       await sleep(POLL_MS);
     }
     await sleep(OPENED_VAULT_SETTLE_MS);
   } finally {
-    await stopGroup(app);
-    await stopGroup(broadway);
+    await stopRun(started);
   }
-  if (!hasPersonIdentity(join(folders.vault, VAULT_DATABASE))) {
+  const opensIdentityView = IDENTITY_VIEW_STEPS.some((step) => !excluded.some((view) => step === `view ${view}`));
+  if (opensIdentityView && !hasPersonIdentity(join(folders.vault, VAULT_DATABASE))) {
     throw new Error(`${build.label} opened Notes and Chat on the ${profile} vault without creating a person identity; the folder is kept at ${folders.root}`);
   }
   const opened = join(options.work, OPENED_VAULTS, profile, build.key);
@@ -1975,6 +2008,8 @@ async function runOnce(runOptions, build, profile, vault, runName, trace) {
   /** @type {RunResult} */
   const result = {
     launchMs: null,
+    weekDrawnMs: null,
+    excludedViews: [],
     memory: {},
     visited: {},
     cpuSeconds: null,
@@ -1990,16 +2025,17 @@ async function runOnce(runOptions, build, profile, vault, runName, trace) {
     failure: null,
   };
   const root = runRoot(options.work, profile, build.key, runName);
-  const { folders, configDir, token, broadway, app } = await startAppRun(options, build, root, vault, trace);
-  const clockTicks = Number(spawnSync("getconf", ["CLK_TCK"], { encoding: "utf8" }).stdout.trim()) || 100;
-  const readOtherCpu = watchOtherCpu(broadway.pid, clockTicks);
+  const { folders, configDir, token, started } = await startAppRun(options, build, root, vault, trace);
+  const { app, display } = started;
+  const clockTicks = clockTicksPerSecond();
+  const readOtherCpu = watchOtherCpu(display.server?.pid, clockTicks);
   const reportPath = join(configDir, REPORT_FILE);
   /** @type {TourStepEvidence[]} */
   let steps = [];
   /** @type {LaunchFailure | null} */
   let launchFailure = null;
   try {
-    const started = Date.now();
+    const startedAt = Date.now();
     let main = null;
     /** @type {Set<string>} */
     const seen = new Set();
@@ -2018,17 +2054,21 @@ async function runOnce(runOptions, build, profile, vault, runName, trace) {
         if (main !== null && phase.phase !== "idle") result.memory[phase.phase] = sampleMemory(main, build.binary);
         if (typeof phase.detail?.visited === "number") result.visited[phase.phase] = phase.detail.visited;
         if (phase.phase === "launched") {
-          const problem = viewportProblem(phase.detail?.viewport);
+          const problem = viewportProblem(phase.detail?.viewport, expectedScreen(options.display));
           if (problem !== null) throw new Error(problem);
         }
         if (phase.phase === "launched" && typeof phase.detail?.launchTotalMs === "number") {
           result.launchMs = phase.detail.launchTotalMs;
           result.otherCpuLaunch = readOtherCpu(main);
         }
+        if (phase.phase === "launched" && main !== null && typeof phase.detail?.weekDrawnAtEpochMs === "number") {
+          result.weekDrawnMs = phase.detail.weekDrawnAtEpochMs - processStartEpochMs(main, clockTicks);
+        }
         if (phase.phase === "calendar-after" && typeof phase.detail?.moves === "number") result.weekSteps = phase.detail.moves;
       }
       result.tourSteps = report?.tourSteps ?? result.tourSteps;
       result.viewErrors = report?.viewErrors ?? result.viewErrors;
+      result.excludedViews = report ? excludedViews(report.exclusions) : result.excludedViews;
       const viewProblem = viewErrorProblem(result.viewErrors, options.allowFailedViews);
       if (viewProblem !== null) throw new Error(viewProblem);
       if (report?.steps) {
@@ -2036,7 +2076,7 @@ async function runOnce(runOptions, build, profile, vault, runName, trace) {
         result.unchangedSteps = unchangedTourSteps(steps);
       }
       if (seen.has("idle")) break;
-      const elapsed = Date.now() - started;
+      const elapsed = Date.now() - startedAt;
       if (seen.size === 0 && elapsed > options.launchTimeoutSeconds * 1000) {
         throw new LaunchFailure(`usable paint was not reached within ${options.launchTimeoutSeconds} s`);
       }
@@ -2044,7 +2084,7 @@ async function runOnce(runOptions, build, profile, vault, runName, trace) {
       await sleep(POLL_MS);
     }
     if (main === null) throw new Error("the app's main process was not found");
-    const identityProblem = identityViewProblem(steps, profile, options.allowFailedViews);
+    const identityProblem = identityViewProblem(steps, profile, [...options.allowFailedViews, ...result.excludedViews]);
     if (identityProblem !== null) throw new Error(identityProblem);
     await sleep((options.idleMinutes - options.cpuMinutes) * 60_000);
     const before = sampleCpu(main);
@@ -2059,10 +2099,12 @@ async function runOnce(runOptions, build, profile, vault, runName, trace) {
     if (error instanceof LaunchFailure) launchFailure = error;
     result.failure = error instanceof Error ? error.message : String(error);
   } finally {
-    await stopGroup(app);
-    await stopGroup(broadway);
+    await stopRun(started);
   }
-  if (trace) await checkTrace(folders, `${build.label} run ${runName}`, steps, true);
+  if (trace) {
+    const wantsListener = hasPersonIdentity(join(folders.vault, VAULT_DATABASE));
+    await checkTrace(folders, `${build.label} run ${runName}`, steps, wantsListener, display.sockets);
+  }
   // A failed run keeps its folder, because its logs are the only evidence of the cause.
   if (!options.keep && result.failure === null) rmSync(folders.root, { recursive: true, force: true });
   if (launchFailure !== null) throw launchFailure;
@@ -2173,7 +2215,7 @@ export function killLiveGroups() {
  * @returns {Promise<boolean>} Whether every launch and every repeat completed.
  */
 async function main(options) {
-  for (const tool of ["broadwayd", "dbus-run-session", "gnome-keyring-daemon", "gdbus", ...(options.strace ? ["strace"] : [])]) {
+  for (const tool of [...displayTools(options.display), "dbus-run-session", "gnome-keyring-daemon", "gdbus", ...(options.strace ? ["strace"] : [])]) {
     if (spawnSync("which", [tool]).status !== 0) throw new Error(`${tool} is not installed`);
   }
   if (options.binary !== null && !existsSync(options.binary)) throw new Error(`${options.binary} does not exist`);
@@ -2209,19 +2251,21 @@ async function main(options) {
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);
   try {
-    /** @type {{ key: string, label: string, binary: string, identifier: string }[]} */
+    /** @type {{ key: string, label: string, binary: string, identifier: string, app: AppName }[]} */
     const built = columns.map(({ key, commit }) => {
       if (commit === null) {
         const binary = realpathSync(/** @type {string} */ (options.binary));
-        return { key, label: key, binary, identifier: tauriIdentity(repoRoot).identifier };
+        return { key, label: key, binary, identifier: APPS[options.app].identifier(), app: options.app };
       }
       const { binary, identifier } = kept.get(commit) ?? buildCommit(commit, worktree, options.buildTarget, join(options.binaries, commit));
-      return { key, label: `${key} ${commit.slice(0, 9)}`, binary: realpathSync(binary), identifier };
+      return { key, label: `${key} ${commit.slice(0, 9)}`, binary: realpathSync(binary), identifier, app: options.app };
     });
     for (const profile of options.profiles) prepareVault(profile, join(options.work, "vaults", profile));
     const builds = [];
     for (const build of built) {
-      const appState = await primeAppState(options.work, build, options.launchTimeoutSeconds * 1000, options.strace);
+      const appState = APPS[build.app].remembersVault
+        ? await primeAppState(options.work, build, options.launchTimeoutSeconds * 1000, options.strace, options.display)
+        : null;
       const runs = /** @type {Record<string, RunResult[]>} */ (Object.fromEntries(options.profiles.map((profile) => [profile, []])));
       const launches = /** @type {Record<string, LaunchTally>} */ (Object.fromEntries(options.profiles.map((profile) => [profile, { started: 0, failures: [] }])));
       const primed = { ...build, appState };

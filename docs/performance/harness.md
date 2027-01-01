@@ -148,9 +148,10 @@ The seeder caches `y1` and `y4` in `target/seeded-vaults/` and reuses them by fi
 
 ## Release app runs on a headless machine
 
-`apps/client/scripts/validation/app-run.mjs` measures a release binary without a display or a person. It measures:
+`apps/client/scripts/validation/app-run.mjs` measures a release binary without a person, and without a display unless you ask for your own session. It measures:
 
 - Launch to usable paint.
+- Process start to the first drawn week.
 - Memory of the main, web, and network processes after launch, after a tour, and after an idle window.
 - Calendar memory kept after held week steps.
 - Idle CPU, voluntary context switches, and SQLite WAL bytes.
@@ -162,21 +163,29 @@ The seeder caches `y1` and `y4` in `target/seeded-vaults/` and reuses them by fi
 - Record only numbers from `--commit <commit>`. It builds a clean checkout in a separate worktree and target folder, and deletes both when the run ends, also on failure. `--binary <path>` measures an existing build whose source the script cannot know.
 - `--baseline <commit>` builds a second commit the same way and runs both back to back.
 - The binary stays under `--binaries` (default `~/.cache/ganbaru-targets/app-run-binaries/<commit>/`), with a manifest of its commit and SHA-256. A second run on the same commit skips the build when both match, and refuses the folder otherwise. Delete the folder after you record the numbers.
+- `--app gpui` runs the GPUI app of `apps/desktop` in place of the Tauri app. It needs `--binary`, and a display other than Broadway. That app gets its vault as an argument, so the run skips the launch that writes an app state.
 - `--profile empty,y4` opens both vaults with the same build and adds the launch ratio between them.
 
 ### Isolation
 
 - Each repeat gets a throwaway home, a private D-Bus session bus, and a throwaway keyring. The run has no system bus, inherits no environment, and cannot reach user-installed provider CLIs. Automatic update checks are off.
 - `--strace` proves the isolation before any number is recorded. It traces the first launch and one whole run per build and profile, outside the table. `--repeats 0 --strace` runs only this proof.
-- The proof fails when the app reaches anything other than loopback, the run folder, or the local name services that the private bus needs. A socket of the person's own session also fails it, as does an open LAN sync listener.
+- The proof fails when the app reaches anything other than loopback, the run folder, or the local name services that the private bus needs. The socket of the selected display is allowed. Any other socket of the person's own session fails it, as does an open LAN sync listener.
 
 ### Display
 
-The app draws on GTK's Broadway backend: `broadwayd` bound to 127.0.0.1 with `GDK_BACKEND=broadway`. It needs no package beyond GTK.
+`--display` selects where the app draws:
 
-- Every run draws in a 1920 by 1080 window at 96 dpi and scale 1. A page that reports any other window fails the run.
+- `broadway` is the default. It is GTK's own headless display: `broadwayd` bound to 127.0.0.1. It needs no package beyond GTK, and only the Tauri app can draw on it.
+- `xvfb` is a headless X11 display without a window manager. Every app can draw on it, so use it to compare two apps.
+- `session` is the Wayland session of the person who runs the script. Use it for numbers with a real graphics card. It opens a visible window, and the app reaches that one socket of the session and nothing else.
+
+The display changes what a number means:
+
+- On a headless display, the window is 1920 by 1080 at 96 dpi and scale 1. An app that reports any other window fails the run. In a session, the session decides the size, and a run fails only without a real window.
+- Compare only runs that used the same kind of display.
+- On Broadway and Xvfb, apps render in software without a graphics card. Paint timings there are never comparable with a desktop session.
 - Broadway sends no resize event, so on every launch the app waits its full 750 ms limit for one before it shows the page.
-- WebKit renders in software without GL. Paint timings are therefore comparable only between app runs, never with a desktop session.
 
 ### Tour trigger
 
@@ -196,9 +205,10 @@ The tour starts without a click. The script writes a one-shot request into the a
 - `--tour full` is the default and visits every main view, title bar panel, and Settings section.
 - `--tour reduced` opens Calendar, Notes, Chat, and Projects, each with its first row, and no panel or Settings section. Use it to compare two apps, because every app can make it. After the views, both tours hold the week steps and visit the same rows.
 - The plan, the request, and the report carry harness version 5. Both sides refuse another version or an unknown plan field.
-- Launch to usable paint stays the time of `boot.usable-paint`. The report also carries `weekDrawnAtEpochMs`, the time of the first frame after the events of the current week were drawn. Every measured app reports it, so it compares the startup of two apps.
+- Launch to usable paint stays the time of `boot.usable-paint`. The report also carries `weekDrawnAtEpochMs`, the time of the first frame after the events of the current week were drawn. The script subtracts the start time of the process, and the result compares the startup of two apps. An app without a Calendar does not report it, and the row then has no value.
 - Memory is `Pss` plus `SwapPss`, so memory that the kernel swapped out never looks freed.
 - A second table splits every checkpoint by process and into anonymous, file, shared, and swapped memory. Checkpoints follow launch, each main view, the held week steps, the visited items, the tour, and the idle window.
+- An app lists each surface that it does not have under `exclusions` in its report. The script marks the numbers as `PARTIAL` when a main view is missing.
 - `--visited-items` sets how many projects, Notes pages, and Chat channels the tour opens. A vault with fewer rows opens all of them.
 - `--rounds <n>` repeats the whole round of use. From round 3 on, it prints the memory each round added. A cache that filled once stops adding by then, while growth on every use does not.
 - WebKitGTK exposes no JavaScript heap size, so the anonymous memory of the web process is the closest signal.

@@ -10,7 +10,7 @@ pub use icons_generated::Icon;
 
 use assets::icon_path;
 use ganbaru_theme_tokens::{BUILT_IN_THEMES, Color, Theme, Tokens};
-use gpui_kit::{App, Global, Hsla, Rgba, Styled, Svg, WindowAppearance, px, svg};
+use gpui_kit::{App, Div, Global, Hsla, Rgba, Styled, Svg, WindowAppearance, div, px, rems, svg};
 
 /// The theme that the app draws with now.
 struct ActiveTheme(&'static Theme);
@@ -23,12 +23,11 @@ impl Global for ActiveTheme {}
 ///
 /// Fails when the font system refuses the included font.
 pub fn install(chosen: Option<&'static Theme>, cx: &mut App) -> Result<(), String> {
-    cx.text_system()
-        .add_fonts(assets::fonts())
-        .map_err(|error| format!("load the included font: {error}"))?;
     let theme = chosen.unwrap_or_else(|| theme_for(cx.window_appearance()));
     cx.set_global(ActiveTheme(theme));
-    Ok(())
+    cx.text_system()
+        .add_fonts(assets::fonts())
+        .map_err(|error| format!("load the included font: {error}"))
 }
 
 /// The first built-in theme that is as light or dark as the system.
@@ -41,6 +40,17 @@ fn theme_for(appearance: WindowAppearance) -> &'static Theme {
         .iter()
         .find(|theme| theme.is_dark == is_dark)
         .unwrap_or(&BUILT_IN_THEMES[0])
+}
+
+/// The element that fills a window, with the background, text color, and font of the app.
+pub fn window_surface(cx: &App) -> Div {
+    let tokens = tokens(cx);
+    div()
+        .size_full()
+        .bg(tokens.background.hsla())
+        .text_color(tokens.foreground.hsla())
+        .font_family(metrics::FONT_FAMILY)
+        .text_size(rems(1.))
 }
 
 /// The active theme.

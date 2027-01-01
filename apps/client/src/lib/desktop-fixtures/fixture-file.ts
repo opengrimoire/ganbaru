@@ -26,11 +26,6 @@ export function readClientFile(path: string): string {
   return readFileSync(new URL(path, CLIENT_ROOT), "utf8");
 }
 
-/** Reads a text file of the desktop workspace. */
-export function readDesktopFile(path: string): string {
-  return readFileSync(new URL(path, DESKTOP_ROOT), "utf8");
-}
-
 /** Compares a generated text file of the desktop workspace, or writes it in update mode. */
 export function expectDesktopFile(path: string, content: string): void {
   const url = new URL(path, DESKTOP_ROOT);

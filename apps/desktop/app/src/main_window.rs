@@ -1,5 +1,6 @@
 //! The main window.
 
+use crate::appearance::{Icon, ToHsla, icon, theme, window_surface};
 use crate::services::{ExitCause, Services};
 use crate::shortcuts::main_key;
 use gpui_kit::*;
@@ -46,9 +47,25 @@ impl MainWindow {
 impl Render for MainWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let held = Services::of(cx).exit().read(cx).held().cloned();
-        div()
-            .size_full()
-            .bg(rgb(0xffffff))
+        let icons = [Icon::CalendarDays, Icon::Search, Icon::Settings];
+        window_surface(cx)
+            .flex()
+            .flex_col()
+            .gap_4()
+            .p_8()
+            .child(div().text_lg().child("Ganbaru"))
+            .child(div().flex().gap_2().children(
+                icons.map(|name| {
+                    icon(name, 18.).text_color(theme(cx).tokens.muted_foreground.hsla())
+                }),
+            ))
+            .child(
+                div().flex().flex_wrap().gap_1().children(
+                    theme(cx)
+                        .event_palette
+                        .map(|color| div().size_4().rounded_sm().bg(color.hsla())),
+                ),
+            )
             .children(held.map(|reason| div().id("exit-held").child(reason)))
     }
 }
@@ -57,6 +74,7 @@ impl Render for MainWindow {
 mod tests {
     // A glob import of GPUI would replace the `test` attribute of the language here.
     use super::{MainWindow, bind_keys};
+    use crate::appearance;
     use crate::backend::Backend;
     use crate::services::{Services, connect};
     use crate::shortcuts::main_key;
@@ -72,6 +90,7 @@ mod tests {
         let backend = device.start_with(receivers).expect("start the services");
         cx.update(|cx| {
             gpui_kit::init(cx);
+            appearance::install(None, cx).expect("load the font");
             bind_keys(cx);
             Services::install(
                 backend.bridge().clone(),

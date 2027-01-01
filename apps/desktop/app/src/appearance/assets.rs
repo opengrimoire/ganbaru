@@ -62,7 +62,12 @@ mod tests {
 
     #[test]
     fn an_unknown_path_has_no_file() {
-        for path in ["", "icons", "icons/1.6/no-such-icon.svg", "icons/x/house.svg"] {
+        for path in [
+            "",
+            "icons",
+            "icons/1.6/no-such-icon.svg",
+            "icons/x/house.svg",
+        ] {
             assert!(load_icon(path).is_none(), "{path}");
         }
     }

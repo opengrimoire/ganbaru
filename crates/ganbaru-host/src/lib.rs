@@ -10,6 +10,7 @@ mod participants;
 #[cfg(any(test, feature = "test-support", mobile))]
 pub mod phone_notices;
 mod platform;
+pub mod process;
 mod reactions;
 mod vault_content;
 

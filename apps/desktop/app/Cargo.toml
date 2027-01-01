@@ -19,7 +19,26 @@ workspace = true
 driver = ["gpui-kit/driver"]
 
 [dependencies]
+base64 = { workspace = true }
+ganbaru-calendar = { workspace = true }
+ganbaru-chat-providers = { workspace = true }
+ganbaru-chat-services = { workspace = true }
+ganbaru-focus-services = { workspace = true }
+ganbaru-host = { workspace = true }
+ganbaru-people = { workspace = true }
+ganbaru-peers = { workspace = true }
+ganbaru-pomodoro = { workspace = true }
+ganbaru-sync-network = { workspace = true }
+ganbaru-sync-replica = { workspace = true }
+ganbaru-vault = { workspace = true }
+ganbaru-vault-backup = { workspace = true }
 gpui-kit = { workspace = true }
+keyring = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true }
 
 [dev-dependencies]
+ganbaru-notes = { workspace = true }
+ganbaru-vault = { workspace = true, features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["macros"] }

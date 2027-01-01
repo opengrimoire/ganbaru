@@ -19,10 +19,27 @@ unsafe_code = "deny"
 collapsible_if = "allow"
 
 [workspace.dependencies]
+base64 = "0.22.1"
+ganbaru-calendar = { path = "../../crates/ganbaru-calendar" }
+ganbaru-chat-providers = { path = "../../crates/ganbaru-chat-providers" }
+ganbaru-chat-services = { path = "../../crates/ganbaru-chat-services" }
+ganbaru-focus-services = { path = "../../crates/ganbaru-focus-services" }
+ganbaru-host = { path = "../../crates/ganbaru-host" }
+ganbaru-notes = { path = "../../crates/ganbaru-notes" }
+ganbaru-people = { path = "../../crates/ganbaru-people" }
+ganbaru-peers = { path = "../../crates/ganbaru-peers" }
+ganbaru-pomodoro = { path = "../../crates/ganbaru-pomodoro" }
+ganbaru-sync-network = { path = "../../crates/ganbaru-sync-network" }
+ganbaru-sync-replica = { path = "../../crates/ganbaru-sync-replica" }
+ganbaru-vault = { path = "../../crates/ganbaru-vault" }
+ganbaru-vault-backup = { path = "../../crates/ganbaru-vault-backup" }
 # The unstyled layer only: the look of the app is its own. GPUI breaks its API between minor versions, so the version is exact.
 gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-pre", "x11"] }
+keyring = "4.1.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sqlx = { version = "0.9", default-features = false, features = ["sqlite-bundled", "runtime-tokio"] }
+tokio = { version = "1.48", default-features = false, features = ["rt-multi-thread", "sync", "time"] }
 # The latency tool only, never the app.
 x11rb = { version = "0.13", features = ["damage", "xtest"] }
 

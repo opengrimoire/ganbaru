@@ -891,6 +891,7 @@ describe("request and vault marker", () => {
     expect(unchangedTourSteps([
       { step: "view notes", elementsBefore: 10, elementsOpen: 50 },
       { step: "panel Mod + Shift + Q", elementsBefore: 50, elementsOpen: 50 },
+      { step: "view chat" },
     ])).toEqual(["panel Mod + Shift + Q"]);
   });
 

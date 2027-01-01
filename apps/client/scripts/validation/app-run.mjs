@@ -772,7 +772,7 @@ export function formatSpread(values, digits) {
  */
 
 /**
- * @typedef {{ step: string, startedAtEpochMs: number, elementsBefore: number, elementsOpen: number, loadedItems?: number }} TourStepEvidence
+ * @typedef {{ step: string, startedAtEpochMs: number, elementsBefore?: number, elementsOpen?: number, loadedItems?: number }} TourStepEvidence
  */
 
 /** @typedef {{ view: string, error: string }} ViewError An error a main view showed instead of its data. */
@@ -819,12 +819,15 @@ export function excludedViews(exclusions) {
 
 /**
  * Tour steps that left the element count unchanged while open, which usually means the step
- * did nothing (a shortcut that was swallowed, a view that did not mount).
+ * did nothing (a shortcut that was swallowed, a view that did not mount). An app that cannot count
+ * elements reports no counts, and its steps say nothing here.
  * @param {readonly TourStepEvidence[]} steps
  * @returns {string[]}
  */
 export function unchangedTourSteps(steps) {
-  return steps.filter((step) => step.elementsOpen === step.elementsBefore).map((step) => step.step);
+  return steps
+    .filter((step) => step.elementsOpen !== undefined && step.elementsOpen === step.elementsBefore)
+    .map((step) => step.step);
 }
 
 /**

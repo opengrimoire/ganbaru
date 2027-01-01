@@ -22,7 +22,7 @@ use std::path::Path;
 pub const APP_RUN_ENV: &str = "GANBARU_BENCHMARK_APP_RUN";
 
 /// Version of the request and report shapes the app run script and this module agree on.
-pub const APP_RUN_HARNESS_VERSION: u32 = 4;
+pub const APP_RUN_HARNESS_VERSION: u32 = 5;
 
 /// Vault id every measurement vault carries; the seeded vault builder writes the same id.
 pub const MEASUREMENT_VAULT_ID: &str = "vault-seeded-measurement";
@@ -62,10 +62,22 @@ const PLAN_MAX_WEEK_STEPS: u32 = 10_000;
 /// Most rounds of use, and most projects, pages, or channels per round, a plan may ask for.
 const PLAN_MAX_REPEATS: u32 = 1_000;
 
+/// What one round of a run visits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AppRunTour {
+    /// Every main view, title bar panel, and Settings section.
+    Full,
+    /// The four main views with one opened row each, which every app of a comparison has.
+    Reduced,
+}
+
 /// Waits and step counts the driver follows, chosen by the script.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AppRunPlan {
+    /// What each round visits.
+    pub tour: AppRunTour,
     /// How long the driver stays still after each sampled phase mark, so the script can sample.
     pub sample_hold_ms: u64,
     /// How long the driver waits after opening each view or panel of the tour.
@@ -313,6 +325,7 @@ mod tests {
 
     fn plan() -> serde_json::Value {
         serde_json::json!({
+            "tour": "full",
             "sampleHoldMs": 3000,
             "tourStepMs": 1500,
             "calendarWeekSteps": 60,
@@ -478,6 +491,25 @@ mod tests {
             );
             let error = claim(&fixture, Some(TOKEN)).expect_err("refused");
             assert!(error.contains("above"), "{key}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_plan_names_one_of_the_known_tours() {
+        for (tour, expected) in [
+            ("full", Some(AppRunTour::Full)),
+            ("reduced", Some(AppRunTour::Reduced)),
+            ("everything", None),
+        ] {
+            let fixture = fixture(MEASUREMENT_VAULT_ID);
+            let mut plan = plan();
+            plan["tour"] = serde_json::json!(tour);
+            write_request(
+                &fixture.config,
+                &request(serde_json::json!({ "plan": plan })),
+            );
+            let claimed = claim(&fixture, Some(TOKEN)).ok().map(|run| run.plan().tour);
+            assert_eq!(claimed, expected, "{tour}");
         }
     }
 

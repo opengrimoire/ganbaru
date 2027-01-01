@@ -6,11 +6,12 @@
  * active vault is a measurement vault), reports the startup marks, then tours every main view,
  * title bar panel, and Settings section through the same store calls and shortcuts a click or key
  * press makes, holds Calendar's next-week key for the planned number of week steps, and opens the
- * planned number of projects, Notes pages, and Chat channels. It can repeat that whole round, to
- * tell memory a cache took once from memory every use adds. After each sampled phase it holds
- * still so the app run script can read process memory, and it reports every phase through
- * `benchmark_app_run_report`. It never selects the benchmark database and never writes data of
- * its own.
+ * planned number of projects, Notes pages, and Chat channels. A reduced tour opens
+ * only the four main views, each with its first row, so that another app can make the same one. It
+ * can repeat that whole round, to tell memory a cache took once from memory every use adds. After
+ * each sampled phase it holds still so the app run script can read process memory, and it reports
+ * every phase through `benchmark_app_run_report`. It never selects the benchmark database and
+ * never writes data of its own.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { getCalendarNavHandle } from "$lib/calendar/nav-handle.svelte";
@@ -21,20 +22,23 @@ import { getChat } from "$lib/stores/chat.svelte";
 import { getNavigation } from "$lib/stores/navigation.svelte";
 import { getNotes } from "$lib/stores/notes.svelte";
 import { getProjects } from "$lib/stores/projects.svelte";
+import { firstMarkTime } from "$lib/stores/perf-log.svelte";
 import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
 import { TITLE_BAR_SHORTCUTS } from "$lib/windows/title-bar-shortcuts";
 import { captureBootTimings } from "../sampler";
 import type { BootTimings } from "../types";
 import {
-  TOUR_EXCLUSIONS,
   appRunTourSteps,
   chatViewLoad,
   notesViewLoad,
   parseAppRunPlan,
   shortcutKeyboardEventInit,
+  tourExclusions,
   tourSettingsSections,
+  tourViews,
   visitedRows,
   type AppRunPlan,
+  type AppRunTour,
   type AppRunTourStep,
   type FinalAppRunPhase,
   type SampledAppRunPhase,
@@ -52,8 +56,8 @@ const VIEW_LOAD_TIMEOUT_MS = 60_000;
 const VIEW_LOAD_POLL_MS = 50;
 
 /**
- * Title bar panels the tour opens and closes, in title bar order. {@link TOUR_EXCLUSIONS} names
- * the ones left out.
+ * Title bar panels the tour opens and closes, in title bar order. {@link tourExclusions}
+ * names the ones left out.
  */
 const PANEL_SHORTCUTS = [
   TITLE_BAR_SHORTCUTS.quickNotes,
@@ -141,9 +145,14 @@ interface ReportedPhase {
 
 /** Collects phases and writes the whole report natively after each one. */
 class AppRunReporter {
+  readonly #tour: AppRunTour;
   readonly #phases: ReportedPhase[] = [];
   readonly #steps: TourStepEvidence[] = [];
   readonly #viewErrors: { view: View; error: string }[] = [];
+
+  constructor(tour: AppRunTour) {
+    this.#tour = tour;
+  }
 
   async phase(phase: ReportedPhase["phase"], detail?: ReportDetail): Promise<void> {
     this.#phases.push(detail === undefined
@@ -155,7 +164,7 @@ class AppRunReporter {
         tourSteps: this.#steps.length,
         steps: this.#steps,
         viewErrors: this.#viewErrors,
-        exclusions: TOUR_EXCLUSIONS,
+        exclusions: tourExclusions(this.#tour),
       }),
     });
   }
@@ -188,14 +197,20 @@ function wait(ms: number): Promise<void> {
 }
 
 /**
- * Startup marks with the launch total, once usable paint and the shell offset are both known. It
- * waits without a limit, because the app run script owns the launch limit and stops the process.
+ * Startup marks with the launch total and the time at which the current week was on the screen,
+ * once all are known. The week is drawn after usable paint, so its mark is the last one. It waits
+ * without a limit, because the app run script owns the launch limit and stops the process.
  */
-async function waitForBootTimings(): Promise<BootTimings & { launchTotalMs: number }> {
+async function waitForBootTimings(): Promise<BootTimings & { launchTotalMs: number; weekDrawnAtEpochMs: number }> {
   for (;;) {
     const timings = captureBootTimings();
-    if (timings.launchTotalMs !== undefined && "boot.usable-paint" in timings.marks) {
-      return { ...timings, launchTotalMs: timings.launchTotalMs };
+    const weekDrawnMs = firstMarkTime("boot.week-drawn");
+    if (timings.launchTotalMs !== undefined && weekDrawnMs !== undefined) {
+      return {
+        ...timings,
+        launchTotalMs: timings.launchTotalMs,
+        weekDrawnAtEpochMs: performance.timeOrigin + weekDrawnMs,
+      };
     }
     await wait(BOOT_POLL_MS);
   }
@@ -358,6 +373,16 @@ async function visitContent(
   return opened;
 }
 
+/**
+ * Opens the first row of `view`, so a view of the reduced tour shows content before its sample.
+ *
+ * @returns What the checkpoint reports, or nothing for a view without rows of its own.
+ */
+async function openFirstRow(view: View, plan: AppRunPlan, reporter: AppRunReporter): Promise<ReportDetail | undefined> {
+  const content = VISITED_CONTENT.find((candidate) => candidate.view === view);
+  return content && { opened: await visitContent(content, { ...plan, visitedItems: 1 }, reporter) };
+}
+
 /** Where the first round reports its steps and checkpoints; later rounds only repeat the use. */
 interface RoundObserver {
   step?: (evidence: TourStepEvidence) => void;
@@ -366,12 +391,16 @@ interface RoundObserver {
 
 /** One round of use, starting anywhere and ending on Calendar's current week. */
 async function runRound(plan: AppRunPlan, reporter: AppRunReporter, { step: recordStep, checkpoint }: RoundObserver): Promise<void> {
-  const views = availableAppViews();
-  const steps = appRunTourSteps(views, PANEL_SHORTCUTS, tourSettingsSections(SETTINGS_SECTION_IDS));
+  const views = tourViews(plan.tour, availableAppViews());
+  const steps = plan.tour === "full"
+    ? appRunTourSteps(views, PANEL_SHORTCUTS, tourSettingsSections(SETTINGS_SECTION_IDS))
+    : appRunTourSteps(views, [], []);
   for (const [index, step] of steps.entries()) {
     const evidence = await runTourStep(step, plan, reporter);
     recordStep?.(evidence);
-    if (step.kind === "view" && index < views.length) await checkpoint?.(`view ${step.view}`);
+    if (step.kind !== "view" || index >= views.length) continue;
+    const opened = plan.tour === "reduced" ? await openFirstRow(step.view, plan, reporter) : undefined;
+    await checkpoint?.(`view ${step.view}`, opened);
   }
 
   await checkpoint?.("calendar-before");
@@ -399,6 +428,7 @@ async function runClaimed(plan: AppRunPlan, reporter: AppRunReporter): Promise<v
   const boot = await waitForBootTimings();
   await sampled("launched", {
     launchTotalMs: boot.launchTotalMs,
+    weekDrawnAtEpochMs: boot.weekDrawnAtEpochMs,
     marks: boot.marks,
     viewport: { width: innerWidth, height: innerHeight, devicePixelRatio },
   });
@@ -427,7 +457,7 @@ export async function runAppRun(): Promise<void> {
     console.error("app run refused:", error);
     return;
   }
-  const reporter = new AppRunReporter();
+  const reporter = new AppRunReporter(plan.tour);
   try {
     await runClaimed(plan, reporter);
   } catch (error) {

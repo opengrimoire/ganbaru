@@ -192,7 +192,11 @@ The tour starts without a click. The script writes a one-shot request into the a
 - App runs measure the throwaway measurement vault, not `benchmark.sqlite`, because the point is the real startup path on seeded data.
 - Each build opens the vault once outside the table, and the repeats use copies of the result, so migrations do not count in every launch.
 - The driver never writes fixtures. It only navigates, opens and closes panels and Settings sections, and holds Calendar's next-week key.
-- `TOUR_EXCLUSIONS` in `apps/client/src/lib/benchmark/app-run/plan.ts` lists every surface the tour leaves out, with its reason.
+- `TOUR_EXCLUSIONS` in `apps/client/src/lib/benchmark/app-run/plan.ts` lists every surface the full tour leaves out, with its reason. Each report carries the list of its own tour.
+- `--tour full` is the default and visits every main view, title bar panel, and Settings section.
+- `--tour reduced` opens Calendar, Notes, Chat, and Projects, each with its first row, and no panel or Settings section. Use it to compare two apps, because every app can make it. After the views, both tours hold the week steps and visit the same rows.
+- The plan, the request, and the report carry harness version 5. Both sides refuse another version or an unknown plan field.
+- Launch to usable paint stays the time of `boot.usable-paint`. The report also carries `weekDrawnAtEpochMs`, the time of the first frame after the events of the current week were drawn. Every measured app reports it, so it compares the startup of two apps.
 - Memory is `Pss` plus `SwapPss`, so memory that the kernel swapped out never looks freed.
 - A second table splits every checkpoint by process and into anonymous, file, shared, and swapped memory. Checkpoints follow launch, each main view, the held week steps, the visited items, the tour, and the idle window.
 - `--visited-items` sets how many projects, Notes pages, and Chat channels the tour opens. A vault with fewer rows opens all of them.

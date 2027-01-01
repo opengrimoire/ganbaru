@@ -417,6 +417,9 @@
           count: visibleEvents.length,
           events: calendarStore.eventCount,
         });
+        // This callback runs before the frame with the events is painted, so the next one is the
+        // first moment at which a person can see them.
+        requestAnimationFrame(() => perfMark("boot.week-drawn"));
       });
     });
   });

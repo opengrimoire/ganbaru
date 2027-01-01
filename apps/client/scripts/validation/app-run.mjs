@@ -60,8 +60,15 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..")
 
 export const PROFILES = ["empty", "tiny", "y1", "y4"];
 
+/**
+ * What each round visits: every surface, or the four main views with one opened row each, which
+ * every app of a comparison has.
+ */
+export const TOURS = /** @type {const} */ (["full", "reduced"]);
+
 /** Defaults of every tunable option; the idle windows match the scoreboard rows. */
 export const DEFAULTS = Object.freeze({
+  tour: /** @type {(typeof TOURS)[number]} */ ("full"),
   repeats: 3,
   idleMinutes: 30,
   cpuMinutes: 10,
@@ -99,7 +106,7 @@ export const ALLOWED_SYSTEM_SOCKETS = Object.freeze([
 
 /** Names shared with `crates/ganbaru-host/src/app_run.rs`; a test keeps them equal. */
 export const APP_RUN_ENV = "GANBARU_BENCHMARK_APP_RUN";
-export const APP_RUN_HARNESS_VERSION = 4;
+export const APP_RUN_HARNESS_VERSION = 5;
 export const MEASUREMENT_VAULT_ID = "vault-seeded-measurement";
 export const REQUEST_FILE = "benchmark-app-run-request.json";
 export const REPORT_FILE = "benchmark-app-run-report.json";
@@ -191,6 +198,7 @@ const USAGE = `Usage: node apps/client/scripts/validation/app-run.mjs (--commit 
 
 Options:
   --profile <name>[,<name>]   Vaults to open, one table each: ${PROFILES.join(", ")}
+  --tour <name>               What each round visits: ${TOURS.join(", ")} (default ${DEFAULTS.tour})
   --repeats <n>               Repeats per build (default ${DEFAULTS.repeats})
   --idle-minutes <n>          Idle time after the tour before the last memory sample (default ${DEFAULTS.idleMinutes})
   --cpu-minutes <n>           Final part of the idle time that CPU, switches, and WAL bytes cover (default ${DEFAULTS.cpuMinutes})
@@ -220,6 +228,7 @@ Options:
  * @property {string | null} commit
  * @property {string[]} profiles
  * @property {string} work
+ * @property {(typeof TOURS)[number]} tour What each round visits.
  * @property {number} repeats
  * @property {number} idleMinutes
  * @property {number} cpuMinutes
@@ -257,7 +266,7 @@ const NUMBER_OPTIONS = /** @type {const} */ ({
 });
 
 /** Options that take a value other than a number. */
-const VALUE_OPTIONS = ["--binary", "--commit", "--profile", "--work", "--allow-failed-views", "--baseline", "--build-target", "--binaries"];
+const VALUE_OPTIONS = ["--binary", "--commit", "--profile", "--work", "--tour", "--allow-failed-views", "--baseline", "--build-target", "--binaries"];
 
 /**
  * Parse command line arguments, resolving paths against `cwd`.
@@ -302,6 +311,10 @@ export function parseArgs(argv, cwd, home) {
       const unknown = profiles.find((profile) => !PROFILES.includes(profile));
       if (unknown !== undefined) throw new UsageError(`unknown profile ${unknown}`);
       parsed.profiles = profiles;
+    } else if (flag === "--tour") {
+      const tour = TOURS.find((name) => name === value);
+      if (tour === undefined) throw new UsageError(`unknown tour ${value}`);
+      parsed.tour = tour;
     } else if (flag === "--allow-failed-views") {
       const views = [...new Set(value.split(","))];
       const unknown = views.find((view) => !VIEWS_WITH_ERRORS.includes(view));
@@ -1201,6 +1214,7 @@ export function appRunRequest(token, nowMs, options) {
     vaultId: MEASUREMENT_VAULT_ID,
     createdAtMs: nowMs,
     plan: {
+      tour: options.tour,
       sampleHoldMs: options.sampleHoldMs,
       tourStepMs: options.tourStepMs,
       calendarWeekSteps: options.calendarWeekSteps,

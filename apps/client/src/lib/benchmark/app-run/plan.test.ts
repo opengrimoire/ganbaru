@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { View } from "$lib/navigation";
 import { SETTINGS_SECTION_IDS } from "$lib/settings/types";
 import { titleBarShortcutAction, TITLE_BAR_SHORTCUTS } from "$lib/windows/title-bar-shortcuts";
 import {
@@ -8,12 +9,14 @@ import {
   notesViewLoad,
   parseAppRunPlan,
   shortcutKeyboardEventInit,
+  tourExclusions,
   tourSettingsSections,
+  tourViews,
   visitedRows,
 } from "./plan";
 
 const PLAN = {
-  sampleHoldMs: 3000, tourStepMs: 1500, calendarWeekSteps: 60, calendarSettleMs: 5000,
+  tour: "full", sampleHoldMs: 3000, tourStepMs: 1500, calendarWeekSteps: 60, calendarSettleMs: 5000,
   visitedItems: 20, rounds: 10, roundSettleMs: 30_000,
 };
 
@@ -35,6 +38,27 @@ describe("parseAppRunPlan", () => {
     expect(() => parseAppRunPlan({ ...PLAN, calendarSettleMs: 1.5 })).toThrow("calendarSettleMs");
     expect(() => parseAppRunPlan({ ...PLAN, calendarWeekSteps: "60" })).toThrow("calendarWeekSteps");
     expect(() => parseAppRunPlan({ ...PLAN, rounds: undefined })).toThrow("rounds");
+  });
+
+  it("accepts both tours and refuses another one or a field it does not know", () => {
+    expect(parseAppRunPlan({ ...PLAN, tour: "reduced" }).tour).toBe("reduced");
+    expect(() => parseAppRunPlan({ ...PLAN, tour: "everything" })).toThrow("tour");
+    expect(() => parseAppRunPlan({ ...PLAN, tour: undefined })).toThrow("tour");
+    expect(() => parseAppRunPlan({ ...PLAN, panels: 1 })).toThrow("unknown field panels");
+  });
+});
+
+describe("tours", () => {
+  it("opens the four main views in one fixed order on a reduced tour", () => {
+    const available = ["projects", "calendar", "chat", "music", "notes"] as View[];
+    expect(tourViews("reduced", available)).toEqual(["calendar", "notes", "chat", "projects"]);
+    expect(tourViews("reduced", ["notes", "calendar"])).toEqual(["calendar", "notes"]);
+    expect(tourViews("full", available)).toBe(available);
+  });
+
+  it("names the surfaces each tour leaves out", () => {
+    expect(tourExclusions("full")).toBe(TOUR_EXCLUSIONS);
+    expect(tourExclusions("reduced").map(({ surface }) => surface)).toEqual(["title bar panels", "settings"]);
   });
 });
 

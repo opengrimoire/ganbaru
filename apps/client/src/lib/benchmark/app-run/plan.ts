@@ -6,8 +6,15 @@ import { SHORTCUT_MODIFIER_TOKEN, isApplePlatform } from "$lib/keyboard-shortcut
 import type { View } from "$lib/navigation";
 import type { SectionId } from "$lib/settings/types";
 
+/**
+ * What one round of a run visits: every surface, or only the four main views with one opened row
+ * each, which every app of a comparison has.
+ */
+export type AppRunTour = "full" | "reduced";
+
 /** Waits and step counts the app run script chose, as `benchmark_app_run_claim` returns them. */
 export interface AppRunPlan {
+  tour: AppRunTour;
   sampleHoldMs: number;
   tourStepMs: number;
   calendarWeekSteps: number;
@@ -110,10 +117,31 @@ export const TOUR_EXCLUSIONS: readonly TourExclusion[] = [
   { surface: "Focus menu", reason: "It has no shortcut." },
 ];
 
+/** What the reduced tour leaves out. */
+const REDUCED_TOUR_EXCLUSIONS: readonly TourExclusion[] = [
+  { surface: "title bar panels", reason: "The reduced tour opens only the four main views." },
+  { surface: "settings", reason: "The reduced tour opens only the four main views." },
+];
+
+/** Every surface `tour` leaves out on purpose. */
+export function tourExclusions(tour: AppRunTour): readonly TourExclusion[] {
+  return tour === "full" ? TOUR_EXCLUSIONS : REDUCED_TOUR_EXCLUSIONS;
+}
+
+/** Main views of the reduced tour, in the order every app opens them. */
+const REDUCED_TOUR_VIEWS = ["calendar", "notes", "chat", "projects"] as const satisfies readonly View[];
+
+/** The main views `tour` opens, of the ones this platform has. */
+export function tourViews(tour: AppRunTour, available: readonly View[]): readonly View[] {
+  return tour === "full" ? available : REDUCED_TOUR_VIEWS.filter((view) => available.includes(view));
+}
+
 /** The sections the tour opens, in their given order. */
 export function tourSettingsSections(sections: readonly SectionId[]): SectionId[] {
   return sections.filter((section) => EXCLUDED_SETTINGS_SECTIONS[section] === undefined);
 }
+
+const TOURS: readonly unknown[] = ["full", "reduced"] satisfies readonly AppRunTour[];
 
 const PLAN_KEYS = [
   "sampleHoldMs",
@@ -125,17 +153,26 @@ const PLAN_KEYS = [
   "roundSettleMs",
 ] as const;
 
+function isTour(value: unknown): value is AppRunTour {
+  return TOURS.includes(value);
+}
+
 /**
  * Validates the plan the native claim returned.
  *
  * @param value Untrusted claim result.
- * @returns The plan with every field a non-negative integer.
- * @throws Error naming the first missing or invalid field.
+ * @returns The plan with a known tour and every other field a non-negative integer.
+ * @throws Error naming the first unknown, missing, or invalid field.
  */
 export function parseAppRunPlan(value: unknown): AppRunPlan {
   if (typeof value !== "object" || value === null) throw new Error("app run plan is not an object");
   const record = value as Record<string, unknown>;
-  const plan: Partial<Record<(typeof PLAN_KEYS)[number], number>> = {};
+  const known: readonly string[] = ["tour", ...PLAN_KEYS];
+  const unknown = Object.keys(record).find((key) => !known.includes(key));
+  if (unknown !== undefined) throw new Error(`app run plan has an unknown field ${unknown}`);
+  const { tour } = record;
+  if (!isTour(tour)) throw new Error("app run plan tour is not full or reduced");
+  const plan: Partial<AppRunPlan> = { tour };
   for (const key of PLAN_KEYS) {
     const field = record[key];
     if (typeof field !== "number" || !Number.isSafeInteger(field) || field < 0) {

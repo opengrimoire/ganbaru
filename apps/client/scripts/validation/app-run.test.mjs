@@ -775,10 +775,17 @@ describe("request and vault marker", () => {
       vaultId: MEASUREMENT_VAULT_ID,
       createdAtMs: 1000,
       plan: {
+        tour: "full",
         sampleHoldMs: 3000, tourStepMs: 1500, calendarWeekSteps: 60, calendarSettleMs: 5000,
         visitedItems: 20, rounds: 1, roundSettleMs: 30_000,
       },
     });
+  });
+
+  it("asks for the tour the option names", () => {
+    const options = parseArgs([...required, "--tour", "reduced"], "/", "/h");
+    expect(appRunRequest("t".repeat(32), 1000, options).plan.tour).toBe("reduced");
+    expect(() => parseArgs([...required, "--tour", "short"], "/", "/h")).toThrow("unknown tour short");
   });
 
   it("marks the empty vault as a measurement vault that never held data", () => {

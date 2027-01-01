@@ -11,8 +11,8 @@ export interface LaunchTimeRow {
   deltaMs: number;
 }
 
-/** Marks that carry no information of their own, because they follow another one immediately. */
-const HIDDEN_BOOT_TAGS: ReadonlySet<string> = new Set(["boot.rawblocks-set"]);
+/** Marks that say nothing to a reader, because they follow another one immediately. */
+const HIDDEN_BOOT_TAGS: ReadonlySet<string> = new Set(["boot.rawblocks-set", "boot.week-drawn"]);
 
 /** Length of a span without the time that it waited for the user. A pause without an end lasts to the end of the span. */
 export function launchElapsedMs(startMs: number, endMs: number, pauses: readonly LaunchPause[]): number {

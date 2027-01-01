@@ -27,6 +27,7 @@ ganbaru-chat-services = { path = "../../crates/ganbaru-chat-services" }
 ganbaru-focus-services = { path = "../../crates/ganbaru-focus-services" }
 ganbaru-host = { path = "../../crates/ganbaru-host" }
 ganbaru-notes = { path = "../../crates/ganbaru-notes" }
+ganbaru-notes-editor = { path = "crates/ganbaru-notes-editor" }
 ganbaru-people = { path = "../../crates/ganbaru-people" }
 ganbaru-peers = { path = "../../crates/ganbaru-peers" }
 ganbaru-pomodoro = { path = "../../crates/ganbaru-pomodoro" }
@@ -42,6 +43,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.9", default-features = false, features = ["sqlite-bundled", "runtime-tokio"] }
 tokio = { version = "1.48", default-features = false, features = ["rt-multi-thread", "signal", "sync", "time"] }
+unicode-segmentation = "1"
 # The latency tool only, never the app.
 x11rb = { version = "0.13", features = ["damage", "xtest"] }
 

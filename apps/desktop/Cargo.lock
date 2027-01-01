@@ -3130,6 +3130,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ganbaru-notes-editor"
+version = "0.1.0"
+dependencies = [
+ "ganbaru-notes",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "ganbaru-notifications"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,20 @@
+[package]
+name = "ganbaru-notes-editor"
+version = "0.1.0"
+description = "Model and editing rules of a Notes page for the GPUI desktop app"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json.workspace = true
+unicode-segmentation.workspace = true
+
+[dev-dependencies]
+ganbaru-notes.workspace = true
+sqlx.workspace = true
+tokio.workspace = true

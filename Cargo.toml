@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-exclude = ["third-party/tinyasr"]
+exclude = ["apps/desktop", "third-party/tinyasr"]
 members = [
   "apps/client/src-tauri",
   "apps/client/src-tauri/app",

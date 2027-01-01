@@ -53,19 +53,26 @@ export function unownedUnsafeAllowViolations(files, owned) {
 }
 
 /**
- * Reports manifests that do not inherit the workspace `unsafe_code = "deny"` lint.
+ * Reports manifests that do not inherit the workspace `unsafe_code = "deny"` lint. A manifest with its
+ * own `[workspace]` inherits nothing from the root, so it must set the lint itself.
  *
  * @param {string} workspaceManifest Root `Cargo.toml`.
- * @param {{ path: string, text: string }[]} memberManifests Member `Cargo.toml` files.
+ * @param {{ path: string, text: string }[]} memberManifests Member and nested workspace `Cargo.toml` files.
  * @returns {string[]} Violations.
  */
 export function workspaceLintViolations(workspaceManifest, memberManifests) {
   const violations = [];
-  const rustLints = workspaceManifest.match(/^\[workspace\.lints\.rust\]\n((?:(?!\[).*\n?)*)/mu)?.[1] ?? "";
-  if (!/^unsafe_code\s*=\s*"deny"\s*$/mu.test(rustLints)) {
-    violations.push('Cargo.toml must set unsafe_code = "deny" under [workspace.lints.rust]');
-  }
+  const requireDeny = (manifest, text) => {
+    const rustLints = text.match(/^\[workspace\.lints\.rust\]\n((?:(?!\[).*\n?)*)/mu)?.[1] ?? "";
+    if (/^unsafe_code\s*=\s*"deny"\s*$/mu.test(rustLints)) return;
+    violations.push(`${manifest} must set unsafe_code = "deny" under [workspace.lints.rust]`);
+  };
+  requireDeny("Cargo.toml", workspaceManifest);
   for (const { path: manifest, text } of memberManifests) {
+    if (/^\[workspace\]/mu.test(text)) {
+      requireDeny(manifest, text);
+      if (!/^\[package\]/mu.test(text)) continue;
+    }
     const lints = text.match(/^\[lints\]\n((?:(?!\[).*\n?)*)/mu)?.[1];
     if (lints === undefined || !/^workspace\s*=\s*true\s*$/mu.test(lints) || /^\[lints\./mu.test(text)) {
       violations.push(`${manifest} must inherit workspace lints with only [lints] workspace = true`);

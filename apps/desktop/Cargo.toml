@@ -1,0 +1,84 @@
+# The GPUI desktop app has its own workspace, because GPUI needs a newer toolchain than the root workspace.
+# Run Cargo inside this folder, so that rustup reads the toolchain file beside this manifest.
+[workspace]
+resolver = "3"
+members = ["app"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.101"
+authors = ["Ganbaru"]
+license = "AGPL-3.0-only"
+
+[workspace.lints.rust]
+# Unsafe code is allowed only in modules listed in docs/data/security/unsafe-rust.md.
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+# Nested guards and let-chains are both valid; choose by readability and scope.
+collapsible_if = "allow"
+
+[workspace.dependencies]
+# The unstyled layer only: the look of the app is its own. GPUI breaks its API between minor versions, so the version is exact.
+gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-pre", "x11"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+# The Notes HTML sanitizer stack dominates import time and is too slow for import tests when unoptimized.
+[profile.dev.package.ammonia]
+opt-level = 3
+
+[profile.dev.package.html5ever]
+opt-level = 3
+
+[profile.dev.package.markup5ever]
+opt-level = 3
+
+[profile.dev.package.tendril]
+opt-level = 3
+
+[profile.dev.package.string_cache]
+opt-level = 3
+
+# Every database test copies a migrated template and runs its statements against this bundle.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
+
+# A generated layer computes 48,000 frames each second, which is too slow for real time when unoptimized.
+[profile.dev.package.ganbaru-soundscape-synthesis]
+opt-level = 3
+
+# Sync tests sign, hash, and seal every record and bind every statement through these crates.
+[profile.dev.package.ring]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.digest]
+opt-level = 3
+
+[profile.dev.package.hmac]
+opt-level = 3
+
+[profile.dev.package.hkdf]
+opt-level = 3
+
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+
+[profile.dev.package.chacha20]
+opt-level = 3
+
+[profile.dev.package.poly1305]
+opt-level = 3
+
+[profile.dev.package.chacha20poly1305]
+opt-level = 3
+
+[profile.dev.package.sqlx-core]
+opt-level = 3
+
+[profile.dev.package.sqlx-sqlite]
+opt-level = 3

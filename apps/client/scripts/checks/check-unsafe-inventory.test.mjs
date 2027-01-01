@@ -59,6 +59,18 @@ describe("unsafe inventory check", () => {
     ]);
   });
 
+  it("requires a nested workspace to set the deny itself", () => {
+    const workspace = '[workspace.lints.rust]\nunsafe_code = "deny"\n';
+    const nested = (text) => ({ path: "apps/desktop/Cargo.toml", text });
+    expect(workspaceLintViolations(workspace, [nested(`[workspace]\nmembers = ["app"]\n\n${workspace}`)])).toEqual([]);
+    expect(workspaceLintViolations(workspace, [nested('[workspace]\nmembers = ["app"]\n')])).toEqual([
+      'apps/desktop/Cargo.toml must set unsafe_code = "deny" under [workspace.lints.rust]',
+    ]);
+    expect(workspaceLintViolations(workspace, [nested(`[workspace]\n\n${workspace}\n[package]\nname = "a"\n`)])).toEqual([
+      "apps/desktop/Cargo.toml must inherit workspace lints with only [lints] workspace = true",
+    ]);
+  });
+
   it("reports inventory entries that no longer exist", () => {
     const present = new Set(["crates/a/src/ffi.rs", "crates/b/src/platform/"]);
     expect(staleInventoryViolations(inventoryPaths(INVENTORY), (entry) => present.has(entry))).toEqual([

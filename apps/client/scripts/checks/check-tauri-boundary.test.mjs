@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { tauriBoundaryViolations } from "./check-tauri-boundary.mjs";
+import { desktopGraphViolations, desktopManifestViolations, tauriBoundaryViolations } from "./check-tauri-boundary.mjs";
 
 /**
  * Builds cargo metadata from `[package, dependency, kind]` edges.
@@ -79,5 +79,61 @@ describe("Tauri boundary check", () => {
       ],
     );
     expect(tauriBoundaryViolations(graph)).toEqual(["ganbaru-build -> tauri", "ganbaru-dev -> tauri"]);
+  });
+});
+
+describe("desktop workspace boundary check", () => {
+  it("accepts GPUI in the app package and services in every crate", () => {
+    const graph = metadata(
+      ["ganbaru-desktop", "ganbaru-notes-editor"],
+      [
+        ["ganbaru-desktop", "gpui-kit"],
+        ["ganbaru-desktop", "ganbaru-notes-editor"],
+        ["gpui-kit", "gpui"],
+        ["ganbaru-notes-editor", "ganbaru-notes"],
+      ],
+    );
+    expect(desktopGraphViolations(graph, ["ganbaru-desktop"])).toEqual([]);
+  });
+
+  it("rejects GPUI below a logic crate, and window libraries and shell crates everywhere", () => {
+    const graph = metadata(
+      ["ganbaru-desktop", "ganbaru-notes-editor"],
+      [
+        ["ganbaru-desktop", "preview"],
+        ["preview", "wry"],
+        ["ganbaru-desktop", "ganbaru-tauri-app"],
+        ["ganbaru-notes-editor", "shapes"],
+        ["shapes", "gpui_util"],
+      ],
+    );
+    expect(desktopGraphViolations(graph, ["ganbaru-desktop"])).toEqual([
+      "ganbaru-desktop -> preview -> wry",
+      "ganbaru-desktop -> ganbaru-tauri-app",
+      "ganbaru-notes-editor -> shapes -> gpui_util",
+    ]);
+  });
+
+  it("reads the same rules from manifests, with renamed, target, and table dependencies", () => {
+    const manifest = (path, text) => ({ path, text });
+    expect(
+      desktopManifestViolations([
+        manifest("apps/desktop/app/Cargo.toml", '[features]\ngpui = []\n\n[dependencies]\ngpui-kit = { workspace = true }\nserde.workspace = true\n'),
+        manifest("apps/desktop/crates/a/Cargo.toml", '[package]\nname = "gpui-free"\n\n[dependencies]\nserde = "1"\n'),
+      ]),
+    ).toEqual([]);
+    expect(
+      desktopManifestViolations([
+        manifest("apps/desktop/Cargo.toml", '[workspace.dependencies]\nganbaru-tauri-app = { path = "x" }\n'),
+        manifest("apps/desktop/app/Cargo.toml", "[target.'cfg(unix)'.dependencies]\ngtk = \"0.18\"\n"),
+        manifest("apps/desktop/crates/a/Cargo.toml", '[dev-dependencies]\ndraw = { package = "gpui", version = "0.3" }\n'),
+        manifest("apps/desktop/crates/b/Cargo.toml", '[dependencies.gpui-kit]\nworkspace = true\n'),
+      ]),
+    ).toEqual([
+      "apps/desktop/Cargo.toml names the Tauri shell package ganbaru-tauri-app",
+      "apps/desktop/app/Cargo.toml names the Tauri shell package gtk",
+      "apps/desktop/crates/a/Cargo.toml names gpui, but only the app package may draw",
+      "apps/desktop/crates/b/Cargo.toml names gpui-kit, but only the app package may draw",
+    ]);
   });
 });

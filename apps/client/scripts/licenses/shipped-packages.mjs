@@ -41,12 +41,12 @@ function isVendored(entry) {
   return !path.relative(vendoredDirectory, entry.manifest_path).startsWith("..");
 }
 
-/** Reads the crates that one target compiles into a binary. The dependencies of a procedural macro only run in the compiler. */
-async function readTargetCrates(target) {
+/** Reads the crates that one target of a workspace compiles into a binary. The dependencies of a procedural macro only run in the compiler. */
+async function readTargetCrates(workspaceDirectory, target) {
   const { stdout } = await promisify(execFile)(
     "cargo",
     ["metadata", "--format-version", "1", "--locked", "--filter-platform", target],
-    { cwd: repositoryDirectory, maxBuffer: CARGO_METADATA_LIMIT_BYTES },
+    { cwd: workspaceDirectory, maxBuffer: CARGO_METADATA_LIMIT_BYTES },
   );
   const metadata = JSON.parse(stdout);
   const nodes = new Map(metadata.resolve.nodes.map((node) => [node.id, node]));
@@ -65,9 +65,15 @@ async function readTargetCrates(target) {
   return [...reached].map((id) => packages.get(id)).filter((entry) => entry.source || isVendored(entry));
 }
 
-/** @returns {Promise<ShippedPackage[]>} */
-export async function readShippedCrates() {
-  const crates = (await Promise.all(RELEASE_TARGETS.map(readTargetCrates))).flat();
+/**
+ * Reads the crates that a workspace ships, by default the root workspace with all its release targets.
+ *
+ * @param {string} [workspaceDirectory]
+ * @param {readonly string[]} [targets]
+ * @returns {Promise<ShippedPackage[]>}
+ */
+export async function readShippedCrates(workspaceDirectory = repositoryDirectory, targets = RELEASE_TARGETS) {
+  const crates = (await Promise.all(targets.map((target) => readTargetCrates(workspaceDirectory, target)))).flat();
   return [...new Map(crates.map((entry) => [entry.id, entry])).values()].map((entry) => ({
     name: entry.name,
     authors: authorNames(entry.authors),

@@ -107,6 +107,8 @@ apps/
       release-keys/: committed Tauri updater and package repository public keys
       packaging/: Linux package lifecycle scripts (deb/, rpm/), desktop entry template, and polkit policy (linux/)
       icons/, build.rs, tauri.conf.json, tauri.dev.conf.json, tauri.android.conf.json, Cargo.toml
+  desktop/: prototype of the desktop app drawn with GPUI, a separate Cargo workspace with its own lock and toolchain (docs/gpui/)
+    app/: package ganbaru-desktop with the binary ganbaru-gpui: drawing and wiring
 crates/
   ganbaru-db/: Tauri-free SQLite pool registry, connection configuration, migrations, command receipt retention, schema tests, and the query plan guard
     migrations/: embedded SQLx SQLite migrations

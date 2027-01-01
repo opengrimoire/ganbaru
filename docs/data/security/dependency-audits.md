@@ -66,6 +66,15 @@ RUSTSEC-2026-0370, RUSTSEC-2026-0371, and RUSTSEC-2026-0372 report zvariant, zbu
 
 notify-rust 4.19 already uses zbus 6, but moving it alone would ship both zbus stacks. Remove these warnings when the others move to zbus 6.
 
+### GPUI desktop app
+
+The prototype in `apps/desktop/` has its own lock. Check it with `cargo audit --file apps/desktop/Cargo.lock`. Beside the D-Bus split crates, it reports two unmaintained crates. Neither report is a vulnerability.
+
+- RUSTSEC-2026-0192: ttf-parser 0.25, which GPUI and cosmic-text use to read fonts. The app reads only its bundled font and the installed fonts of the system.
+- RUSTSEC-2024-0436: paste 1.0, a macro that runs only in the compiler.
+
+Remove each entry when GPUI moves to a maintained crate.
+
 ## Bundled SQLite
 
 SQLite CVEs are not RustSec advisories, so neither audit reports them. Track the bundled version by hand. sqlx builds SQLite from the source vendored in `libsqlite3-sys`. Confirm the version from that crate's `sqlite3/sqlite3.h`, not from its release notes.

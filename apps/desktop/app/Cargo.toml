@@ -1,0 +1,25 @@
+[package]
+name = "ganbaru-desktop"
+version = "0.1.0"
+description = "Ganbaru desktop app drawn with GPUI"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "ganbaru-gpui"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[features]
+# Lets a local process control the app through standard input. Only for debug and test builds.
+driver = ["gpui-kit/driver"]
+
+[dependencies]
+gpui-kit = { workspace = true }
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }

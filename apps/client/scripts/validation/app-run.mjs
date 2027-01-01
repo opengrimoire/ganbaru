@@ -78,7 +78,7 @@ export const DEFAULTS = Object.freeze({
 
 /** Repository files a built commit needs for the no-click start; older commits are refused before building. */
 export const APP_RUN_SOURCES = Object.freeze([
-  "apps/client/src-tauri/app/src/benchmark/app_run.rs",
+  "crates/ganbaru-host/src/app_run.rs",
   "apps/client/src/lib/benchmark/app-run/driver.ts",
 ]);
 
@@ -97,7 +97,7 @@ export const ALLOWED_SYSTEM_SOCKETS = Object.freeze([
   "/run/systemd/userdb/io.systemd.DynamicUser",
 ]);
 
-/** Names shared with `apps/client/src-tauri/app/src/benchmark/app_run.rs`; a test keeps them equal. */
+/** Names shared with `crates/ganbaru-host/src/app_run.rs`; a test keeps them equal. */
 export const APP_RUN_ENV = "GANBARU_BENCHMARK_APP_RUN";
 export const APP_RUN_HARNESS_VERSION = 4;
 export const MEASUREMENT_VAULT_ID = "vault-seeded-measurement";

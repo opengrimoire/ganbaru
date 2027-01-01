@@ -2993,6 +2993,7 @@ dependencies = [
 name = "ganbaru-host"
 version = "0.1.0"
 dependencies = [
+ "ganbaru-atomic-files",
  "ganbaru-calendar",
  "ganbaru-chat-providers",
  "ganbaru-chat-services",
@@ -3014,6 +3015,7 @@ dependencies = [
  "ganbaru-vault-backup",
  "keyring",
  "rustls",
+ "serde",
  "serde_json",
  "sqlx",
  "tokio",

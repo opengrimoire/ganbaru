@@ -2110,6 +2110,7 @@ name = "ganbaru-host"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "ganbaru-atomic-files",
  "ganbaru-calendar",
  "ganbaru-chat",
  "ganbaru-chat-contracts",

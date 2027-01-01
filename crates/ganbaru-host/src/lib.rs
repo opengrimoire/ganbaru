@@ -3,6 +3,7 @@
 //! [`Host::new`] builds each service through the constructor the app uses. Everything that only a
 //! platform can do comes in through [`HostPlatform`].
 
+pub mod app_run;
 mod composed;
 mod job_timers;
 mod neighbors;

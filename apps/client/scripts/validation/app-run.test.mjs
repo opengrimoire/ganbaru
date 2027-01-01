@@ -793,7 +793,7 @@ describe("request and vault marker", () => {
   });
 
   it("mirrors the native names", () => {
-    const appRun = readFileSync(path.join(repoRoot, "apps/client/src-tauri/app/src/benchmark/app_run.rs"), "utf8");
+    const appRun = readFileSync(path.join(repoRoot, "crates/ganbaru-host/src/app_run.rs"), "utf8");
     expect(appRun).toContain(`APP_RUN_ENV: &str = "${APP_RUN_ENV}"`);
     expect(appRun).toContain(`APP_RUN_HARNESS_VERSION: u32 = ${APP_RUN_HARNESS_VERSION};`);
     expect(appRun).toContain(`MEASUREMENT_VAULT_ID: &str = "${MEASUREMENT_VAULT_ID}"`);

@@ -19,6 +19,7 @@ test-support = ["ganbaru-chat-services/test-support"]
 workspace = true
 
 [dependencies]
+ganbaru-atomic-files = { workspace = true }
 ganbaru-calendar = { workspace = true }
 ganbaru-chat-services = { workspace = true }
 ganbaru-distractions-services = { workspace = true }
@@ -38,6 +39,7 @@ ganbaru-sync-replica = { workspace = true }
 ganbaru-vault = { workspace = true }
 ganbaru-vault-backup = { workspace = true }
 rustls = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true }
 tokio = { workspace = true }
@@ -54,5 +56,4 @@ ganbaru-music-services = { workspace = true, features = ["test-support"] }
 ganbaru-peers = { workspace = true, features = ["test-support"] }
 ganbaru-vault = { workspace = true, features = ["test-support"] }
 chrono = { workspace = true }
-serde = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread"] }

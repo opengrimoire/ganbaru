@@ -2,7 +2,7 @@
 # Run Cargo inside this folder, so that rustup reads the toolchain file beside this manifest.
 [workspace]
 resolver = "3"
-members = ["app"]
+members = ["app", "tools/latency-probe"]
 
 [workspace.package]
 edition = "2024"
@@ -21,6 +21,10 @@ collapsible_if = "allow"
 [workspace.dependencies]
 # The unstyled layer only: the look of the app is its own. GPUI breaks its API between minor versions, so the version is exact.
 gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-pre", "x11"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The latency tool only, never the app.
+x11rb = { version = "0.13", features = ["damage", "xtest"] }
 
 [profile.dev]
 debug = "line-tables-only"

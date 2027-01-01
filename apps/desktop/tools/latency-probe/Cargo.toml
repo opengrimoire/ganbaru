@@ -1,0 +1,17 @@
+[package]
+name = "latency-probe"
+version = "0.1.0"
+description = "Measures how long an X11 window takes to draw after an input event"
+publish = false
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+x11rb = { workspace = true }

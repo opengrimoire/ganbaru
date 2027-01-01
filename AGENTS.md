@@ -109,6 +109,8 @@ apps/
       icons/, build.rs, tauri.conf.json, tauri.dev.conf.json, tauri.android.conf.json, Cargo.toml
   desktop/: prototype of the desktop app drawn with GPUI, a separate Cargo workspace with its own lock and toolchain (docs/gpui/)
     app/: package ganbaru-desktop with the binary ganbaru-gpui: drawing and wiring
+    scripts/: private X11 and Wayland displays, screenshots, and accessibility trees for machines without a screen
+    tools/latency-probe/: input latency of any X11 window, measured from outside its process
 crates/
   ganbaru-db/: Tauri-free SQLite pool registry, connection configuration, migrations, command receipt retention, schema tests, and the query plan guard
     migrations/: embedded SQLx SQLite migrations
